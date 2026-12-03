@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "17b493fe8cf6d1b45ecc0982e7d594b88cdd2b7b"
+CORE_SOURCE_REVISION = "af54f0127ab3ca6ffdf0ff7297ca2740f38807d7"
 
 
 def registry_version(name, value, package_version):
@@ -303,11 +303,14 @@ def main() -> None:
             )
 
     tide_sources = {
-        "mod.rs": "0703d1b3470f59528880ae34990f064897d34876d5ff30b4fc860afdcadf7433",
-        "ocean.rs": "25946677944425671a92717860ac2d70f255de5403eeb1fbf98b361716821d5c",
+        "mod.rs": "2e2bf2f4e7c5508bcf3fbdc9bd9e5698f65368ef793030f09d84feb1be00bd6e",
+        "ocean.rs": "bcb2379524ed7b37f812abf0a560ff9ae460c56be5037baae3c6c82d09869b77",
+        "ocean_rtklib.rs": (
+            "6eb1f6229daac63bd3dbc6b47471151dec6fab4f169aecfad6ec63947e0010a8"
+        ),
         "pole.rs": "b4cc4c16bdd8ce1d8f04073602ab47dfb85a002b946ab192e8d4d2d600f0a1f8",
     }
-    tide_root = ROOT / "third_party_source" / "sidereon-core-4.2.0" / "tides"
+    tide_root = ROOT / "third_party_source" / "sidereon-core-4.3.0" / "tides"
     for filename, expected_digest in tide_sources.items():
         source = tide_root / filename
         if not source.is_file():
@@ -316,7 +319,7 @@ def main() -> None:
         if digest != expected_digest:
             raise SystemExit(
                 f"IERS-derived source disclosure {source} has digest {digest}, "
-                f"expected {expected_digest} from sidereon-core 4.2.0 at "
+                f"expected {expected_digest} from sidereon-core 4.3.0 at "
                 f"{CORE_SOURCE_REVISION}"
             )
 

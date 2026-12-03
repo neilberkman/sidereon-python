@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "339ca5dc4eef6809be6f4ba386a8ca7720ca100e",
+  "core_revision": "af54f0127ab3ca6ffdf0ff7297ca2740f38807d7",
   "orbital_dynamics": {
     "celestial": {
       "sun_moon": [
@@ -3013,7 +3013,7 @@
           ]
         ],
         "initial_epoch": "0x3db2f59de9400000",
-        "iterations": 4,
+        "iterations": 3,
         "condition_number": "0x402aacb3b095d1ba",
         "seed_rms_3d_m": "0x40258b198e9d9873",
         "residuals": [
@@ -3448,7 +3448,39 @@
         "hpl_m": "0x4057f8ae26c7ce67",
         "vpl_m": "0x405608632ffc93e8",
         "emt_m": "0x403f0dd2e2d1807b",
-        "p_unmonitored": "0x3e628516ae000000",
+        "p_unmonitored": "0x3e628516b31fefb8",
+        "available": true,
+        "mode_statuses": [
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored",
+          "monitored"
+        ]
+      },
+      "capped_default": {
+        "hpl_m": "0x7ff0000000000000",
+        "vpl_m": "0x7ff0000000000000",
+        "emt_m": "0x3cb0000000000000",
+        "p_unmonitored": "0x3f33a89605670f4c",
+        "available": false,
+        "mode_statuses": [
+          "monitored"
+        ]
+      },
+      "maast_automatic": {
+        "hpl_m": "0x4057f8ae26c7ce67",
+        "vpl_m": "0x405608632ffc93e8",
+        "emt_m": "0x403f0dd2e2d1807b",
+        "p_unmonitored": "0x3e628516b31fefb8",
         "available": true,
         "mode_statuses": [
           "monitored",
@@ -4216,6 +4248,7 @@
               ]
             ],
             "iterations": 2,
+            "evaluations": null,
             "rms_3d_m": "0x3e6e670a21d8ad54"
           },
           "dp853": {
@@ -4232,6 +4265,7 @@
               ]
             ],
             "iterations": 2,
+            "evaluations": null,
             "rms_3d_m": "0x3e63a120887b3461"
           },
           "rk4": {
@@ -4248,6 +4282,7 @@
               ]
             ],
             "iterations": 2,
+            "evaluations": null,
             "rms_3d_m": "0x3f6570c3450909ef"
           }
         },
@@ -4265,7 +4300,8 @@
                 "0x3fdfffffffffff6e"
               ]
             ],
-            "iterations": 4,
+            "iterations": 3,
+            "evaluations": 4,
             "rms_3d_m": "0x3e6e2d6a9a080310"
           },
           "dp853": {
@@ -4281,7 +4317,8 @@
                 "0x3fe000000000010c"
               ]
             ],
-            "iterations": 4,
+            "iterations": 3,
+            "evaluations": 4,
             "rms_3d_m": "0x3e9ebf48871b26e4"
           },
           "rk4": {
@@ -4297,12 +4334,14 @@
                 "0x3fe0000027bda6f4"
               ]
             ],
-            "iterations": 4,
+            "iterations": 3,
+            "evaluations": 4,
             "rms_3d_m": "0x3f6570c37a91c67c"
           }
         }
       },
       "inertial_formal": {
+        "evaluations": 4,
         "matrix": [
           [
             "0x3ea4a421127fdbec",
@@ -4414,6 +4453,7 @@
         "sigma_x_km": "0x3f50624dd2f1a9fa"
       },
       "sp3_formal": {
+        "evaluations": 4,
         "degrees_of_freedom": 27,
         "variance_factor": "0x40bf0b41fa21698f",
         "sigma_x_km": "0x3f42ad9f079ec02a",

@@ -397,8 +397,7 @@ impl PyOrbitParameterFit {
         self.0.seed_rms_3d_m
     }
 
-    /// Number of Gauss-Newton iterations (includes the initial evaluation under
-    /// the normalized QR estimator).
+    /// Number of Gauss-Newton steps.
     #[getter]
     fn iterations(&self) -> usize {
         self.0.iterations
@@ -702,6 +701,12 @@ impl PyFormalOrbitParameterFit {
     #[getter]
     fn fit(&self) -> PyOrbitParameterFit {
         PyOrbitParameterFit(self.0.fit.clone())
+    }
+
+    /// Orekit evaluation count including the seed for normalized QR, or None for column-scaled fits.
+    #[getter]
+    fn evaluations(&self) -> Option<usize> {
+        self.0.evaluations
     }
 
     /// Unscaled physical formal covariance `(H^T W H)^-1`, when defined and finite.

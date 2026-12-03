@@ -838,10 +838,12 @@ impl PyAraimResult {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
 pub enum PyAraimAlgorithm {
-    /// MAAST 0.4 baseline MHSS, the default of `araim`.
+    /// MAAST 0.4 baseline MHSS with the caller's maximum fault order.
     CONSERVATIVE,
     /// First-pass ADD v3.0 equations with a Brent bracketed search.
     ADD_FIRST_PASS,
+    /// MAAST MHSS with fault order derived from event probabilities and the unmonitored-risk threshold.
+    MAAST_AUTOMATIC,
 }
 
 #[pymethods]
@@ -863,6 +865,7 @@ impl From<PyAraimAlgorithm> for AraimAlgorithm {
         match value {
             PyAraimAlgorithm::CONSERVATIVE => Self::Conservative,
             PyAraimAlgorithm::ADD_FIRST_PASS => Self::AddFirstPass,
+            PyAraimAlgorithm::MAAST_AUTOMATIC => Self::MaastAutomatic,
         }
     }
 }
@@ -874,6 +877,7 @@ impl TryFrom<AraimAlgorithm> for PyAraimAlgorithm {
         match value {
             AraimAlgorithm::Conservative => Ok(Self::CONSERVATIVE),
             AraimAlgorithm::AddFirstPass => Ok(Self::ADD_FIRST_PASS),
+            AraimAlgorithm::MaastAutomatic => Ok(Self::MAAST_AUTOMATIC),
             _ => Err(PyValueError::new_err("unsupported AraimAlgorithm value")),
         }
     }
@@ -976,7 +980,7 @@ impl PyAraimDetailedResult {
     }
 }
 
-/// Run the ARAIM MHSS protection-level algorithm.
+/// Run MAAST 0.4 MHSS using allocation.max_fault_order.
 #[pyfunction]
 fn araim(
     geometry: &PyAraimGeometry,

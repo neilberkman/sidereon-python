@@ -151,12 +151,12 @@ jobs:
                 >"$RUNNER_TEMP/$license"
               cmp "$RUNNER_TEMP/$license" "third_party_licenses/$license"
             done
-            for source in mod.rs ocean.rs pole.rs; do
+            for source in mod.rs ocean.rs ocean_rtklib.rs pole.rs; do
               unzip -p "$wheel" \
-                "third_party_source/sidereon-core-4.2.0/tides/$source" \
+                "third_party_source/sidereon-core-4.3.0/tides/$source" \
                 >"$RUNNER_TEMP/$source"
               cmp "$RUNNER_TEMP/$source" \
-                "third_party_source/sidereon-core-4.2.0/tides/$source"
+                "third_party_source/sidereon-core-4.3.0/tides/$source"
             done
           done
           notice="$RUNNER_TEMP/sdist.notices"
@@ -171,12 +171,12 @@ jobs:
               >"$RUNNER_TEMP/sdist-$license"
             cmp "$RUNNER_TEMP/sdist-$license" "third_party_licenses/$license"
           done
-          for source in mod.rs ocean.rs pole.rs; do
+          for source in mod.rs ocean.rs ocean_rtklib.rs pole.rs; do
             tar -xOf "${sdists[0]}" --wildcards \
-              "*/third_party_source/sidereon-core-4.2.0/tides/$source" \
+              "*/third_party_source/sidereon-core-4.3.0/tides/$source" \
               >"$RUNNER_TEMP/sdist-$source"
             cmp "$RUNNER_TEMP/sdist-$source" \
-              "third_party_source/sidereon-core-4.2.0/tides/$source"
+              "third_party_source/sidereon-core-4.3.0/tides/$source"
           done
       - name: Smoke-test installed x86_64 Linux wheel
         shell: bash

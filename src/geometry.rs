@@ -20,12 +20,14 @@ use numpy::PyReadonlyArray1;
 
 use sidereon_core::geometry::{
     azimuth_elevation_rtklib as core_azimuth_elevation_rtklib, passes as core_passes,
-    visibility_series as core_visibility_series, visible as core_visible, VisibilityOptions,
+    try_azimuth_elevation_rtklib as core_try_azimuth_elevation_rtklib,
+    visibility_series as core_visibility_series, visible as core_visible, DopError,
+    VisibilityOptions,
 };
 use sidereon_core::GnssSystem;
 
 use crate::marshal::{fixed_array, FinitePolicy};
-use crate::{to_solve_err, PySp3};
+use crate::{binding_error, to_solve_err, PySp3};
 
 /// One satellite visible from the receiver at an epoch.
 #[pyclass(module = "sidereon._sidereon", name = "GnssVisibleSatellite")]
@@ -316,10 +318,34 @@ fn passes(
 }
 
 /// RTKLIB azimuth and elevation in radians from ECEF receiver and satellite positions in metres.
+/// Undefined angles are returned as NaNs.
 #[pyfunction]
 fn azimuth_elevation_rtklib(receiver: [f64; 3], satellite: [f64; 3]) -> (f64, f64) {
     let [azimuth_rad, elevation_rad] = core_azimuth_elevation_rtklib(receiver, satellite);
     (azimuth_rad, elevation_rad)
+}
+
+/// RTKLIB azimuth and elevation in radians from ECEF positions in metres.
+/// Raises SolveError for coincident positions, non-finite coordinates, or undefined angles.
+#[pyfunction]
+fn try_azimuth_elevation_rtklib(receiver: [f64; 3], satellite: [f64; 3]) -> PyResult<(f64, f64)> {
+    let [azimuth_rad, elevation_rad] = core_try_azimuth_elevation_rtklib(receiver, satellite)
+        .map_err(|error| {
+            let exception = to_solve_err(error);
+            match error {
+                DopError::InvalidInput { field, reason } => {
+                    binding_error(exception, "invalid_input", |detail| {
+                        detail.set_item("field", field)?;
+                        detail.set_item("reason", reason)
+                    })
+                }
+                DopError::TooFewSatellites => {
+                    binding_error(exception, "too_few_satellites", |_| Ok(()))
+                }
+                DopError::Singular => binding_error(exception, "singular", |_| Ok(())),
+            }
+        })?;
+    Ok((azimuth_rad, elevation_rad))
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -330,5 +356,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(visibility_series, m)?)?;
     m.add_function(wrap_pyfunction!(passes, m)?)?;
     m.add_function(wrap_pyfunction!(azimuth_elevation_rtklib, m)?)?;
+    m.add_function(wrap_pyfunction!(try_azimuth_elevation_rtklib, m)?)?;
     Ok(())
 }

@@ -25099,6 +25099,10 @@ def azimuth_elevation_rtklib(
     receiver: Sequence[float],
     satellite: Sequence[float],
 ) -> tuple[float, float]: ...
+def try_azimuth_elevation_rtklib(
+    receiver: Sequence[float],
+    satellite: Sequence[float],
+) -> tuple[float, float]: ...
 def ocean_tide_loading_rtklib(
     station_ecef_m: Sequence[float] | npt.NDArray[np.float64],
     year: int,
@@ -25112,6 +25116,7 @@ def ocean_tide_loading_rtklib(
 class AraimAlgorithm:
     CONSERVATIVE: AraimAlgorithm
     ADD_FIRST_PASS: AraimAlgorithm
+    MAAST_AUTOMATIC: AraimAlgorithm
     @staticmethod
     def default() -> AraimAlgorithm: ...
     def __hash__(self) -> int: ...
@@ -25320,6 +25325,8 @@ class FormalOrbitParameterCovariance:
 class FormalOrbitParameterFit:
     @property
     def fit(self) -> OrbitParameterFit: ...
+    @property
+    def evaluations(self) -> int | None: ...
     @property
     def formal_covariance(self) -> FormalOrbitParameterCovariance | None: ...
     def sigma(self, name: str) -> float | None: ...

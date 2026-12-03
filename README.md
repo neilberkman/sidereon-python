@@ -18,7 +18,7 @@ install.
 ## Install
 
 ```
-pip install sidereon==4.2.0
+pip install sidereon==4.3.0
 ```
 
 ```python
@@ -423,14 +423,16 @@ Use `with_de_ephemeris` to supply a JPL DE ephemeris.
 
 `score_orbit` compares a `PredictedSp3`, `BroadcastOrbit`, or sampled
 `OrbitTrajectory` with a reference SP3. With the default inertial triad, it
-evaluates the reference with an 11-record Hermite interpolant and transforms
-states to GCRF through the IERS 2010 chain before projecting onto radial,
-transverse, and normal axes. It reports R/T/N errors, clock errors, SISRE,
+uses up to 11 SP3 records for Hermite reference velocity and transforms
+states to GCRF using IERS 2010 with zero daily EOP corrections and subdaily
+tidal corrections. It projects onto Orekit's radial, transverse, and normal
+QSW axes and reports R/T/N errors, clock errors, SISRE,
 and coverage by prediction horizon, satellite, and constellation. Choose the
 evaluation epochs, clock datum, SISRE weights, gap policy, and terrestrial
 frame reconciliation through `OrbitScoreOptions`. Supply epochs as scale-aware
-`ClockInstant` values. Use `tnw_components` for Orekit `LOFType.TNW`
-projections. Pass an `Iers2010EarthOrientationProvider` to
+`ClockInstant` values. UTC prediction horizons use elapsed SI seconds when the
+source supplies the original UTC prediction origin. Use `tnw_components` for
+Orekit `LOFType.TNW` projections. Pass an `Iers2010EarthOrientationProvider` to
 `score_orbit_with_earth_orientation` to supply Earth orientation for GCRF
 scoring. An empty provider with `ValidityMode.PERMISSIVE` supplies zero
 daily EOP corrections and matches `score_orbit` bit for bit.
@@ -471,21 +473,22 @@ estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
 `BatchLSEstimator` with matching force models and ephemerides. Its defaults are
 `abs_tol=1.0e-6 / 1000.0` km (a `1.0e-6` m position tolerance),
 `min_step=1.0e-3` s, `max_step=300.0` s, and `max_iterations=40`.
-Under normalized QR, `OrbitParameterFit.iterations` includes the initial
-evaluation.
+`OrbitParameterFit.iterations` counts Gauss–Newton steps.
+`FormalOrbitParameterFit.evaluations` gives Orekit's count including the seed
+evaluation for normalized QR and is `None` for column-scaled fits.
 
 Both estimators honour any explicit `integrator_options.method`. When
 `method` is `None`, `integrator=Integrator.RK4` selects RK4. Otherwise the
 estimator chooses its own default, DP853 for normalized QR and
 Dormand–Prince 5(4) (DP54) for column-scaled. The fit defaults leave
 `integrator_options.method` unset. To select the 4.2.0 algorithm, pass
-`estimator=OrbitParameterEstimator.column_scaled()`,
+`estimator=OrbitParameterEstimator.column_scaled()`, `integrator=Integrator.DP54`,
 `integrator_options=IntegratorOptions()`, and `max_iterations=25`.
 To retrieve the unscaled physical formal covariance alongside the scaled fit
 covariance, use `fit_inertial_orbit_parameters_with_formal_covariance`,
 `fit_sp3_ecef_orbit_parameters_with_formal_covariance`, and their
 `_and_validity` variants, returning `FormalOrbitParameterFit` (with
-`FormalOrbitParameterCovariance`, `sigma`, and `correlation`).
+`FormalOrbitParameterCovariance`, `sigma`, `correlation`, and `evaluations`).
 
 For reduced orbits, default fits and `fit_gcrs_trust_region` run SciPy's
 trust-region reflective algorithm with netlib numerics (Reference BLAS/LAPACK
@@ -538,11 +541,14 @@ independently.
   whole and fractional seconds for `Sp3.position_rtklib` and
   `Sp3.transmit_state_rtklib`. `dop_rtklib`, `azimuth_elevation_rtklib`, and
   `ocean_tide_loading_rtklib` expose RTKLIB's DOP, topocentric angles, and
-  HARDISP ocean tide loading.
+  HARDISP ocean tide loading. `try_azimuth_elevation_rtklib` raises
+  `SolveError` with `invalid_input` detail for undefined angles.
 - **ARAIM and chi-square:** `araim_with_algorithm` and `araim_detailed` select
-  `AraimAlgorithm.CONSERVATIVE` (MAAST 0.4 baseline) or
-  `AraimAlgorithm.ADD_FIRST_PASS` and return `AraimDetailedResult` with
-  per-mode `FaultModeStatus` dispositions. `chi2_inv_accurate`,
+  `AraimAlgorithm.CONSERVATIVE` (the default MAAST 0.4 baseline using the caller's
+  `max_fault_order`), `AraimAlgorithm.MAAST_AUTOMATIC` (fault order derived from
+  event probabilities and the unmonitored-risk threshold), or
+  `AraimAlgorithm.ADD_FIRST_PASS`. `araim_detailed` returns an
+  `AraimDetailedResult` with per-mode `FaultModeStatus` values. `chi2_inv_accurate`,
   `chi2_isf_accurate`, `chi2_inv_cephes`, and `chi2_isf_cephes` expose the
   compensated extreme-tail and Cephes chi-square quantile routines directly.
 
