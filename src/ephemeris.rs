@@ -55,7 +55,7 @@ use sidereon_core::GnssSatelliteId;
 use crate::core_error_detail::{
     attach_core_error_detail, attach_observables_error_detail, observables_error_detail,
 };
-use crate::exact_time::PyExactEpochQuery;
+use crate::exact_time::{PyExactEpochQuery, PyRtklibEpoch};
 use crate::frames::PyTimeScale;
 use crate::marshal::{rows3_to_array, PyGnssSystem};
 use crate::products::{continuity_cell_role, PySp3Coverage};
@@ -1287,6 +1287,31 @@ impl PySp3 {
             .state(sat, epoch_index)
             .map_err(|e| record_lookup_error(e, epoch_index, "record"))?;
         Ok(PySp3State::from_state(state))
+    }
+
+    /// Evaluate a GPS-time SP3 product using RTKLIB's 11-point Neville interpolant
+    /// in metres, linear clock interpolation, and 1 ms velocity difference.
+    fn position_rtklib(&self, satellite: &str, epoch: &PyRtklibEpoch) -> PyResult<PySp3State> {
+        let sat = parse_sat(satellite)?;
+        self.inner
+            .position_rtklib(sat, epoch.inner)
+            .map(PySp3State::from_state)
+            .map_err(ephemeris_source_query_error)
+    }
+
+    /// Evaluate an SP3 transmission state with RTKLIB's light-time and SP3 clock
+    /// subtraction. Returns `(transmit_epoch, state)`.
+    fn transmit_state_rtklib(
+        &self,
+        satellite: &str,
+        receive_epoch: &PyRtklibEpoch,
+        pseudorange_m: f64,
+    ) -> PyResult<(PyRtklibEpoch, PySp3State)> {
+        let sat = parse_sat(satellite)?;
+        self.inner
+            .transmit_state_rtklib(sat, receive_epoch.inner, pseudorange_m)
+            .map(|(tx, state)| (PyRtklibEpoch { inner: tx }, PySp3State::from_state(state)))
+            .map_err(ephemeris_source_query_error)
     }
 
     /// The retained clock-only record of `satellite` at the record with index

@@ -205,6 +205,62 @@ fn shadow_fraction_with_model_moon_and_gradient(
     .map_err(gradient_error)
 }
 
+/// Earth-only apparent-disc lighting ratio in SI metres with Orekit's masking rule.
+#[pyfunction]
+fn orekit_earth_lighting_ratio_m(
+    satellite_position_m: [f64; 3],
+    sun_position_m: [f64; 3],
+    model: PyEarthShadowModel,
+) -> PyResult<f64> {
+    eclipse::orekit_earth_lighting_ratio_m(satellite_position_m, sun_position_m, model.into())
+        .map_err(eclipse_error)
+}
+
+/// Moon-only apparent-disc lighting ratio in SI metres with Orekit's masking rule.
+#[pyfunction]
+fn orekit_moon_lighting_ratio_m(
+    satellite_position_m: [f64; 3],
+    sun_position_m: [f64; 3],
+    moon_position_m: [f64; 3],
+) -> PyResult<f64> {
+    eclipse::orekit_moon_lighting_ratio_m(satellite_position_m, sun_position_m, moon_position_m)
+        .map_err(eclipse_error)
+}
+
+/// Combined Earth and Moon lighting ratio in SI metres with Orekit's mutual-eclipse term.
+#[pyfunction]
+fn orekit_earth_moon_lighting_ratio_m(
+    satellite_position_m: [f64; 3],
+    sun_position_m: [f64; 3],
+    moon_position_m: [f64; 3],
+    model: PyEarthShadowModel,
+) -> PyResult<f64> {
+    eclipse::orekit_earth_moon_lighting_ratio_m(
+        satellite_position_m,
+        sun_position_m,
+        moon_position_m,
+        model.into(),
+    )
+    .map_err(eclipse_error)
+}
+
+/// Shadow fraction equal to `1.0 - orekit_earth_moon_lighting_ratio_m(...)`.
+#[pyfunction]
+fn orekit_earth_moon_shadow_fraction_m(
+    satellite_position_m: [f64; 3],
+    sun_position_m: [f64; 3],
+    moon_position_m: [f64; 3],
+    model: PyEarthShadowModel,
+) -> PyResult<f64> {
+    eclipse::orekit_earth_moon_shadow_fraction_m(
+        satellite_position_m,
+        sun_position_m,
+        moon_position_m,
+        model.into(),
+    )
+    .map_err(eclipse_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("IAU_2015_SOLAR_RADIUS_KM", IAU_2015_SOLAR_RADIUS_KM)?;
     m.add_class::<PyShadowFunction>()?;
@@ -226,5 +282,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         shadow_fraction_with_model_moon_and_gradient,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(orekit_earth_lighting_ratio_m, m)?)?;
+    m.add_function(wrap_pyfunction!(orekit_moon_lighting_ratio_m, m)?)?;
+    m.add_function(wrap_pyfunction!(orekit_earth_moon_lighting_ratio_m, m)?)?;
+    m.add_function(wrap_pyfunction!(orekit_earth_moon_shadow_fraction_m, m)?)?;
     Ok(())
 }

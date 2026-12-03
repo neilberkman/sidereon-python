@@ -5,6 +5,7 @@ use std::sync::Arc;
 use numpy::PyArray2;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
+use sidereon_core::astro::frames::iau2006::Iau2006Rotation;
 use sidereon_core::astro::frames::transforms::FrameTransformError;
 use sidereon_core::astro::frames::{
     EarthOrientation, EarthOrientationProvider, Iers2010EarthOrientationProvider, Iers2010EopSample,
@@ -117,7 +118,7 @@ impl PyIers2010EopSample {
 /// Orientation and rotation rates between GCRF and ITRF.
 #[pyclass(module = "sidereon._sidereon", name = "EarthOrientation", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PyEarthOrientation(EarthOrientation);
+pub struct PyEarthOrientation(pub(crate) EarthOrientation);
 
 #[pymethods]
 impl PyEarthOrientation {
@@ -154,6 +155,67 @@ impl PyEarthOrientation {
     /// Time derivative of the ITRF to GCRF rotation, per second.
     fn itrf_to_gcrf_rotation_rate_matrix<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         rows3_to_array(py, &self.0.itrf_to_gcrf_rotation_rate_matrix())
+    }
+
+    /// Rotate a terrestrial ITRF position vector in metres into GCRF.
+    fn itrf_to_gcrf_position_m(&self, position_itrf_m: [f64; 3]) -> PyResult<[f64; 3]> {
+        self.0
+            .itrf_to_gcrf_position_m(position_itrf_m)
+            .map_err(frame_error)
+    }
+}
+
+/// IAU 2006 orientation with separate celestial and terrestrial rotations through CIRS.
+#[pyclass(module = "sidereon._sidereon", name = "Iau2006Rotation", frozen)]
+#[derive(Clone, Copy)]
+pub struct PyIau2006Rotation(Iau2006Rotation);
+
+#[pymethods]
+impl PyIau2006Rotation {
+    /// Evaluate orientation from two-part TT and UT1 Julian dates and polar motion `[xp, yp]` in radians.
+    #[new]
+    fn new(tt: [f64; 2], ut1: [f64; 2], polar_motion_rad: [f64; 2]) -> PyResult<Self> {
+        Iau2006Rotation::new(tt, ut1, polar_motion_rad)
+            .map(Self)
+            .map_err(frame_error)
+    }
+
+    /// Evaluate orientation from a two-part UTC Julian date and bracketing IERS samples.
+    #[staticmethod]
+    fn from_utc(
+        utc: [f64; 2],
+        before: &PyIers2010EopSample,
+        after: &PyIers2010EopSample,
+    ) -> PyResult<Self> {
+        Iau2006Rotation::from_utc(utc, before.0, after.0)
+            .map(Self)
+            .map_err(frame_error)
+    }
+
+    /// GCRS-to-CIRS rotation matrix as a `(3, 3)` numpy array.
+    fn gcrs_to_cirs_matrix<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        rows3_to_array(py, self.0.gcrs_to_cirs_matrix())
+    }
+
+    /// CIRS-to-ITRS rotation matrix as a `(3, 3)` numpy array.
+    fn cirs_to_itrs_matrix<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        rows3_to_array(py, self.0.cirs_to_itrs_matrix())
+    }
+
+    /// Rotate a geocentric vector from GCRS to ITRS, preserving its units.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_itrs(&self, position: [f64; 3]) -> [f64; 3] {
+        self.0.to_itrs(position)
+    }
+
+    /// Rotate a geocentric vector from ITRS to GCRS, preserving its units.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_gcrs(&self, position: [f64; 3]) -> [f64; 3] {
+        self.0.to_gcrs(position)
+    }
+
+    fn __repr__(&self) -> String {
+        "Iau2006Rotation(...)".to_string()
     }
 }
 
@@ -258,6 +320,7 @@ impl PyPropagationContext {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyIers2010EopSample>()?;
     m.add_class::<PyEarthOrientation>()?;
+    m.add_class::<PyIau2006Rotation>()?;
     m.add_class::<PyIers2010EarthOrientationProvider>()?;
     m.add_class::<PyPropagationContext>()?;
     Ok(())

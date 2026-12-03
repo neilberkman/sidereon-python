@@ -71,17 +71,17 @@ def test_raim_levels_against_core_oracle():
     receiver = sidereon.Wgs84Geodetic(lat, lon)
     config = sidereon.PppRaimConfig()
     levels = sidereon.protection_levels(rows, receiver, config)
-    oracle = fixture["slope_cases"][0]
-    assert levels.hpl_m == pytest.approx(oracle["hpl_slope"], abs=1e-8)
-    assert levels.vpl_m == pytest.approx(oracle["vpl_slope"], abs=1e-8)
+    oracle = fixture["mpmath_slope_cases"][0]
+    assert levels.hpl_m == pytest.approx(float(oracle["hpl_slope"]), abs=1e-8)
+    assert levels.vpl_m == pytest.approx(float(oracle["vpl_slope"]), abs=1e-8)
     accuracy = sidereon.fault_free_accuracy_bounds(rows, [1.0] * 6, receiver, config)
-    assert accuracy.hpl_m == pytest.approx(oracle["hpl_dop_two_sided"], abs=1e-9)
-    assert accuracy.vpl_m == pytest.approx(oracle["vpl_dop_two_sided"], abs=1e-9)
+    assert accuracy.hpl_m == pytest.approx(float(oracle["fault_free_h_m"]), abs=1e-9)
+    assert accuracy.vpl_m == pytest.approx(float(oracle["fault_free_v_m"]), abs=1e-9)
     weighted = sidereon.protection_levels_with_weights(
         rows, [0.1] * 6, receiver, config
     )
     assert weighted.hpl_m == pytest.approx(
-        fixture["weighted_protection"]["hpl_slope_m"], abs=1e-7
+        float(fixture["mpmath_weighted_protection"]["hpl_slope"]), abs=1e-7
     )
     with pytest.raises(sidereon.SolveError) as exc:
         sidereon.protection_levels(rows[:4], receiver, config)

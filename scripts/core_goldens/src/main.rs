@@ -18,6 +18,7 @@ mod diagnostics;
 mod field;
 mod orbital_dynamics;
 mod parity_v3;
+mod reference_models;
 mod rtk_wtzr;
 mod sp3_merge;
 
@@ -862,6 +863,7 @@ fn main() {
         "source": "scripts/core_goldens",
         "core_revision": core_revision(&core),
         "orbital_dynamics": orbital_dynamics::section(&core, &fixtures),
+        "reference_models": reference_models::section(&fixtures),
         "spp_trace_default": trace_default(&sp3, &trace),
         "spp_consistent": spp_consistent,
         "spp_robust_faults": spp_robust_faults,

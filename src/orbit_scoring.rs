@@ -1,14 +1,21 @@
 //! Prediction-horizon scoring against precise orbit and clock products.
 
+use std::cell::RefCell;
+
 use pyo3::create_exception;
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyAny, PyDict, PyModule};
+use sidereon_core::astro::frames::transforms::FrameTransformError;
+use sidereon_core::astro::frames::EarthOrientation;
 use sidereon_core::astro::time::model::Instant;
+use sidereon_core::astro::time::DegradeReason;
 use sidereon_core::ephemeris::{Sp3FrameLabelSet, Sp3FrameReconciliationOptions};
 use sidereon_core::frame_catalog::FrameCatalogError;
 use sidereon_core::orbit_scoring::{self as scoring, OrbitSource};
 use sidereon_core::GnssSatelliteId;
 
+use crate::earth_orientation::{PyEarthOrientation, PyIers2010EarthOrientationProvider};
 use crate::ephemeris::{parse_sat, parse_satellites, PySp3};
 use crate::frame_catalog::PyTerrestrialFrame;
 use crate::frames::PyTimeScale;
@@ -147,6 +154,16 @@ pub(crate) fn orbit_score_error(error: scoring::OrbitScoreError) -> PyErr {
                     }),
                 }?;
                 detail.set_item("error", source)
+            })
+        }
+        scoring::OrbitScoreError::EarthOrientation(error) => {
+            binding_error(exception, "earth_orientation", |detail| {
+                detail.set_item(
+                    "error",
+                    crate::earth_orientation::frame_error(error)
+                        .value(detail.py())
+                        .getattr("detail")?,
+                )
             })
         }
         _ => exception,
@@ -1436,6 +1453,174 @@ fn score_orbit(
     })
 }
 
+/// Compare orbit and clock predictions against a reference SP3 product with
+/// an IERS 2010 Earth-orientation provider. The inertial triad uses a Hermite
+/// reference velocity and projects in GCRF. The Earth-fixed triad uses the
+/// same finite-difference reference velocity as score_orbit.
+#[pyfunction]
+fn score_orbit_with_earth_orientation(
+    py: Python<'_>,
+    source: PyOrbitSource,
+    reference: &PySp3,
+    satellites: Vec<String>,
+    options: &PyOrbitScoreOptions,
+    orientation: &PyIers2010EarthOrientationProvider,
+) -> PyResult<PyOrbitScoreReport> {
+    let satellites = parse_satellites(&satellites)?;
+    source.with_source(py, |source| {
+        scoring::score_orbit_with_earth_orientation(
+            source,
+            &reference.inner,
+            &satellites,
+            &options.0,
+            orientation.0.as_ref(),
+        )
+        .map(PyOrbitScoreReport)
+        .map_err(orbit_score_error)
+    })
+}
+
+/// Compare orbit and clock predictions against a reference SP3 product using an
+/// 11-record Hermite interpolant for the reference orbit and optional Earth orientation
+/// callback `orientation_at(epoch: ClockInstant) -> EarthOrientation`.
+#[pyfunction]
+#[pyo3(signature = (source, reference, satellites, options, orientation_at=None))]
+fn score_orbit_with_hermite_reference(
+    py: Python<'_>,
+    source: PyOrbitSource,
+    reference: &PySp3,
+    satellites: Vec<String>,
+    options: &PyOrbitScoreOptions,
+    orientation_at: Option<Bound<'_, PyAny>>,
+) -> PyResult<PyOrbitScoreReport> {
+    let satellites: Vec<GnssSatelliteId> = parse_satellites(&satellites)?;
+    if let Some(ref callback) = orientation_at {
+        if !callback.is_callable() {
+            return Err(PyTypeError::new_err(
+                "orientation_at must be callable or None",
+            ));
+        }
+    }
+    let callback_error: RefCell<Option<PyErr>> = RefCell::new(None);
+    let frame_detail: RefCell<Option<(String, Py<PyAny>)>> = RefCell::new(None);
+    source.with_source(py, |source| {
+        let result = match orientation_at {
+            None => scoring::score_orbit_with_hermite_reference(
+                source,
+                &reference.inner,
+                &satellites,
+                &options.0,
+                None,
+            ),
+            Some(callback) => {
+                let adapter = |epoch: Instant| -> Result<EarthOrientation, FrameTransformError> {
+                    match callback.call1((PyClockInstant::from_core(epoch),)) {
+                        Ok(value) => match value.extract::<PyRef<'_, PyEarthOrientation>>() {
+                            Ok(orientation) => Ok(orientation.0),
+                            Err(err) => {
+                                *callback_error.borrow_mut() = Some(err);
+                                Err(FrameTransformError::InvalidInput {
+                                    field: "orientation_at",
+                                    reason: "callback did not return EarthOrientation",
+                                })
+                            }
+                        },
+                        Err(err) => {
+                            if err.is_instance_of::<SolveError>(py) {
+                                if let Ok(detail_obj) = err.value(py).getattr("detail") {
+                                    if let Ok(detail) = detail_obj.downcast::<PyDict>() {
+                                        if let Ok(Some(kind_obj)) = detail.get_item("kind") {
+                                            if let Ok(kind) = kind_obj.extract::<String>() {
+                                                if kind == "ut1_outside_coverage" {
+                                                    if let Ok(Some(reason_obj)) =
+                                                        detail.get_item("reason")
+                                                    {
+                                                        if let Ok(reason) =
+                                                            reason_obj.extract::<String>()
+                                                        {
+                                                            let degraded = match reason.as_str() {
+                                                                "before_coverage" => Some(
+                                                                    DegradeReason::BeforeCoverage,
+                                                                ),
+                                                                "after_coverage" => Some(
+                                                                    DegradeReason::AfterCoverage,
+                                                                ),
+                                                                _ => None,
+                                                            };
+                                                            if let Some(reason) = degraded {
+                                                                return Err(
+                                                                    FrameTransformError::Ut1OutsideCoverage {
+                                                                        reason,
+                                                                    },
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                } else if kind == "invalid_input" {
+                                                    *frame_detail.borrow_mut() = Some((
+                                                        err.value(py).to_string(),
+                                                        detail_obj.unbind(),
+                                                    ));
+                                                    return Err(FrameTransformError::InvalidInput {
+                                                        field: "orientation_at",
+                                                        reason: "callback failed",
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            *callback_error.borrow_mut() = Some(err);
+                            Err(FrameTransformError::InvalidInput {
+                                field: "orientation_at",
+                                reason: "callback raised exception",
+                            })
+                        }
+                    }
+                };
+                scoring::score_orbit_with_hermite_reference(
+                    source,
+                    &reference.inner,
+                    &satellites,
+                    &options.0,
+                    Some(&adapter),
+                )
+            }
+        };
+        if let Some(err) = callback_error.into_inner() {
+            return Err(err);
+        }
+        match result {
+            Ok(report) => Ok(PyOrbitScoreReport(report)),
+            Err(scoring::OrbitScoreError::EarthOrientation(err)) => {
+                if let Some((msg, saved)) = frame_detail.into_inner() {
+                    let exception =
+                        OrbitScoreError::new_err(format!("Earth orientation failed: {msg}"));
+                    Err(binding_error(exception, "earth_orientation", |detail| {
+                        detail.set_item("error", saved)
+                    }))
+                } else {
+                    Err(orbit_score_error(
+                        scoring::OrbitScoreError::EarthOrientation(err),
+                    ))
+                }
+            }
+            Err(err) => Err(orbit_score_error(err)),
+        }
+    })
+}
+
+/// Resolve a position difference on Orekit's tangential-normal-out-of-plane (`TNW`) frame.
+#[pyfunction]
+fn tnw_components(
+    difference_m: [f64; 3],
+    position_m: [f64; 3],
+    velocity_m_s: [f64; 3],
+) -> PyResult<[f64; 3]> {
+    scoring::tnw_components(difference_m, position_m, velocity_m_s).map_err(orbit_score_error)
+}
+
 /// Resolve a position difference on the reference orbit's radial, transverse and normal frame.
 #[pyfunction]
 fn rtn_components(
@@ -1494,7 +1679,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPredictedSp3>()?;
     m.add_class::<PyBroadcastOrbit>()?;
     m.add_function(wrap_pyfunction!(score_orbit, m)?)?;
+    m.add_function(wrap_pyfunction!(score_orbit_with_earth_orientation, m)?)?;
+    m.add_function(wrap_pyfunction!(score_orbit_with_hermite_reference, m)?)?;
     m.add_function(wrap_pyfunction!(rtn_components, m)?)?;
+    m.add_function(wrap_pyfunction!(tnw_components, m)?)?;
     m.add_function(wrap_pyfunction!(inertial_velocity_from_earth_fixed, m)?)?;
     Ok(())
 }

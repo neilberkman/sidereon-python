@@ -527,6 +527,12 @@ impl PyGnssAttitudeLaw {
         })
     }
 
+    /// Construct Orekit's orbital-rate-dependent Galileo IOV yaw law.
+    #[staticmethod]
+    fn galileo_iov_yaw_rate(yaw_rate_rad_s: f64) -> Self {
+        Self(gnss::GnssAttitudeLaw::GalileoIovYawRate { yaw_rate_rad_s })
+    }
+
     /// Construct the cosine turn yaw law.
     #[staticmethod]
     fn cosine_turn(parameters: &PyCosineTurnParameters) -> Self {
@@ -576,6 +582,7 @@ impl PyGnssAttitudeLaw {
             GpsIIF { .. } => "gps_iif",
             GlonassM { .. } => "glonass_m",
             GalileoIov { .. } => "galileo_iov",
+            GalileoIovYawRate { .. } => "galileo_iov_yaw_rate",
             CosineTurn(_) => "cosine_turn",
             BeidouOrbitNormalSwitch { .. } => "beidou_orbit_normal_switch",
             FixedBetaYawSteering { .. } => "fixed_beta_yaw_steering",
@@ -596,7 +603,8 @@ impl PyGnssAttitudeLaw {
             gnss::GnssAttitudeLaw::GpsIIA { yaw_rate_rad_s, .. }
             | gnss::GnssAttitudeLaw::GpsIIR { yaw_rate_rad_s, .. }
             | gnss::GnssAttitudeLaw::GpsIIF { yaw_rate_rad_s, .. }
-            | gnss::GnssAttitudeLaw::GlonassM { yaw_rate_rad_s, .. } => Some(yaw_rate_rad_s),
+            | gnss::GnssAttitudeLaw::GlonassM { yaw_rate_rad_s, .. }
+            | gnss::GnssAttitudeLaw::GalileoIovYawRate { yaw_rate_rad_s } => Some(yaw_rate_rad_s),
             _ => None,
         }
     }
@@ -882,6 +890,157 @@ impl PyGnssAttitude {
     }
 }
 
+/// Turn-boundary timing convention for GNSS attitude evaluation.
+#[pyclass(module = "sidereon._sidereon", name = "TurnTiming", eq, eq_int, frozen)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyTurnTiming {
+    /// Solve turn boundaries along the trajectory using the published laws.
+    GEOMETRIC,
+    /// Evaluate as a fresh Orekit 13.1.10 provider at each epoch.
+    OREKIT_SINGLE_EPOCH,
+}
+
+#[pymethods]
+impl PyTurnTiming {
+    /// Core default turn timing.
+    #[staticmethod]
+    fn default() -> PyResult<Self> {
+        gnss::TurnTiming::default().try_into()
+    }
+
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyTurnTiming> for gnss::TurnTiming {
+    fn from(value: PyTurnTiming) -> Self {
+        match value {
+            PyTurnTiming::GEOMETRIC => Self::Geometric,
+            PyTurnTiming::OREKIT_SINGLE_EPOCH => Self::OrekitSingleEpoch,
+        }
+    }
+}
+
+impl TryFrom<gnss::TurnTiming> for PyTurnTiming {
+    type Error = PyErr;
+
+    fn try_from(value: gnss::TurnTiming) -> PyResult<Self> {
+        match value {
+            gnss::TurnTiming::Geometric => Ok(Self::GEOMETRIC),
+            gnss::TurnTiming::OrekitSingleEpoch => Ok(Self::OREKIT_SINGLE_EPOCH),
+            _ => Err(pyo3::exceptions::PyValueError::new_err(
+                "unsupported TurnTiming value",
+            )),
+        }
+    }
+}
+
+/// GNSS satellite attitude evaluation with optional nominal yaw and orbit angle.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "GnssAttitudeEvaluation",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyGnssAttitudeEvaluation(gnss::GnssAttitudeEvaluation);
+
+#[pymethods]
+impl PyGnssAttitudeEvaluation {
+    /// Active mode of the yaw law.
+    #[getter]
+    fn mode(&self) -> PyResult<PyAttitudeMode> {
+        self.0.mode.try_into()
+    }
+
+    /// Yaw in radians.
+    #[getter]
+    fn yaw_rad(&self) -> f64 {
+        self.0.yaw_rad
+    }
+
+    /// Nominal yaw in radians, or `None` where undefined.
+    #[getter]
+    fn nominal_yaw_rad(&self) -> Option<f64> {
+        self.0.nominal_yaw_rad
+    }
+
+    /// Sun elevation in radians.
+    #[getter]
+    fn beta_rad(&self) -> f64 {
+        self.0.beta_rad
+    }
+
+    /// Orbit angle from midnight in radians, or `None` when the Sun lies along the orbit normal.
+    #[getter]
+    fn orbit_angle_rad(&self) -> Option<f64> {
+        self.0.orbit_angle_rad
+    }
+
+    /// Unit positive X body axis.
+    #[getter]
+    fn body_x(&self) -> [f64; 3] {
+        self.0.body_x
+    }
+
+    /// Unit positive Y body axis.
+    #[getter]
+    fn body_y(&self) -> [f64; 3] {
+        self.0.body_y
+    }
+
+    /// Unit positive Z body axis.
+    #[getter]
+    fn body_z(&self) -> [f64; 3] {
+        self.0.body_z
+    }
+
+    /// Sun-fixed axes if defined.
+    #[getter]
+    fn dyb(&self) -> Option<PyDybAxes> {
+        self.0.dyb.map(PyDybAxes)
+    }
+}
+
+/// Stateful GNSS attitude provider retaining Orekit 13.1.10's turn-span cache across calls.
+#[pyclass(module = "sidereon._sidereon", name = "OrekitGnssAttitudeProvider")]
+pub struct PyOrekitGnssAttitudeProvider {
+    inner: gnss::OrekitGnssAttitudeProvider,
+}
+
+#[pymethods]
+impl PyOrekitGnssAttitudeProvider {
+    /// Create a provider for `law` with an empty turn cache.
+    #[new]
+    fn new(law: &PyGnssAttitudeLaw) -> Self {
+        Self {
+            inner: gnss::OrekitGnssAttitudeProvider::new(law.0),
+        }
+    }
+
+    /// Evaluate attitude at `t_s` (TDB seconds past J2000), updating the turn cache.
+    fn attitude(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        t_s: f64,
+    ) -> PyResult<PyGnssAttitudeEvaluation> {
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .attitude(&trajectory, t_s)
+                .map(PyGnssAttitudeEvaluation)
+                .map_err(attitude_error)
+        })
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.inner)
+    }
+}
+
 enum EarthFixedOrbit {
     Sp3(Py<PySp3>),
     Broadcast(Py<PyBroadcastEphemeris>),
@@ -1114,6 +1273,22 @@ fn gnss_attitude(
     })
 }
 
+/// Evaluate a GNSS yaw law in GCRF at TDB seconds past J2000 with explicit turn timing.
+#[pyfunction]
+fn gnss_attitude_with_turn_timing(
+    py: Python<'_>,
+    law: &PyGnssAttitudeLaw,
+    trajectory: &PyOrbitAttitudeTrajectory,
+    t_s: f64,
+    timing: PyTurnTiming,
+) -> PyResult<PyGnssAttitudeEvaluation> {
+    trajectory.with_core(py, |trajectory| {
+        gnss::gnss_attitude_with_turn_timing(&law.0, &trajectory, t_s, timing.into())
+            .map(PyGnssAttitudeEvaluation)
+            .map_err(attitude_error)
+    })
+}
+
 /// Published GPS IIA maximum yaw rate for a PRN in radians per second.
 #[pyfunction]
 fn gps_iia_default_yaw_rate_rad_s(prn: u8) -> Option<f64> {
@@ -1134,10 +1309,14 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDybAxes>()?;
     m.add_class::<PyNominalYaw>()?;
     m.add_class::<PyGnssAttitude>()?;
+    m.add_class::<PyTurnTiming>()?;
+    m.add_class::<PyGnssAttitudeEvaluation>()?;
+    m.add_class::<PyOrekitGnssAttitudeProvider>()?;
     m.add_class::<PyOrbitAttitudeTrajectory>()?;
     m.add_function(wrap_pyfunction!(nominal_yaw, m)?)?;
     m.add_function(wrap_pyfunction!(dyb_axes, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_attitude, m)?)?;
+    m.add_function(wrap_pyfunction!(gnss_attitude_with_turn_timing, m)?)?;
     m.add_function(wrap_pyfunction!(gps_iia_default_yaw_rate_rad_s, m)?)?;
     m.add(
         "GPS_IIA_DEFAULT_YAW_BIAS_RAD",

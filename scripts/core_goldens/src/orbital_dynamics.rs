@@ -47,7 +47,8 @@ use sidereon_core::astro::time::{j2000_seconds, timescale_offset_s, Instant, Tim
 use sidereon_core::ephemeris::{BroadcastEphemeris, Sp3};
 use sidereon_core::orbit_determination::{
     fit_inertial_orbit_parameters, fit_sp3_ecef_orbit_parameters, InertialPositionSample,
-    OrbitParameterCovariance, OrbitParameterFitError, OrbitParameterFitOptions,
+    OrbitParameterCovariance, OrbitParameterEstimator, OrbitParameterFitError,
+    OrbitParameterFitOptions,
 };
 use sidereon_core::orbit_scoring::{
     score_orbit, BroadcastOrbit, ClockDatum, GapPolicy, OrbitScoreOptions, OrbitSource,
@@ -326,11 +327,13 @@ fn analytic() -> Value {
             pv(e0), pv(eh.propagate(600.0).unwrap()), cf(eh.osculating_elements(600.0).unwrap()),
             cf(e_apparent), json!(eh_mean.iterations), cf(eh_mean.elements),
             cf(CircularElements::from_cartesian(e0.position_array(), e0.velocity_array(), gravity.mu_km3_s2).unwrap()),
+            cf(EcksteinHechlerPropagator::new(&e0, &gravity, MeanConversionOptions::ECKSTEIN_HECHLER_DEFAULT).unwrap().mean_elements()),
         ],
         "brouwer_lyddane": [
             pv(b0), pv(bl.propagate(600.0).unwrap()), kf(bl.osculating_elements(600.0).unwrap()),
             kf(b_apparent), json!(bl_mean.iterations), kf(bl_mean.elements),
             kf(KeplerianElements::from_cartesian(b0.position_array(), b0.velocity_array(), gravity.mu_km3_s2).unwrap()),
+            kf(BrouwerLyddanePropagator::new(&b0, &gravity, 1e-17, MeanConversionOptions::BROUWER_LYDDANE_DEFAULT).unwrap().mean_elements()),
         ],
         "turn": [hex(turn.yaw_rad), hexes(&turn.body_x), hexes(&turn.body_y), hexes(&turn.body_z)],
         "attitude": [hex(attitude.yaw_rad), hex(attitude.nominal_yaw_rad), hex(attitude.beta_rad), hex(attitude.orbit_angle_rad),
@@ -713,14 +716,23 @@ fn estimation() -> Value {
             .map(|row| (0..6).map(|col| hex(get(row, col))).collect::<Vec<_>>())
             .collect::<Vec<_>>()
     };
-    fit_options.max_condition_number = 1.5;
+    let mut conditioning_options = OrbitParameterFitOptions::default();
+    conditioning_options.force_model = ForceModelKind::two_body();
+    conditioning_options.estimator = OrbitParameterEstimator::ColumnScaled;
+    conditioning_options.integrator_options = IntegratorOptions::default();
+    conditioning_options.max_condition_number = 1.5;
     let OrbitParameterFitError::IllConditionedNormalEquations {
         satellite,
         condition_number,
         limit,
         weakest,
-    } = fit_inertial_orbit_parameters(&samples, "G01".parse().unwrap(), None, &fit_options)
-        .unwrap_err()
+    } = fit_inertial_orbit_parameters(
+        &samples,
+        "G01".parse().unwrap(),
+        None,
+        &conditioning_options,
+    )
+    .unwrap_err()
     else {
         panic!("expected a condition number refusal");
     };
@@ -731,7 +743,6 @@ fn estimation() -> Value {
         "limit": hex(limit),
         "weakest": weakest.iter().map(|(name, value)| (name, hex(*value))).collect::<Vec<_>>(),
     });
-    fit_options.max_condition_number = OrbitParameterFitOptions::default().max_condition_number;
     let mut force = CompositeForceModel::new();
     force.add(Box::new(TwoBodyGravity::default()));
     force.add(Box::new(f));

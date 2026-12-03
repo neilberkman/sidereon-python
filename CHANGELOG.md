@@ -2,6 +2,116 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- RTKLIB-exact entry points: `solve_rtklib`, `RtklibSppOptions`,
+  `RtklibSppSolution`, `RtklibSppError`, `RtklibFaultExclusion`, `RtklibEpoch`,
+  `Sp3.position_rtklib`, `Sp3.transmit_state_rtklib`, `dop_rtklib`,
+  `azimuth_elevation_rtklib`, and `ocean_tide_loading_rtklib`.
+- ARAIM algorithm selection and per-mode status inspection: `AraimAlgorithm`,
+  `FaultModeStatus`, `AraimDetailedResult`, `araim_with_algorithm`, and
+  `araim_detailed`.
+- Compensated extreme-tail and Cephes chi-square quantile functions:
+  `chi2_inv_accurate`, `chi2_isf_accurate`, `chi2_inv_cephes`, and
+  `chi2_isf_cephes`.
+- GNSS attitude turn timing and stateful Orekit evaluation: `TurnTiming`,
+  `gnss_attitude_with_turn_timing`, `GnssAttitudeEvaluation` (with optional
+  `nominal_yaw_rad` and `orbit_angle_rad`), stateful
+  `OrekitGnssAttitudeProvider`, and `GnssAttitudeLaw.galileo_iov_yaw_rate`.
+- Orekit SI eclipse and cannonball SRP entry points:
+  `orekit_earth_lighting_ratio_m`, `orekit_moon_lighting_ratio_m`,
+  `orekit_earth_moon_lighting_ratio_m`, `orekit_earth_moon_shadow_fraction_m`,
+  `SolarRadiationPressure.with_pressure_and_spacecraft`, and
+  `SolarRadiationPressure.acceleration_with_orekit_eclipse_m`.
+- Frame and Earth-orientation additions: `gcrs_to_mean_of_date_vector`,
+  `mean_of_date_to_gcrs_vector`, `itrs_to_topocentric_skyfield`,
+  `Iau2006Rotation` (`from_utc`, `gcrs_to_cirs_matrix`, `cirs_to_itrs_matrix`,
+  `to_itrs`, `to_gcrs`), and `EarthOrientation.itrf_to_gcrf_position_m`.
+- Brouwer–Lyddane Orekit periodic terms:
+  `BrouwerLyddanePropagator.new_with_orekit_terms`,
+  `BrouwerLyddanePropagator.from_mean_elements_with_orekit_terms`,
+  `brouwer_lyddane_mean_elements_with_orekit_terms`, and
+  `brouwer_lyddane_osculating_elements_with_orekit_terms`.
+- Degree-2+ SI spherical-harmonic perturbation evaluation via
+  `SphericalHarmonicGravity.body_fixed_perturbation_at_si`.
+- Orbit scoring adds `tnw_components` and GCRF Hermite scoring with an
+  `Iers2010EarthOrientationProvider` through
+  `score_orbit_with_earth_orientation`. The callback form is available through
+  `score_orbit_with_hermite_reference`. Orientation failures report
+  `OrbitScoreError` detail `earth_orientation`.
+- Orbit-parameter fit estimator selection and formal covariance APIs:
+  `IntegrationMethod`, `IntegratorOptions.method`, `NormalizedQrOptions`,
+  `OrbitParameterEstimator`, `OrbitParameterFitOptions.estimator`,
+  `FormalOrbitParameterCovariance`, `FormalOrbitParameterFit` (`sigma`,
+  `correlation`), `fit_inertial_orbit_parameters_with_formal_covariance`,
+  `fit_inertial_orbit_parameters_with_formal_covariance_and_validity`,
+  `fit_sp3_ecef_orbit_parameters_with_formal_covariance`, and
+  `fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity`.
+- Reduced-orbit trust-region fitting and direct GCRS evaluation:
+  `ReducedOrbitElements` (all fields required, with `e`, `raan_rate_j2_rad_s`,
+  `h`, `k`, and `arg_perigee_rad` as required keyword arguments),
+  `ReducedOrbit.elements`, `fit_gcrs_trust_region` (running SciPy's
+  trust-region reflective algorithm with netlib numerics), and
+  `position_velocity_gcrs_at_offset`, plus typed `SolveError.detail` payloads
+  for all `ReducedOrbitError` variants across reduced-orbit entry points.
+
+### Changed
+
+- GCRS, mean-of-date, and true-of-date rotations and the analytic Sun and Moon
+  ephemerides use split TT epochs with EME2000 bias and IAU 2006 precession.
+- Eckstein–Hechler follows Orekit 13.1.10 arithmetic, preserves supplied
+  inclinations, and accepts mean semi-major axes below the reference radius.
+- Spherical-harmonic gravity and solid Earth tides follow Orekit 13.1.10 SI
+  recursion and summation order.
+- `rtn_components` uses Orekit's `LOFType.QSW` quaternion rotation.
+- `score_orbit` with default inertial triad uses an 11-record Hermite SP3
+  reference interpolant and IERS 2010 transformation to GCRF.
+- `chi2_inv` and `chi2_isf` default to portable Cephes incomplete-gamma
+  inverses with compensated fallback, updating downstream RAIM/FDE, PPP RAIM,
+  EKF/UKF/fusion gates, and reliability MDB thresholds.
+- `araim` defaults to the MAAST 0.4 baseline MHSS algorithm
+  (`AraimAlgorithm.CONSERVATIVE`); `AraimAlgorithm.ADD_FIRST_PASS` selects the
+  ADD v3.0 equations.
+- `AraimResult` now compares by value (`==` / `!=`) and is unhashable.
+- GNSS nominal yaw uses Orekit 13.1.10 vector-pair rotation in `[-pi, pi]`,
+  and selected published yaw constants use Hipparchus `FastMath.toRadians`
+  values.
+- Ground-observer topocentric geometry in `sun_az_el`, `moon_az_el`,
+  `observe`, `observe_spk_body`, `moon_elevation_deg`,
+  `find_moon_elevation_crossings`, and `find_moon_transits` (Moon rise, set,
+  and transit) uses Skyfield's station coordinates and angle formulas, with
+  zero azimuth at the zenith and nadir.
+- Default SPP solves and reduced-orbit fits run SciPy's trust-region
+  reflective algorithm with netlib numerics (Reference BLAS/LAPACK 3.12.1),
+  so results match SciPy run with netlib.
+- Reduced-orbit GCRS position and velocity are evaluated directly in metres
+  and metres per second.
+- `OrbitParameterFitOptions` defaults to normalized-QR Gauss–Newton with
+  Dormand–Prince 8(5,3) (DP853), reproducing Orekit 13.1.10's
+  `BatchLSEstimator` with matching force models and ephemerides. The defaults
+  set `abs_tol=1.0e-6 / 1000.0` km (a `1.0e-6` m position tolerance),
+  `min_step=1.0e-3` s, `max_step=300.0` s, and `max_iterations=40`.
+  Under normalized QR, `OrbitParameterFit.iterations` now includes the
+  initial evaluation. Both estimators honour any explicit
+  `integrator_options.method`, which defaults to `None`. If unset,
+  `integrator=Integrator.RK4` selects RK4. Otherwise normalized QR selects
+  DP853 and the column-scaled estimator selects Dormand–Prince 5(4) (DP54).
+  To select the 4.2.0 algorithm, pass
+  `estimator=OrbitParameterEstimator.column_scaled()`,
+  `integrator_options=IntegratorOptions()`, and `max_iterations=25`.
+
+### Fixed
+
+- Cannonball solar radiation pressure and J2 gravity preserve finite values and
+  exponent-separated overflow recovery.
+- Site-wise VMF1 mapping factors, solid Earth station tides, and
+  `tropo_zwd_delay_xyz` follow reference arithmetic order.
+- `chi2_inv(0, k)` and `chi2_isf(1, k)` return `0.0` for positive degrees of
+  freedom across all variants.
+- Orbit scoring preserves negative-zero bin means when all samples are `-0.0`.
+
 ## [4.2.0] - 2026-11-26
 
 ### Added

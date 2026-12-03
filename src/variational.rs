@@ -9,8 +9,8 @@ use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::forces::ForceModel;
 use sidereon_core::astro::propagator::dense_output::{DenseOutput, DenseOutputError};
 use sidereon_core::astro::propagator::{
-    self, CovariancePropagationOptions, IntegratorOptions, StatePropagator, VariationalEpoch,
-    VariationalEquations, VariationalState,
+    self, CovariancePropagationOptions, IntegrationMethod, IntegratorOptions, StatePropagator,
+    VariationalEpoch, VariationalEquations, VariationalState,
 };
 use sidereon_core::astro::state::CartesianState;
 
@@ -35,6 +35,58 @@ pub(crate) fn matrix_to_array<'py>(
     });
     PyArray2::from_owned_array(py, values)
 }
+/// Integrator selection through `IntegratorOptions`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "IntegrationMethod",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyIntegrationMethod {
+    /// Fixed-step classical Runge-Kutta 4.
+    RUNGE_KUTTA_4,
+    /// Adaptive Dormand-Prince 5(4).
+    DORMAND_PRINCE_54,
+    /// Adaptive Dormand-Prince 8(5,3) with automatic initial step selection.
+    DORMAND_PRINCE_853,
+}
+
+#[pymethods]
+impl PyIntegrationMethod {
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyIntegrationMethod> for IntegrationMethod {
+    fn from(value: PyIntegrationMethod) -> Self {
+        match value {
+            PyIntegrationMethod::RUNGE_KUTTA_4 => Self::RungeKutta4,
+            PyIntegrationMethod::DORMAND_PRINCE_54 => Self::DormandPrince54,
+            PyIntegrationMethod::DORMAND_PRINCE_853 => Self::DormandPrince853,
+        }
+    }
+}
+
+impl TryFrom<IntegrationMethod> for PyIntegrationMethod {
+    type Error = PyErr;
+
+    fn try_from(value: IntegrationMethod) -> PyResult<Self> {
+        match value {
+            IntegrationMethod::RungeKutta4 => Ok(Self::RUNGE_KUTTA_4),
+            IntegrationMethod::DormandPrince54 => Ok(Self::DORMAND_PRINCE_54),
+            IntegrationMethod::DormandPrince853 => Ok(Self::DORMAND_PRINCE_853),
+            _ => Err(pyo3::exceptions::PyValueError::new_err(
+                "unsupported IntegrationMethod value",
+            )),
+        }
+    }
+}
+
 /// Step and error controls for numerical integration.
 #[pyclass(module = "sidereon._sidereon", name = "IntegratorOptions", eq, frozen)]
 #[derive(Clone, PartialEq)]
@@ -45,7 +97,7 @@ impl PyIntegratorOptions {
     /// Build numerical integrator controls.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None))]
+    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None, method=None))]
     fn new(
         abs_tol: Option<f64>,
         rel_tol: Option<f64>,
@@ -54,6 +106,7 @@ impl PyIntegratorOptions {
         initial_step: Option<f64>,
         max_steps: Option<u32>,
         dense_output: Option<bool>,
+        method: Option<PyIntegrationMethod>,
     ) -> Self {
         let mut options = IntegratorOptions::default();
         if let Some(abs_tol) = abs_tol {
@@ -77,7 +130,16 @@ impl PyIntegratorOptions {
         if let Some(dense_output) = dense_output {
             options.dense_output = dense_output;
         }
+        if let Some(method) = method {
+            options.method = Some(method.into());
+        }
         Self(options)
+    }
+
+    /// Explicit integration method override, or `None` to use the entry point's integrator.
+    #[getter]
+    fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
+        self.0.method.map(TryInto::try_into).transpose()
     }
 
     /// Absolute error tolerance.
@@ -483,6 +545,7 @@ impl PyStatePropagator {
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyIntegrationMethod>()?;
     m.add_class::<PyIntegratorOptions>()?;
     m.add_class::<PyDenseOutput>()?;
     m.add_class::<PyPropagationResult>()?;

@@ -6,9 +6,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 
 use sidereon_core::araim::{
-    araim as core_araim, enumerate_fault_modes as core_enumerate_fault_modes, AraimGeometry,
-    AraimResult, AraimRow, ConstellationIsm, FaultHypothesis, FaultMode, IntegrityAllocation, Ism,
-    SatelliteIsm, SatelliteIsmModel,
+    araim as core_araim, araim_detailed as core_araim_detailed,
+    araim_with_algorithm as core_araim_with_algorithm,
+    enumerate_fault_modes as core_enumerate_fault_modes, AraimAlgorithm, AraimDetailedResult,
+    AraimGeometry, AraimResult, AraimRow, ConstellationIsm, FaultHypothesis, FaultMode,
+    FaultModeStatus, IntegrityAllocation, Ism, SatelliteIsm, SatelliteIsmModel,
 };
 use sidereon_core::geometry::LineOfSight;
 use sidereon_core::{GnssSatelliteId, GnssSystem, Wgs84Geodetic};
@@ -744,8 +746,8 @@ impl PyFaultMode {
 }
 
 /// ARAIM protection-level result.
-#[pyclass(module = "sidereon._sidereon", name = "AraimResult")]
-#[derive(Clone)]
+#[pyclass(module = "sidereon._sidereon", name = "AraimResult", eq)]
+#[derive(Clone, PartialEq)]
 pub struct PyAraimResult {
     inner: AraimResult,
 }
@@ -825,6 +827,155 @@ impl PyAraimResult {
     }
 }
 
+/// Algorithm for an ARAIM MHSS snapshot.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "AraimAlgorithm",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyAraimAlgorithm {
+    /// MAAST 0.4 baseline MHSS, the default of `araim`.
+    CONSERVATIVE,
+    /// First-pass ADD v3.0 equations with a Brent bracketed search.
+    ADD_FIRST_PASS,
+}
+
+#[pymethods]
+impl PyAraimAlgorithm {
+    /// Core default algorithm.
+    #[staticmethod]
+    fn default() -> PyResult<Self> {
+        AraimAlgorithm::default().try_into()
+    }
+
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyAraimAlgorithm> for AraimAlgorithm {
+    fn from(value: PyAraimAlgorithm) -> Self {
+        match value {
+            PyAraimAlgorithm::CONSERVATIVE => Self::Conservative,
+            PyAraimAlgorithm::ADD_FIRST_PASS => Self::AddFirstPass,
+        }
+    }
+}
+
+impl TryFrom<AraimAlgorithm> for PyAraimAlgorithm {
+    type Error = PyErr;
+
+    fn try_from(value: AraimAlgorithm) -> PyResult<Self> {
+        match value {
+            AraimAlgorithm::Conservative => Ok(Self::CONSERVATIVE),
+            AraimAlgorithm::AddFirstPass => Ok(Self::ADD_FIRST_PASS),
+            _ => Err(PyValueError::new_err("unsupported AraimAlgorithm value")),
+        }
+    }
+}
+
+/// Disposition of an enumerated ARAIM fault mode.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "FaultModeStatus",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyFaultModeStatus {
+    /// Retained in the final protection-level and monitor-threshold calculation.
+    MONITORED,
+    /// Excluded because the subset geometry is rank-deficient or non-finite.
+    UNMONITORABLE,
+    /// Full-rank subset removed in the second allocation pass and moved to `p_unmonitored`.
+    REMOVED_IN_ALLOCATION,
+}
+
+#[pymethods]
+impl PyFaultModeStatus {
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyFaultModeStatus> for FaultModeStatus {
+    fn from(value: PyFaultModeStatus) -> Self {
+        match value {
+            PyFaultModeStatus::MONITORED => Self::Monitored,
+            PyFaultModeStatus::UNMONITORABLE => Self::Unmonitorable,
+            PyFaultModeStatus::REMOVED_IN_ALLOCATION => Self::RemovedInAllocation,
+        }
+    }
+}
+
+impl TryFrom<FaultModeStatus> for PyFaultModeStatus {
+    type Error = PyErr;
+
+    fn try_from(value: FaultModeStatus) -> PyResult<Self> {
+        match value {
+            FaultModeStatus::Monitored => Ok(Self::MONITORED),
+            FaultModeStatus::Unmonitorable => Ok(Self::UNMONITORABLE),
+            FaultModeStatus::RemovedInAllocation => Ok(Self::REMOVED_IN_ALLOCATION),
+            _ => Err(PyValueError::new_err("unsupported FaultModeStatus value")),
+        }
+    }
+}
+
+/// Detailed ARAIM result pairing `AraimResult` with per-mode status.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "AraimDetailedResult",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyAraimDetailedResult {
+    inner: AraimDetailedResult,
+}
+
+impl From<AraimDetailedResult> for PyAraimDetailedResult {
+    fn from(inner: AraimDetailedResult) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyAraimDetailedResult {
+    /// Protection-level result with every enumerated mode in enumeration order.
+    #[getter]
+    fn result(&self) -> PyAraimResult {
+        self.inner.result.clone().into()
+    }
+
+    /// Per-mode disposition aligned by index with `result.fault_modes`.
+    #[getter]
+    fn mode_statuses(&self) -> PyResult<Vec<PyFaultModeStatus>> {
+        self.inner
+            .mode_statuses
+            .iter()
+            .copied()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "AraimDetailedResult(hpl_m={}, vpl_m={}, modes={})",
+            self.inner.result.hpl_m,
+            self.inner.result.vpl_m,
+            self.inner.mode_statuses.len()
+        )
+    }
+}
+
 /// Run the ARAIM MHSS protection-level algorithm.
 #[pyfunction]
 fn araim(
@@ -835,6 +986,42 @@ fn araim(
     core_araim(&geometry.inner, &ism.inner, &allocation.inner)
         .map(Into::into)
         .map_err(to_araim_err)
+}
+
+/// Run the selected ARAIM MHSS algorithm.
+#[pyfunction]
+fn araim_with_algorithm(
+    geometry: &PyAraimGeometry,
+    ism: &PyIsm,
+    allocation: &PyIntegrityAllocation,
+    algorithm: PyAraimAlgorithm,
+) -> PyResult<PyAraimResult> {
+    core_araim_with_algorithm(
+        &geometry.inner,
+        &ism.inner,
+        &allocation.inner,
+        algorithm.into(),
+    )
+    .map(Into::into)
+    .map_err(to_araim_err)
+}
+
+/// Run the selected ARAIM MHSS algorithm and report per-mode disposition.
+#[pyfunction]
+fn araim_detailed(
+    geometry: &PyAraimGeometry,
+    ism: &PyIsm,
+    allocation: &PyIntegrityAllocation,
+    algorithm: PyAraimAlgorithm,
+) -> PyResult<PyAraimDetailedResult> {
+    core_araim_detailed(
+        &geometry.inner,
+        &ism.inner,
+        &allocation.inner,
+        algorithm.into(),
+    )
+    .map(Into::into)
+    .map_err(to_araim_err)
 }
 
 /// Enumerate ARAIM fault modes in the order used by the MHSS solve.
@@ -864,7 +1051,12 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyFaultHypothesis>()?;
     m.add_class::<PyFaultMode>()?;
     m.add_class::<PyAraimResult>()?;
+    m.add_class::<PyAraimAlgorithm>()?;
+    m.add_class::<PyFaultModeStatus>()?;
+    m.add_class::<PyAraimDetailedResult>()?;
     m.add_function(wrap_pyfunction!(araim, m)?)?;
+    m.add_function(wrap_pyfunction!(araim_with_algorithm, m)?)?;
+    m.add_function(wrap_pyfunction!(araim_detailed, m)?)?;
     m.add_function(wrap_pyfunction!(enumerate_fault_modes, m)?)?;
     Ok(())
 }

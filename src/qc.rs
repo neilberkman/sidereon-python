@@ -1075,6 +1075,30 @@ fn chi2_inv(p: f64, dof: usize) -> PyResult<f64> {
     quality::chi2_inv(p, dof).map_err(quality_err)
 }
 
+/// Compensated extreme-tail chi-square inverse CDF.
+#[pyfunction]
+fn chi2_inv_accurate(p: f64, dof: usize) -> PyResult<f64> {
+    quality::chi2_inv_accurate(p, dof).map_err(quality_err)
+}
+
+/// Compensated extreme-tail chi-square inverse survival function.
+#[pyfunction]
+fn chi2_isf_accurate(p: f64, dof: usize) -> PyResult<f64> {
+    quality::chi2_isf_accurate(p, dof).map_err(quality_err)
+}
+
+/// Unguarded Cephes chi-square inverse CDF.
+#[pyfunction]
+fn chi2_inv_cephes(p: f64, dof: usize) -> PyResult<f64> {
+    quality::chi2_inv_cephes(p, dof).map_err(quality_err)
+}
+
+/// Unguarded Cephes chi-square inverse survival function.
+#[pyfunction]
+fn chi2_isf_cephes(p: f64, dof: usize) -> PyResult<f64> {
+    quality::chi2_isf_cephes(p, dof).map_err(quality_err)
+}
+
 /// Source of the interval used by observation QC gap detection.
 #[pyclass(module = "sidereon._sidereon", name = "IntervalSource", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1844,6 +1868,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(qc_raim_fde_design, m)?)?;
     m.add_function(wrap_pyfunction!(chi2_inv, m)?)?;
     m.add_function(wrap_pyfunction!(chi2_isf, m)?)?;
+    m.add_function(wrap_pyfunction!(chi2_inv_accurate, m)?)?;
+    m.add_function(wrap_pyfunction!(chi2_isf_accurate, m)?)?;
+    m.add_function(wrap_pyfunction!(chi2_inv_cephes, m)?)?;
+    m.add_function(wrap_pyfunction!(chi2_isf_cephes, m)?)?;
     m.add_function(wrap_pyfunction!(observation_qc, m)?)?;
     Ok(())
 }

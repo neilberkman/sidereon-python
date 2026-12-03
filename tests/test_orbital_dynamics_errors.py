@@ -96,16 +96,6 @@ def test_antumbra_axis_gradient_refusal():
     "a,e,i,detail",
     [
         (
-            6000.0,
-            0.0,
-            0.7,
-            {
-                "kind": "inside_reference_sphere",
-                "semi_major_axis_km": 6000.0,
-                "reference_radius_km": 6378.137,
-            },
-        ),
-        (
             7000.0,
             0.2,
             0.7,

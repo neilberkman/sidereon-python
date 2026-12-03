@@ -718,6 +718,17 @@ impl PySphericalHarmonicGravity {
             .map_err(propagation_error)
     }
 
+    /// Evaluate degree >= 2 potential (m^2/s^2) and acceleration (m/s^2) at a body-fixed SI position and TT epoch.
+    fn body_fixed_perturbation_at_si(
+        &self,
+        position_body_fixed_m: [f64; 3],
+        epoch_tt_seconds: f64,
+    ) -> PyResult<(f64, [f64; 3])> {
+        self.0
+            .body_fixed_perturbation_at_si(position_body_fixed_m, epoch_tt_seconds)
+            .map_err(propagation_error)
+    }
+
     /// Fully normalized coefficient at a TT epoch, if in the truncation.
     fn coefficient_at(
         &self,

@@ -546,7 +546,8 @@ def test_analytic_orbits_and_attitude(orbital):
         mean = getattr(s, prefix + "_mean_elements")(initial, gravity, options)
         assert mean.iterations == values[4]
         exact([getattr(mean.elements, field) for field in fields], values[5])
-        assert cls(initial, gravity, *more, options).mean_elements() == mean.elements
+        propagator_mean = cls(initial, gravity, *more, options).mean_elements()
+        exact([getattr(propagator_mean, field) for field in fields], values[7])
         converted = type(elements).from_cartesian(
             initial.position_km, initial.velocity_km_s, gravity.mu_km3_s2
         )
@@ -937,10 +938,15 @@ def test_force_parameter_estimate(orbital):
     assert options.drag is None and options.space_weather is None
     assert options.force_model.label == "two_body"
     assert options.integrator == s.Integrator.DP54
-    assert options.integrator_options == s.IntegratorOptions()
+    assert options.integrator_options == s.IntegratorOptions(
+        abs_tol=1.0e-6 / 1000.0,
+        min_step=1.0e-3,
+        max_step=300.0,
+    )
+    assert options.estimator == s.OrbitParameterEstimator.default()
     assert options.propagation_context.de_ephemeris() is None
     assert options.observation_sigma_m == 1.0
-    assert options.max_iterations == 25
+    assert options.max_iterations == 40
     assert options.convergence_threshold == 1e-3
     assert options.max_condition_number == 1e12
     defaults = s.OrbitParameterFitOptions()
@@ -1005,7 +1011,13 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
     assert caught.value.detail == {"kind": "zero_length", "field": "position_m"}
 
     def radians(degrees):
-        return degrees * math.pi / 180.0
+        # Hipparchus FastMath.toRadians double-double conversion.
+        bits = struct.unpack("<Q", struct.pack("<d", degrees))[0]
+        high = struct.unpack("<d", struct.pack("<Q", bits & ~0x3FFFFFFF))[0]
+        low = degrees - high
+        a = 0.01745329052209854
+        b = 1.997844754509471e-9
+        return low * b + low * a + high * b + high * a
 
     for name, degrees in {
         "GPS_IIA_DEFAULT_YAW_BIAS_RAD": 0.5,
@@ -1019,11 +1031,11 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
         "GALILEO_IOV_BETA_Y_RAD": 2.0,
         "GPS_III_BETA_X_RAD": 15.0,
         "GPS_III_BETA_Y_RAD": 5.8,
-        "BEIDOU3_SECM_BETA0_RAD": 3.0,
         "BEIDOU2_YS_TO_ON_BETA_RAD": 4.1,
         "BEIDOU2_ON_TO_YS_BETA_RAD": 3.9,
     }.items():
         assert getattr(s, name) == radians(degrees)
+    assert s.BEIDOU3_SECM_BETA0_RAD == 3.0 * math.pi / 180.0
 
     turn = s.CosineTurnStartAngle
     for value, beta, inclusive, angle, threshold, period in [
@@ -1032,7 +1044,11 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
         (s.BEIDOU3_CAST_IGSO_TURN, 3.0, True, turn.ORBIT_ANGLE, 6.0, 5740.0),
     ]:
         assert value == s.CosineTurnParameters(
-            radians(beta), inclusive, angle, radians(threshold), period
+            beta * math.pi / 180.0,
+            inclusive,
+            angle,
+            threshold * math.pi / 180.0,
+            period,
         )
         assert [
             value.beta_limit_rad,
@@ -1041,10 +1057,10 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
             value.start_angle_rad,
             value.period_s,
         ] == [
-            radians(beta),
+            beta * math.pi / 180.0,
             inclusive,
             angle,
-            radians(threshold),
+            threshold * math.pi / 180.0,
             period,
         ]
 
@@ -1089,7 +1105,7 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
             block.from_constellation_block_type(s.GnssSystem.BEIDOU, "BDS-2", orbit)
             == expected
         )
-    yaw_rate = 0.1211 * (math.pi / 180.0)
+    yaw_rate = radians(0.1211)
     assert s.gps_iia_default_yaw_rate_rad_s(1) == yaw_rate
     assert s.gps_iia_default_yaw_rate_rad_s(0) is None
     assert nominal == s.nominal_yaw([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0])
@@ -1104,11 +1120,13 @@ def test_gnss_yaw_geometry_and_published_laws(orbital):
         (block.BEIDOU2_MEO, law.beidou_orbit_normal_switch(radians(4.1), radians(3.9))),
         (
             block.beidou3_meo(s.BeidouManufacturer.SECM),
-            law.fixed_beta_yaw_steering(radians(3.0)),
+            law.fixed_beta_yaw_steering(s.BEIDOU3_SECM_BETA0_RAD),
         ),
         (
             block.beidou3_meo(),
-            law.beidou3_meo_unknown_manufacturer(s.BEIDOU3_CAST_MEO_TURN, radians(3.0)),
+            law.beidou3_meo_unknown_manufacturer(
+                s.BEIDOU3_CAST_MEO_TURN, s.BEIDOU3_SECM_BETA0_RAD
+            ),
         ),
     ]:
         assert law.for_block(kind, 1) == expected
@@ -1119,9 +1137,10 @@ def test_gnss_attitude_law_fields():
     law = s.GnssAttitudeLaw
     yaw = law.for_block(s.GnssBlock.GPS_IIA, prn=5)
     assert yaw.variant == "gps_iia"
-    assert yaw.yaw_rate_rad_s == math.radians(0.118)
-    assert yaw.yaw_bias_rad == 0.5 * math.pi / 180.0
-    assert yaw.shadow_limit_rad == 166.75 * math.pi / 180.0
+    assert yaw.yaw_rate_rad_s == pytest.approx(math.radians(0.118), rel=1e-15, abs=0.0)
+    assert yaw.yaw_rate_rad_s == s.gps_iia_default_yaw_rate_rad_s(5)
+    assert yaw.yaw_bias_rad == s.GPS_IIA_DEFAULT_YAW_BIAS_RAD
+    assert yaw.shadow_limit_rad == s.GPS_SHADOW_LIMIT_RAD
 
     iir = law.gps_iir(0.01)
     assert (
@@ -1467,9 +1486,7 @@ def test_parameter_fit_refusals(orbital):
         )
         for epoch, position in zip(fx["epochs"], fx["observations"], strict=True)
     ]
-    seed = s.CartesianState(
-        hex_to_f64(fx["initial_epoch"]), [7000.0, 0.0, 0.0], [0.0, 7.5, 0.5]
-    )
+    seed = s.CartesianState(2.0**-36, [7000.0, 0.0, 0.0], [0.0, 7.5, 0.5])
     first = samples[0].epoch
     next_epoch = samples[1].epoch
     no_effect = s.SolarRadiationPressure(1.0, 5e-324)
@@ -1526,6 +1543,21 @@ def test_parameter_fit_refusals(orbital):
         (
             samples,
             None,
+            {
+                "integrator_options": s.IntegratorOptions(
+                    max_steps=1,
+                    method=s.IntegrationMethod.DORMAND_PRINCE_853,
+                )
+            },
+            {
+                "kind": "propagation",
+                "satellite": "G01",
+                "source": {"kind": "max_steps_exceeded"},
+            },
+        ),
+        (
+            samples,
+            None,
             {"integrator_options": s.IntegratorOptions(max_steps=1)},
             {
                 "kind": "propagation",
@@ -1536,7 +1568,12 @@ def test_parameter_fit_refusals(orbital):
         (
             samples,
             None,
-            {"observation_sigma_m": 1e-320, "max_iterations": 1},
+            {
+                "estimator": s.OrbitParameterEstimator.column_scaled(),
+                "integrator_options": s.IntegratorOptions(),
+                "observation_sigma_m": 1e-320,
+                "max_iterations": 1,
+            },
             {
                 "kind": "did_not_converge",
                 "satellite": "G01",
@@ -1547,13 +1584,33 @@ def test_parameter_fit_refusals(orbital):
         (
             samples,
             None,
-            {"additional_forces": [no_effect], "estimated_parameters": ["srp.cr"]},
+            {
+                "estimator": s.OrbitParameterEstimator.column_scaled(),
+                "integrator_options": s.IntegratorOptions(),
+                "additional_forces": [no_effect],
+                "estimated_parameters": ["srp.cr"],
+            },
             {"kind": "unobservable_parameter", "satellite": "G01", "name": "srp.cr"},
+        ),
+        (
+            samples,
+            None,
+            {"additional_forces": [no_effect], "estimated_parameters": ["srp.cr"]},
+            {
+                "kind": "propagation",
+                "satellite": "G01",
+                "source": {
+                    "kind": "numerical_failure",
+                    "message": "rank-deficient measurement Jacobian",
+                },
+            },
         ),
         (
             samples[:2],
             seed,
             {
+                "estimator": s.OrbitParameterEstimator.column_scaled(),
+                "integrator_options": s.IntegratorOptions(),
                 "additional_forces": [radial],
                 "estimated_parameters": ["empirical.radial.constant"],
             },
@@ -1567,7 +1624,10 @@ def test_parameter_fit_refusals(orbital):
         (
             [samples[0], s.InertialPositionSample(next_epoch, [1.7e308] * 3)],
             seed,
-            {},
+            {
+                "estimator": s.OrbitParameterEstimator.column_scaled(),
+                "integrator_options": s.IntegratorOptions(),
+            },
             {
                 "kind": "numerical_failure",
                 "satellite": "G01",
@@ -1589,6 +1649,8 @@ def test_parameter_fit_refusals(orbital):
             None,
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(),
+                estimator=s.OrbitParameterEstimator.column_scaled(),
+                integrator_options=s.IntegratorOptions(),
                 max_condition_number=1.5,
             ),
         )
@@ -1645,6 +1707,8 @@ def test_parameter_fit_rtn_and_orientation_refusals():
             seed,
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(5e-324),
+                estimator=s.OrbitParameterEstimator.column_scaled(),
+                integrator_options=s.IntegratorOptions(),
             ),
         )
     assert caught.value.detail == {
@@ -1665,6 +1729,8 @@ def test_parameter_fit_rtn_and_orientation_refusals():
             tiny_seed,
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(0.0),
+                estimator=s.OrbitParameterEstimator.column_scaled(),
+                integrator_options=s.IntegratorOptions(),
             ),
         )
     assert caught.value.detail == {
