@@ -16,7 +16,8 @@ use sidereon_core::astro::angles as core_angles;
 use sidereon_core::astro::events::eclipse as core_eclipse;
 use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
 use sidereon_core::geometry::{
-    self as core_geometry, dop_with_convention as core_dop_with_convention, DopError, DopOptions,
+    self as core_geometry, dop_rtklib as core_dop_rtklib,
+    dop_with_convention as core_dop_with_convention, DopError, DopOptions,
     DopWeighting as CoreDopWeighting, EnuConvention, LineOfSight, VisibilityOptions, Wgs84Geodetic,
 };
 use sidereon_core::{GnssSatelliteId, GnssSystem};
@@ -1351,6 +1352,15 @@ fn gnss_dop_series_uniform(
         .collect())
 }
 
+/// Single-clock ENU DOP matching RTKLIB's scaled-pivot LU in observation order.
+///
+/// `azimuth_elevation_rad` is a sequence of `(azimuth_rad, elevation_rad)` pairs.
+#[pyfunction]
+#[pyo3(signature = (azimuth_elevation_rad, elevation_mask_rad))]
+fn dop_rtklib(azimuth_elevation_rad: Vec<[f64; 2]>, elevation_mask_rad: f64) -> PyDop {
+    core_dop_rtklib(&azimuth_elevation_rad, elevation_mask_rad).into()
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEclipseStatus>()?;
     m.add_class::<PyEarthShadowModel>()?;
@@ -1374,5 +1384,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gnss_dop_series, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_dop_at_epoch, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_dop_series_uniform, m)?)?;
+    m.add_function(wrap_pyfunction!(dop_rtklib, m)?)?;
     Ok(())
 }

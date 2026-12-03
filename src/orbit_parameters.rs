@@ -1,5 +1,7 @@
 //! Estimation of initial orbit state and selected force-model parameters.
 
+use std::collections::BTreeMap;
+
 use numpy::PyArray2;
 use pyo3::create_exception;
 use pyo3::prelude::*;
@@ -395,7 +397,8 @@ impl PyOrbitParameterFit {
         self.0.seed_rms_3d_m
     }
 
-    /// Number of Gauss-Newton iterations.
+    /// Number of Gauss-Newton iterations (includes the initial evaluation under
+    /// the normalized QR estimator).
     #[getter]
     fn iterations(&self) -> usize {
         self.0.iterations
@@ -490,7 +493,244 @@ impl PyOrbitParameterCovariance {
     }
 }
 
+/// Driver scales and factorization thresholds for normalized Gauss-Newton.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "NormalizedQrOptions",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyNormalizedQrOptions(core::NormalizedQrOptions);
+
+#[pymethods]
+impl PyNormalizedQrOptions {
+    /// Configure driver scales and QR thresholds for normalized Gauss-Newton.
+    #[new]
+    #[pyo3(signature = (
+        position_scale_m=None,
+        position_tolerance_m=None,
+        qr_threshold=None,
+        covariance_threshold=None,
+        max_evaluations=None,
+        force_parameter_scales=None,
+    ))]
+    fn new(
+        position_scale_m: Option<f64>,
+        position_tolerance_m: Option<f64>,
+        qr_threshold: Option<f64>,
+        covariance_threshold: Option<f64>,
+        max_evaluations: Option<usize>,
+        force_parameter_scales: Option<BTreeMap<String, f64>>,
+    ) -> Self {
+        let mut inner = core::NormalizedQrOptions::default();
+        if let Some(value) = position_scale_m {
+            inner.position_scale_m = value;
+        }
+        if let Some(value) = position_tolerance_m {
+            inner.position_tolerance_m = Some(value);
+        }
+        if let Some(value) = qr_threshold {
+            inner.qr_threshold = value;
+        }
+        if let Some(value) = covariance_threshold {
+            inner.covariance_threshold = value;
+        }
+        if let Some(value) = max_evaluations {
+            inner.max_evaluations = value;
+        }
+        if let Some(value) = force_parameter_scales {
+            inner.force_parameter_scales = value;
+        }
+        Self(inner)
+    }
+
+    /// Core default options.
+    #[staticmethod]
+    fn default() -> Self {
+        Self(core::NormalizedQrOptions::default())
+    }
+
+    /// Position driver scale in metres.
+    #[getter]
+    fn position_scale_m(&self) -> f64 {
+        self.0.position_scale_m
+    }
+
+    /// Optional Cartesian position tolerance in metres for DP853 step control.
+    #[getter]
+    fn position_tolerance_m(&self) -> Option<f64> {
+        self.0.position_tolerance_m
+    }
+
+    /// Absolute threshold on the QR diagonal of the normalized design matrix.
+    #[getter]
+    fn qr_threshold(&self) -> f64 {
+        self.0.qr_threshold
+    }
+
+    /// Absolute threshold on the QR diagonal of the formal normal matrix.
+    #[getter]
+    fn covariance_threshold(&self) -> f64 {
+        self.0.covariance_threshold
+    }
+
+    /// Maximum number of evaluations of measurements and their Jacobian.
+    #[getter]
+    fn max_evaluations(&self) -> usize {
+        self.0.max_evaluations
+    }
+
+    /// Per-parameter scale overrides by name.
+    #[getter]
+    fn force_parameter_scales(&self) -> BTreeMap<String, f64> {
+        self.0.force_parameter_scales.clone()
+    }
+}
+
+/// Estimator selection for a force-parameter orbit fit.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "OrbitParameterEstimator",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyOrbitParameterEstimator(core::OrbitParameterEstimator);
+
+#[pymethods]
+impl PyOrbitParameterEstimator {
+    /// Column-scaled least squares with line search.
+    #[staticmethod]
+    fn column_scaled() -> Self {
+        Self(core::OrbitParameterEstimator::ColumnScaled)
+    }
+
+    /// Direct Gauss-Newton with normalized drivers and QR factorization.
+    #[staticmethod]
+    #[pyo3(signature = (options=None))]
+    fn normalized_qr(options: Option<&PyNormalizedQrOptions>) -> Self {
+        Self(core::OrbitParameterEstimator::NormalizedQr(
+            options.map(|o| o.0.clone()).unwrap_or_default(),
+        ))
+    }
+
+    /// Core default estimator.
+    #[staticmethod]
+    fn default() -> Self {
+        Self(core::OrbitParameterEstimator::default())
+    }
+
+    /// Estimator variant name: `"column_scaled"` or `"normalized_qr"`.
+    #[getter]
+    fn kind(&self) -> PyResult<&'static str> {
+        match &self.0 {
+            core::OrbitParameterEstimator::ColumnScaled => Ok("column_scaled"),
+            core::OrbitParameterEstimator::NormalizedQr(_) => Ok("normalized_qr"),
+            _ => Err(pyo3::exceptions::PyValueError::new_err(
+                "unsupported OrbitParameterEstimator variant",
+            )),
+        }
+    }
+
+    /// Normalized QR options, or `None` for the column-scaled estimator.
+    #[getter]
+    fn normalized_qr_options(&self) -> Option<PyNormalizedQrOptions> {
+        match &self.0 {
+            core::OrbitParameterEstimator::NormalizedQr(options) => {
+                Some(PyNormalizedQrOptions(options.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.0)
+    }
+}
+
+/// Unscaled physical formal covariance `(H^T W H)^-1` of a force-parameter orbit fit.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "FormalOrbitParameterCovariance",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyFormalOrbitParameterCovariance(core::FormalOrbitParameterCovariance);
+
+#[pymethods]
+impl PyFormalOrbitParameterCovariance {
+    /// Unscaled physical formal covariance matrix in parameter order.
+    #[getter]
+    fn matrix<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        matrix_to_array(py, &self.0.matrix)
+    }
+
+    /// Correlation matrix of `matrix`.
+    #[getter]
+    fn correlation<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        matrix_to_array(py, &self.0.correlation)
+    }
+
+    /// A-posteriori variance factor `s0^2`, or `None` when `degrees_of_freedom == 0`.
+    #[getter]
+    fn variance_factor(&self) -> Option<f64> {
+        self.0.variance_factor
+    }
+
+    /// Residual components minus estimated parameters.
+    #[getter]
+    fn degrees_of_freedom(&self) -> usize {
+        self.0.degrees_of_freedom
+    }
+}
+
+/// Orbit-parameter fit together with its unscaled physical formal covariance.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "FormalOrbitParameterFit",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyFormalOrbitParameterFit(core::FormalOrbitParameterFit);
+
+#[pymethods]
+impl PyFormalOrbitParameterFit {
+    /// Fitted initial state, force parameters, residuals, and a-posteriori scaled covariance.
+    #[getter]
+    fn fit(&self) -> PyOrbitParameterFit {
+        PyOrbitParameterFit(self.0.fit.clone())
+    }
+
+    /// Unscaled physical formal covariance `(H^T W H)^-1`, when defined and finite.
+    #[getter]
+    fn formal_covariance(&self) -> Option<PyFormalOrbitParameterCovariance> {
+        self.0
+            .formal_covariance
+            .clone()
+            .map(PyFormalOrbitParameterCovariance)
+    }
+
+    /// Unscaled formal standard deviation for a named parameter, if available.
+    fn sigma(&self, name: &str) -> Option<f64> {
+        self.0.sigma(name)
+    }
+
+    /// Correlation between two named parameters from the formal covariance, if available.
+    fn correlation(&self, first: &str, second: &str) -> Option<f64> {
+        self.0.correlation(first, second)
+    }
+}
+
 /// Force composition, propagation context, and estimation controls.
+///
+/// The defaults select normalized-QR Gauss–Newton with Dormand–Prince 8(5,3)
+/// and a 40-iteration limit. An explicit integrator_options.method takes
+/// precedence. With no explicit method, Integrator.RK4 selects RK4 and
+/// Integrator.DP54 uses the estimator's default (DP853 for normalized QR,
+/// DP54 for column-scaled).
 #[pyclass(module = "sidereon._sidereon", name = "OrbitParameterFitOptions")]
 pub struct PyOrbitParameterFitOptions {
     inner: core::OrbitParameterFitOptions,
@@ -504,7 +744,7 @@ impl PyOrbitParameterFitOptions {
     /// Configure orbit fitting and which named force parameters to estimate.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*, force_model=None, drag=None, space_weather=None, additional_forces=Vec::new(), estimated_parameters=Vec::new(), integrator=None, integrator_options=None, propagation_context=None, observation_sigma_m=None, max_iterations=None, convergence_threshold=None, max_condition_number=None, min_ledger_samples=None))]
+    #[pyo3(signature = (*, force_model=None, drag=None, space_weather=None, additional_forces=Vec::new(), estimated_parameters=Vec::new(), integrator=None, integrator_options=None, propagation_context=None, observation_sigma_m=None, max_iterations=None, convergence_threshold=None, max_condition_number=None, min_ledger_samples=None, estimator=None))]
     fn new(
         py: Python<'_>,
         force_model: Option<&PyForceModelKind>,
@@ -520,6 +760,7 @@ impl PyOrbitParameterFitOptions {
         convergence_threshold: Option<f64>,
         max_condition_number: Option<f64>,
         min_ledger_samples: Option<usize>,
+        estimator: Option<&PyOrbitParameterEstimator>,
     ) -> PyResult<Self> {
         let mut inner = core::OrbitParameterFitOptions::default();
         if let Some(force_model) = force_model {
@@ -556,6 +797,9 @@ impl PyOrbitParameterFitOptions {
         }
         if let Some(min_ledger_samples) = min_ledger_samples {
             inner.min_ledger_samples = min_ledger_samples;
+        }
+        if let Some(estimator) = estimator {
+            inner.estimator = estimator.0.clone();
         }
         Ok(Self {
             inner,
@@ -599,7 +843,7 @@ impl PyOrbitParameterFitOptions {
         self.inner.estimated_parameters.clone()
     }
 
-    /// Numerical integrator.
+    /// Integrator selection when integrator_options.method is None.
     #[getter]
     fn integrator(&self) -> PyIntegrator {
         match self.inner.integrator {
@@ -608,7 +852,7 @@ impl PyOrbitParameterFitOptions {
         }
     }
 
-    /// Numerical integrator controls.
+    /// Numerical integrator controls. The method defaults to None.
     #[getter]
     fn integrator_options(&self) -> PyIntegratorOptions {
         PyIntegratorOptions(self.inner.integrator_options)
@@ -638,7 +882,8 @@ impl PyOrbitParameterFitOptions {
         self.inner.convergence_threshold
     }
 
-    /// Maximum condition number for the column-scaled normal equations.
+    /// Maximum condition number for the column-scaled normal equations (applies
+    /// only to the column-scaled estimator; ignored by normalized QR).
     #[getter]
     fn max_condition_number(&self) -> f64 {
         self.inner.max_condition_number
@@ -648,6 +893,12 @@ impl PyOrbitParameterFitOptions {
     #[getter]
     fn min_ledger_samples(&self) -> usize {
         self.inner.min_ledger_samples
+    }
+
+    /// Estimator algorithm and normalized QR controls.
+    #[getter]
+    fn estimator(&self) -> PyOrbitParameterEstimator {
+        PyOrbitParameterEstimator(self.inner.estimator.clone())
     }
 }
 
@@ -750,6 +1001,110 @@ fn fit_sp3_ecef_orbit_parameters_with_validity(
     .map_err(orbit_parameter_fit_error)
 }
 
+/// Fit initial state and selected force parameters, returning the unscaled formal covariance.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, initial_state, options))]
+fn fit_inertial_orbit_parameters_with_formal_covariance(
+    samples: Vec<PyInertialPositionSample>,
+    satellite: &str,
+    initial_state: Option<&PyCartesianState>,
+    options: &PyOrbitParameterFitOptions,
+) -> PyResult<PyFormalOrbitParameterFit> {
+    let satellite = parse_sat(satellite)?;
+    let initial_state = initial_state.map(|state| *state.inner());
+    let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
+    core::fit_inertial_orbit_parameters_with_formal_covariance(
+        &samples,
+        satellite,
+        initial_state,
+        &options.inner,
+    )
+    .map(PyFormalOrbitParameterFit)
+    .map_err(orbit_parameter_fit_error)
+}
+
+/// Fit initial state and selected force parameters with formal covariance and an explicit UT1 policy.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, initial_state, options, mode))]
+fn fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
+    samples: Vec<PyInertialPositionSample>,
+    satellite: &str,
+    initial_state: Option<&PyCartesianState>,
+    options: &PyOrbitParameterFitOptions,
+    mode: PyValidityMode,
+) -> PyResult<(PyFormalOrbitParameterFit, Option<&'static str>)> {
+    let satellite = parse_sat(satellite)?;
+    let initial_state = initial_state.map(|state| *state.inner());
+    let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
+    core::fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
+        &samples,
+        satellite,
+        initial_state,
+        &options.inner,
+        mode.into(),
+    )
+    .map(|result| {
+        (
+            PyFormalOrbitParameterFit(result.value),
+            result.degraded.map(degrade_reason_label),
+        )
+    })
+    .map_err(orbit_parameter_fit_error)
+}
+
+/// Fit initial state and selected force parameters to SP3 ECEF positions with formal covariance.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, orientation_provider, initial_state, options))]
+fn fit_sp3_ecef_orbit_parameters_with_formal_covariance(
+    product: &PySp3,
+    satellite: &str,
+    orientation_provider: &PyIers2010EarthOrientationProvider,
+    initial_state: Option<&PyCartesianState>,
+    options: &PyOrbitParameterFitOptions,
+) -> PyResult<PyFormalOrbitParameterFit> {
+    let satellite = parse_sat(satellite)?;
+    let initial_state = initial_state.map(|state| *state.inner());
+    core::fit_sp3_ecef_orbit_parameters_with_formal_covariance(
+        &product.inner,
+        satellite,
+        orientation_provider.0.as_ref(),
+        initial_state,
+        &options.inner,
+    )
+    .map(PyFormalOrbitParameterFit)
+    .map_err(orbit_parameter_fit_error)
+}
+
+/// Fit initial state and selected force parameters to SP3 ECEF positions with formal covariance and UT1 policy.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, orientation_provider, initial_state, options, mode))]
+fn fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
+    product: &PySp3,
+    satellite: &str,
+    orientation_provider: &PyIers2010EarthOrientationProvider,
+    initial_state: Option<&PyCartesianState>,
+    options: &PyOrbitParameterFitOptions,
+    mode: PyValidityMode,
+) -> PyResult<(PyFormalOrbitParameterFit, Option<&'static str>)> {
+    let satellite = parse_sat(satellite)?;
+    let initial_state = initial_state.map(|state| *state.inner());
+    core::fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
+        &product.inner,
+        satellite,
+        orientation_provider.0.as_ref(),
+        initial_state,
+        &options.inner,
+        mode.into(),
+    )
+    .map(|result| {
+        (
+            PyFormalOrbitParameterFit(result.value),
+            result.degraded.map(degrade_reason_label),
+        )
+    })
+    .map_err(orbit_parameter_fit_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "OrbitParameterFitError",
@@ -761,6 +1116,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOrbitRtnResidual>()?;
     m.add_class::<PyOrbitParameterFit>()?;
     m.add_class::<PyOrbitParameterCovariance>()?;
+    m.add_class::<PyNormalizedQrOptions>()?;
+    m.add_class::<PyOrbitParameterEstimator>()?;
+    m.add_class::<PyFormalOrbitParameterCovariance>()?;
+    m.add_class::<PyFormalOrbitParameterFit>()?;
     m.add_class::<PyOrbitParameterFitOptions>()?;
     m.add_function(wrap_pyfunction!(fit_inertial_orbit_parameters, m)?)?;
     m.add_function(wrap_pyfunction!(
@@ -770,6 +1129,22 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fit_sp3_ecef_orbit_parameters, m)?)?;
     m.add_function(wrap_pyfunction!(
         fit_sp3_ecef_orbit_parameters_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_inertial_orbit_parameters_with_formal_covariance,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_inertial_orbit_parameters_with_formal_covariance_and_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_ecef_orbit_parameters_with_formal_covariance,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity,
         m
     )?)?;
     Ok(())

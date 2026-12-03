@@ -2,7 +2,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::hash::{Hash, Hasher};
 
-use sidereon_core::astro::time::{ExactEpoch, ExactEpochQuery};
+use sidereon_core::astro::time::{ExactEpoch, ExactEpochQuery, RtklibEpoch};
 
 #[pyclass(module = "sidereon._sidereon", name = "ExactEpoch")]
 #[derive(Clone, Copy)]
@@ -214,8 +214,68 @@ impl PyExactEpochQuery {
     }
 }
 
+/// A continuous epoch with separate integer and fractional seconds for RTKLIB time arithmetic.
+#[pyclass(module = "sidereon._sidereon", name = "RtklibEpoch", eq, frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyRtklibEpoch {
+    pub(crate) inner: RtklibEpoch,
+}
+
+#[pymethods]
+impl PyRtklibEpoch {
+    /// Construct an epoch from whole J2000 seconds and a fraction in `[0, 1)`.
+    #[new]
+    fn new(whole_j2000_s: i64, fraction_s: f64) -> PyResult<Self> {
+        let inner = RtklibEpoch::new(whole_j2000_s, fraction_s)
+            .ok_or_else(|| PyValueError::new_err("fraction_s must be finite and in [0.0, 1.0)"))?;
+        Ok(Self { inner })
+    }
+
+    /// Construct from a civil date and time in a continuous time scale such as GPST.
+    #[staticmethod]
+    #[pyo3(signature = (year, month, day, hour=0, minute=0, seconds=0.0))]
+    fn from_civil(
+        year: i32,
+        month: i32,
+        day: i32,
+        hour: i32,
+        minute: i32,
+        seconds: f64,
+    ) -> PyResult<Self> {
+        let inner =
+            RtklibEpoch::from_civil(year, month, day, hour, minute, seconds).ok_or_else(|| {
+                PyValueError::new_err("civil fields do not name a representable RTKLIB epoch")
+            })?;
+        Ok(Self { inner })
+    }
+
+    /// Return `(whole_j2000_s, fraction_s)`.
+    fn parts(&self) -> (i64, f64) {
+        self.inner.parts()
+    }
+
+    /// Add elapsed seconds to the fractional part, carrying into whole seconds.
+    fn checked_add_seconds(&self, seconds: f64) -> PyResult<Self> {
+        self.inner
+            .checked_add_seconds(seconds)
+            .map(|inner| Self { inner })
+            .ok_or_else(|| PyValueError::new_err("addition does not produce a representable epoch"))
+    }
+
+    /// Difference in seconds from `other`, keeping separate fractional seconds.
+    fn seconds_since(&self, other: &PyRtklibEpoch) -> f64 {
+        self.inner.seconds_since(other.inner)
+    }
+
+    fn __repr__(&self) -> String {
+        let (whole, fraction) = self.inner.parts();
+        format!("RtklibEpoch(whole_j2000_s={whole}, fraction_s={fraction})")
+    }
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyExactEpoch>()?;
     module.add_class::<PyExactEpochQuery>()?;
+    module.add_class::<PyRtklibEpoch>()?;
     Ok(())
 }

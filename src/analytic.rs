@@ -559,6 +559,24 @@ impl PyBrouwerLyddanePropagator {
             .map_err(analytic_error)
     }
 
+    /// Build from an osculating Cartesian state using Orekit's periodic terms.
+    #[staticmethod]
+    fn new_with_orekit_terms(
+        initial: &PyCartesianState,
+        gravity: &PyZonalHarmonics,
+        m2_rad_s2: f64,
+        options: &PyMeanConversionOptions,
+    ) -> PyResult<Self> {
+        analytic::BrouwerLyddanePropagator::new_with_orekit_terms(
+            initial.inner(),
+            &gravity.0,
+            m2_rad_s2,
+            options.0,
+        )
+        .map(Self)
+        .map_err(analytic_error)
+    }
+
     /// Build from mean orbital elements at a TDB epoch.
     #[staticmethod]
     fn from_mean_elements(
@@ -568,6 +586,24 @@ impl PyBrouwerLyddanePropagator {
         m2_rad_s2: f64,
     ) -> PyResult<Self> {
         analytic::BrouwerLyddanePropagator::from_mean_elements(
+            epoch_tdb_seconds,
+            mean.0,
+            &gravity.0,
+            m2_rad_s2,
+        )
+        .map(Self)
+        .map_err(analytic_error)
+    }
+
+    /// Build from mean orbital elements at a TDB epoch using Orekit's periodic terms.
+    #[staticmethod]
+    fn from_mean_elements_with_orekit_terms(
+        epoch_tdb_seconds: f64,
+        mean: &PyAnalyticKeplerianElements,
+        gravity: &PyZonalHarmonics,
+        m2_rad_s2: f64,
+    ) -> PyResult<Self> {
+        analytic::BrouwerLyddanePropagator::from_mean_elements_with_orekit_terms(
             epoch_tdb_seconds,
             mean.0,
             &gravity.0,
@@ -650,6 +686,33 @@ fn brouwer_lyddane_osculating_elements(
         .map_err(analytic_error)
 }
 
+/// Convert osculating Cartesian state to Brouwer-Lyddane mean elements using Orekit's periodic terms.
+#[pyfunction]
+fn brouwer_lyddane_mean_elements_with_orekit_terms(
+    osculating: &PyCartesianState,
+    gravity: &PyZonalHarmonics,
+    options: &PyMeanConversionOptions,
+) -> PyResult<PyMeanElements> {
+    analytic::brouwer_lyddane_mean_elements_with_orekit_terms(
+        osculating.inner(),
+        &gravity.0,
+        options.0,
+    )
+    .map(|result| PyMeanElements(MeanElementsValue::Keplerian(result)))
+    .map_err(analytic_error)
+}
+
+/// Convert Brouwer-Lyddane mean elements to osculating elements using Orekit's periodic terms.
+#[pyfunction]
+fn brouwer_lyddane_osculating_elements_with_orekit_terms(
+    mean: &PyAnalyticKeplerianElements,
+    gravity: &PyZonalHarmonics,
+) -> PyResult<PyAnalyticKeplerianElements> {
+    analytic::brouwer_lyddane_osculating_elements_with_orekit_terms(&mean.0, &gravity.0)
+        .map(PyAnalyticKeplerianElements)
+        .map_err(analytic_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "AnalyticPropagationError",
@@ -667,5 +730,13 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBrouwerLyddanePropagator>()?;
     m.add_function(wrap_pyfunction!(brouwer_lyddane_mean_elements, m)?)?;
     m.add_function(wrap_pyfunction!(brouwer_lyddane_osculating_elements, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        brouwer_lyddane_mean_elements_with_orekit_terms,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        brouwer_lyddane_osculating_elements_with_orekit_terms,
+        m
+    )?)?;
     Ok(())
 }

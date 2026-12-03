@@ -417,6 +417,23 @@ impl PySolarRadiationPressure {
             .map_err(propagation_error)
     }
 
+    /// Evaluate solar radiation pressure in SI metres per square second using Orekit's eclipse masking.
+    fn acceleration_with_orekit_eclipse_m(
+        &self,
+        sat_pos_m: [f64; 3],
+        sun_pos_m: [f64; 3],
+        moon_pos_m: [f64; 3],
+    ) -> PyResult<[f64; 3]> {
+        self.inner
+            .acceleration_with_orekit_eclipse_m(
+                sat_pos_m.into(),
+                sun_pos_m.into(),
+                moon_pos_m.into(),
+            )
+            .map(Into::into)
+            .map_err(propagation_error)
+    }
+
     /// Return estimable parameters in model order.
     fn parameters(&self) -> Vec<PyForceParameter> {
         self.inner
@@ -510,6 +527,26 @@ impl PySolarRadiationPressure {
         SolarRadiationPressure::with_pressure(cr, area_to_mass_m2_kg, pressure_n_m2, au_km)
             .map(|inner| Self { inner })
             .map_err(|err| PyValueError::new_err(err.to_string()))
+    }
+
+    /// Build SRP parameters with explicit cross-section, mass, solar pressure, and reference distance in metres.
+    #[staticmethod]
+    fn with_pressure_and_spacecraft(
+        cr: f64,
+        area_m2: f64,
+        mass_kg: f64,
+        pressure_n_m2: f64,
+        reference_distance_m: f64,
+    ) -> PyResult<Self> {
+        SolarRadiationPressure::with_pressure_and_spacecraft(
+            cr,
+            area_m2,
+            mass_kg,
+            pressure_n_m2,
+            reference_distance_m,
+        )
+        .map(|inner| Self { inner })
+        .map_err(propagation_error)
     }
 
     /// Reflectivity coefficient.

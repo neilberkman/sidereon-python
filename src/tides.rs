@@ -16,6 +16,7 @@ use pyo3::Bound;
 
 use sidereon_core::tides::{
     ocean_tide_loading as core_ocean_tide_loading,
+    ocean_tide_loading_rtklib as core_ocean_tide_loading_rtklib,
     parse_ocean_loading_blq_block as core_parse_ocean_loading_blq_block,
     parse_ocean_loading_blq_blocks as core_parse_ocean_loading_blq_blocks,
     solid_earth_pole_tide as core_pole_tide, solid_earth_tide as core_solid_earth_tide,
@@ -29,7 +30,7 @@ use sidereon_core::tides::{
 };
 
 use crate::blq_error_type;
-use crate::marshal::{fixed_array, FinitePolicy};
+use crate::marshal::{fixed_array, fixed_array_from_any, FinitePolicy};
 use crate::ppp_corrections::PyOceanLoadingBlq;
 
 #[pyclass(
@@ -938,6 +939,34 @@ fn ocean_tide_loading<'py>(
     Ok(PyArray1::from_slice(py, &d))
 }
 
+/// WGS84 ECEF ocean tide loading displacement (m) using RTKLIB's HARDISP model.
+#[pyfunction]
+#[pyo3(signature = (station_ecef_m, year, month, day, fhr, amplitude_m, phase_deg))]
+#[allow(clippy::too_many_arguments)]
+fn ocean_tide_loading_rtklib<'py>(
+    py: Python<'py>,
+    station_ecef_m: &Bound<'_, PyAny>,
+    year: i32,
+    month: i32,
+    day: i32,
+    fhr: f64,
+    amplitude_m: Vec<Vec<f64>>,
+    phase_deg: Vec<Vec<f64>>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let xsta = fixed_array_from_any::<3>(
+        "station_ecef_m",
+        station_ecef_m,
+        FinitePolicy::AllowNonFinite,
+    )?;
+    let blq = OceanLoadingBlq {
+        amplitude_m: blq_block("amplitude_m", &amplitude_m)?,
+        phase_deg: blq_block("phase_deg", &phase_deg)?,
+    };
+    let d = core_ocean_tide_loading_rtklib(&xsta, year, month, day, fhr, &blq)
+        .map_err(|error| tide_err(py, error))?;
+    Ok(PyArray1::from_slice(py, &d))
+}
+
 #[pyfunction]
 fn ocean_loading_constituents() -> Vec<PyOceanTideConstituent> {
     OCEAN_LOADING_CONSTITUENTS
@@ -1421,6 +1450,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(station_displacement_ecef_m_batch, m)?)?;
     m.add_function(wrap_pyfunction!(solid_earth_pole_tide, m)?)?;
     m.add_function(wrap_pyfunction!(ocean_tide_loading, m)?)?;
+    m.add_function(wrap_pyfunction!(ocean_tide_loading_rtklib, m)?)?;
     m.add_function(wrap_pyfunction!(ocean_loading_constituents, m)?)?;
     m.add_class::<PyBlqErrorDetail>()?;
     m.add_class::<PyOceanLoadingBlqComment>()?;

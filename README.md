@@ -178,7 +178,9 @@ The Python package mirrors the full breadth of the engine.
   precise ephemerides (including terrestrial-frame SP3 products through the
   Earth-orientation chain) with a per-satellite residual ledger, and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.
-- **GNSS positioning:** single-point positioning (SPP), public
+- **GNSS positioning:** single-point positioning (SPP, whose default solve runs
+  SciPy's trust-region reflective algorithm with netlib numerics
+  (Reference BLAS/LAPACK 3.12.1) and matches SciPy run with netlib),
   `solve_static` multi-epoch static positioning with covariance,
   RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`
   and `solve_spp_from_rinex_obs`), leave-one-out redundancy diagnostics, and
@@ -391,9 +393,16 @@ stubs (`sidereon/__init__.pyi`).
 ### GNSS attitude and orbit scores
 
 `GnssBlock` identifies IGS/ANTEX spacecraft blocks and `GnssAttitudeLaw`
-selects their published yaw laws or accepts explicit parameters. The law exposes
-its `variant` and any parameters applicable to that variant.
-`gnss_attitude` returns yaw, body axes, and Sun-fixed DYB axes.
+selects their published yaw laws or accepts explicit parameters, including
+`GnssAttitudeLaw.galileo_iov_yaw_rate` for Orekit's orbital-rate-dependent
+Galileo IOV law. The law exposes its `variant` and any parameters applicable
+to that variant. `gnss_attitude` returns yaw, body axes, and Sun-fixed DYB
+axes. Use `gnss_attitude_with_turn_timing` with `TurnTiming` (`GEOMETRIC` or
+`OREKIT_SINGLE_EPOCH`) to obtain a `GnssAttitudeEvaluation` whose
+`nominal_yaw_rad` and `orbit_angle_rad` are `None` where undefined while the
+law still supplies a finite orientation. For sequential evaluations that
+retain Orekit's turn-span cache across calls, construct a stateful
+`OrekitGnssAttitudeProvider(law)` and call `provider.attitude(trajectory, t_s)`.
 Build an `OrbitAttitudeTrajectory` from SP3, broadcast navigation, an orbit-scoring
 source, an Eckstein–Hechler or Brouwer–Lyddane propagator, or DP54 dense
 output. For dense output, set `IntegratorOptions(dense_output=True)` on a
@@ -413,11 +422,23 @@ adjacent node. The trajectory uses the analytic Sun ephemeris by default.
 Use `with_de_ephemeris` to supply a JPL DE ephemeris.
 
 `score_orbit` compares a `PredictedSp3`, `BroadcastOrbit`, or sampled
-`OrbitTrajectory` with a reference SP3. It reports radial, transverse, and
-normal errors, clock errors, SISRE, and coverage by prediction horizon,
-satellite, and constellation. Choose the evaluation epochs, clock datum,
-SISRE weights, gap policy, and terrestrial frame reconciliation through
-`OrbitScoreOptions`. Supply epochs as scale-aware `ClockInstant` values.
+`OrbitTrajectory` with a reference SP3. With the default inertial triad, it
+evaluates the reference with an 11-record Hermite interpolant and transforms
+states to GCRF through the IERS 2010 chain before projecting onto radial,
+transverse, and normal axes. It reports R/T/N errors, clock errors, SISRE,
+and coverage by prediction horizon, satellite, and constellation. Choose the
+evaluation epochs, clock datum, SISRE weights, gap policy, and terrestrial
+frame reconciliation through `OrbitScoreOptions`. Supply epochs as scale-aware
+`ClockInstant` values. Use `tnw_components` for Orekit `LOFType.TNW`
+projections. Pass an `Iers2010EarthOrientationProvider` to
+`score_orbit_with_earth_orientation` to supply Earth orientation for GCRF
+scoring. An empty provider with `ValidityMode.PERMISSIVE` supplies zero
+daily EOP corrections and matches `score_orbit` bit for bit.
+Both functions use finite-difference velocity for the
+Earth-fixed triad. Use `score_orbit_with_hermite_reference` to supply a
+custom Earth-orientation callback or use Hermite velocity with the
+Earth-fixed triad. Orientation failures raise `OrbitScoreError` with kind
+`earth_orientation`.
 
 ### Force estimation and orbital dynamics
 
@@ -426,7 +447,8 @@ SISRE weights, gap policy, and terrestrial frame reconciliation through
 `IcgemGravityField` reads static and time-variable ICGEM coefficients and
 builds `SphericalHarmonicGravity` at a selected degree, order, and tide
 system. The gravity model provides body-fixed acceleration and potential at
-TT epochs.
+TT epochs, as well as degree-2+ SI perturbations via
+`SphericalHarmonicGravity.body_fixed_perturbation_at_si`.
 
 Force objects report ordered `ForceParameter` values and evaluate acceleration
 and derivatives with respect to the Cartesian state and force parameters.
@@ -441,26 +463,88 @@ empirical acceleration together.
 
 Use `CompositeForceModel` to evaluate a sum of force objects directly and
 `propagate_variational` with `VariationalEquations` for state-transition and
-sensitivity matrices. The inertial and SP3 orbit-parameter fits accept the
-same `additional_forces` list through `OrbitParameterFitOptions` and can
-estimate selected parameters alongside the initial Cartesian state.
+sensitivity matrices. `IntegratorOptions.method` accepts `IntegrationMethod`
+(`RUNGE_KUTTA_4`, `DORMAND_PRINCE_54`, `DORMAND_PRINCE_853`). The inertial and
+SP3 orbit-parameter fits accept `additional_forces` through
+`OrbitParameterFitOptions`. The default normalized-QR Gauss–Newton
+estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
+`BatchLSEstimator` with matching force models and ephemerides. Its defaults are
+`abs_tol=1.0e-6 / 1000.0` km (a `1.0e-6` m position tolerance),
+`min_step=1.0e-3` s, `max_step=300.0` s, and `max_iterations=40`.
+Under normalized QR, `OrbitParameterFit.iterations` includes the initial
+evaluation.
+
+Both estimators honour any explicit `integrator_options.method`. When
+`method` is `None`, `integrator=Integrator.RK4` selects RK4. Otherwise the
+estimator chooses its own default, DP853 for normalized QR and
+Dormand–Prince 5(4) (DP54) for column-scaled. The fit defaults leave
+`integrator_options.method` unset. To select the 4.2.0 algorithm, pass
+`estimator=OrbitParameterEstimator.column_scaled()`,
+`integrator_options=IntegratorOptions()`, and `max_iterations=25`.
+To retrieve the unscaled physical formal covariance alongside the scaled fit
+covariance, use `fit_inertial_orbit_parameters_with_formal_covariance`,
+`fit_sp3_ecef_orbit_parameters_with_formal_covariance`, and their
+`_and_validity` variants, returning `FormalOrbitParameterFit` (with
+`FormalOrbitParameterCovariance`, `sigma`, and `correlation`).
+
+For reduced orbits, default fits and `fit_gcrs_trust_region` run SciPy's
+trust-region reflective algorithm with netlib numerics (Reference BLAS/LAPACK
+3.12.1) and match SciPy run with netlib. `fit_gcrs_trust_region` fits
+`ReducedOrbitElements` to inertial GCRF positions with caller-supplied
+parameter scales. The elements' `e`, `raan_rate_j2_rad_s`, `h`, `k`, and
+`arg_perigee_rad` are required keyword arguments.
+`position_velocity_gcrs_at_offset` evaluates the elements directly in metres
+and metres per second.
+`BrouwerLyddanePropagator.new_with_orekit_terms`,
+`BrouwerLyddanePropagator.from_mean_elements_with_orekit_terms`,
+`brouwer_lyddane_mean_elements_with_orekit_terms`, and
+`brouwer_lyddane_osculating_elements_with_orekit_terms` expose Orekit's
+periodic terms alongside Brouwer's published default.
 
 Numerical propagation integrates in elapsed TT and accepts and returns
 absolute TDB epochs. Atmospheric drag uses UT1. Cannonball solar radiation
 pressure defaults to apparent-disc occultation with a WGS84 oblate Earth
-and the Moon enabled. Earth radiation pressure offers opt-in lunar
-occultation for reflected sunlight. Standalone lunar eclipse functions and
-shadow-fraction gradients use inertial vectors in kilometres.
+and the Moon enabled; construct with separate cross-section, mass, and
+reference distance via `SolarRadiationPressure.with_pressure_and_spacecraft`
+and evaluate SI acceleration with Orekit's eclipse masking via
+`acceleration_with_orekit_eclipse_m`. Standalone SI Orekit lighting ratios and
+shadow fractions are available as `orekit_earth_lighting_ratio_m`,
+`orekit_moon_lighting_ratio_m`, `orekit_earth_moon_lighting_ratio_m`, and
+`orekit_earth_moon_shadow_fraction_m`. Earth radiation pressure offers opt-in
+lunar occultation for reflected sunlight. Standalone lunar eclipse functions
+and shadow-fraction gradients use inertial vectors in kilometres.
 
 ### Terrestrial orientation and ephemerides
 
 `Iers2010EarthOrientationProvider` evaluates GCRF–ITRF rotations and rates
 from daily EOP samples, including celestial pole offsets and subdaily
-corrections. Attach the provider or a JPL DE binary ephemeris to
-`PropagationContext` for numerical propagation, covariance transport,
+corrections; `EarthOrientation.itrf_to_gcrf_position_m` rotates terrestrial
+positions directly in metres. `Iau2006Rotation` computes separate GCRS-to-CIRS
+and CIRS-to-ITRS matrices from split TT and UT1 Julian dates or bracketing
+IERS UTC records. Attach an orientation provider or a JPL DE binary ephemeris
+to `PropagationContext` for numerical propagation, covariance transport,
 orbit fitting, and decay estimation. For analytic body positions use
 `sun_moon_gcrs`, `sun_moon_gcrs_at`, or `sun_moon_gcrs_at_tdb_seconds`.
-Mean-of-date rotations and the TT/TDB functions are available independently.
+Mean-of-date vector rotations (`gcrs_to_mean_of_date_vector`,
+`mean_of_date_to_gcrs_vector`), Skyfield topocentric geometry
+(`itrs_to_topocentric_skyfield`), and TT/TDB functions are available
+independently.
+
+### RTKLIB-exact positioning, ARAIM variants, and chi-square quantiles
+
+- **RTKLIB-exact entry points:** `solve_rtklib` runs RTKLIB's single-frequency
+  broadcast SPP estimator with `RtklibSppOptions`, `RtklibFaultExclusion`,
+  `RtklibSppSolution`, and typed `RtklibSppError`. `RtklibEpoch` preserves
+  whole and fractional seconds for `Sp3.position_rtklib` and
+  `Sp3.transmit_state_rtklib`. `dop_rtklib`, `azimuth_elevation_rtklib`, and
+  `ocean_tide_loading_rtklib` expose RTKLIB's DOP, topocentric angles, and
+  HARDISP ocean tide loading.
+- **ARAIM and chi-square:** `araim_with_algorithm` and `araim_detailed` select
+  `AraimAlgorithm.CONSERVATIVE` (MAAST 0.4 baseline) or
+  `AraimAlgorithm.ADD_FIRST_PASS` and return `AraimDetailedResult` with
+  per-mode `FaultModeStatus` dispositions. `chi2_inv_accurate`,
+  `chi2_isf_accurate`, `chi2_inv_cephes`, and `chi2_isf_cephes` expose the
+  compensated extreme-tail and Cephes chi-square quantile routines directly.
 
 ## One engine, every language
 

@@ -8,25 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use numpy::{PyArray1, PyArray2};
+use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 
 use sidereon_core::positioning::{
-    residual_rms as core_residual_rms, Corrections, ExactSolveInputs, KlobucharCoeffs, Observation,
-    PseudorangeCode, QzssClock, ReceiverSolution, RejectedSat, RejectionReason,
-    RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions, RinexSppSource, RobustConfig,
-    SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
+    residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
+    ExactSolveInputs, KlobucharCoeffs, Observation, PseudorangeCode, QzssClock, ReceiverSolution,
+    RejectedSat, RejectionReason, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
+    RinexSppSource, RobustConfig, RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError,
+    RtklibSppOptions, RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
 };
 use sidereon_core::quality::SolutionValidationOptions;
 use sidereon_core::GnssSatelliteId;
 
 use crate::events::PyDop;
-use crate::exact_time::PyExactEpoch;
+use crate::exact_time::{PyExactEpoch, PyRtklibEpoch};
 use crate::geometry_quality::PyGeometryQuality;
 use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexObs, PySignalPolicy};
-use crate::{np_array, PySp3};
+use crate::{binding_error, np_array, PySp3, SolveError};
 
 type PyRejectedSatelliteRow = (String, &'static str, Option<(f64, f64)>);
 
@@ -1562,7 +1564,242 @@ fn solve_spp_from_rinex_obs(
     )
 }
 
+create_exception!(
+    _sidereon,
+    RtklibSppError,
+    SolveError,
+    "Failure of the RTKLIB single-frequency broadcast SPP estimator."
+);
+
+fn rtklib_spp_error(error: CoreRtklibSppError) -> PyErr {
+    let exception = RtklibSppError::new_err(error.to_string());
+    let kind = match error {
+        CoreRtklibSppError::InvalidInput => "invalid_input",
+        CoreRtklibSppError::Singular => "singular",
+        CoreRtklibSppError::IterationLimit => "iteration_limit",
+        CoreRtklibSppError::Gdop => "gdop",
+        _ => return exception,
+    };
+    binding_error(exception, kind, |_| Ok(()))
+}
+
+/// When to run RTKLIB's ordered leave-one-out fault exclusion search.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "RtklibFaultExclusion",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyRtklibFaultExclusion {
+    /// Run the full solve alone.
+    OFF,
+    /// Run exclusion when the full solve fails, as in `pntpos`.
+    ON_FAILURE,
+    /// Run exclusion even when the full solve succeeds.
+    ALWAYS,
+}
+
+#[pymethods]
+impl PyRtklibFaultExclusion {
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyRtklibFaultExclusion> for RtklibFaultExclusion {
+    fn from(value: PyRtklibFaultExclusion) -> Self {
+        match value {
+            PyRtklibFaultExclusion::OFF => Self::Off,
+            PyRtklibFaultExclusion::ON_FAILURE => Self::OnFailure,
+            PyRtklibFaultExclusion::ALWAYS => Self::Always,
+        }
+    }
+}
+
+impl TryFrom<RtklibFaultExclusion> for PyRtklibFaultExclusion {
+    type Error = PyErr;
+
+    fn try_from(value: RtklibFaultExclusion) -> PyResult<Self> {
+        match value {
+            RtklibFaultExclusion::Off => Ok(Self::OFF),
+            RtklibFaultExclusion::OnFailure => Ok(Self::ON_FAILURE),
+            RtklibFaultExclusion::Always => Ok(Self::ALWAYS),
+            _ => Err(PyValueError::new_err(
+                "unsupported RtklibFaultExclusion value",
+            )),
+        }
+    }
+}
+
+/// Options for RTKLIB's single-frequency broadcast SPP estimator.
+#[pyclass(module = "sidereon._sidereon", name = "RtklibSppOptions", frozen)]
+#[derive(Clone, Copy)]
+pub struct PyRtklibSppOptions {
+    inner: RtklibSppOptions,
+}
+
+#[pymethods]
+impl PyRtklibSppOptions {
+    /// Create RTKLIB SPP options, defaulting omitted fields to core defaults.
+    #[new]
+    #[pyo3(signature = (elevation_mask_rad=None, fault_exclusion=None))]
+    fn new(
+        elevation_mask_rad: Option<f64>,
+        fault_exclusion: Option<PyRtklibFaultExclusion>,
+    ) -> Self {
+        let mut inner = RtklibSppOptions::default();
+        if let Some(mask) = elevation_mask_rad {
+            inner.elevation_mask_rad = mask;
+        }
+        if let Some(exclusion) = fault_exclusion {
+            inner.fault_exclusion = exclusion.into();
+        }
+        Self { inner }
+    }
+
+    /// Core default options.
+    #[staticmethod]
+    fn default() -> Self {
+        Self {
+            inner: RtklibSppOptions::default(),
+        }
+    }
+
+    /// Inclusive elevation cutoff in radians.
+    #[getter]
+    fn elevation_mask_rad(&self) -> f64 {
+        self.inner.elevation_mask_rad
+    }
+
+    /// Policy for trying one-satellite exclusions.
+    #[getter]
+    fn fault_exclusion(&self) -> PyResult<PyRtklibFaultExclusion> {
+        self.inner.fault_exclusion.try_into()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtklibSppOptions(elevation_mask_rad={}, fault_exclusion={:?})",
+            self.inner.elevation_mask_rad, self.inner.fault_exclusion
+        )
+    }
+}
+
+/// Single-frequency broadcast SPP estimate and diagnostics from RTKLIB's estimator.
+#[pyclass(module = "sidereon._sidereon", name = "RtklibSppSolution", frozen)]
+#[derive(Clone)]
+pub struct PyRtklibSppSolution {
+    inner: RtklibSppSolution,
+}
+
+#[pymethods]
+impl PyRtklibSppSolution {
+    /// Receiver ECEF position in metres as a `(3,)` numpy array, after the last update.
+    #[getter]
+    fn position_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.position_m)
+    }
+
+    /// GPS clock offset in seconds.
+    #[getter]
+    fn gps_clock_s(&self) -> f64 {
+        self.inner.gps_clock_s
+    }
+
+    /// Inter-system clock offsets in seconds (GLONASS, Galileo, BeiDou, NavIC, QZSS).
+    #[getter]
+    fn inter_system_clock_s(&self) -> [f64; 5] {
+        self.inner.inter_system_clock_s
+    }
+
+    /// Count of least-squares updates in the selected solve.
+    #[getter]
+    fn iterations(&self) -> usize {
+        self.inner.iterations
+    }
+
+    /// Reverse-order dot product of the pre-update whitened residuals.
+    #[getter]
+    fn chi_square(&self) -> f64 {
+        self.inner.chi_square
+    }
+
+    /// Satellites retained at the last pre-update iterate, in observation order.
+    #[getter]
+    fn used_satellites(&self) -> Vec<String> {
+        self.inner
+            .used_satellites
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    /// Unweighted residuals in metres at the last pre-update iterate.
+    #[getter]
+    fn residuals_m(&self) -> Vec<f64> {
+        self.inner.residuals_m.clone()
+    }
+
+    /// Pseudorange variances in square metres at the last pre-update iterate.
+    #[getter]
+    fn variances_m2(&self) -> Vec<f64> {
+        self.inner.variances_m2.clone()
+    }
+
+    /// Satellite dropped by a successful fault exclusion, if any.
+    #[getter]
+    fn excluded(&self) -> Option<String> {
+        self.inner.excluded.map(|sat| sat.to_string())
+    }
+
+    /// Single-clock geometry at the last pre-update iterate.
+    #[getter]
+    fn dop(&self) -> PyDop {
+        self.inner.dop.clone().into()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtklibSppSolution(position_m={:?}, gps_clock_s={:.6e}, iterations={}, used_satellites={})",
+            self.inner.position_m,
+            self.inner.gps_clock_s,
+            self.inner.iterations,
+            self.inner.used_satellites.len()
+        )
+    }
+}
+
+/// Solve a single-frequency broadcast epoch with RTKLIB's iterative normal equations.
+///
+/// `receive_epoch` in GPST supplies reception time for ephemeris selection, light time
+/// and ionosphere corrections. From `config`, this solver reads `observations`,
+/// `initial_guess[:3]`, `pseudorange_code` (must be `SINGLE_FREQUENCY`), `corrections`,
+/// and `klobuchar`.
+#[pyfunction]
+#[pyo3(signature = (source, config, receive_epoch, options=None))]
+fn solve_rtklib(
+    source: &PyBroadcastEphemeris,
+    config: &PySppConfig,
+    receive_epoch: &PyRtklibEpoch,
+    options: Option<&PyRtklibSppOptions>,
+) -> PyResult<PyRtklibSppSolution> {
+    let inputs = config.to_inputs();
+    let options = options.map(|opt| opt.inner).unwrap_or_default();
+    core_solve_rtklib(&source.inner, &inputs, receive_epoch.inner, options)
+        .map(|inner| PyRtklibSppSolution { inner })
+        .map_err(rtklib_spp_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("RtklibSppError", m.py().get_type::<RtklibSppError>())?;
+    m.add_class::<PyRtklibFaultExclusion>()?;
+    m.add_class::<PyRtklibSppOptions>()?;
+    m.add_class::<PyRtklibSppSolution>()?;
+    m.add_function(wrap_pyfunction!(solve_rtklib, m)?)?;
     m.add_class::<PySppSolution>()?;
     m.add_class::<PyPseudorangeCode>()?;
     m.add_class::<PyQzssClock>()?;

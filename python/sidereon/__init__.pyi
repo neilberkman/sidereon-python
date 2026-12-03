@@ -493,6 +493,10 @@ class Sp3:
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
     def state(self, satellite: str, epoch_index: int) -> Sp3State: ...
+    def position_rtklib(self, satellite: str, epoch: RtklibEpoch) -> Sp3State: ...
+    def transmit_state_rtklib(
+        self, satellite: str, receive_epoch: RtklibEpoch, pseudorange_m: float
+    ) -> tuple[RtklibEpoch, Sp3State]: ...
     def clock_record(self, satellite: str, epoch_index: int) -> Sp3ClockRecord: ...
     def clock_records_at(self, epoch_index: int) -> dict[str, Sp3ClockRecord]: ...
     def record_accuracy_codes(
@@ -7963,6 +7967,12 @@ class SolarRadiationPressure:
         sun_pos_km: Sequence[float],
         moon_pos_km: Sequence[float],
     ) -> list[float]: ...
+    def acceleration_with_orekit_eclipse_m(
+        self,
+        sat_pos_m: Sequence[float],
+        sun_pos_m: Sequence[float],
+        moon_pos_m: Sequence[float],
+    ) -> list[float]: ...
     def parameters(self) -> list[ForceParameter]: ...
     def parameter_count(self) -> int: ...
     def acceleration(
@@ -7996,6 +8006,14 @@ class SolarRadiationPressure:
         area_to_mass_m2_kg: float,
         pressure_n_m2: float,
         au_km: float,
+    ) -> SolarRadiationPressure: ...
+    @staticmethod
+    def with_pressure_and_spacecraft(
+        cr: float,
+        area_m2: float,
+        mass_kg: float,
+        pressure_n_m2: float,
+        reference_distance_m: float,
     ) -> SolarRadiationPressure: ...
     @property
     def cr(self) -> float: ...
@@ -13497,6 +13515,8 @@ class CalendarEpoch:
 class ReducedOrbit:
     """A fitted reduced-orbit model: mean elements plus fit statistics."""
 
+    @property
+    def elements(self) -> ReducedOrbitElements: ...
     @property
     def model(self) -> ReducedOrbitModel: ...
     @property
@@ -23388,7 +23408,21 @@ class BrouwerLyddanePropagator:
         options: MeanConversionOptions,
     ) -> None: ...
     @staticmethod
+    def new_with_orekit_terms(
+        initial: CartesianState,
+        gravity: ZonalHarmonics,
+        m2_rad_s2: float,
+        options: MeanConversionOptions,
+    ) -> BrouwerLyddanePropagator: ...
+    @staticmethod
     def from_mean_elements(
+        epoch_tdb_seconds: float,
+        mean: AnalyticKeplerianElements,
+        gravity: ZonalHarmonics,
+        m2_rad_s2: float,
+    ) -> BrouwerLyddanePropagator: ...
+    @staticmethod
+    def from_mean_elements_with_orekit_terms(
         epoch_tdb_seconds: float,
         mean: AnalyticKeplerianElements,
         gravity: ZonalHarmonics,
@@ -23450,6 +23484,9 @@ class EarthOrientation:
     def itrf_to_gcrf_matrix(self) -> npt.NDArray[np.float64]: ...
     def gcrf_to_itrf_rotation_rate_matrix(self) -> npt.NDArray[np.float64]: ...
     def itrf_to_gcrf_rotation_rate_matrix(self) -> npt.NDArray[np.float64]: ...
+    def itrf_to_gcrf_position_m(
+        self, position_itrf_m: Sequence[float]
+    ) -> list[float]: ...
 
 class Iers2010EarthOrientationProvider:
     def __init__(self, samples: Sequence[Iers2010EopSample]) -> None: ...
@@ -23588,6 +23625,8 @@ class GnssAttitudeLaw:
     ) -> GnssAttitudeLaw: ...
     @staticmethod
     def galileo_iov(beta_x_rad: float, beta_y_rad: float) -> GnssAttitudeLaw: ...
+    @staticmethod
+    def galileo_iov_yaw_rate(yaw_rate_rad_s: float) -> GnssAttitudeLaw: ...
     @staticmethod
     def cosine_turn(parameters: CosineTurnParameters) -> GnssAttitudeLaw: ...
     @staticmethod
@@ -24309,6 +24348,9 @@ class SphericalHarmonicGravity:
     def body_fixed_potential_at_km2_s2(
         self, position_body_fixed_km: Sequence[float], epoch_tt_seconds: float
     ) -> float: ...
+    def body_fixed_perturbation_at_si(
+        self, position_body_fixed_m: Sequence[float], epoch_tt_seconds: float
+    ) -> tuple[float, list[float]]: ...
     def coefficient_at(
         self, degree: int, order: int, epoch_tt_seconds: float
     ) -> SphericalHarmonicCoefficient | None: ...
@@ -24647,6 +24689,13 @@ def score_orbit(
     satellites: Sequence[str],
     options: OrbitScoreOptions,
 ) -> OrbitScoreReport: ...
+def score_orbit_with_earth_orientation(
+    source: PredictedSp3 | BroadcastOrbit | OrbitTrajectory,
+    reference: Sp3,
+    satellites: Sequence[str],
+    options: OrbitScoreOptions,
+    orientation: Iers2010EarthOrientationProvider,
+) -> OrbitScoreReport: ...
 def rtn_components(
     difference_m: Sequence[float],
     position_m: Sequence[float],
@@ -24666,7 +24715,10 @@ class IntegratorOptions:
         initial_step: float | None = None,
         max_steps: int | None = None,
         dense_output: bool | None = None,
+        method: IntegrationMethod | None = None,
     ) -> None: ...
+    @property
+    def method(self) -> IntegrationMethod | None: ...
     @property
     def abs_tol(self) -> float: ...
     @property
@@ -24870,6 +24922,7 @@ class OrbitParameterFitOptions:
         convergence_threshold: float | None = None,
         max_condition_number: float | None = None,
         min_ledger_samples: int | None = None,
+        estimator: OrbitParameterEstimator | None = None,
     ) -> None: ...
     @property
     def force_model(self) -> ForceModelKind: ...
@@ -24897,6 +24950,8 @@ class OrbitParameterFitOptions:
     def max_condition_number(self) -> float: ...
     @property
     def min_ledger_samples(self) -> int: ...
+    @property
+    def estimator(self) -> OrbitParameterEstimator: ...
 
 def fit_inertial_orbit_parameters(
     samples: Sequence[InertialPositionSample],
@@ -24967,3 +25022,397 @@ _ForceModelObject = (
     | ForceModel
     | DragParameters
 )
+
+class RtklibEpoch:
+    def __init__(self, whole_j2000_s: int, fraction_s: float) -> None: ...
+    @staticmethod
+    def from_civil(
+        year: int,
+        month: int,
+        day: int,
+        hour: int = 0,
+        minute: int = 0,
+        seconds: float = 0.0,
+    ) -> RtklibEpoch: ...
+    def parts(self) -> tuple[int, float]: ...
+    def checked_add_seconds(self, seconds: float) -> RtklibEpoch: ...
+    def seconds_since(self, other: RtklibEpoch) -> float: ...
+    def __repr__(self) -> str: ...
+
+class RtklibSppError(SolveError):
+    detail: dict[str, Any]
+
+class RtklibFaultExclusion:
+    OFF: RtklibFaultExclusion
+    ON_FAILURE: RtklibFaultExclusion
+    ALWAYS: RtklibFaultExclusion
+    def __hash__(self) -> int: ...
+
+class RtklibSppOptions:
+    def __init__(
+        self,
+        elevation_mask_rad: float | None = None,
+        fault_exclusion: RtklibFaultExclusion | None = None,
+    ) -> None: ...
+    @staticmethod
+    def default() -> RtklibSppOptions: ...
+    @property
+    def elevation_mask_rad(self) -> float: ...
+    @property
+    def fault_exclusion(self) -> RtklibFaultExclusion: ...
+    def __repr__(self) -> str: ...
+
+class RtklibSppSolution:
+    @property
+    def position_m(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def gps_clock_s(self) -> float: ...
+    @property
+    def inter_system_clock_s(self) -> list[float]: ...
+    @property
+    def iterations(self) -> int: ...
+    @property
+    def chi_square(self) -> float: ...
+    @property
+    def used_satellites(self) -> list[str]: ...
+    @property
+    def residuals_m(self) -> list[float]: ...
+    @property
+    def variances_m2(self) -> list[float]: ...
+    @property
+    def excluded(self) -> str | None: ...
+    @property
+    def dop(self) -> Dop: ...
+    def __repr__(self) -> str: ...
+
+def solve_rtklib(
+    source: BroadcastEphemeris,
+    config: SppConfig,
+    receive_epoch: RtklibEpoch,
+    options: RtklibSppOptions | None = None,
+) -> RtklibSppSolution: ...
+def dop_rtklib(
+    azimuth_elevation_rad: Sequence[Sequence[float]],
+    elevation_mask_rad: float,
+) -> Dop: ...
+def azimuth_elevation_rtklib(
+    receiver: Sequence[float],
+    satellite: Sequence[float],
+) -> tuple[float, float]: ...
+def ocean_tide_loading_rtklib(
+    station_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    year: int,
+    month: int,
+    day: int,
+    fhr: float,
+    amplitude_m: Sequence[Sequence[float]],
+    phase_deg: Sequence[Sequence[float]],
+) -> npt.NDArray[np.float64]: ...
+
+class AraimAlgorithm:
+    CONSERVATIVE: AraimAlgorithm
+    ADD_FIRST_PASS: AraimAlgorithm
+    @staticmethod
+    def default() -> AraimAlgorithm: ...
+    def __hash__(self) -> int: ...
+
+class FaultModeStatus:
+    MONITORED: FaultModeStatus
+    UNMONITORABLE: FaultModeStatus
+    REMOVED_IN_ALLOCATION: FaultModeStatus
+    def __hash__(self) -> int: ...
+
+class AraimDetailedResult:
+    @property
+    def result(self) -> AraimResult: ...
+    @property
+    def mode_statuses(self) -> list[FaultModeStatus]: ...
+    def __repr__(self) -> str: ...
+
+def araim_with_algorithm(
+    geometry: AraimGeometry,
+    ism: Ism,
+    allocation: IntegrityAllocation,
+    algorithm: AraimAlgorithm,
+) -> AraimResult: ...
+def araim_detailed(
+    geometry: AraimGeometry,
+    ism: Ism,
+    allocation: IntegrityAllocation,
+    algorithm: AraimAlgorithm,
+) -> AraimDetailedResult: ...
+def chi2_inv_accurate(p: float, dof: int) -> float: ...
+def chi2_isf_accurate(p: float, dof: int) -> float: ...
+def chi2_inv_cephes(p: float, dof: int) -> float: ...
+def chi2_isf_cephes(p: float, dof: int) -> float: ...
+
+class TurnTiming:
+    GEOMETRIC: TurnTiming
+    OREKIT_SINGLE_EPOCH: TurnTiming
+    @staticmethod
+    def default() -> TurnTiming: ...
+    def __hash__(self) -> int: ...
+
+class GnssAttitudeEvaluation:
+    @property
+    def mode(self) -> AttitudeMode: ...
+    @property
+    def yaw_rad(self) -> float: ...
+    @property
+    def nominal_yaw_rad(self) -> float | None: ...
+    @property
+    def beta_rad(self) -> float: ...
+    @property
+    def orbit_angle_rad(self) -> float | None: ...
+    @property
+    def body_x(self) -> list[float]: ...
+    @property
+    def body_y(self) -> list[float]: ...
+    @property
+    def body_z(self) -> list[float]: ...
+    @property
+    def dyb(self) -> DybAxes | None: ...
+
+class OrekitGnssAttitudeProvider:
+    def __init__(self, law: GnssAttitudeLaw) -> None: ...
+    def attitude(
+        self, trajectory: OrbitAttitudeTrajectory, t_s: float
+    ) -> GnssAttitudeEvaluation: ...
+    def __repr__(self) -> str: ...
+
+def gnss_attitude_with_turn_timing(
+    law: GnssAttitudeLaw,
+    trajectory: OrbitAttitudeTrajectory,
+    t_s: float,
+    timing: TurnTiming,
+) -> GnssAttitudeEvaluation: ...
+def orekit_earth_lighting_ratio_m(
+    satellite_position_m: Sequence[float],
+    sun_position_m: Sequence[float],
+    model: EarthShadowModel,
+) -> float: ...
+def orekit_moon_lighting_ratio_m(
+    satellite_position_m: Sequence[float],
+    sun_position_m: Sequence[float],
+    moon_position_m: Sequence[float],
+) -> float: ...
+def orekit_earth_moon_lighting_ratio_m(
+    satellite_position_m: Sequence[float],
+    sun_position_m: Sequence[float],
+    moon_position_m: Sequence[float],
+    model: EarthShadowModel,
+) -> float: ...
+def orekit_earth_moon_shadow_fraction_m(
+    satellite_position_m: Sequence[float],
+    sun_position_m: Sequence[float],
+    moon_position_m: Sequence[float],
+    model: EarthShadowModel,
+) -> float: ...
+def gcrs_to_mean_of_date_vector(
+    vector: Sequence[float], instant: Instant
+) -> list[float]: ...
+def mean_of_date_to_gcrs_vector(
+    vector: Sequence[float], instant: Instant
+) -> list[float]: ...
+def itrs_to_topocentric_skyfield(
+    target_itrs_km: Sequence[float],
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float = 0.0,
+) -> tuple[float, float, float]: ...
+
+class Iau2006Rotation:
+    def __init__(
+        self,
+        tt: Sequence[float],
+        ut1: Sequence[float],
+        polar_motion_rad: Sequence[float],
+    ) -> None: ...
+    @staticmethod
+    def from_utc(
+        utc: Sequence[float],
+        before: Iers2010EopSample,
+        after: Iers2010EopSample,
+    ) -> Iau2006Rotation: ...
+    def gcrs_to_cirs_matrix(self) -> npt.NDArray[np.float64]: ...
+    def cirs_to_itrs_matrix(self) -> npt.NDArray[np.float64]: ...
+    def to_itrs(self, position: Sequence[float]) -> list[float]: ...
+    def to_gcrs(self, position: Sequence[float]) -> list[float]: ...
+    def __repr__(self) -> str: ...
+
+def brouwer_lyddane_mean_elements_with_orekit_terms(
+    osculating: CartesianState,
+    gravity: ZonalHarmonics,
+    options: MeanConversionOptions,
+) -> MeanElements: ...
+def brouwer_lyddane_osculating_elements_with_orekit_terms(
+    mean: AnalyticKeplerianElements, gravity: ZonalHarmonics
+) -> AnalyticKeplerianElements: ...
+def tnw_components(
+    difference_m: Sequence[float],
+    position_m: Sequence[float],
+    velocity_m_s: Sequence[float],
+) -> list[float]: ...
+def score_orbit_with_hermite_reference(
+    source: PredictedSp3 | BroadcastOrbit | OrbitTrajectory,
+    reference: Sp3,
+    satellites: Sequence[str],
+    options: OrbitScoreOptions,
+    orientation_at: Callable[[ClockInstant], EarthOrientation] | None = None,
+) -> OrbitScoreReport: ...
+
+class IntegrationMethod:
+    RUNGE_KUTTA_4: IntegrationMethod
+    DORMAND_PRINCE_54: IntegrationMethod
+    DORMAND_PRINCE_853: IntegrationMethod
+    def __hash__(self) -> int: ...
+
+class NormalizedQrOptions:
+    def __init__(
+        self,
+        position_scale_m: float | None = None,
+        position_tolerance_m: float | None = None,
+        qr_threshold: float | None = None,
+        covariance_threshold: float | None = None,
+        max_evaluations: int | None = None,
+        force_parameter_scales: Mapping[str, float] | None = None,
+    ) -> None: ...
+    @staticmethod
+    def default() -> NormalizedQrOptions: ...
+    @property
+    def position_scale_m(self) -> float: ...
+    @property
+    def position_tolerance_m(self) -> float | None: ...
+    @property
+    def qr_threshold(self) -> float: ...
+    @property
+    def covariance_threshold(self) -> float: ...
+    @property
+    def max_evaluations(self) -> int: ...
+    @property
+    def force_parameter_scales(self) -> dict[str, float]: ...
+
+class OrbitParameterEstimator:
+    @staticmethod
+    def column_scaled() -> OrbitParameterEstimator: ...
+    @staticmethod
+    def normalized_qr(
+        options: NormalizedQrOptions | None = None,
+    ) -> OrbitParameterEstimator: ...
+    @staticmethod
+    def default() -> OrbitParameterEstimator: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def normalized_qr_options(self) -> NormalizedQrOptions | None: ...
+    def __repr__(self) -> str: ...
+
+class FormalOrbitParameterCovariance:
+    @property
+    def matrix(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def correlation(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def variance_factor(self) -> float | None: ...
+    @property
+    def degrees_of_freedom(self) -> int: ...
+
+class FormalOrbitParameterFit:
+    @property
+    def fit(self) -> OrbitParameterFit: ...
+    @property
+    def formal_covariance(self) -> FormalOrbitParameterCovariance | None: ...
+    def sigma(self, name: str) -> float | None: ...
+    def correlation(self, first: str, second: str) -> float | None: ...
+
+def fit_inertial_orbit_parameters_with_formal_covariance(
+    samples: Sequence[InertialPositionSample],
+    satellite: str,
+    initial_state: CartesianState | None,
+    options: OrbitParameterFitOptions,
+) -> FormalOrbitParameterFit: ...
+def fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
+    samples: Sequence[InertialPositionSample],
+    satellite: str,
+    initial_state: CartesianState | None,
+    options: OrbitParameterFitOptions,
+    mode: ValidityMode,
+) -> tuple[FormalOrbitParameterFit, str | None]: ...
+def fit_sp3_ecef_orbit_parameters_with_formal_covariance(
+    product: Sp3,
+    satellite: str,
+    orientation_provider: Iers2010EarthOrientationProvider,
+    initial_state: CartesianState | None,
+    options: OrbitParameterFitOptions,
+) -> FormalOrbitParameterFit: ...
+def fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
+    product: Sp3,
+    satellite: str,
+    orientation_provider: Iers2010EarthOrientationProvider,
+    initial_state: CartesianState | None,
+    options: OrbitParameterFitOptions,
+    mode: ValidityMode,
+) -> tuple[FormalOrbitParameterFit, str | None]: ...
+
+class ReducedOrbitElements:
+    def __init__(
+        self,
+        model: ReducedOrbitModel,
+        epoch: CalendarEpoch,
+        a_m: float,
+        i_rad: float,
+        raan_rad: float,
+        raan_rate_rad_s: float,
+        arg_lat_rad: float,
+        mean_motion_rad_s: float,
+        *,
+        e: float,
+        raan_rate_j2_rad_s: float,
+        h: float,
+        k: float,
+        arg_perigee_rad: float,
+    ) -> None: ...
+    @property
+    def model(self) -> ReducedOrbitModel: ...
+    @property
+    def epoch(self) -> CalendarEpoch: ...
+    @property
+    def a_m(self) -> float: ...
+    @property
+    def e(self) -> float: ...
+    @property
+    def i_rad(self) -> float: ...
+    @property
+    def raan_rad(self) -> float: ...
+    @property
+    def raan_rate_rad_s(self) -> float: ...
+    @property
+    def raan_rate_j2_rad_s(self) -> float: ...
+    @property
+    def arg_lat_rad(self) -> float: ...
+    @property
+    def mean_motion_rad_s(self) -> float: ...
+    @property
+    def h(self) -> float: ...
+    @property
+    def k(self) -> float: ...
+    @property
+    def arg_perigee_rad(self) -> float: ...
+    def __repr__(self) -> str: ...
+
+def fit_gcrs_trust_region(
+    samples: Sequence[tuple[float, Sequence[float]]],
+    initial: ReducedOrbitElements,
+    scale: TimeScale,
+    parameter_scales: Sequence[float],
+    *,
+    gtol: float | None = None,
+    ftol: float | None = None,
+    xtol: float | None = None,
+    max_nfev: int | None = None,
+) -> ReducedOrbit: ...
+def position_velocity_gcrs_at_offset(
+    elements: ReducedOrbitElements,
+    elapsed_seconds: float,
+    scale: TimeScale,
+) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]: ...

@@ -4,7 +4,7 @@ use numpy::PyArray2;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use sidereon_core::astro::bodies::sun_moon::{self as bodies, SunMoonError};
-use sidereon_core::astro::frames::transforms;
+use sidereon_core::astro::frames::transforms::{self, GeodeticStationKm};
 use sidereon_core::astro::time::scales;
 
 use crate::earth_orientation::frame_error;
@@ -78,6 +78,36 @@ fn mean_of_date_to_gcrs_matrix<'py>(
     Ok(rows3_to_array(py, &matrix))
 }
 
+/// Rotate a vector from GCRS into the mean equator and equinox of date at TT.
+#[pyfunction]
+fn gcrs_to_mean_of_date_vector(vector: [f64; 3], instant: &PyInstant) -> PyResult<[f64; 3]> {
+    transforms::gcrs_to_mean_of_date_vector(vector, &instant.time_scales()?).map_err(frame_error)
+}
+
+/// Rotate a vector from the mean equator and equinox of date into GCRS at TT.
+#[pyfunction]
+fn mean_of_date_to_gcrs_vector(vector: [f64; 3], instant: &PyInstant) -> PyResult<[f64; 3]> {
+    transforms::mean_of_date_to_gcrs_vector(vector, &instant.time_scales()?).map_err(frame_error)
+}
+
+/// Geometrical topocentric `(azimuth_deg, elevation_deg, range_km)` from ITRS kilometres
+/// using astronomical-unit station coordinates (Skyfield convention).
+#[pyfunction]
+#[pyo3(signature = (target_itrs_km, latitude_deg, longitude_deg, altitude_km=0.0))]
+fn itrs_to_topocentric_skyfield(
+    target_itrs_km: [f64; 3],
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+) -> PyResult<(f64, f64, f64)> {
+    let station = GeodeticStationKm {
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+    };
+    transforms::itrs_to_topocentric_skyfield(target_itrs_km, &station).map_err(frame_error)
+}
+
 /// Return the periodic TDB offset from TT, in seconds.
 #[pyfunction]
 fn tdb_minus_tt_seconds(tt_j2000_s: f64) -> f64 {
@@ -102,6 +132,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sun_moon_gcrs_at_tdb_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(gcrs_to_mean_of_date_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(mean_of_date_to_gcrs_matrix, m)?)?;
+    m.add_function(wrap_pyfunction!(gcrs_to_mean_of_date_vector, m)?)?;
+    m.add_function(wrap_pyfunction!(mean_of_date_to_gcrs_vector, m)?)?;
+    m.add_function(wrap_pyfunction!(itrs_to_topocentric_skyfield, m)?)?;
     m.add_function(wrap_pyfunction!(tdb_minus_tt_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(tdb_from_tt_j2000_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(tt_from_tdb_j2000_seconds, m)?)?;

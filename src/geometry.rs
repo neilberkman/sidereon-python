@@ -19,8 +19,8 @@ use pyo3::Bound;
 use numpy::PyReadonlyArray1;
 
 use sidereon_core::geometry::{
-    passes as core_passes, visibility_series as core_visibility_series, visible as core_visible,
-    VisibilityOptions,
+    azimuth_elevation_rtklib as core_azimuth_elevation_rtklib, passes as core_passes,
+    visibility_series as core_visibility_series, visible as core_visible, VisibilityOptions,
 };
 use sidereon_core::GnssSystem;
 
@@ -315,6 +315,13 @@ fn passes(
         .collect())
 }
 
+/// RTKLIB azimuth and elevation in radians from ECEF receiver and satellite positions in metres.
+#[pyfunction]
+fn azimuth_elevation_rtklib(receiver: [f64; 3], satellite: [f64; 3]) -> (f64, f64) {
+    let [azimuth_rad, elevation_rad] = core_azimuth_elevation_rtklib(receiver, satellite);
+    (azimuth_rad, elevation_rad)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVisibleSatellite>()?;
     m.add_class::<PyVisibilitySeriesPoint>()?;
@@ -322,5 +329,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(visible, m)?)?;
     m.add_function(wrap_pyfunction!(visibility_series, m)?)?;
     m.add_function(wrap_pyfunction!(passes, m)?)?;
+    m.add_function(wrap_pyfunction!(azimuth_elevation_rtklib, m)?)?;
     Ok(())
 }

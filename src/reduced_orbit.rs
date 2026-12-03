@@ -14,22 +14,97 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use pyo3::Bound;
 
+use sidereon_core::astro::math::least_squares::{
+    NetlibNumerics, SolveError as LeastSquaresSolveError, SolveOptions,
+};
 use sidereon_core::astro::time::TimeScale;
 use sidereon_core::orbit::{
     drift as core_drift, drift_reduced_orbit_source as core_source_drift,
-    fit_piecewise as core_fit_piecewise, fit_reduced_orbit_source as core_source_fit,
-    fit_with_model, piecewise_drift as core_piecewise_drift,
-    piecewise_position as core_piecewise_position,
+    fit_gcrs_trust_region as core_fit_gcrs_trust_region, fit_piecewise as core_fit_piecewise,
+    fit_reduced_orbit_source as core_source_fit, fit_with_model,
+    piecewise_drift as core_piecewise_drift, piecewise_position as core_piecewise_position,
     piecewise_position_velocity as core_piecewise_position_velocity, position as core_position,
-    position_velocity as core_position_velocity, select_piecewise_segment as core_select_segment,
-    CalendarEpoch, EcefSample, Frame, Model, PiecewiseOrbit, PiecewiseOrbitError, PiecewiseSegment,
-    ReducedOrbit, ReducedOrbitSource, ReducedOrbitSourceDriftOptions, ReducedOrbitSourceFitOptions,
-    ReducedOrbitSourceSampling,
+    position_velocity as core_position_velocity,
+    position_velocity_gcrs_at_offset as core_position_velocity_gcrs_at_offset,
+    select_piecewise_segment as core_select_segment, CalendarEpoch, EcefSample, Elements, Frame,
+    Model, PiecewiseOrbit, PiecewiseOrbitError, PiecewiseSegment, ReducedOrbit, ReducedOrbitError,
+    ReducedOrbitSource, ReducedOrbitSourceDriftOptions, ReducedOrbitSourceError,
+    ReducedOrbitSourceFitOptions, ReducedOrbitSourceSampling,
 };
 use sidereon_core::GnssSatelliteId;
 
 use crate::frames::PyTimeScale;
-use crate::{to_solve_err, PySp3};
+use crate::{binding_error, binding_error_detail, degrade_reason_label, PySp3, SolveError};
+
+/// Map a core [`ReducedOrbitError`] into [`SolveError`] with typed `detail`.
+fn reduced_orbit_err(err: ReducedOrbitError) -> PyErr {
+    let exception = SolveError::new_err(err.to_string());
+    match err {
+        ReducedOrbitError::TooFewSamples { got, required } => {
+            binding_error(exception, "too_few_samples", |detail| {
+                detail.set_item("got", got)?;
+                detail.set_item("required", required)
+            })
+        }
+        ReducedOrbitError::InvalidWindow => binding_error(exception, "invalid_window", |_| Ok(())),
+        ReducedOrbitError::SingularPlaneFit => {
+            binding_error(exception, "singular_plane_fit", |_| Ok(()))
+        }
+        ReducedOrbitError::RaanAmbiguous => binding_error(exception, "raan_ambiguous", |_| Ok(())),
+        ReducedOrbitError::Singular(source) => binding_error(exception, "singular", |detail| {
+            let source = match source {
+                LeastSquaresSolveError::SingularJacobian => {
+                    binding_error_detail(detail.py(), "singular_jacobian", |_| Ok(()))
+                }
+                LeastSquaresSolveError::InvalidInput { field, reason } => {
+                    binding_error_detail(detail.py(), "invalid_input", |source| {
+                        source.set_item("field", field)?;
+                        source.set_item("reason", reason)
+                    })
+                }
+            }?;
+            detail.set_item("source", source)
+        }),
+        ReducedOrbitError::FitDidNotConverge => {
+            binding_error(exception, "fit_did_not_converge", |_| Ok(()))
+        }
+        ReducedOrbitError::InvalidInput { field, reason } => {
+            binding_error(exception, "invalid_input", |detail| {
+                detail.set_item("field", field)?;
+                detail.set_item("reason", reason)
+            })
+        }
+        ReducedOrbitError::Ut1OutsideCoverage(reason) => {
+            binding_error(exception, "ut1_outside_coverage", |detail| {
+                detail.set_item("reason", degrade_reason_label(reason))
+            })
+        }
+    }
+}
+
+/// Map a source-backed reduced-orbit failure into [`SolveError`] with typed `detail`.
+fn reduced_orbit_source_err(err: ReducedOrbitSourceError) -> PyErr {
+    let message = err.to_string();
+    match err {
+        ReducedOrbitSourceError::InvalidWindow => {
+            binding_error(SolveError::new_err(message), "invalid_window", |_| Ok(()))
+        }
+        ReducedOrbitSourceError::InvalidCadence => {
+            binding_error(SolveError::new_err(message), "invalid_cadence", |_| Ok(()))
+        }
+        ReducedOrbitSourceError::InvalidSegment => {
+            binding_error(SolveError::new_err(message), "invalid_segment", |_| Ok(()))
+        }
+        ReducedOrbitSourceError::TooFewSamples { got, required } => {
+            binding_error(SolveError::new_err(message), "too_few_samples", |detail| {
+                detail.set_item("got", got)?;
+                detail.set_item("required", required)
+            })
+        }
+        ReducedOrbitSourceError::Reduced(inner) => reduced_orbit_err(inner),
+        ReducedOrbitSourceError::Piecewise(inner) => piecewise_err(inner),
+    }
+}
 
 /// Which mean-element model a reduced-orbit fit uses.
 #[pyclass(module = "sidereon._sidereon", name = "ReducedOrbitModel", eq, eq_int)]
@@ -147,6 +222,161 @@ impl PyCalendarEpoch {
     }
 }
 
+/// Mean secular orbital elements for a reduced-orbit model.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ReducedOrbitElements",
+    eq,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyReducedOrbitElements {
+    inner: Elements,
+}
+
+#[pymethods]
+impl PyReducedOrbitElements {
+    /// Construct secular reduced-orbit elements.
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        model,
+        epoch,
+        a_m,
+        i_rad,
+        raan_rad,
+        raan_rate_rad_s,
+        arg_lat_rad,
+        mean_motion_rad_s,
+        *,
+        e,
+        raan_rate_j2_rad_s,
+        h,
+        k,
+        arg_perigee_rad,
+    ))]
+    fn new(
+        model: PyReducedOrbitModel,
+        epoch: &PyCalendarEpoch,
+        a_m: f64,
+        i_rad: f64,
+        raan_rad: f64,
+        raan_rate_rad_s: f64,
+        arg_lat_rad: f64,
+        mean_motion_rad_s: f64,
+        e: f64,
+        raan_rate_j2_rad_s: f64,
+        h: f64,
+        k: f64,
+        arg_perigee_rad: f64,
+    ) -> Self {
+        Self {
+            inner: Elements {
+                model: model.into(),
+                epoch: epoch.inner,
+                a_m,
+                e,
+                i_rad,
+                raan_rad,
+                raan_rate_rad_s,
+                raan_rate_j2_rad_s,
+                arg_lat_rad,
+                mean_motion_rad_s,
+                h,
+                k,
+                arg_perigee_rad,
+            },
+        }
+    }
+
+    /// Mean-element model kind.
+    #[getter]
+    fn model(&self) -> PyReducedOrbitModel {
+        self.inner.model.into()
+    }
+
+    /// Reference epoch `t0`.
+    #[getter]
+    fn epoch(&self) -> PyCalendarEpoch {
+        PyCalendarEpoch {
+            inner: self.inner.epoch,
+        }
+    }
+
+    /// Semi-major axis `a`, metres.
+    #[getter]
+    fn a_m(&self) -> f64 {
+        self.inner.a_m
+    }
+
+    /// Eccentricity.
+    #[getter]
+    fn e(&self) -> f64 {
+        self.inner.e
+    }
+
+    /// Inclination `i`, radians.
+    #[getter]
+    fn i_rad(&self) -> f64 {
+        self.inner.i_rad
+    }
+
+    /// Right ascension of the ascending node at `t0`, radians.
+    #[getter]
+    fn raan_rad(&self) -> f64 {
+        self.inner.raan_rad
+    }
+
+    /// Nodal regression rate, radians per second.
+    #[getter]
+    fn raan_rate_rad_s(&self) -> f64 {
+        self.inner.raan_rate_rad_s
+    }
+
+    /// J2 nodal-regression seed, radians per second.
+    #[getter]
+    fn raan_rate_j2_rad_s(&self) -> f64 {
+        self.inner.raan_rate_j2_rad_s
+    }
+
+    /// Argument of latitude at `t0`, radians.
+    #[getter]
+    fn arg_lat_rad(&self) -> f64 {
+        self.inner.arg_lat_rad
+    }
+
+    /// Mean motion `n`, radians per second.
+    #[getter]
+    fn mean_motion_rad_s(&self) -> f64 {
+        self.inner.mean_motion_rad_s
+    }
+
+    /// Eccentricity vector component `h = e * sin(omega)`.
+    #[getter]
+    fn h(&self) -> f64 {
+        self.inner.h
+    }
+
+    /// Eccentricity vector component `k = e * cos(omega)`.
+    #[getter]
+    fn k(&self) -> f64 {
+        self.inner.k
+    }
+
+    /// Argument of perigee `omega`, radians.
+    #[getter]
+    fn arg_perigee_rad(&self) -> f64 {
+        self.inner.arg_perigee_rad
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ReducedOrbitElements(model={:?}, a_m={:.3}, i_rad={:.6})",
+            self.inner.model, self.inner.a_m, self.inner.i_rad
+        )
+    }
+}
+
 /// A fitted reduced-orbit model: mean elements plus fit residual statistics.
 ///
 /// Carries the time scale the fit was performed in; evaluation reinterprets
@@ -160,6 +390,14 @@ pub struct PyReducedOrbit {
 
 #[pymethods]
 impl PyReducedOrbit {
+    /// Fitted secular elements.
+    #[getter]
+    fn elements(&self) -> PyReducedOrbitElements {
+        PyReducedOrbitElements {
+            inner: self.inner.elements,
+        }
+    }
+
     /// Which mean-element model these elements belong to.
     #[getter]
     fn model(&self) -> PyReducedOrbitModel {
@@ -272,7 +510,7 @@ impl PyReducedOrbit {
         frame: PyReducedOrbitFrame,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
         let r = core_position(&self.inner.elements, epoch.inner, self.scale, frame.into())
-            .map_err(to_solve_err)?;
+            .map_err(reduced_orbit_err)?;
         Ok(PyArray1::from_slice(py, &r))
     }
 
@@ -287,7 +525,7 @@ impl PyReducedOrbit {
     ) -> PyResult<PyVec3Pair<'py>> {
         let (r, v) =
             core_position_velocity(&self.inner.elements, epoch.inner, self.scale, frame.into())
-                .map_err(to_solve_err)?;
+                .map_err(reduced_orbit_err)?;
         Ok((PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v)))
     }
 
@@ -303,7 +541,7 @@ impl PyReducedOrbit {
     ) -> PyResult<PyDriftReport> {
         let samples = decode_samples(py, &truth)?;
         let report = core_drift(&self.inner.elements, &samples, self.scale, threshold_m)
-            .map_err(to_solve_err)?;
+            .map_err(reduced_orbit_err)?;
         Ok(PyDriftReport {
             errors_m: report.per_epoch.iter().map(|entry| entry.error_m).collect(),
             max_m: report.max_m,
@@ -464,7 +702,7 @@ fn reduced_orbit_fit(
 ) -> PyResult<PyReducedOrbit> {
     let ecef = decode_samples(py, &samples)?;
     let scale: TimeScale = scale.into();
-    let inner = fit_with_model(&ecef, scale, model.into()).map_err(to_solve_err)?;
+    let inner = fit_with_model(&ecef, scale, model.into()).map_err(reduced_orbit_err)?;
     Ok(PyReducedOrbit { inner, scale })
 }
 
@@ -515,7 +753,7 @@ fn reduced_orbit_fit_sp3_source(
     let mut options = ReducedOrbitSourceFitOptions::new(sampling, model);
     options.sampling = sampling;
     options.model = model;
-    let fit = core_source_fit(source, options).map_err(to_solve_err)?;
+    let fit = core_source_fit(source, options).map_err(reduced_orbit_source_err)?;
     Ok(PyReducedOrbitSourceFit {
         orbit: PyReducedOrbit {
             inner: fit.orbit,
@@ -546,7 +784,8 @@ fn reduced_orbit_drift_sp3_source(
     let mut options = ReducedOrbitSourceDriftOptions::new(sampling, threshold_m);
     options.sampling = sampling;
     options.threshold_m = threshold_m;
-    let drift = core_source_drift(&orbit.inner.elements, source, options).map_err(to_solve_err)?;
+    let drift = core_source_drift(&orbit.inner.elements, source, options)
+        .map_err(reduced_orbit_source_err)?;
     Ok(PyReducedOrbitSourceDrift {
         report: py_drift_report(drift.report),
         requested_samples: drift.requested_samples,
@@ -554,23 +793,34 @@ fn reduced_orbit_drift_sp3_source(
 }
 
 /// Map a piecewise reduced-orbit failure to a [`SolveError`](crate::SolveError),
-/// preserving the engine's reason (the underlying single-segment error keeps its
-/// own message).
+/// preserving the engine's reason and typed `detail` (the underlying
+/// single-segment error keeps its own message and typed `detail`).
 fn piecewise_err(err: PiecewiseOrbitError) -> PyErr {
-    let message = match err {
-        PiecewiseOrbitError::InvalidSegment => {
-            "piecewise segment length is missing, non-positive, or rounds below one second"
-                .to_string()
-        }
-        PiecewiseOrbitError::OutOfRange => {
-            "query epoch is outside the piecewise model coverage".to_string()
-        }
-        PiecewiseOrbitError::TooFewSamples { got, required } => {
-            format!("piecewise fit needs at least {required} samples, got {got}")
-        }
-        PiecewiseOrbitError::Reduced(inner) => inner.to_string(),
-    };
-    to_solve_err(message)
+    match err {
+        PiecewiseOrbitError::InvalidSegment => binding_error(
+            SolveError::new_err(
+                "piecewise segment length is missing, non-positive, or rounds below one second",
+            ),
+            "invalid_segment",
+            |_| Ok(()),
+        ),
+        PiecewiseOrbitError::OutOfRange => binding_error(
+            SolveError::new_err("query epoch is outside the piecewise model coverage"),
+            "out_of_range",
+            |_| Ok(()),
+        ),
+        PiecewiseOrbitError::TooFewSamples { got, required } => binding_error(
+            SolveError::new_err(format!(
+                "piecewise fit needs at least {required} samples, got {got}"
+            )),
+            "too_few_samples",
+            |detail| {
+                detail.set_item("got", got)?;
+                detail.set_item("required", required)
+            },
+        ),
+        PiecewiseOrbitError::Reduced(inner) => reduced_orbit_err(inner),
+    }
 }
 
 /// One contiguous segment of a piecewise reduced orbit: its `[t0, t1)` coverage
@@ -774,10 +1024,70 @@ fn reduced_orbit_fit_piecewise(
     Ok(PyPiecewiseOrbit { inner, scale })
 }
 
+/// Fit secular reduced-orbit elements to inertial GCRS positions `(elapsed_s, [x_m, y_m, z_m])`
+/// with caller-supplied diagonal parameter scales using the core-provided `NetlibNumerics`
+/// trust-region least-squares backend.
+#[pyfunction]
+#[pyo3(signature = (samples, initial, scale, parameter_scales, *, gtol=None, ftol=None, xtol=None, max_nfev=None))]
+#[allow(clippy::too_many_arguments)]
+fn fit_gcrs_trust_region(
+    samples: Vec<(f64, [f64; 3])>,
+    initial: &PyReducedOrbitElements,
+    scale: PyTimeScale,
+    parameter_scales: Vec<f64>,
+    gtol: Option<f64>,
+    ftol: Option<f64>,
+    xtol: Option<f64>,
+    max_nfev: Option<usize>,
+) -> PyResult<PyReducedOrbit> {
+    let mut options = SolveOptions::default();
+    if let Some(value) = gtol {
+        options.gtol = value;
+    }
+    if let Some(value) = ftol {
+        options.ftol = value;
+    }
+    if let Some(value) = xtol {
+        options.xtol = value;
+    }
+    if let Some(value) = max_nfev {
+        options.max_nfev = value;
+    }
+    let scale: TimeScale = scale.into();
+    let numerics = NetlibNumerics;
+    let inner = core_fit_gcrs_trust_region(
+        &samples,
+        &initial.inner,
+        scale,
+        &parameter_scales,
+        &options,
+        &numerics,
+    )
+    .map_err(reduced_orbit_err)?;
+    Ok(PyReducedOrbit { inner, scale })
+}
+
+/// Evaluate GCRS position in metres and velocity in metres per second at an elapsed SI offset
+/// relative to `elements.epoch`.
+#[pyfunction]
+#[pyo3(signature = (elements, elapsed_seconds, scale))]
+fn position_velocity_gcrs_at_offset<'py>(
+    py: Python<'py>,
+    elements: &PyReducedOrbitElements,
+    elapsed_seconds: f64,
+    scale: PyTimeScale,
+) -> PyResult<PyVec3Pair<'py>> {
+    let (r, v) =
+        core_position_velocity_gcrs_at_offset(&elements.inner, elapsed_seconds, scale.into())
+            .map_err(reduced_orbit_err)?;
+    Ok((PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v)))
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyReducedOrbitModel>()?;
     m.add_class::<PyReducedOrbitFrame>()?;
     m.add_class::<PyCalendarEpoch>()?;
+    m.add_class::<PyReducedOrbitElements>()?;
     m.add_class::<PyReducedOrbit>()?;
     m.add_class::<PyDriftReport>()?;
     m.add_class::<PyReducedOrbitSourceFit>()?;
@@ -785,6 +1095,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPiecewiseSegment>()?;
     m.add_class::<PyPiecewiseOrbit>()?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_gcrs_trust_region, m)?)?;
+    m.add_function(wrap_pyfunction!(position_velocity_gcrs_at_offset, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_drift_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_piecewise, m)?)?;
