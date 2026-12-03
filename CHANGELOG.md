@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.3.0] - 2026-12-03
 
 ### Added
 
@@ -10,9 +10,12 @@ All notable changes to the Sidereon Python interface are documented here.
   `RtklibSppSolution`, `RtklibSppError`, `RtklibFaultExclusion`, `RtklibEpoch`,
   `Sp3.position_rtklib`, `Sp3.transmit_state_rtklib`, `dop_rtklib`,
   `azimuth_elevation_rtklib`, and `ocean_tide_loading_rtklib`.
+  `try_azimuth_elevation_rtklib` raises `SolveError` with input details when
+  the angles are undefined.
 - ARAIM algorithm selection and per-mode status inspection: `AraimAlgorithm`,
   `FaultModeStatus`, `AraimDetailedResult`, `araim_with_algorithm`, and
-  `araim_detailed`.
+  `araim_detailed`. `AraimAlgorithm.MAAST_AUTOMATIC` derives the maximum fault
+  order from event probabilities and the unmonitored-risk threshold.
 - Compensated extreme-tail and Cephes chi-square quantile functions:
   `chi2_inv_accurate`, `chi2_isf_accurate`, `chi2_inv_cephes`, and
   `chi2_isf_cephes`.
@@ -45,7 +48,8 @@ All notable changes to the Sidereon Python interface are documented here.
   `IntegrationMethod`, `IntegratorOptions.method`, `NormalizedQrOptions`,
   `OrbitParameterEstimator`, `OrbitParameterFitOptions.estimator`,
   `FormalOrbitParameterCovariance`, `FormalOrbitParameterFit` (`sigma`,
-  `correlation`), `fit_inertial_orbit_parameters_with_formal_covariance`,
+  `correlation`, `evaluations`),
+  `fit_inertial_orbit_parameters_with_formal_covariance`,
   `fit_inertial_orbit_parameters_with_formal_covariance_and_validity`,
   `fit_sp3_ecef_orbit_parameters_with_formal_covariance`, and
   `fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity`.
@@ -59,25 +63,31 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Upgrade the underlying Rust engine to `sidereon` and `sidereon-core` 4.3.0.
 - GCRS, mean-of-date, and true-of-date rotations and the analytic Sun and Moon
   ephemerides use split TT epochs with EME2000 bias and IAU 2006 precession.
+  GCRS-to-ITRS uses Skyfield's celestial factors.
 - Eckstein–Hechler follows Orekit 13.1.10 arithmetic, preserves supplied
   inclinations, and accepts mean semi-major axes below the reference radius.
 - Spherical-harmonic gravity and solid Earth tides follow Orekit 13.1.10 SI
   recursion and summation order.
 - `rtn_components` uses Orekit's `LOFType.QSW` quaternion rotation.
-- `score_orbit` with default inertial triad uses an 11-record Hermite SP3
-  reference interpolant and IERS 2010 transformation to GCRF.
+- `score_orbit` with the default inertial triad uses up to 11 SP3 records for
+  Hermite reference velocity and the IERS 2010 transformation to GCRF with zero
+  daily EOP corrections and subdaily tidal corrections. UTC sources with an
+  original prediction origin use elapsed SI seconds for prediction horizons.
 - `chi2_inv` and `chi2_isf` default to portable Cephes incomplete-gamma
   inverses with compensated fallback, updating downstream RAIM/FDE, PPP RAIM,
-  EKF/UKF/fusion gates, and reliability MDB thresholds.
+  and EKF, UKF, and fusion gates. ADD monitor thresholds and Baarda w-tests use
+  the Cephes normal quantile, updating reliability MDBs.
 - `araim` defaults to the MAAST 0.4 baseline MHSS algorithm
-  (`AraimAlgorithm.CONSERVATIVE`); `AraimAlgorithm.ADD_FIRST_PASS` selects the
-  ADD v3.0 equations.
+  (`AraimAlgorithm.CONSERVATIVE`) and honours `IntegrityAllocation.max_fault_order`.
+  `AraimAlgorithm.ADD_FIRST_PASS` selects the ADD v3.0 equations. The reported
+  `p_unmonitored` includes unenumerated and geometrically unmonitorable modes.
 - `AraimResult` now compares by value (`==` / `!=`) and is unhashable.
 - GNSS nominal yaw uses Orekit 13.1.10 vector-pair rotation in `[-pi, pi]`,
-  and selected published yaw constants use Hipparchus `FastMath.toRadians`
-  values.
+  and selected default yaw constants use Hipparchus `FastMath.toRadians`
+  values. `gnss_attitude` keeps geometric turn timing.
 - Ground-observer topocentric geometry in `sun_az_el`, `moon_az_el`,
   `observe`, `observe_spk_body`, `moon_elevation_deg`,
   `find_moon_elevation_crossings`, and `find_moon_transits` (Moon rise, set,
@@ -93,13 +103,14 @@ All notable changes to the Sidereon Python interface are documented here.
   `BatchLSEstimator` with matching force models and ephemerides. The defaults
   set `abs_tol=1.0e-6 / 1000.0` km (a `1.0e-6` m position tolerance),
   `min_step=1.0e-3` s, `max_step=300.0` s, and `max_iterations=40`.
-  Under normalized QR, `OrbitParameterFit.iterations` now includes the
-  initial evaluation. Both estimators honour any explicit
-  `integrator_options.method`, which defaults to `None`. If unset,
+  `OrbitParameterFit.iterations` counts Gauss–Newton steps.
+  `FormalOrbitParameterFit.evaluations` gives Orekit's count including the
+  seed for normalized QR and is `None` for column-scaled fits. Both estimators
+  honour any explicit `integrator_options.method`, which defaults to `None`. If unset,
   `integrator=Integrator.RK4` selects RK4. Otherwise normalized QR selects
   DP853 and the column-scaled estimator selects Dormand–Prince 5(4) (DP54).
   To select the 4.2.0 algorithm, pass
-  `estimator=OrbitParameterEstimator.column_scaled()`,
+  `estimator=OrbitParameterEstimator.column_scaled()`, `integrator=Integrator.DP54`,
   `integrator_options=IntegratorOptions()`, and `max_iterations=25`.
 
 ### Fixed
@@ -110,7 +121,7 @@ All notable changes to the Sidereon Python interface are documented here.
   `tropo_zwd_delay_xyz` follow reference arithmetic order.
 - `chi2_inv(0, k)` and `chi2_isf(1, k)` return `0.0` for positive degrees of
   freedom across all variants.
-- Orbit scoring preserves negative-zero bin means when all samples are `-0.0`.
+- Orbit scoring reports a positive-zero clock bin mean when all samples are `-0.0`.
 
 ## [4.2.0] - 2026-11-26
 

@@ -1481,7 +1481,7 @@ fn score_orbit_with_earth_orientation(
 }
 
 /// Compare orbit and clock predictions against a reference SP3 product using an
-/// 11-record Hermite interpolant for the reference orbit and optional Earth orientation
+/// Hermite interpolant through up to 11 reference records and optional Earth orientation
 /// callback `orientation_at(epoch: ClockInstant) -> EarthOrientation`.
 #[pyfunction]
 #[pyo3(signature = (source, reference, satellites, options, orientation_at=None))]

@@ -894,26 +894,18 @@ def test_sp3_merge_input_identity_matches_all_surface_golden_contract():
         )
     # Merge policy identity uses the same exact 10-nanosecond interval rule as
     # the core, including fractional-second intervals.
-    fractional = sidereon.Sp3MergeOptions(
-        target_epoch_interval_s=mutations["fractional_target_epoch_interval_s"]
-    )
-    assert (
-        fractional.target_epoch_interval_s
-        == mutations["fractional_target_epoch_interval_s"]
-    )
+    fractional_interval = mutations["accepted_fractional_target_epoch_interval_s"]
+    fractional = sidereon.Sp3MergeOptions(target_epoch_interval_s=fractional_interval)
+    assert fractional.target_epoch_interval_s == fractional_interval
     assert data.sp3_merge_input_identity([esa, cod], fractional).stable_id
-    off_tick = sidereon.Sp3MergeOptions(target_epoch_interval_s=1.0e-9)
-    with pytest.raises(
-        ValueError,
-        match=(
-            "target_epoch_interval_s 0.000000001 s is not an SP3 epoch interval: "
-            "it is not a whole number of the 10-nanosecond ticks an SP3 epoch states"
-        ),
-    ) as caught:
+    off_tick_interval = mutations["refused_off_tick_target_epoch_interval_s"]
+    off_tick = sidereon.Sp3MergeOptions(target_epoch_interval_s=off_tick_interval)
+    with pytest.raises(ValueError, match="10-nanosecond ticks") as caught:
         data.sp3_merge_input_identity([esa, cod], off_tick)
     assert caught.value.kind == "sp3_epoch_interval"
     assert caught.value.field == "target_epoch_interval_s"
-    assert caught.value.value in {"1e-09", "1e-9"}
+    assert caught.value.reason == "NotWholeTicks"
+    assert float(caught.value.value) == off_tick_interval
     with pytest.raises(ValueError, match="must not be empty"):
         sidereon.Sp3MergeOptions(systems=mutations["empty_systems"])
 

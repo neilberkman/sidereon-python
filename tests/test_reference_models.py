@@ -104,6 +104,10 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
     ]
     azels = [s.azimuth_elevation_rtklib(receiver, sat) for sat in sat_positions]
     exact([list(pair) for pair in azels], fx["azel"])
+    exact(
+        [list(s.try_azimuth_elevation_rtklib(receiver, sat)) for sat in sat_positions],
+        fx["azel"],
+    )
 
     dop_0 = s.dop_rtklib(azels, 0.0)
     exact([dop_0.gdop, dop_0.pdop, dop_0.hdop, dop_0.vdop, dop_0.tdop], fx["dop_0"])
@@ -181,6 +185,34 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
         )
     assert caught.value.kind == "invalid_input"
     assert caught.value.details == {"field": "station position", "reason": "NonFinite"}
+
+
+@pytest.mark.parametrize(
+    ("receiver", "satellite", "field", "reason"),
+    [
+        (
+            [6_378_137.0, 0.0, 0.0],
+            [6_378_137.0, 0.0, 0.0],
+            "satellite",
+            "coincident with receiver",
+        ),
+        ([float("nan"), 0.0, 0.0], [20_000_000.0, 0.0, 0.0], "receiver", "not finite"),
+        ([6_378_137.0, 0.0, 0.0], [float("inf"), 0.0, 0.0], "satellite", "not finite"),
+    ],
+)
+def test_try_azimuth_elevation_rtklib_refuses_undefined_angles(
+    receiver, satellite, field, reason
+):
+    assert all(
+        math.isnan(angle) for angle in s.azimuth_elevation_rtklib(receiver, satellite)
+    )
+    with pytest.raises(s.SolveError) as caught:
+        s.try_azimuth_elevation_rtklib(receiver, satellite)
+    assert caught.value.detail == {
+        "kind": "invalid_input",
+        "field": field,
+        "reason": reason,
+    }
 
 
 def test_rtklib_spp_and_refusals(goldens):
@@ -378,22 +410,32 @@ def test_araim_algorithms_and_detailed_statuses(goldens):
     allocation = s.IntegrityAllocation(
         1.0e-7, 9.8e-8, 2.0e-9, 3.9e-6, 9.0e-8, 8.0e-8, 2, 1.0e-5
     )
+    capped_allocation = s.IntegrityAllocation(
+        1.0e-7, 9.8e-8, 2.0e-9, 3.9e-6, 9.0e-8, 8.0e-8, 0, 1.0e-5
+    )
     status_map = {
         "monitored": s.FaultModeStatus.MONITORED,
         "unmonitorable": s.FaultModeStatus.UNMONITORABLE,
         "removed_in_allocation": s.FaultModeStatus.REMOVED_IN_ALLOCATION,
     }
-    for key, alg in [
-        ("conservative", s.AraimAlgorithm.CONSERVATIVE),
-        ("add_first_pass", s.AraimAlgorithm.ADD_FIRST_PASS),
+    assert s.AraimAlgorithm.default() == s.AraimAlgorithm.CONSERVATIVE
+    assert len(fx["capped_default"]["mode_statuses"]) == 1
+    assert len(fx["maast_automatic"]["mode_statuses"]) > 1
+    for key, alg, alloc in [
+        ("conservative", s.AraimAlgorithm.CONSERVATIVE, allocation),
+        ("capped_default", s.AraimAlgorithm.CONSERVATIVE, capped_allocation),
+        ("maast_automatic", s.AraimAlgorithm.MAAST_AUTOMATIC, capped_allocation),
+        ("add_first_pass", s.AraimAlgorithm.ADD_FIRST_PASS, allocation),
     ]:
         expected = fx[key]
-        res = s.araim_with_algorithm(geometry, ism, allocation, alg)
-        detailed = s.araim_detailed(geometry, ism, allocation, alg)
+        res = s.araim_with_algorithm(geometry, ism, alloc, alg)
+        if alg == s.AraimAlgorithm.CONSERVATIVE:
+            assert s.araim(geometry, ism, alloc) == res
+        detailed = s.araim_detailed(geometry, ism, alloc, alg)
         assert detailed.result == res
         with pytest.raises(TypeError):
             hash(res)
-        assert detailed == s.araim_detailed(geometry, ism, allocation, alg)
+        assert detailed == s.araim_detailed(geometry, ism, alloc, alg)
         assert "AraimDetailedResult" in repr(detailed)
         exact(res.hpl_m, expected["hpl_m"])
         exact(res.vpl_m, expected["vpl_m"])
@@ -1012,9 +1054,10 @@ def test_orbit_parameter_fit_integrator_selection(
         integrator=integrator,
         integrator_options=s.IntegratorOptions(method=method),
     )
-    fit = s.fit_inertial_orbit_parameters_with_formal_covariance(
+    formal = s.fit_inertial_orbit_parameters_with_formal_covariance(
         inertial_fit_samples, "G01", None, options
-    ).fit
+    )
+    fit = formal.fit
     expected = goldens["fits_and_reduced_orbit"]["integrator_fits"][estimator.kind][
         expected_method or default_method
     ]
@@ -1024,6 +1067,11 @@ def test_orbit_parameter_fit_integrator_selection(
     )
     exact(fit.residual_stats.rms_3d_m, expected["rms_3d_m"])
     assert fit.iterations == expected["iterations"]
+    assert formal.evaluations == expected["evaluations"]
+    if estimator.kind == "normalized_qr":
+        assert formal.evaluations == fit.iterations + 1
+    else:
+        assert formal.evaluations is None
 
 
 def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
@@ -1090,6 +1138,11 @@ def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
     )
     assert degraded is None
     assert formal_val == formal
+    assert (
+        formal.evaluations
+        == formal_val.evaluations
+        == fx["inertial_formal"]["evaluations"]
+    )
     cov = formal.formal_covariance
     assert cov is not None
     assert cov == formal_val.formal_covariance
@@ -1132,6 +1185,9 @@ def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
     )
     assert sp3_deg is None
     assert sp3_val == sp3_formal
+    assert (
+        sp3_formal.evaluations == sp3_val.evaluations == fx["sp3_formal"]["evaluations"]
+    )
     assert sp3_formal.formal_covariance is not None
     assert (
         sp3_formal.formal_covariance.degrees_of_freedom

@@ -37,7 +37,7 @@ use sidereon_core::astro::time::scales::TimeScales;
 use sidereon_core::astro::time::{j2000_seconds, Instant, RtklibEpoch, TimeScale};
 use sidereon_core::ephemeris::{BroadcastEphemeris, Sp3};
 use sidereon_core::frame::Wgs84Geodetic;
-use sidereon_core::geometry::{azimuth_elevation_rtklib, dop_rtklib, LineOfSight};
+use sidereon_core::geometry::{dop_rtklib, try_azimuth_elevation_rtklib, LineOfSight};
 use sidereon_core::orbit::{
     fit_gcrs_trust_region, position_velocity_gcrs_at_offset, CalendarEpoch, Elements, Model,
 };
@@ -159,7 +159,7 @@ fn rtklib_section(fixtures: &Path) -> Value {
     ];
     let azels: Vec<[f64; 2]> = sat_positions
         .iter()
-        .map(|&sat| azimuth_elevation_rtklib(receiver, sat))
+        .map(|&sat| try_azimuth_elevation_rtklib(receiver, sat).unwrap())
         .collect();
     let dop_0 = dop_rtklib(&azels, 0.0);
     let dop_10 = dop_rtklib(&azels, 10.0_f64.to_radians());
@@ -357,9 +357,13 @@ fn araim_section() -> Value {
         FaultModeStatus::RemovedInAllocation => "removed_in_allocation",
         _ => unreachable!(),
     };
-    let run = |alg: AraimAlgorithm| {
-        let detailed = araim_detailed(&geometry, &ism, &allocation, alg).unwrap();
-        let simple = araim_with_algorithm(&geometry, &ism, &allocation, alg).unwrap();
+    let capped_allocation = IntegrityAllocation {
+        max_fault_order: 0,
+        ..allocation
+    };
+    let run = |alg: AraimAlgorithm, allocation: &IntegrityAllocation| {
+        let detailed = araim_detailed(&geometry, &ism, allocation, alg).unwrap();
+        let simple = araim_with_algorithm(&geometry, &ism, allocation, alg).unwrap();
         assert_eq!(detailed.result, simple);
         json!({
             "hpl_m": hex(detailed.result.hpl_m),
@@ -399,8 +403,10 @@ fn araim_section() -> Value {
     )
     .unwrap();
     json!({
-        "conservative": run(AraimAlgorithm::Conservative),
-        "add_first_pass": run(AraimAlgorithm::AddFirstPass),
+        "conservative": run(AraimAlgorithm::Conservative, &allocation),
+        "capped_default": run(AraimAlgorithm::default(), &capped_allocation),
+        "maast_automatic": run(AraimAlgorithm::MaastAutomatic, &capped_allocation),
+        "add_first_pass": run(AraimAlgorithm::AddFirstPass, &allocation),
         "small_statuses": small_detailed.mode_statuses.iter().copied().map(status_label).collect::<Vec<_>>(),
     })
 }
@@ -866,14 +872,14 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
             options.estimator = estimator.clone();
             options.integrator_options = IntegratorOptions::default();
             options.integrator_options.method = Some(method);
-            let result = fit_inertial_orbit_parameters_with_formal_covariance(
+            let formal = fit_inertial_orbit_parameters_with_formal_covariance(
                 &samples,
                 "G01".parse().unwrap(),
                 None,
                 &options,
             )
-            .unwrap()
-            .fit;
+            .unwrap();
+            let result = &formal.fit;
             methods.insert(
                 name,
                 json!({
@@ -882,6 +888,7 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
                         hexes(&result.initial_state.velocity_array()),
                     ],
                     "iterations": result.iterations,
+                    "evaluations": formal.evaluations,
                     "rms_3d_m": hex(result.residual_stats.rms_3d_m),
                 }),
             );
@@ -1005,6 +1012,7 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
         "inertial_samples": samples.iter().map(|s| hexes(&s.position_gcrf_m)).collect::<Vec<_>>(),
         "integrator_fits": integrator_fits,
         "inertial_formal": {
+            "evaluations": formal_fit.evaluations,
             "matrix": (0..formal_cov.matrix.nrows())
                 .map(|r| {
                     Value::Array(
@@ -1034,6 +1042,7 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
             "sigma_x_km": hex(zero_dof.sigma("x_km").unwrap()),
         },
         "sp3_formal": {
+            "evaluations": sp3_formal.evaluations,
             "degrees_of_freedom": sp3_cov.degrees_of_freedom,
             "variance_factor": sp3_cov.variance_factor.map(hex),
             "sigma_x_km": hex(sp3_formal.sigma("x_km").unwrap()),

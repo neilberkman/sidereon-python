@@ -101,6 +101,7 @@ from ._sidereon import (
     araim_detailed,
     araim_with_algorithm,
     azimuth_elevation_rtklib,
+    try_azimuth_elevation_rtklib,
     brouwer_lyddane_mean_elements_with_orekit_terms,
     brouwer_lyddane_osculating_elements_with_orekit_terms,
     chi2_inv_accurate,
@@ -2011,6 +2012,7 @@ __all__ = [
     "solve_rtklib",
     "dop_rtklib",
     "azimuth_elevation_rtklib",
+    "try_azimuth_elevation_rtklib",
     "ocean_tide_loading_rtklib",
     "AraimAlgorithm",
     "FaultModeStatus",
@@ -3867,4 +3869,4 @@ try:
 
     __version__ = _pkg_version("sidereon")
 except Exception:  # package metadata unavailable (e.g. running from a source tree)
-    __version__ = "4.2.0"
+    __version__ = "4.3.0"
