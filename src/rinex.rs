@@ -683,7 +683,7 @@ impl PyObservationKind {
 #[pyclass(module = "sidereon._sidereon", name = "ObsEpochTime")]
 #[derive(Clone, Copy, Debug)]
 pub struct PyObsEpochTime {
-    inner: CoreObsEpochTime,
+    pub(crate) inner: CoreObsEpochTime,
 }
 
 impl From<CoreObsEpochTime> for PyObsEpochTime {
@@ -692,8 +692,82 @@ impl From<CoreObsEpochTime> for PyObsEpochTime {
     }
 }
 
+impl PyObsEpochTime {
+    pub(crate) fn checked(self) -> PyResult<CoreObsEpochTime> {
+        use sidereon_core::astro::time::{
+            civil_from_julian_day_number, scales::julian_day_number, ExactEpoch, TimeScales,
+        };
+
+        let t = self.inner;
+        let (month, day) = (i32::from(t.month), i32::from(t.day));
+        let (hour, minute) = (i32::from(t.hour), i32::from(t.minute));
+        // ExactEpoch accepts clock overflow. An observation retains the original
+        // calendar fields, so they must already name a valid time of day.
+        let valid = hour < 24
+            && minute < 60
+            && (0.0..61.0).contains(&t.second)
+            && ExactEpoch::from_civil(t.year, month, day, hour, minute, t.second).is_some();
+        if !valid {
+            return Err(PyValueError::new_err("invalid civil observation epoch"));
+        }
+        if t.second >= 60.0 {
+            // The scale is unspecified. GLONASST 02:59:60 is 23:59:60 UTC
+            // on the preceding date. Shift the date without carrying the leap.
+            let (y, m, d, h) = if hour == 2 && t.year >= 1960 {
+                let (y, m, d) =
+                    civil_from_julian_day_number(julian_day_number(t.year, month, day) - 1);
+                (y as i32, m as i32, d as i32, 23)
+            } else {
+                (t.year, month, day, hour)
+            };
+            TimeScales::from_utc(y, m, d, h, minute, t.second)
+                .map_err(|_| PyValueError::new_err("invalid civil observation epoch"))?;
+        }
+        Ok(t)
+    }
+}
+
+// Keep integer range errors in the same exception family as calendar errors.
+fn civil_number<'py, T: FromPyObject<'py>>(value: &Bound<'py, PyAny>) -> PyResult<T> {
+    value.extract().map_err(|err| {
+        if err.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) {
+            PyValueError::new_err("invalid civil observation epoch")
+        } else {
+            err
+        }
+    })
+}
+
+fn civil_integer<T: TryFrom<i64>>(value: &Bound<'_, PyAny>) -> PyResult<T> {
+    T::try_from(civil_number::<i64>(value)?)
+        .map_err(|_| PyValueError::new_err("invalid civil observation epoch"))
+}
+
 #[pymethods]
 impl PyObsEpochTime {
+    /// Civil label in the observation time scale.
+    #[new]
+    #[pyo3(signature = (year, month, day, hour=0, minute=0, second=0.0))]
+    fn new(
+        #[pyo3(from_py_with = civil_integer)] year: i32,
+        #[pyo3(from_py_with = civil_integer)] month: u8,
+        #[pyo3(from_py_with = civil_integer)] day: u8,
+        #[pyo3(from_py_with = civil_integer)] hour: u8,
+        #[pyo3(from_py_with = civil_integer)] minute: u8,
+        #[pyo3(from_py_with = civil_number)] second: f64,
+    ) -> PyResult<Self> {
+        let epoch = Self::from(CoreObsEpochTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+        });
+        epoch.checked()?;
+        Ok(epoch)
+    }
+
     /// Calendar year in the file time scale.
     #[getter]
     fn year(&self) -> i32 {

@@ -17,13 +17,15 @@ use sidereon_core::astro::events::eclipse as core_eclipse;
 use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
 use sidereon_core::geometry::{
     self as core_geometry, dop_rtklib as core_dop_rtklib,
-    dop_with_convention as core_dop_with_convention, DopError, DopOptions,
+    dop_with_convention as core_dop_with_convention, DopError as CoreDopError, DopOptions,
     DopWeighting as CoreDopWeighting, EnuConvention, LineOfSight, VisibilityOptions, Wgs84Geodetic,
 };
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::marshal::{fixed_array, rows3_from_array, EmptyPolicy, FinitePolicy, PyGnssSystem};
 use crate::{np_array, to_solve_err, PySp3};
+
+mod rtklib_rank;
 
 fn ensure_finite(name: &str, value: f64) -> PyResult<f64> {
     if value.is_finite() {
@@ -97,13 +99,13 @@ fn dop_from_los(
 ) -> PyResult<PyDop> {
     match core_geometry::dop(los, weights, Wgs84Geodetic::try_from(receiver)?) {
         Ok(dop) => Ok(PyDop::from(dop)),
-        Err(DopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
+        Err(CoreDopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
             "invalid DOP input {field}: {reason}"
         ))),
-        Err(DopError::TooFewSatellites) => Err(PyValueError::new_err(
+        Err(CoreDopError::TooFewSatellites) => Err(PyValueError::new_err(
             "at least four geometry rows are required",
         )),
-        Err(DopError::Singular) => Err(to_solve_err(DopError::Singular)),
+        Err(CoreDopError::Singular) => Err(to_solve_err(CoreDopError::Singular)),
     }
 }
 
@@ -1041,13 +1043,13 @@ fn gnss_dop_with_convention(
         convention.into(),
     ) {
         Ok(dop) => Ok(PyDop::from(dop)),
-        Err(DopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
+        Err(CoreDopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
             "invalid DOP input {field}: {reason}"
         ))),
-        Err(DopError::TooFewSatellites) => Err(PyValueError::new_err(
+        Err(CoreDopError::TooFewSatellites) => Err(PyValueError::new_err(
             "at least four geometry rows are required",
         )),
-        Err(DopError::Singular) => Err(to_solve_err(DopError::Singular)),
+        Err(CoreDopError::Singular) => Err(to_solve_err(CoreDopError::Singular)),
     }
 }
 
@@ -1361,6 +1363,50 @@ fn dop_rtklib(azimuth_elevation_rad: Vec<[f64; 2]>, elevation_mask_rad: f64) -> 
     core_dop_rtklib(&azimuth_elevation_rad, elevation_mask_rad).into()
 }
 
+pyo3::create_exception!(
+    _sidereon,
+    DopError,
+    crate::SolveError,
+    "Dilution of precision is undefined for the supplied geometry."
+);
+
+/// RTKLIB dilution of precision, raising DopError for undefined geometry.
+#[pyfunction]
+fn try_dop_rtklib(
+    azimuth_elevation_rad: Vec<[f64; 2]>,
+    elevation_mask_rad: f64,
+) -> PyResult<PyDop> {
+    core_geometry::try_dop_rtklib(&azimuth_elevation_rad, elevation_mask_rad)
+        .and_then(|dop| {
+            let eligible = azimuth_elevation_rad
+                .iter()
+                .copied()
+                .take(sidereon_core::rtk_filter::RTKLIB_MAXSAT)
+                .filter(|&[_, el]| el > 0.0 && el >= elevation_mask_rad);
+            if rtklib_rank::full_rank(eligible) {
+                Ok(dop)
+            } else {
+                Err(CoreDopError::Singular)
+            }
+        })
+        .map(Into::into)
+        .map_err(|error| {
+            let exc = DopError::new_err(error.to_string());
+            match error {
+                CoreDopError::InvalidInput { field, reason } => {
+                    crate::binding_error(exc, "invalid_input", |detail| {
+                        detail.set_item("field", field)?;
+                        detail.set_item("reason", reason)
+                    })
+                }
+                CoreDopError::TooFewSatellites => {
+                    crate::binding_error(exc, "too_few_satellites", |_| Ok(()))
+                }
+                CoreDopError::Singular => crate::binding_error(exc, "singular", |_| Ok(())),
+            }
+        })
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEclipseStatus>()?;
     m.add_class::<PyEarthShadowModel>()?;
@@ -1385,5 +1431,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(gnss_dop_at_epoch, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_dop_series_uniform, m)?)?;
     m.add_function(wrap_pyfunction!(dop_rtklib, m)?)?;
+    m.add("DopError", m.py().get_type::<DopError>())?;
+    m.add_function(wrap_pyfunction!(try_dop_rtklib, m)?)?;
     Ok(())
 }

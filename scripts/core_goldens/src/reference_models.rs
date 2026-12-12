@@ -67,6 +67,75 @@ fn rows3(matrix: [[f64; 3]; 3]) -> Vec<Value> {
     matrix.iter().map(|row| hexes(row)).collect()
 }
 
+fn galileo_msm(nav: &BroadcastEphemeris) -> Value {
+    use sidereon_core::positioning::{
+        spp_inputs_from_rtcm_msm, GalileoIonosphereModel, RinexSppOptions,
+    };
+    use sidereon_core::rinex::observations::ObsEpochTime;
+    use sidereon_core::rtcm::{MsmHeader, MsmKind, MsmMessage, MsmSatellite, MsmSignal};
+
+    let message = MsmMessage {
+        message_number: 1094,
+        system: GnssSystem::Galileo,
+        kind: MsmKind::Msm4,
+        header: MsmHeader {
+            reference_station_id: 1,
+            epoch_time: 345600000,
+            multiple_message: false,
+            iods: 0,
+            reserved: 0,
+            clock_steering: 0,
+            external_clock: 0,
+            divergence_free_smoothing: false,
+            smoothing_interval: 0,
+        },
+        satellites: vec![MsmSatellite {
+            id: 5,
+            rough_range_ms: Some(80),
+            rough_range_mod1: 200,
+            extended_info: None,
+            rough_phase_range_rate_m_s: None,
+        }],
+        signals: vec![MsmSignal {
+            satellite_id: 5,
+            signal_id: 2,
+            fine_pseudorange: Some(100),
+            fine_phase_range: Some(200),
+            lock_time_indicator: Some(5),
+            half_cycle_ambiguity: Some(false),
+            cnr: Some(30),
+            fine_phase_range_rate: None,
+        }],
+        signal_mask: 1 << 30,
+        trailing_bits: vec![],
+    };
+    let options = RinexSppOptions::new(SignalPolicy::default_for(3.05).unwrap())
+        .with_corrections(Corrections {
+            ionosphere: true,
+            troposphere: false,
+        })
+        .with_galileo_ionosphere(GalileoIonosphereModel::NequickG);
+    let epoch = ObsEpochTime {
+        year: 2020,
+        month: 6,
+        day: 25,
+        hour: 0,
+        minute: 0,
+        second: 0.0,
+    };
+    let epochs = spp_inputs_from_rtcm_msm(&[message], nav, &options, |_, _| {
+        Some((646_272_000.0, epoch))
+    })
+    .unwrap();
+    let inputs = &epochs[0].inputs;
+    let coeffs = inputs.galileo_nequick.as_ref().unwrap();
+    json!({
+        "coefficients": hexes(&[coeffs.ai0, coeffs.ai1, coeffs.ai2]),
+        "pseudorange_m": hex(inputs.observations[0].pseudorange_m),
+        "day_of_year": hex(inputs.day_of_year),
+    })
+}
+
 fn rtklib_section(fixtures: &Path) -> Value {
     let e0 = RtklibEpoch::new(646_272_000, 0.25).unwrap();
     let e1 = e0.checked_add_seconds(1.875).unwrap();
@@ -194,6 +263,46 @@ fn rtklib_section(fixtures: &Path) -> Value {
     };
     let ocean_disp = ocean_tide_loading_rtklib(&receiver, 2024, 6, 15, 12.5, &blq).unwrap();
 
+    let arg2 =
+        sidereon_core::tides::ocean_tide_loading_arg2(&receiver, 2024, 6, 15, 12.5, &blq).unwrap();
+    let mut state = [2.5, -0.0, -1.25];
+    let mut covariance = [4.0, 0.2, 0.125, 0.2, 1.0, 0.3, 0.125, 0.3, 2.0];
+    sidereon_core::precise_positioning::ppp_filter_update(
+        &mut state,
+        &mut covariance,
+        &[1.0, 0.0, -0.25, -0.5, 0.0, 1.0],
+        &[1.1, -2.3],
+        &[1.0, 0.15, 0.15, 0.75],
+    )
+    .unwrap();
+
+    use sidereon_core::positioning::{
+        solve_spp_from_rinex_obs_exact_with_policy, GalileoIonosphereModel, RinexSppOptions,
+    };
+    let rinex_position = |model| {
+        let options = RinexSppOptions::default_for(&obs_doc)
+            .unwrap()
+            .with_corrections(Corrections {
+                ionosphere: true,
+                troposphere: true,
+            })
+            .with_galileo_ionosphere(model);
+        let epochs = solve_spp_from_rinex_obs_exact_with_policy(
+            &nav,
+            &obs_doc,
+            &options,
+            true,
+            crate::default_policy(),
+        )
+        .unwrap();
+        let solution = epochs[0].solution.as_ref().unwrap();
+        assert!(solution
+            .used_sats
+            .iter()
+            .any(|sat| sat.system == GnssSystem::Galileo));
+        hexes(&crate::position(solution))
+    };
+
     let format_spp = |sol: &sidereon_core::positioning::RtklibSppSolution| {
         json!({
             "position_m": hexes(&sol.position_m),
@@ -235,6 +344,12 @@ fn rtklib_section(fixtures: &Path) -> Value {
         "dop_0": hexes(&[dop_0.gdop, dop_0.pdop, dop_0.hdop, dop_0.vdop, dop_0.tdop]),
         "dop_10": hexes(&[dop_10.gdop, dop_10.pdop, dop_10.hdop, dop_10.vdop, dop_10.tdop]),
         "ocean_tide_m": hexes(&ocean_disp),
+        "arg2_m": hexes(&arg2),
+        "ppp_state": hexes(&state),
+        "ppp_covariance": hexes(&covariance),
+        "gps_klobuchar": rinex_position(GalileoIonosphereModel::GpsKlobuchar),
+        "nequick_g": rinex_position(GalileoIonosphereModel::NequickG),
+        "galileo_msm": galileo_msm(&nav),
     })
 }
 
@@ -1068,9 +1183,26 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
     })
 }
 
+fn geodesics_and_time() -> Value {
+    use sidereon_core::astro::time::{tai_to_utc_jd, try_find_leap_seconds, utc_to_tai_jd};
+    use sidereon_core::geodesic::{geodesic_direct_detailed, geodesic_inverse_detailed};
+
+    let d = geodesic_direct_detailed(48.2, 179.5, 76.0, 765432.1).unwrap();
+    let i = geodesic_inverse_detailed(-41.32, 174.81, 40.96, -5.50).unwrap();
+    let tai = utc_to_tai_jd([0.99999, 2457753.5]).unwrap();
+    json!({
+        "direct": hexes(&[d.lat2_deg, d.lon2_deg, d.azi2_deg, d.s12_m, d.a12_deg, d.m12_m, d.scale12, d.scale21]),
+        "inverse": hexes(&[i.s12_m, i.azi1_deg, i.azi2_deg, i.a12_deg, i.m12_m, i.scale12, i.scale21]),
+        "tai": hexes(&tai),
+        "utc": hexes(&tai_to_utc_jd(tai).unwrap()),
+        "offset": hex(try_find_leap_seconds(2437000.25).unwrap()),
+    })
+}
+
 pub fn section(fixtures: &Path) -> Value {
     json!({
         "rtklib": rtklib_section(fixtures),
+        "geodesics_and_time": geodesics_and_time(),
         "araim": araim_section(),
         "chi2": chi2_section(),
         "attitude": attitude_section(),

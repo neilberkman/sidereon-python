@@ -280,14 +280,18 @@ The Python package mirrors the full breadth of the engine.
   verification (`check_continuity` and `continuity_verdict`), scale-aware
   time (UTC/TAI/TT/TDB/UT1 and the GNSS
   system times) with leap-second handling, and Earth orientation parameters
-  (EOP).
+  (EOP). `try_find_leap_seconds` checks the UTC date before returning TAI
+  minus UTC. `utc_to_tai_jd` and `tai_to_utc_jd` preserve the order of a
+  two-part Julian date across leap seconds.
 - **Timing and clocks:** Allan-family stability analysis (ADEV/MDEV/HDEV/TDEV)
   and power-law clock-noise identification with a five-coefficient fit
   (IEEE 1139).
 - **Estimation and detection:** scalar Kalman and alpha-beta trackers,
   innovation gating, MAD statistics, CFAR detection thresholds, and
   source localization (ToA/TDOA) from arrival times at known sensors.
-- **Geodesy and monitoring:** geodesic direct and inverse problems (Karney),
+- **Geodesy and monitoring:** Karney geodesics on WGS84,
+  including `geodesic_direct_detailed` and `geodesic_inverse_detailed` for
+  auxiliary arc, reduced length and both geodesic scales,
   an epoch-aware terrestrial reference frame catalog with published ITRF and
   ETRF Helmert parameter sets, station velocity (MIDAS), trajectory
   fitting with seasonal terms and offsets, step detection, network motion
@@ -548,6 +552,31 @@ independently.
   `ocean_tide_loading_rtklib` expose RTKLIB's DOP, topocentric angles, and
   HARDISP ocean tide loading. `try_azimuth_elevation_rtklib` raises
   `SolveError` with `invalid_input` detail for undefined angles.
+  `try_dop_rtklib` raises `DopError` for invalid, insufficient or singular
+  geometry. `ocean_tide_loading` uses HARDISP by default. Use
+  `ocean_tide_loading_arg2` for the eleven-constituent IERS model.
+- **Galileo code corrections** in `RinexSppOptions` default to
+  `GalileoIonosphereModel.GPS_KLOBUCHAR`. Select `NEQUICK_G` with
+  `galileo_ionosphere` or `with_galileo_ionosphere` to use broadcast
+  `GAL` coefficients. Missing coefficients identify the affected epoch.
+  Both `spp_inputs_from_rinex_obs` and `spp_inputs_from_rtcm_msm` return
+  epochs whose `inputs` are ready for an SPP solve. For RTCM, supply a
+  `SignalPolicy` and a `map_epoch(system, epoch_time)` callback returning
+  J2000 seconds and an `ObsEpochTime`, or `None` to skip that group.
+  Civil labels retain UTC and GLONASS leap seconds. Invalid dates and
+  out-of-range clock fields raise `ValueError`.
+- **Sequential positioning** uses `ppp_filter_update` to update a float64 state
+  vector and covariance in place. Use aligned, writable outputs with no
+  overlapping bytes. Disjoint views of one array are valid. Each design
+  column corresponds to one innovation. Packed measurements are accepted.
+  A singular innovation covariance raises `PppFilterError` with
+  `singular_innovation` detail and leaves both outputs unchanged.
+  For static or kinematic RTK, construct `RtklibRelpos` with
+  `RelposOptions`, setting `base_ecef_m`, `dynamics=False` and
+  `glonass_ambiguity_mode=RelposGlonassAmbiguityMode.OFF`. Pass each
+  `RelposEpoch` to `update` with rover observations first, then base
+  observations, and a `RelposRoverFix`. Check `status` before reading the
+  fixed solution. The state and covariance arrays are independent copies.
 - **ARAIM and chi-square:** `araim_with_algorithm` and `araim_detailed` select
   `AraimAlgorithm.CONSERVATIVE` (the default MAAST 0.4 baseline using the caller's
   `max_fault_order`), `AraimAlgorithm.MAAST_AUTOMATIC` (fault order derived from

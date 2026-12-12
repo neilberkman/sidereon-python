@@ -1111,6 +1111,48 @@ def geodesic_inverse(
     lat2_deg: float,
     lon2_deg: float,
 ) -> tuple[float, float, float]: ...
+
+class GeodesicDirectResult:
+    @property
+    def lat2_deg(self) -> float: ...
+    @property
+    def lon2_deg(self) -> float: ...
+    @property
+    def azi2_deg(self) -> float: ...
+    @property
+    def s12_m(self) -> float: ...
+    @property
+    def a12_deg(self) -> float: ...
+    @property
+    def m12_m(self) -> float: ...
+    @property
+    def scale12(self) -> float: ...
+    @property
+    def scale21(self) -> float: ...
+
+def geodesic_direct_detailed(
+    lat1_deg: float, lon1_deg: float, azi1_deg: float, s12_m: float
+) -> GeodesicDirectResult: ...
+
+class GeodesicInverseResult:
+    @property
+    def s12_m(self) -> float: ...
+    @property
+    def azi1_deg(self) -> float: ...
+    @property
+    def azi2_deg(self) -> float: ...
+    @property
+    def a12_deg(self) -> float: ...
+    @property
+    def m12_m(self) -> float: ...
+    @property
+    def scale12(self) -> float: ...
+    @property
+    def scale21(self) -> float: ...
+
+def geodesic_inverse_detailed(
+    lat1_deg: float, lon1_deg: float, lat2_deg: float, lon2_deg: float
+) -> GeodesicInverseResult: ...
 def geodesic_direct(
     lat1_deg: float,
     lon1_deg: float,
@@ -2684,6 +2726,15 @@ CYCLE_SLIP_FLAG: int
 class ObsEpochTime:
     """Civil OBS epoch in the file's own time scale, with no leap shifting."""
 
+    def __init__(
+        self,
+        year: int,
+        month: int,
+        day: int,
+        hour: int = ...,
+        minute: int = ...,
+        second: float = ...,
+    ) -> None: ...
     @property
     def year(self) -> int: ...
     @property
@@ -5591,6 +5642,15 @@ class TroposphereModel:
     def label(self) -> str: ...
     def __repr__(self) -> str: ...
 
+class GalileoNequickCoeffs:
+    def __init__(self, ai0: float, ai1: float, ai2: float) -> None: ...
+    @property
+    def ai0(self) -> float: ...
+    @property
+    def ai1(self) -> float: ...
+    @property
+    def ai2(self) -> float: ...
+
 class SppConfig:
     """Complete typed input bundle for an SPP solve."""
 
@@ -5610,7 +5670,12 @@ class SppConfig:
         pseudorange_code: PseudorangeCode = ...,
         qzss_clock: QzssClock = ...,
         troposphere_model: TroposphereModel = ...,
+        galileo_nequick: GalileoNequickCoeffs | None = ...,
     ) -> None: ...
+    @property
+    def galileo_nequick(self) -> GalileoNequickCoeffs | None: ...
+    @property
+    def observations(self) -> list[SppObservation]: ...
     @property
     def observation_count(self) -> int: ...
     @property
@@ -5635,12 +5700,16 @@ class SppConfig:
     @property
     def troposphere_model(self) -> TroposphereModel: ...
 
+class GalileoIonosphereModel:
+    GPS_KLOBUCHAR: GalileoIonosphereModel
+    NEQUICK_G: GalileoIonosphereModel
+
 class RinexSppOptions:
-    """Options for assembling RINEX OBS epochs into SPP inputs."""
+    """Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs."""
 
     def __init__(
         self,
-        obs: RinexObs,
+        obs: RinexObs | None = ...,
         signal_policy: SignalPolicy | None = ...,
         corrections: SppCorrections | None = ...,
         initial_guess: Sequence[float] | None = ...,
@@ -5649,16 +5718,34 @@ class RinexSppOptions:
         robust: SppRobustConfig | None = ...,
         qzss_clock: QzssClock = ...,
         troposphere_model: TroposphereModel = ...,
+        galileo_ionosphere: GalileoIonosphereModel = ...,
     ) -> None: ...
+    def with_galileo_ionosphere(
+        self, model: GalileoIonosphereModel
+    ) -> RinexSppOptions: ...
+    @property
+    def galileo_ionosphere(self) -> GalileoIonosphereModel: ...
     @property
     def qzss_clock(self) -> QzssClock: ...
     @property
     def troposphere_model(self) -> TroposphereModel: ...
     def __repr__(self) -> str: ...
 
+class RtcmSppEpochInputs:
+    @property
+    def epoch_index(self) -> int: ...
+    @property
+    def epoch(self) -> ObsEpochTime: ...
+    @property
+    def inputs(self) -> SppConfig: ...
+
 class RinexSppEpochInputs:
     """One assembled RINEX OBS epoch and its SPP input bundle."""
 
+    @property
+    def inputs(self) -> SppConfig: ...
+    @property
+    def exact_receive_epoch(self) -> ExactEpoch | None: ...
     @property
     def epoch_index(self) -> int: ...
     @property
@@ -6261,6 +6348,273 @@ class RtkArcPreprocessing:
     @property
     def elevation_mask_deg(self) -> float | None: ...
     def __repr__(self) -> str: ...
+
+RTKLIB_MAXSAT: int
+
+def rtklib_satellite_number(system: GnssSystem, prn: int) -> int | None: ...
+def rtklib_satellite_system(sat: int) -> tuple[GnssSystem, int] | None: ...
+
+class RelposError(SolveError):
+    detail: dict[str, Any]
+
+class RelposMode:
+    KINEMATIC: RelposMode
+    STATIC: RelposMode
+
+class RelposAmbiguityMode:
+    OFF: RelposAmbiguityMode
+    CONTINUOUS: RelposAmbiguityMode
+    INSTANTANEOUS: RelposAmbiguityMode
+    FIX_AND_HOLD: RelposAmbiguityMode
+
+class RelposGlonassAmbiguityMode:
+    OFF: RelposGlonassAmbiguityMode
+    ON: RelposGlonassAmbiguityMode
+    AUTOCAL: RelposGlonassAmbiguityMode
+    FIX_AND_HOLD: RelposGlonassAmbiguityMode
+
+class RelposReceiver:
+    ROVER: RelposReceiver
+    BASE: RelposReceiver
+
+class RelposStatus:
+    NONE: RelposStatus
+    FIXED: RelposStatus
+    FLOAT: RelposStatus
+    DIFFERENTIAL: RelposStatus
+    SINGLE: RelposStatus
+    def rtklib_code(self) -> int: ...
+    @staticmethod
+    def from_rtklib_code(code: int) -> RelposStatus | None: ...
+
+class RelposOptions:
+    def __init__(
+        self,
+        *,
+        mode: RelposMode | None = None,
+        systems: Sequence[GnssSystem] | None = None,
+        ambiguity_mode: RelposAmbiguityMode | None = None,
+        glonass_ambiguity_mode: RelposGlonassAmbiguityMode | None = None,
+        dynamics: bool | None = None,
+        frequencies: int | None = None,
+        elevation_mask_rad: float | None = None,
+        beidou_ambiguities: bool | None = None,
+        ambiguity_filter: bool | None = None,
+        max_outage: int | None = None,
+        min_lock: int | None = None,
+        min_fix_satellites: int | None = None,
+        min_hold_satellites: int | None = None,
+        min_drop_satellites: int | None = None,
+        min_fix: int | None = None,
+        code_phase_ratio: Sequence[float] | None = None,
+        phase_error_m: float | None = None,
+        phase_error_elevation_m: float | None = None,
+        phase_error_baseline_m: float | None = None,
+        satellite_clock_stability: float | None = None,
+        initial_bias_std_cycles: float | None = None,
+        bias_process_noise: float | None = None,
+        ratio_threshold: float | None = None,
+        max_position_variance_m2: float | None = None,
+        min_ratio_threshold: float | None = None,
+        max_ratio_threshold: float | None = None,
+        ambiguity_elevation_mask_rad: float | None = None,
+        hold_elevation_mask_rad: float | None = None,
+        slip_threshold_m: float | None = None,
+        hold_variance_cycles2: float | None = None,
+        max_age_s: float | None = None,
+        max_innovation_m: Sequence[float] | None = None,
+        iterations: int | None = None,
+        base_ecef_m: Sequence[float] | None = None,
+        solid_earth_tide: bool | None = None,
+        antenna_offset_enu_m: Sequence[Sequence[Sequence[float]]] | None = None,
+        antenna_delta_enu_m: Sequence[Sequence[float]] | None = None,
+    ) -> None: ...
+    @staticmethod
+    def default() -> RelposOptions: ...
+    @property
+    def mode(self) -> RelposMode: ...
+    @property
+    def systems(self) -> list[GnssSystem]: ...
+    @property
+    def ambiguity_mode(self) -> RelposAmbiguityMode: ...
+    @property
+    def glonass_ambiguity_mode(self) -> RelposGlonassAmbiguityMode: ...
+    @property
+    def dynamics(self) -> bool: ...
+    @property
+    def frequencies(self) -> int: ...
+    @property
+    def elevation_mask_rad(self) -> float: ...
+    @property
+    def beidou_ambiguities(self) -> bool: ...
+    @property
+    def ambiguity_filter(self) -> bool: ...
+    @property
+    def max_outage(self) -> int: ...
+    @property
+    def min_lock(self) -> int: ...
+    @property
+    def min_fix_satellites(self) -> int: ...
+    @property
+    def min_hold_satellites(self) -> int: ...
+    @property
+    def min_drop_satellites(self) -> int: ...
+    @property
+    def min_fix(self) -> int: ...
+    @property
+    def code_phase_ratio(self) -> list[float]: ...
+    @property
+    def phase_error_m(self) -> float: ...
+    @property
+    def phase_error_elevation_m(self) -> float: ...
+    @property
+    def phase_error_baseline_m(self) -> float: ...
+    @property
+    def satellite_clock_stability(self) -> float: ...
+    @property
+    def initial_bias_std_cycles(self) -> float: ...
+    @property
+    def bias_process_noise(self) -> float: ...
+    @property
+    def ratio_threshold(self) -> float: ...
+    @property
+    def max_position_variance_m2(self) -> float: ...
+    @property
+    def min_ratio_threshold(self) -> float: ...
+    @property
+    def max_ratio_threshold(self) -> float: ...
+    @property
+    def ambiguity_elevation_mask_rad(self) -> float: ...
+    @property
+    def hold_elevation_mask_rad(self) -> float: ...
+    @property
+    def slip_threshold_m(self) -> float: ...
+    @property
+    def hold_variance_cycles2(self) -> float: ...
+    @property
+    def max_age_s(self) -> float: ...
+    @property
+    def max_innovation_m(self) -> list[float]: ...
+    @property
+    def iterations(self) -> int: ...
+    @property
+    def base_ecef_m(self) -> list[float]: ...
+    @property
+    def solid_earth_tide(self) -> bool: ...
+    @property
+    def antenna_offset_enu_m(self) -> list[list[list[float]]]: ...
+    @property
+    def antenna_delta_enu_m(self) -> list[list[float]]: ...
+
+class RelposObservation:
+    def __init__(
+        self,
+        system: GnssSystem,
+        prn: int,
+        receiver: RelposReceiver,
+        time: RtklibEpoch,
+        *,
+        codes: Sequence[int] | None = None,
+        lli: Sequence[int] | None = None,
+        frequency_hz: Sequence[float] | None = None,
+        carrier_phase_cycles: Sequence[float] | None = None,
+        pseudorange_m: Sequence[float] | None = None,
+        satellite_position_m: Sequence[float] | None = None,
+        satellite_clock_s: float | None = None,
+        ephemeris_variance_m2: float | None = None,
+        satellite_health: int | None = None,
+    ) -> None: ...
+    @property
+    def system(self) -> GnssSystem: ...
+    @property
+    def prn(self) -> int: ...
+    @property
+    def receiver(self) -> RelposReceiver: ...
+    @property
+    def time(self) -> RtklibEpoch: ...
+    @property
+    def codes(self) -> bytes: ...
+    @property
+    def lli(self) -> bytes: ...
+    @property
+    def frequency_hz(self) -> list[float]: ...
+    @property
+    def carrier_phase_cycles(self) -> list[float]: ...
+    @property
+    def pseudorange_m(self) -> list[float]: ...
+    @property
+    def satellite_position_m(self) -> list[float]: ...
+    @property
+    def satellite_clock_s(self) -> float: ...
+    @property
+    def ephemeris_variance_m2(self) -> float: ...
+    @property
+    def satellite_health(self) -> int: ...
+
+class RelposRoverFix:
+    def __init__(
+        self,
+        solved: bool,
+        time: RtklibEpoch,
+        ecef_m: Sequence[float],
+        *,
+        status: RelposStatus | None = None,
+        satellites: int | None = None,
+        ratio: float | None = None,
+        azimuth_elevation_rad: Sequence[Sequence[float]] | None = None,
+    ) -> None: ...
+    @property
+    def solved(self) -> bool: ...
+    @property
+    def time(self) -> RtklibEpoch: ...
+    @property
+    def ecef_m(self) -> list[float]: ...
+    @property
+    def status(self) -> RelposStatus: ...
+    @property
+    def satellites(self) -> int: ...
+    @property
+    def ratio(self) -> float: ...
+    @property
+    def azimuth_elevation_rad(self) -> list[list[float]]: ...
+
+class RelposEpoch:
+    def __init__(
+        self,
+        observations: Sequence[RelposObservation],
+        rover_fix: RelposRoverFix,
+    ) -> None: ...
+    @property
+    def observations(self) -> list[RelposObservation]: ...
+    @property
+    def rover_fix(self) -> RelposRoverFix: ...
+
+class RtklibRelpos:
+    def __init__(self, options: RelposOptions) -> None: ...
+    def update(self, epoch: RelposEpoch) -> bool: ...
+    def valid_satellite(self, sat: int, frequency: int) -> bool: ...
+    @property
+    def state(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def covariance(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def fixed_state(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def fixed_covariance(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position_ecef_m(self) -> list[float]: ...
+    @property
+    def status(self) -> RelposStatus: ...
+    @property
+    def satellites(self) -> int: ...
+    @property
+    def ratio(self) -> float: ...
+    @property
+    def fix_count(self) -> int: ...
+    @property
+    def base_ecef_m(self) -> list[float]: ...
+    @property
+    def relative_epochs(self) -> int: ...
 
 class RtkArcConfig:
     """Complete typed configuration for a sequential RTK arc solve."""
@@ -9264,6 +9618,14 @@ def spp_inputs_from_rinex_obs(
     *,
     broadcast_context: BroadcastEphemeris | None = ...,
 ) -> list[RinexSppEpochInputs]: ...
+def spp_inputs_from_rtcm_msm(
+    source: Sp3 | BroadcastEphemeris,
+    messages: Sequence[RtcmMsmMessage],
+    options: RinexSppOptions,
+    map_epoch: Callable[[GnssSystem, int], tuple[float, ObsEpochTime] | None],
+    *,
+    broadcast_context: BroadcastEphemeris | None = ...,
+) -> list[RtcmSppEpochInputs]: ...
 def solve_spp_from_rinex_obs(
     source: Sp3 | BroadcastEphemeris,
     obs: RinexObs,
@@ -9286,6 +9648,17 @@ def solve_rtk_float(
 def solve_rtk_fixed(
     config: RtkFixedConfig,
 ) -> RtkFixedSolution: ...
+
+class PppFilterError(SolveError):
+    detail: dict[str, Any]
+
+def ppp_filter_update(
+    state: npt.NDArray[np.float64],
+    covariance: npt.NDArray[np.float64],
+    design: npt.NDArray[np.float64],
+    innovation: npt.NDArray[np.float64],
+    noise: npt.NDArray[np.float64],
+) -> None: ...
 def solve_ppp_float(
     sp3: Sp3,
     epochs: Sequence[PppEpoch],
@@ -14158,6 +14531,15 @@ def solid_earth_pole_tide(
     xp_arcsec: float,
     yp_arcsec: float,
 ) -> npt.NDArray[np.float64]: ...
+def ocean_tide_loading_arg2(
+    station_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    year: int,
+    month: int,
+    day: int,
+    fhr: float,
+    amplitude_m: Sequence[Sequence[float]],
+    phase_deg: Sequence[Sequence[float]],
+) -> npt.NDArray[np.float64]: ...
 def ocean_tide_loading(
     station_ecef_m: npt.NDArray[np.float64],
     year: int,
@@ -17870,6 +18252,13 @@ def observe_batch(
 # --- Leap-second accessors -------------------------------------------------
 
 def gps_utc_offset_s(jd_utc: float) -> float: ...
+
+class CoverageError(ValueError):
+    detail: dict[str, Any]
+
+def try_find_leap_seconds(jd_utc: float) -> float: ...
+def utc_to_tai_jd(utc: Sequence[float]) -> tuple[float, float]: ...
+def tai_to_utc_jd(tai: Sequence[float]) -> tuple[float, float]: ...
 def tai_utc_offset_s(jd_utc: float) -> float: ...
 
 # --- EGM96 geoid -----------------------------------------------------------
@@ -25092,6 +25481,13 @@ def solve_rtklib(
     receive_epoch: RtklibEpoch,
     options: RtklibSppOptions | None = None,
 ) -> RtklibSppSolution: ...
+
+class DopError(SolveError):
+    detail: dict[str, Any]
+
+def try_dop_rtklib(
+    azimuth_elevation_rad: Sequence[Sequence[float]], elevation_mask_rad: float
+) -> Dop: ...
 def dop_rtklib(
     azimuth_elevation_rad: Sequence[Sequence[float]],
     elevation_mask_rad: float,

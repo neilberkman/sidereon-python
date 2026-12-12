@@ -3659,7 +3659,77 @@
         "0xbf3490e9125a38ec",
         "0x3f3c8cde365ce81a",
         "0xbf3e3e03ba0a942c"
-      ]
+      ],
+      "arg2_m": [
+        "0xbf314fba8fa6e104",
+        "0x3f34aa9701805c63",
+        "0xbf40eaa6c58ed96e"
+      ],
+      "ppp_state": [
+        "0x400bae5764731346",
+        "0x8000000000000000",
+        "0xc0045bad389bd6aa"
+      ],
+      "ppp_covariance": [
+        "0x3fec31467d2e5040",
+        "0x3fc999999999999a",
+        "0x3fe0750992ba0d5e",
+        "0x3fc999999999999a",
+        "0x3ff0000000000000",
+        "0x3fd3333333333333",
+        "0x3fe0750992ba0d5e",
+        "0x3fd3333333333333",
+        "0x3fe944f9dc88b427"
+      ],
+      "gps_klobuchar": [
+        "0x414b544be214f877",
+        "0x412040db9e361342",
+        "0x4153f61cd60700b9"
+      ],
+      "nequick_g": [
+        "0x414b544c02470275",
+        "0x412040dbd2a61ae2",
+        "0x4153f61ce42aaa66"
+      ],
+      "galileo_msm": {
+        "coefficients": [
+          "0x403c400000000000",
+          "0x3f80000000000000",
+          "0x3f84a01abd1aa822"
+        ],
+        "pseudorange_m": "0x4176ed9dfa42fde7",
+        "day_of_year": "0x4066200000000000"
+      }
+    },
+    "geodesics_and_time": {
+      "direct": [
+        "0x4048b5222a563dbb",
+        "0xc065477f227e4b2f",
+        "0x4054ef008c39c18a",
+        "0x41275bf033333333",
+        "0x401b8b45177fb603",
+        "0x41274d9b89deddb8",
+        "0x3fefc52137d9086a",
+        "0x3fefc522a362969e"
+      ],
+      "inverse": [
+        "0x417308f7f44714cd",
+        "0x4064222a5a3f2f53",
+        "0x4032d33ffcd32a1f",
+        "0x406673d4a3a285ba",
+        "0x40f2a9a0da2d67da",
+        "0xbfefd7112b1becf7",
+        "0xbff014046fe0a867"
+      ],
+      "tai": [
+        "0x3ff001b68e9ce656",
+        "0x4142c04cc0000000"
+      ],
+      "utc": [
+        "0x3fefffeb074a771e",
+        "0x4142c04cc0000000"
+      ],
+      "offset": "0x3ff07587d6f97679"
     },
     "araim": {
       "conservative": {

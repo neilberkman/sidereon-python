@@ -4570,7 +4570,7 @@ impl PyRtcmMsmSignal {
 #[pyclass(module = "sidereon._sidereon", name = "RtcmMsmMessage")]
 #[derive(Clone)]
 pub struct PyRtcmMsmMessage {
-    inner: MsmMessage,
+    pub(crate) inner: MsmMessage,
 }
 
 #[pymethods]

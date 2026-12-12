@@ -120,6 +120,17 @@ def test_first_sample_is_initial_state():
         assert eph.position_km[0, axis] == expected_pos[axis]
 
 
+def test_packed_initial_state():
+    position = np.zeros(3, dtype=[("value", "f8"), ("tag", "u1")])["value"]
+    position[:] = [7000.0, 0.0, 100.0]
+    velocity = np.zeros(3, dtype=[("tag", "u1"), ("value", "f8")])["value"]
+    velocity[:] = [0.0, 7.5, 0.25]
+    times = np.asarray([0.0, 20.0])
+    expected = sidereon.propagate_state(0.0, position.copy(), velocity.copy(), times)
+    actual = sidereon.propagate_state(0.0, position, velocity, times)
+    assert actual.states.tobytes() == expected.states.tobytes()
+
+
 def test_two_body_circular_returns_to_start():
     # A circular orbit returns to its start after one dynamical period in TT.
     mu = 398600.4418

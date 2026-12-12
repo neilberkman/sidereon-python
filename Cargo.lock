@@ -649,6 +649,8 @@ name = "sidereon-py"
 version = "4.3.0"
 dependencies = [
  "nalgebra",
+ "num-bigint",
+ "num-rational",
  "numpy",
  "pyo3",
  "pythonize",

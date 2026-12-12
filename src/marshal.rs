@@ -1,7 +1,10 @@
 //! Shared PyO3/numpy marshalling helpers for the Python binding.
 
 use numpy::ndarray::{Array2, Array3};
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::pyclass::PyClass;
@@ -149,23 +152,27 @@ pub(crate) fn fixed_array<const N: usize>(
     values: &PyReadonlyArray1<'_, f64>,
     finite: FinitePolicy,
 ) -> PyResult<[f64; N]> {
-    let view = values.as_array();
-    if view.len() != N {
+    if values.len() != N {
         return Err(PyValueError::new_err(format!(
             "{name} must be a length-{N} numeric vector ({N},)"
         )));
     }
 
+    // NumPy handles byte strides and unaligned addresses when copying.
+    let aligned;
+    let values = if values.data().is_aligned()
+        && values.strides()[0] % std::mem::size_of::<f64>() as isize == 0
+    {
+        values
+    } else {
+        aligned = values.cast::<f64>(true)?.readonly();
+        &aligned
+    };
     let mut out = [0.0; N];
-    for (index, value) in view.iter().copied().enumerate() {
-        if finite.requires() && !value.is_finite() {
-            return Err(PyValueError::new_err(format!(
-                "{name}[{index}] must be finite"
-            )));
-        }
+    for (index, value) in values.as_array().iter().copied().enumerate() {
         out[index] = value;
     }
-    Ok(out)
+    validate_fixed_array(name, out, finite)
 }
 
 pub(crate) fn fixed_array_from_any<const N: usize>(

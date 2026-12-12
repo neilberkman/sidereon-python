@@ -2341,8 +2341,10 @@ impl PyRinexClock {
     /// The epoch fields are read in this product's time scale, so a UTC or
     /// `GLO` product is queried by UTC labels, including a `23:59:60` label on
     /// a leap-second day, and a GPS product by GPST labels. Interpolation
-    /// across a UTC leap second uses elapsed time. Returns None for an unknown
-    /// satellite or an epoch outside the stored bracket. A refused epoch, and a
+    /// across a UTC leap second uses elapsed time. For products with at least
+    /// two epochs, a sample at either product boundary supplies the same bias
+    /// up to 900 seconds beyond it. An unknown satellite or a query outside
+    /// this coverage returns None. A refused epoch, and a
     /// product whose time system resolves to no time scale, raise
     /// `RinexClockQueryError` carrying the typed core `detail`.
     fn clock_s(
