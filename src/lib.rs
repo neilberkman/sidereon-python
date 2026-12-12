@@ -108,6 +108,7 @@ mod variational;
 pub(crate) use fallback::selection_error_detail;
 pub(crate) use rtcm::to_rtcm_encode_err;
 pub(crate) use spp_error_detail::spp_detail;
+mod relpos;
 mod rtk;
 mod sbas_pl;
 mod sbas_ssr;
@@ -1124,6 +1125,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     geometry_quality::register(m)?;
     spp::register(m)?;
     spk::register(m)?;
+    relpos::register(m)?;
     rtk::register(m)?;
     ppp::register(m)?;
     ppp_precise::register(m)?;

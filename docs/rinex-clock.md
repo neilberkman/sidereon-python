@@ -175,12 +175,16 @@ for fields that name no GPS-time epoch.
 | `clock_s_at_instant(satellite_id, epoch)` | `ClockInstant`, explicitly tagged | `RinexClockQueryError` |
 | `clock_s_at_gps_seconds(satellite_id, gps_seconds)` | GPS seconds | `RinexClockQueryError` |
 
-All three return None for an unknown satellite and for an epoch outside the
-stored bracket. An instant on a different timeline from the stored samples
-returns None rather than being converted. Interpolation across a UTC leap
-second uses elapsed time. GPS seconds outside the civil years 1 through 9999
-are refused rather than converted. A product whose time system resolves to no
-scale refuses `clock_s`.
+All three use RTKLIB's linear clock interpolation, including elapsed time
+across a UTC leap second. In a product with at least two epochs, a satellite
+sample at the first or last product epoch supplies its bias for up to 900
+seconds beyond that end. A satellite whose samples stop inside the product
+has no such extension at that end.
+
+Queries return `None` outside this coverage, for an unknown satellite or for
+an instant on a different timeline. GPS seconds outside the civil years
+1 through 9999 raise `RinexClockQueryError`. A product whose time system
+resolves to no scale refuses `clock_s`.
 
 ---
 

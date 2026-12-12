@@ -15,10 +15,11 @@ use pyo3::types::{PyAny, PyDict, PyModule};
 
 use sidereon_core::positioning::{
     residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
-    ExactSolveInputs, KlobucharCoeffs, Observation, PseudorangeCode, QzssClock, ReceiverSolution,
-    RejectedSat, RejectionReason, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
-    RinexSppSource, RobustConfig, RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError,
-    RtklibSppOptions, RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
+    ExactSolveInputs, GalileoIonosphereModel, GalileoNequickCoeffs, KlobucharCoeffs, Observation,
+    PseudorangeCode, QzssClock, ReceiverSolution, RejectedSat, RejectionReason,
+    RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions, RinexSppSource, RobustConfig,
+    RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError, RtklibSppOptions,
+    RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
 };
 use sidereon_core::quality::SolutionValidationOptions;
 use sidereon_core::GnssSatelliteId;
@@ -129,6 +130,14 @@ impl PySppObservation {
 }
 
 impl PySppObservation {
+    fn from_core(obs: &Observation) -> Self {
+        Self {
+            satellite_id: obs.satellite_id,
+            token: obs.satellite_id.to_string(),
+            pseudorange_m: obs.pseudorange_m,
+        }
+    }
+
     fn to_core(&self) -> Observation {
         Observation {
             satellite_id: self.satellite_id,
@@ -489,23 +498,33 @@ impl From<PseudorangeCode> for PyPseudorangeCode {
     }
 }
 
+/// Broadcast Galileo NeQuick-G coefficients.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "GalileoNequickCoeffs",
+    frozen,
+    get_all
+)]
+#[derive(Clone, Copy)]
+struct PyGalileoNequickCoeffs {
+    ai0: f64,
+    ai1: f64,
+    ai2: f64,
+}
+
+#[pymethods]
+impl PyGalileoNequickCoeffs {
+    #[new]
+    fn new(ai0: f64, ai1: f64, ai2: f64) -> Self {
+        Self { ai0, ai1, ai2 }
+    }
+}
+
 /// Complete typed input bundle for an SPP solve.
 #[pyclass(module = "sidereon._sidereon", name = "SppConfig")]
 pub struct PySppConfig {
-    observations: Vec<Observation>,
-    t_rx_j2000_s: f64,
-    t_rx_second_of_day_s: f64,
-    day_of_year: f64,
-    initial_guess: [f64; 4],
-    corrections: Corrections,
-    klobuchar: KlobucharCoeffs,
-    glonass_channels: BTreeMap<u8, i8>,
-    met: SurfaceMet,
+    inputs: SolveInputs,
     with_geodetic: bool,
-    robust: Option<RobustConfig>,
-    pseudorange_code: PseudorangeCode,
-    qzss_clock: QzssClock,
-    troposphere_model: TroposphereModel,
 }
 
 #[pymethods]
@@ -527,6 +546,7 @@ impl PySppConfig {
         pseudorange_code=PyPseudorangeCode::SINGLE_FREQUENCY,
         qzss_clock=PyQzssClock::GPS,
         troposphere_model=PyTroposphereModel::RTKLIB,
+        galileo_nequick=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -545,6 +565,7 @@ impl PySppConfig {
         pseudorange_code: PyPseudorangeCode,
         qzss_clock: PyQzssClock,
         troposphere_model: PyTroposphereModel,
+        galileo_nequick: Option<PyGalileoNequickCoeffs>,
     ) -> Self {
         let observations = observations
             .iter()
@@ -569,7 +590,7 @@ impl PySppConfig {
             || PySppSurfaceMet::default().inner,
         );
         let robust = robust.map(|cfg| cfg.borrow(py).inner);
-        Self {
+        let inputs = SolveInputs {
             observations,
             t_rx_j2000_s,
             t_rx_second_of_day_s,
@@ -577,57 +598,84 @@ impl PySppConfig {
             initial_guess,
             corrections,
             klobuchar,
+            beidou_klobuchar: None,
+            galileo_nequick: galileo_nequick.map(|c| GalileoNequickCoeffs {
+                ai0: c.ai0,
+                ai1: c.ai1,
+                ai2: c.ai2,
+            }),
+            sbas_iono: None,
             glonass_channels: glonass_channels.unwrap_or_default(),
             met,
-            with_geodetic,
             robust,
             pseudorange_code: pseudorange_code.into(),
             qzss_clock: qzss_clock.into(),
             troposphere_model: troposphere_model.into(),
+        };
+        Self {
+            inputs,
+            with_geodetic,
         }
+    }
+
+    #[getter]
+    fn galileo_nequick(&self) -> Option<PyGalileoNequickCoeffs> {
+        self.inputs
+            .galileo_nequick
+            .as_ref()
+            .map(|c| PyGalileoNequickCoeffs::new(c.ai0, c.ai1, c.ai2))
+    }
+
+    #[getter]
+    fn observations(&self) -> Vec<PySppObservation> {
+        self.inputs
+            .observations
+            .iter()
+            .map(PySppObservation::from_core)
+            .collect()
     }
 
     /// Which pseudorange the observations carry; the broadcast group delay
     /// applies to single-frequency code only.
     #[getter]
     fn pseudorange_code(&self) -> PyPseudorangeCode {
-        self.pseudorange_code.into()
+        self.inputs.pseudorange_code.into()
     }
 
     #[getter]
     fn qzss_clock(&self) -> PyQzssClock {
-        self.qzss_clock.into()
+        self.inputs.qzss_clock.into()
     }
 
     #[getter]
     fn troposphere_model(&self) -> PyTroposphereModel {
-        self.troposphere_model.into()
+        self.inputs.troposphere_model.into()
     }
 
     /// Number of observations in this solve.
     #[getter]
     fn observation_count(&self) -> usize {
-        self.observations.len()
+        self.inputs.observations.len()
     }
 
     #[getter]
     fn t_rx_j2000_s(&self) -> f64 {
-        self.t_rx_j2000_s
+        self.inputs.t_rx_j2000_s
     }
 
     #[getter]
     fn t_rx_second_of_day_s(&self) -> f64 {
-        self.t_rx_second_of_day_s
+        self.inputs.t_rx_second_of_day_s
     }
 
     #[getter]
     fn day_of_year(&self) -> f64 {
-        self.day_of_year
+        self.inputs.day_of_year
     }
 
     #[getter]
     fn initial_guess(&self) -> [f64; 4] {
-        self.initial_guess
+        self.inputs.initial_guess
     }
 
     #[getter]
@@ -639,7 +687,7 @@ impl PySppConfig {
     /// when the solve runs the static elevation-weighted path.
     #[getter]
     fn robust(&self) -> Option<PySppRobustConfig> {
-        self.robust.map(|inner| PySppRobustConfig { inner })
+        self.inputs.robust.map(|inner| PySppRobustConfig { inner })
     }
 
     /// GLONASS FDMA frequency channels for this solve, as a dict mapping each
@@ -647,17 +695,17 @@ impl PySppConfig {
     /// `glonass_channels` was supplied at construction.
     #[getter]
     fn glonass_channels(&self) -> BTreeMap<u8, i8> {
-        self.glonass_channels.clone()
+        self.inputs.glonass_channels.clone()
     }
 
     fn __repr__(&self) -> String {
         format!(
             "SppConfig(observations={}, t_rx_j2000_s={:.3}, with_geodetic={}, qzss_clock={}, troposphere_model={})",
-            self.observations.len(),
-            self.t_rx_j2000_s,
+            self.inputs.observations.len(),
+            self.inputs.t_rx_j2000_s,
             self.with_geodetic,
-            PyQzssClock::from(self.qzss_clock).label(),
-            PyTroposphereModel::from(self.troposphere_model).label()
+            PyQzssClock::from(self.inputs.qzss_clock).label(),
+            PyTroposphereModel::from(self.inputs.troposphere_model).label()
         )
     }
 }
@@ -669,24 +717,7 @@ impl PySppConfig {
     }
 
     pub(crate) fn to_inputs(&self) -> SolveInputs {
-        SolveInputs {
-            observations: self.observations.clone(),
-            t_rx_j2000_s: self.t_rx_j2000_s,
-            t_rx_second_of_day_s: self.t_rx_second_of_day_s,
-            day_of_year: self.day_of_year,
-            initial_guess: self.initial_guess,
-            corrections: self.corrections,
-            klobuchar: self.klobuchar,
-            beidou_klobuchar: None,
-            galileo_nequick: None,
-            sbas_iono: None,
-            glonass_channels: self.glonass_channels.clone(),
-            met: self.met,
-            troposphere_model: self.troposphere_model,
-            robust: self.robust,
-            pseudorange_code: self.pseudorange_code,
-            qzss_clock: self.qzss_clock,
-        }
+        self.inputs.clone()
     }
 }
 
@@ -731,7 +762,7 @@ fn parse_satellite_token(token: &str) -> PyResult<GnssSatelliteId> {
 #[allow(clippy::too_many_arguments)]
 fn rinex_spp_options(
     py: Python<'_>,
-    obs: &PyRinexObs,
+    obs: Option<&PyRinexObs>,
     signal_policy: Option<&PySignalPolicy>,
     corrections: Option<&PySppCorrections>,
     initial_guess: Option<[f64; 4]>,
@@ -741,10 +772,11 @@ fn rinex_spp_options(
     qzss_clock: PyQzssClock,
     troposphere_model: PyTroposphereModel,
 ) -> PyResult<RinexSppOptions> {
-    let mut options = match signal_policy {
-        Some(policy) => RinexSppOptions::new(policy.inner()),
-        None => RinexSppOptions::default_for(obs.inner())
+    let mut options = match (signal_policy, obs) {
+        (Some(policy), _) => RinexSppOptions::new(policy.inner()),
+        (None, Some(obs)) => RinexSppOptions::default_for(obs.inner())
             .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?,
+        (None, None) => return Err(PyValueError::new_err("supply obs or signal_policy")),
     };
     if let Some(corrections) = corrections {
         options = options.with_corrections(corrections.inner);
@@ -771,7 +803,31 @@ fn rinex_spp_options(
     Ok(options)
 }
 
-/// Options for assembling RINEX OBS epochs into SPP inputs.
+/// Broadcast ionosphere model for Galileo code measurements.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "GalileoIonosphereModel",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyGalileoIonosphereModel {
+    GPS_KLOBUCHAR,
+    NEQUICK_G,
+}
+
+impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
+    fn from(value: PyGalileoIonosphereModel) -> Self {
+        match value {
+            PyGalileoIonosphereModel::GPS_KLOBUCHAR => Self::GpsKlobuchar,
+            PyGalileoIonosphereModel::NEQUICK_G => Self::NequickG,
+        }
+    }
+}
+
+/// Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs.
 #[pyclass(module = "sidereon._sidereon", name = "RinexSppOptions")]
 pub struct PyRinexSppOptions {
     inner: RinexSppOptions,
@@ -779,14 +835,14 @@ pub struct PyRinexSppOptions {
 
 #[pymethods]
 impl PyRinexSppOptions {
-    /// Build RINEX-to-SPP assembly options.
+    /// Build SPP assembly options. For RTCM, supply a signal policy without an observation file.
     ///
     /// If `signal_policy` is omitted, the default policy for the observation
     /// file's RINEX version is used. If `initial_guess` is omitted, the RINEX
     /// header `APPROX POSITION XYZ` value seeds the receiver position.
     #[new]
     #[pyo3(signature = (
-        obs,
+        obs=None,
         signal_policy=None,
         corrections=None,
         initial_guess=None,
@@ -795,11 +851,12 @@ impl PyRinexSppOptions {
         robust=None,
         qzss_clock=PyQzssClock::GPS,
         troposphere_model=PyTroposphereModel::RTKLIB,
+        galileo_ionosphere=PyGalileoIonosphereModel::GPS_KLOBUCHAR,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
-        obs: &PyRinexObs,
+        obs: Option<&PyRinexObs>,
         signal_policy: Option<&PySignalPolicy>,
         corrections: Option<&PySppCorrections>,
         initial_guess: Option<[f64; 4]>,
@@ -808,6 +865,7 @@ impl PyRinexSppOptions {
         robust: Option<&PySppRobustConfig>,
         qzss_clock: PyQzssClock,
         troposphere_model: PyTroposphereModel,
+        galileo_ionosphere: PyGalileoIonosphereModel,
     ) -> PyResult<Self> {
         Ok(Self {
             inner: rinex_spp_options(
@@ -821,8 +879,25 @@ impl PyRinexSppOptions {
                 robust,
                 qzss_clock,
                 troposphere_model,
-            )?,
+            )?
+            .with_galileo_ionosphere(galileo_ionosphere.into()),
         })
+    }
+
+    /// Return a copy with the specified Galileo ionosphere model.
+    fn with_galileo_ionosphere(&self, model: PyGalileoIonosphereModel) -> Self {
+        Self {
+            inner: self.inner().with_galileo_ionosphere(model.into()),
+        }
+    }
+
+    #[getter]
+    fn galileo_ionosphere(&self) -> PyResult<PyGalileoIonosphereModel> {
+        match self.inner.galileo_ionosphere {
+            GalileoIonosphereModel::GpsKlobuchar => Ok(PyGalileoIonosphereModel::GPS_KLOBUCHAR),
+            GalileoIonosphereModel::NequickG => Ok(PyGalileoIonosphereModel::NEQUICK_G),
+            _ => Err(PyValueError::new_err("unknown Galileo ionosphere model")),
+        }
     }
 
     fn __repr__(&self) -> String {
@@ -865,6 +940,15 @@ impl From<RinexSppEpochInputs> for PyRinexSppEpochInputs {
 
 #[pymethods]
 impl PyRinexSppEpochInputs {
+    /// Solve configuration including the broadcast coefficients for this epoch.
+    #[getter]
+    fn inputs(&self) -> PySppConfig {
+        PySppConfig {
+            inputs: self.inner.inputs.clone(),
+            with_geodetic: true,
+        }
+    }
+
     /// Index in the source RINEX observation epoch list.
     #[getter]
     fn epoch_index(&self) -> usize {
@@ -901,11 +985,7 @@ impl PyRinexSppEpochInputs {
             .inputs
             .observations
             .iter()
-            .map(|obs| PySppObservation {
-                satellite_id: obs.satellite_id,
-                token: obs.satellite_id.to_string(),
-                pseudorange_m: obs.pseudorange_m,
-            })
+            .map(PySppObservation::from_core)
             .collect()
     }
 
@@ -1509,6 +1589,81 @@ fn spp_inputs_from_rinex_obs(
     )
 }
 
+/// One RTCM observation epoch with its stream index and complete solve inputs.
+#[pyclass(module = "sidereon._sidereon", name = "RtcmSppEpochInputs", frozen)]
+struct PyRtcmSppEpochInputs(sidereon_core::positioning::RtcmSppEpochInputs);
+
+#[pymethods]
+impl PyRtcmSppEpochInputs {
+    #[getter]
+    fn epoch_index(&self) -> usize {
+        self.0.epoch_index
+    }
+
+    #[getter]
+    fn epoch(&self) -> PyObsEpochTime {
+        self.0.epoch.into()
+    }
+
+    #[getter]
+    fn inputs(&self) -> PySppConfig {
+        PySppConfig {
+            inputs: self.0.inputs.clone(),
+            with_geodetic: true,
+        }
+    }
+}
+
+/// Group MSM messages by constellation and time in stream order.
+/// map_epoch(system, epoch_time) returns (J2000 seconds, ObsEpochTime)
+/// or None to skip a group.
+#[pyfunction]
+#[pyo3(signature = (source, messages, options, map_epoch, *, broadcast_context=None))]
+fn spp_inputs_from_rtcm_msm(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    messages: Vec<crate::rtcm::PyRtcmMsmMessage>,
+    options: &PyRinexSppOptions,
+    map_epoch: &Bound<'_, PyAny>,
+    broadcast_context: Option<&PyBroadcastEphemeris>,
+) -> PyResult<Vec<PyRtcmSppEpochInputs>> {
+    use sidereon_core::positioning::{
+        spp_inputs_from_rtcm_msm as assemble, RinexSppAssemblySource,
+    };
+
+    let messages: Vec<_> = messages.into_iter().map(|m| m.inner).collect();
+    let run = |source: &dyn RinexSppAssemblySource| {
+        let mut failure = None;
+        let epochs = assemble(&messages, source, &options.inner, |system, time| {
+            if failure.is_some() {
+                return None;
+            }
+            match map_epoch
+                .call1((PyGnssSystem::from(system), time))
+                .and_then(|value| value.extract::<Option<(f64, PyObsEpochTime)>>())
+            {
+                Ok(Some((seconds, epoch))) if seconds.is_finite() => match epoch.checked() {
+                    Ok(label) => return Some((seconds, label)),
+                    Err(error) => failure = Some(error),
+                },
+                Ok(Some(_)) => {
+                    failure = Some(PyValueError::new_err("expected finite J2000 seconds"))
+                }
+                Ok(None) => (),
+                Err(error) => failure = Some(error),
+            }
+            None
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        epochs
+            .map(|epochs| epochs.into_iter().map(PyRtcmSppEpochInputs).collect())
+            .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
+    };
+    with_source(source, broadcast_context, |s| run(s), |s| run(s))
+}
+
 /// Assemble RINEX OBS epochs and solve each epoch serially with SPP.
 #[pyfunction]
 #[pyo3(signature = (
@@ -1804,6 +1959,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPseudorangeCode>()?;
     m.add_class::<PyQzssClock>()?;
     m.add_class::<PyTroposphereModel>()?;
+    m.add_class::<PyGalileoIonosphereModel>()?;
+    m.add_class::<PyGalileoNequickCoeffs>()?;
+    m.add_class::<PyRtcmSppEpochInputs>()?;
     m.add_class::<PyRinexSppOptions>()?;
     m.add_class::<PyRinexSppEpochInputs>()?;
     m.add_class::<PyRinexSppEpochSolution>()?;
@@ -1813,6 +1971,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solve_spp_batch, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_batch_exact, m)?)?;
     m.add_function(wrap_pyfunction!(spp_inputs_from_rinex_obs, m)?)?;
+    m.add_function(wrap_pyfunction!(spp_inputs_from_rtcm_msm, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_from_rinex_obs, m)?)?;
     m.add_class::<PySppObservation>()?;
     m.add_class::<PySppCorrections>()?;

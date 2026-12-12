@@ -61,6 +61,29 @@ def test_parse_rinex_clock_fixture_series_and_interpolation():
         clock.clock_s_at_gps_seconds("G05", float("nan"))
 
 
+def test_clock_holds_only_samples_at_product_boundaries():
+    clock = sidereon.parse_rinex_clock(_read_clk())
+    series = clock.series_for("G05")
+    for edge, index, direction in (
+        ((2026, 5, 12, 23, 45, 0.0), 0, -1),
+        ((2026, 5, 13, 0, 16, 0.0), -1, 1),
+    ):
+        epoch = sidereon.ClockEpoch(*edge)
+        instant = sidereon.ClockInstant.from_civil(sidereon.TimeScale.GPST, *edge)
+        assert epoch.gps_seconds == series.gps_seconds[index] + direction * 900
+        for bias in (
+            clock.clock_s("G05", epoch),
+            clock.clock_s_at_instant("G05", instant),
+            clock.clock_s_at_gps_seconds("G05", epoch.gps_seconds),
+        ):
+            assert _float_bits(bias) == _float_bits(series.bias_s[index])
+        outside = epoch.gps_seconds + direction
+        assert clock.clock_s_at_gps_seconds("G05", outside) is None
+
+    # G24 stops one sample before the end of the product.
+    assert clock.clock_s_at_instant("G24", series.epochs[-1]) is None
+
+
 def test_load_rinex_clock_accepts_path_and_bytes():
     path = os.path.join(CLK_FIXTURES, CLK)
     text = _read_clk()

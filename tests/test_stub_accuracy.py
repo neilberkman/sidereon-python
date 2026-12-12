@@ -16,6 +16,10 @@ STUB = ROOT / "python" / "sidereon" / "__init__.pyi"
 INSTANCE_ONLY_STUB_ATTRIBUTES = {
     "AnalyticPropagationError": {"detail"},
     "DeError": {"detail"},
+    "CoverageError": {"detail"},
+    "DopError": {"detail"},
+    "PppFilterError": {"detail"},
+    "RelposError": {"detail"},
     "GnssAttitudeError": {"detail"},
     "GnssBlockError": {"detail"},
     "IcgemError": {"detail"},
@@ -144,6 +148,10 @@ def test_instance_only_stub_attribute_allowlist_is_exact():
     assert INSTANCE_ONLY_STUB_ATTRIBUTES == {
         "AnalyticPropagationError": {"detail"},
         "DeError": {"detail"},
+        "CoverageError": {"detail"},
+        "DopError": {"detail"},
+        "PppFilterError": {"detail"},
+        "RelposError": {"detail"},
         "GnssAttitudeError": {"detail"},
         "GnssBlockError": {"detail"},
         "IcgemError": {"detail"},

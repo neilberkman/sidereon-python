@@ -230,6 +230,10 @@ pub(crate) fn rinex_spp_detail<'py>(
                 crate::core_error_detail::core_error_detail(py, cause)?,
             )?;
         }
+        RinexSppError::MissingGalileoNequickCoefficients { epoch_index } => {
+            detail.set_item("kind", "missing_galileo_nequick_coefficients")?;
+            detail.set_item("epoch_index", epoch_index)?;
+        }
         RinexSppError::MissingApproxPosition => {
             detail.set_item("kind", "missing_approx_position")?;
         }

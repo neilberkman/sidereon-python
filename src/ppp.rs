@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2};
+use numpy::{PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
@@ -43,6 +43,8 @@ use crate::marshal::{debug_variant_snake, mat3_to_array, option_py_or_default};
 use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
 use sidereon_core::GnssSatelliteId;
+
+mod innovation;
 
 fn parse_sat(token: &str) -> PyResult<GnssSatelliteId> {
     GnssSatelliteId::from_str(token)
@@ -3497,7 +3499,127 @@ fn solve_ppp_auto_init_fixed_with_strategy(
     Ok(PyPppFixedSolution { inner })
 }
 
+pyo3::create_exception!(
+    _sidereon,
+    PppFilterError,
+    crate::SolveError,
+    "A PPP measurement update failed."
+);
+
+fn filter_error(error: sidereon_core::precise_positioning::PppFilterError) -> PyErr {
+    crate::binding_error(
+        PppFilterError::new_err(error.to_string()),
+        &debug_variant_snake(&error),
+        |_| Ok(()),
+    )
+}
+
+fn buffer_error(reason: impl std::fmt::Display) -> PyErr {
+    crate::binding_error(
+        PppFilterError::new_err(reason.to_string()),
+        "invalid_buffer",
+        |_| Ok(()),
+    )
+}
+
+// NumPy copies packed data using byte strides, before any Rust references
+// to the elements are formed. One-dimensional inputs have the same order.
+fn measurement(array: &Bound<'_, numpy::PyArrayDyn<f64>>) -> PyResult<Vec<f64>> {
+    let aligned;
+    let array = if array.getattr("flags")?.getattr("aligned")?.is_truthy()? {
+        array
+    } else {
+        aligned = array.cast::<f64>(true).map_err(buffer_error)?;
+        &aligned
+    };
+    let view = array.try_readonly().map_err(buffer_error)?;
+    Ok(view.as_array().t().iter().copied().collect())
+}
+
+/// Apply a linearized PPP update in place, leaving both outputs intact on error.
+///
+/// For n states and m innovations, covariance is n by n, design is n by m
+/// (one measurement per column), and noise is m by m. All arrays use float64.
+/// State and covariance must be writable and occupy distinct memory.
+#[pyfunction]
+fn ppp_filter_update(
+    state: &Bound<'_, PyArray1<f64>>,
+    covariance: &Bound<'_, PyArray2<f64>>,
+    design: &Bound<'_, PyArray2<f64>>,
+    innovation: &Bound<'_, PyArray1<f64>>,
+    noise: &Bound<'_, PyArray2<f64>>,
+) -> PyResult<()> {
+    use sidereon_core::precise_positioning::{
+        ppp_filter_update as update,
+        PppFilterError::{Dimensions, SingularInnovation},
+    };
+    let n = state.len();
+    let m = innovation.len();
+    if covariance.shape() != [n, n] || design.shape() != [n, m] || noise.shape() != [m, m] {
+        return Err(filter_error(Dimensions));
+    }
+    for array in [state.as_any(), covariance.as_any()] {
+        if !array.getattr("flags")?.getattr("aligned")?.is_truthy()? {
+            return Err(buffer_error("expected aligned float64 outputs"));
+        }
+    }
+    if n > 1 {
+        // The shortest step returning to the same address is (b/g, -a/g),
+        // where a and b are the two strides and g is their common divisor.
+        let a = covariance.strides()[0].unsigned_abs();
+        let b = covariance.strides()[1].unsigned_abs();
+        let (mut g, mut r) = (a, b);
+        while r != 0 {
+            (g, r) = (r, g % r);
+        }
+        if state.strides()[0] == 0 || g == 0 || a.max(b) / g < n {
+            return Err(buffer_error("output entries overlap"));
+        }
+    }
+    // Separate buffer exports can share bytes. Conversely, disjoint columns
+    // of the same allocation can have intersecting address ranges.
+    let numpy = state.py().import("numpy")?;
+    if numpy
+        .call_method1("shares_memory", (state, covariance))?
+        .is_truthy()?
+    {
+        return Err(buffer_error("state and covariance overlap"));
+    }
+    let h = measurement(design.to_dyn())?;
+    let r = measurement(noise.to_dyn())?;
+    let v = measurement(innovation.to_dyn())?;
+    // Check both write permissions before committing. Borrow one view at a
+    // time because the borrow tracker can reject disjoint strided views.
+    let mut x = state
+        .try_readwrite()
+        .map_err(buffer_error)?
+        .as_array()
+        .to_vec();
+    let mut covariance = covariance.try_readwrite().map_err(buffer_error)?;
+    let mut p: Vec<_> = covariance.as_array().t().iter().copied().collect();
+    let active: Vec<_> = (0..n)
+        .filter(|&i| x[i] != 0.0 && p[i + i * n] > 0.0)
+        .collect();
+    update(&mut x, &mut p, &h, &v, &r).map_err(filter_error)?;
+    // The finite posterior can still come from a spurious nonzero LU pivot.
+    // Validate the original active block before writing either output.
+    if !innovation::invertible(&active, covariance.as_array(), &h, &r, m) {
+        return Err(filter_error(SingularInnovation));
+    }
+    for (dst, value) in covariance.as_array_mut().reversed_axes().iter_mut().zip(p) {
+        *dst = value;
+    }
+    drop(covariance);
+    // The GIL stayed held and no callback ran since the successful state borrow.
+    for (dst, value) in state.readwrite().as_array_mut().iter_mut().zip(x) {
+        *dst = value;
+    }
+    Ok(())
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("PppFilterError", m.py().get_type::<PppFilterError>())?;
+    m.add_function(wrap_pyfunction!(ppp_filter_update, m)?)?;
     m.add_class::<PyPppFloatSolution>()?;
     m.add_class::<PppUnplacedObservationRow>()?;
     m.add_class::<PyPppFloatStatus>()?;

@@ -28,6 +28,371 @@ def exact(actual, expected):
         assert actual == expected
 
 
+def test_detailed_geodesics(goldens):
+    fx = goldens["geodesics_and_time"]
+    d = s.geodesic_direct_detailed(48.2, 179.5, 76.0, 765432.1)
+    i = s.geodesic_inverse_detailed(-41.32, 174.81, 40.96, -5.50)
+    assert isinstance(d, s.GeodesicDirectResult)
+    assert isinstance(i, s.GeodesicInverseResult)
+    exact(
+        [
+            d.lat2_deg,
+            d.lon2_deg,
+            d.azi2_deg,
+            d.s12_m,
+            d.a12_deg,
+            d.m12_m,
+            d.scale12,
+            d.scale21,
+        ],
+        fx["direct"],
+    )
+    exact(
+        [i.s12_m, i.azi1_deg, i.azi2_deg, i.a12_deg, i.m12_m, i.scale12, i.scale21],
+        fx["inverse"],
+    )
+    with pytest.raises(s.GeodesicError):
+        s.geodesic_direct_detailed(91, 0, 0, 0)
+
+
+def test_split_utc_and_tai(goldens):
+    fx = goldens["geodesics_and_time"]
+    tai = s.utc_to_tai_jd((0.99999, 2457753.5))
+    exact(tai, fx["tai"])
+    exact(s.tai_to_utc_jd(tai), fx["utc"])
+    exact(s.try_find_leap_seconds(2437000.25), fx["offset"])
+    for func, arg, reason in (
+        (s.try_find_leap_seconds, 2400000.5, "out_of_range"),
+        (s.utc_to_tai_jd, (2400000.5, 0), "out_of_range"),
+        (s.tai_to_utc_jd, (2457753.5, math.inf), "non_finite"),
+    ):
+        with pytest.raises(s.CoverageError) as caught:
+            func(arg)
+        assert caught.value.detail["reason"] == reason
+
+
+@pytest.mark.parametrize("order", ["C", "F", "strided"])
+def test_ppp_filter_update(goldens, order):
+    fx = goldens["rtklib"]
+    strided = order == "strided"
+    if strided:
+        order = "C"
+    x = np.array([2.5, -0.0, -1.25])
+    p = np.array([[4, 0.2, 0.125], [0.2, 1, 0.3], [0.125, 0.3, 2]], order=order)
+    h = np.array([[1, -0.5], [0, 0], [-0.25, 1]], order=order)
+    v = np.array([1.1, -2.3])
+    r = np.array([[1, 0.15], [0.15, 0.75]], order=order)
+    if strided:
+        x = x[::-1].copy()[::-1]
+        p = p[:, ::-1].copy()[:, ::-1]
+        h = h[::-1].copy()[::-1]
+    s.ppp_filter_update(x, p, h, v, r)
+    exact(x, fx["ppp_state"])
+    exact(p.ravel(order="F"), fx["ppp_covariance"])
+    for design, noise, kind in (
+        (h.T, r, "dimensions"),
+        (h, r * math.inf, "non_finite_input"),
+        (np.zeros_like(h), np.zeros_like(r), "singular_innovation"),
+    ):
+        with pytest.raises(s.PppFilterError) as caught:
+            s.ppp_filter_update(x, p, design, v, noise)
+        assert caught.value.detail["kind"] == kind
+        exact(x, fx["ppp_state"])
+        exact(p.ravel(order="F"), fx["ppp_covariance"])
+
+
+def test_ppp_filter_dependent_innovations():
+    # The two noiseless measurements require incompatible corrections.
+    # Their covariance has determinant 9 * 289 - 51**2 = 0.
+    x, p = np.ones(1), np.eye(1)
+    h, v, r = np.array([[3.0, 17.0]]), np.ones(2), np.zeros((2, 2))
+    before = x.tobytes(), p.tobytes()
+    with pytest.raises(s.PppFilterError) as caught:
+        s.ppp_filter_update(x, p, h, v, r)
+    assert caught.value.detail["kind"] == "singular_innovation"
+    assert (x.tobytes(), p.tobytes()) == before
+
+    # Even the smallest positive variance makes the determinant nonzero.
+    r[1, 1] = math.ulp(0.0)
+    s.ppp_filter_update(x, p, h, v, r)
+    assert np.isfinite(x).all() and np.isfinite(p).all()
+
+
+def test_ppp_filter_inactive_state_uses_noise_only():
+    x, p = np.array([-0.0]), np.eye(1)
+    h, v = np.full((1, 2), math.nan), np.full(2, math.nan)
+    r = np.array([[9.0, 51.0], [51.0, 289.0]])
+    before = x.tobytes(), p.tobytes()
+    with pytest.raises(s.PppFilterError) as caught:
+        s.ppp_filter_update(x, p, h, v, r)
+    assert caught.value.detail["kind"] == "singular_innovation"
+    assert (x.tobytes(), p.tobytes()) == before
+    # Both determinants are nonzero, including a multiple of the rank test's prime.
+    for variance in (math.nextafter(289.0, math.inf), 289.0 + (2**31 - 1)):
+        r[1, 1] = variance
+        s.ppp_filter_update(x, p, h, v, r)
+        assert (x.tobytes(), p.tobytes()) == before
+
+
+def test_ppp_filter_non_finite_result_keeps_both_outputs():
+    x = np.full(2, np.finfo(np.float64).max)
+    p = np.eye(2)
+    before = x.tobytes(), p.tobytes()
+    with pytest.raises(s.PppFilterError) as caught:
+        s.ppp_filter_update(x, p, np.ones((2, 1)), x[:1].copy(), np.eye(1))
+    assert caught.value.detail["kind"] == "non_finite_result"
+    assert (x.tobytes(), p.tobytes()) == before
+
+
+def test_ppp_filter_buffer_errors_leave_prior_intact():
+    x, p = np.array([2.0, 1.0]), np.eye(2)
+    before = x.copy(), p.copy()
+    storage = bytearray(p.tobytes())
+    prior = bytes(storage)
+    for state, covariance in (
+        (np.broadcast_to(x, (2,)), p),
+        (x, np.broadcast_to(p, (2, 2))),
+        (p[0], p),
+        (x, np.lib.stride_tricks.as_strided(p, (2, 2), (8, 8))),
+        (np.frombuffer(storage, count=2), np.frombuffer(storage).reshape(2, 2)),
+    ):
+        with pytest.raises(s.PppFilterError) as caught:
+            s.ppp_filter_update(state, covariance, np.eye(2), np.ones(2), np.eye(2))
+        assert caught.value.detail["kind"] == "invalid_buffer"
+        np.testing.assert_array_equal(x, before[0])
+        np.testing.assert_array_equal(p, before[1])
+        assert storage == prior
+
+    # Input views read the state and covariance as they were before the update.
+    expected_x, expected_p = x.copy(), p.copy()
+    s.ppp_filter_update(expected_x, expected_p, np.eye(2), x.copy(), p.copy())
+    s.ppp_filter_update(x, p, np.eye(2), x, p)
+    np.testing.assert_array_equal(x.view(np.uint64), expected_x.view(np.uint64))
+    np.testing.assert_array_equal(p.view(np.uint64), expected_p.view(np.uint64))
+
+
+def test_ppp_filter_disjoint_columns():
+    a = np.array([[1.0, 0.0, 2.0], [0.0, 1.0, 3.0]])
+    x, p = a[:, 2], a[:, :2]
+    prior = a.tobytes()
+    with pytest.raises(s.PppFilterError) as caught:
+        s.ppp_filter_update(x, p, np.zeros((2, 2)), np.ones(2), np.zeros((2, 2)))
+    assert caught.value.detail["kind"] == "singular_innovation"
+    assert a.tobytes() == prior
+    expected_x, expected_p = x.copy(), p.copy()
+    measurements = np.eye(2), np.ones(2), np.eye(2)
+    s.ppp_filter_update(expected_x, expected_p, *measurements)
+    s.ppp_filter_update(x, p, *measurements)
+    assert x.tobytes() == expected_x.tobytes()
+    assert p.tobytes() == expected_p.tobytes()
+
+
+@pytest.mark.parametrize("index", [0, 1, 2], ids=["design", "innovation", "noise"])
+def test_ppp_filter_packed_measurements(index):
+    x, p = np.array([2.0, 3.0]), np.eye(2)
+    expected_x, expected_p = x.copy(), p.copy()
+    measurements = [np.array([[1.0, 0.5], [0.0, 1.0]]), np.ones(2), np.eye(2)]
+    s.ppp_filter_update(expected_x, expected_p, *measurements)
+    source = measurements[index]
+    packed = np.frombuffer(b"x" + source.tobytes(), offset=1).reshape(source.shape)
+    assert not packed.flags.aligned and not packed.flags.writeable
+    measurements[index] = packed
+    s.ppp_filter_update(x, p, *measurements)
+    assert x.tobytes() == expected_x.tobytes()
+    assert p.tobytes() == expected_p.tobytes()
+
+
+def test_galileo_ionosphere_selection(goldens):
+    fx = goldens["rtklib"]
+    obs = s.load_rinex_obs(
+        Path(FIXTURES) / "obs/ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
+    )
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    corrections = s.SppCorrections(ionosphere=True, troposphere=True)
+    default = s.RinexSppOptions(obs, corrections=corrections)
+    model = s.GalileoIonosphereModel.NEQUICK_G
+    selected = default.with_galileo_ionosphere(model)
+    assert default.galileo_ionosphere == s.GalileoIonosphereModel.GPS_KLOBUCHAR
+    assert selected.galileo_ionosphere == model
+    assert fx["gps_klobuchar"] != fx["nequick_g"]
+    for options, key in ((default, "gps_klobuchar"), (selected, "nequick_g")):
+        result = s.solve_spp_from_rinex_obs(nav, obs, options)[0]
+        exact(result.solution.position, fx[key])
+        config = s.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
+        coefficients = config.galileo_nequick
+        if key == "nequick_g":
+            exact(
+                [coefficients.ai0, coefficients.ai1, coefficients.ai2],
+                fx["galileo_msm"]["coefficients"],
+            )
+        else:
+            assert coefficients is None
+    precise = s.load_sp3(
+        Path(FIXTURES) / "sp3/IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
+    )
+    explicit = s.RinexSppOptions(obs, corrections=corrections, galileo_ionosphere=model)
+    with pytest.raises(ValueError) as caught:
+        s.spp_inputs_from_rinex_obs(precise, obs, explicit)
+    assert caught.value.detail["kind"] == "missing_galileo_nequick_coefficients"
+    assert caught.value.detail["epoch_index"] == 0
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        (-1, 0, 0),
+        (0, 256, 0),
+        (1 << 100, 0, 0),
+        (0, 0, 10**400),
+        (24, 0, 0),
+        (23, 60, 0),
+        (0, 0, -0.1),
+        (23, 59, 60),
+        (2, 59, 60),
+        (0, 0, math.nan),
+    ],
+)
+def test_observation_clock_bounds(clock):
+    with pytest.raises(ValueError, match="civil observation epoch"):
+        s.ObsEpochTime(2020, 6, 25, *clock)
+
+
+@pytest.mark.parametrize("date", [(2020, -1, 25), (2020, 6, 256), (1 << 100, 6, 25)])
+def test_observation_date_bounds(date):
+    with pytest.raises(ValueError, match="civil observation epoch"):
+        s.ObsEpochTime(*date)
+
+
+def test_observation_leap_second():
+    utc = s.ObsEpochTime(2016, 12, 31, 23, 59, 60.5)
+    assert (utc.day, utc.hour, utc.minute, utc.second) == (31, 23, 59, 60.5)
+    glo = s.ObsEpochTime(2017, 1, 1, 2, 59, 60.5)
+    assert (glo.day, glo.hour, glo.minute, glo.second) == (1, 2, 59, 60.5)
+    with pytest.raises(ValueError, match="civil observation epoch"):
+        s.ObsEpochTime(2016, 12, 31, 23, 59, 61.0)
+
+
+def test_galileo_rtcm_epoch_inputs(goldens):
+    expected = goldens["rtklib"]["galileo_msm"]
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    precise = s.load_sp3(
+        Path(FIXTURES) / "sp3/IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
+    )
+    message = s.RtcmMsmMessage(
+        1094,
+        "E",
+        "msm4",
+        s.RtcmMsmHeader(1, 345600000, False, 0, 0, 0, 0, False, 0),
+        [s.RtcmMsmSatellite(5, 80, 200)],
+        [s.RtcmMsmSignal(5, 2, 100, 200, 5, False, 30)],
+    )
+    default = s.RinexSppOptions(
+        signal_policy=s.SignalPolicy.default_for(3.05),
+        corrections=s.SppCorrections(ionosphere=True),
+    )
+    selected = default.with_galileo_ionosphere(s.GalileoIonosphereModel.NEQUICK_G)
+    label = s.ObsEpochTime(2020, 6, 25)
+
+    def epoch(system, time):
+        assert system == s.GnssSystem.GALILEO and time == 345600000
+        return 646272000.0, label
+
+    assemble = s.spp_inputs_from_rtcm_msm
+    assert assemble(nav, [message], selected, lambda *_: None) == []
+    assert assemble(nav, [message], default, epoch)[0].inputs.galileo_nequick is None
+    with pytest.raises(ValueError) as caught:
+        assemble(precise, [message], selected, epoch)
+    assert caught.value.detail["kind"] == "missing_galileo_nequick_coefficients"
+    assert caught.value.detail["epoch_index"] == 0
+    for rows in (
+        assemble(nav, [message], selected, epoch),
+        assemble(precise, [message], selected, epoch, broadcast_context=nav),
+    ):
+        (row,) = rows
+        assert isinstance(row, s.RtcmSppEpochInputs)
+        assert row.epoch_index == 0 and row.epoch == label
+        config = row.inputs
+        assert config.t_rx_j2000_s == epoch(s.GnssSystem.GALILEO, 345600000)[0]
+        exact(config.day_of_year, expected["day_of_year"])
+        coeffs = config.galileo_nequick
+        exact([coeffs.ai0, coeffs.ai1, coeffs.ai2], expected["coefficients"])
+        (obs,) = config.observations
+        assert obs.satellite_id == "E05"
+        exact(obs.pseudorange_m, expected["pseudorange_m"])
+
+    def missing_time(*_):
+        raise LookupError("epoch unavailable")
+
+    with pytest.raises(LookupError, match="epoch unavailable"):
+        assemble(nav, [message], selected, missing_time)
+    with pytest.raises(ValueError, match="finite"):
+        assemble(nav, [message], selected, lambda *_: (math.nan, label))
+    with pytest.raises(ValueError, match="civil observation epoch"):
+        assemble(
+            nav,
+            [message],
+            selected,
+            lambda *_: (646272000.0, s.ObsEpochTime(2020, 6, 25, 25, 1, 1)),
+        )
+
+
+def test_checked_dop_single_azimuth():
+    directions = [(1.0, el) for el in (0.1, 0.3, 0.5, 0.7)]
+    for rows in (directions, [(2.0, 0.05), *directions]):
+        with pytest.raises(s.DopError) as caught:
+            s.try_dop_rtklib(rows, 0.1)
+        assert caught.value.detail["kind"] == "singular"
+
+    # A single bit of azimuth separates the horizontal projections.
+    directions[2] = (math.nextafter(1.0, 2.0), 0.5)
+    checked = s.try_dop_rtklib(directions, 0.1)
+    reference = s.dop_rtklib(directions, 0.1)
+    for field in ("gdop", "pdop", "hdop", "vdop", "tdop"):
+        assert getattr(checked, field).hex() == getattr(reference, field).hex()
+
+
+def test_checked_dop_exact_rank():
+    # The up column is constant, even with four distinct directions.
+    with pytest.raises(s.DopError) as caught:
+        s.try_dop_rtklib([(az, 0.6) for az in range(4)], 0.0)
+    assert caught.value.detail["kind"] == "singular"
+
+    repeated = [(0, 0.4), (0, 0.4), (1, 0.6), (2, 0.8)]
+    # A masked direction or one past the satellite limit cannot supply rank.
+    for rows in (
+        repeated + [(3, 0.3)],
+        repeated * (s.RTKLIB_MAXSAT // 4) + [(3, 1.0)],
+    ):
+        with pytest.raises(s.DopError) as caught:
+            s.try_dop_rtklib(rows, 0.4)
+        assert caught.value.detail["kind"] == "singular"
+
+    # An extra independent direction or one bit of separation suffices.
+    for rows in (
+        repeated + [(3, 1.0)],
+        [(0, math.nextafter(0.4, 1.0)), *repeated[1:]],
+    ):
+        checked = s.try_dop_rtklib(rows, 0.4)
+        reference = s.dop_rtklib(rows, 0.4)
+        for field in ("gdop", "pdop", "hdop", "vdop", "tdop"):
+            assert getattr(checked, field).hex() == getattr(reference, field).hex()
+
+
+def test_checked_dop_parallel_chords():
+    rows = [(0.0, 0.1), (0.0, 0.3), (0.1, 0.1), (0.1, 0.3)]
+    with pytest.raises(s.DopError) as caught:
+        s.try_dop_rtklib(rows, 0.0)
+    assert caught.value.detail["kind"] == "singular"
+
+
+def test_checked_dop_distinct_elevations_with_identical_sines():
+    rows = [(0.0, math.nextafter(0.54, 1.0)), (1.0, 0.54), (2.0, 0.54), (3.0, 0.54)]
+    checked = s.try_dop_rtklib(rows, 0.0)
+    reference = s.dop_rtklib(rows, 0.0)
+    for field in ("gdop", "pdop", "hdop", "vdop", "tdop"):
+        assert getattr(checked, field).hex() == getattr(reference, field).hex()
+
+
 def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
     fx = goldens["rtklib"]
 
@@ -115,6 +480,21 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
     exact(
         [dop_10.gdop, dop_10.pdop, dop_10.hdop, dop_10.vdop, dop_10.tdop], fx["dop_10"]
     )
+    checked = s.try_dop_rtklib(azels, 0.0)
+    exact(
+        [checked.gdop, checked.pdop, checked.hdop, checked.vdop, checked.tdop],
+        fx["dop_0"],
+    )
+    assert checked.system_tdops == []
+    for rows, mask, kind in (
+        (azels[:3], 0.0, "too_few_satellites"),
+        (azels, math.nan, "invalid_input"),
+        ([(0.0, 0.5)] * 4, 0.0, "singular"),
+        ([(0, 0.4), (0, 0.4), (1, 0.6), (2, 0.8)], 0.0, "singular"),
+    ):
+        with pytest.raises(s.DopError) as caught:
+            s.try_dop_rtklib(rows, mask)
+        assert caught.value.detail["kind"] == kind
     dop_empty = s.dop_rtklib(azels[:3], 0.0)
     assert [
         dop_empty.gdop,
@@ -175,6 +555,9 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
         np.asarray(receiver, dtype=np.float64), 2024, 6, 15, 12.5, amplitudes, phases
     )
     exact(disp.tolist(), fx["ocean_tide_m"])
+    args = np.asarray(receiver), 2024, 6, 15, 12.5, amplitudes, phases
+    exact(s.ocean_tide_loading(*args), fx["ocean_tide_m"])
+    exact(s.ocean_tide_loading_arg2(*args), fx["arg2_m"])
     with pytest.raises(s.TideEvaluationError) as caught:
         s.ocean_tide_loading_rtklib(receiver, 1969, 6, 15, 12.5, amplitudes, phases)
     assert caught.value.kind == "invalid_input"
@@ -185,6 +568,23 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
         )
     assert caught.value.kind == "invalid_input"
     assert caught.value.details == {"field": "station position", "reason": "NonFinite"}
+
+
+@pytest.mark.parametrize("step", [1, -1])
+def test_arg2_packed_station(step):
+    station = np.zeros(3, dtype=[("xyz", "f8"), ("tag", "u1")])["xyz"][::step]
+    station[:] = [4_500_000.0, 0.0, 4_500_000.0]
+    args = (2024, 6, 15, 12.5, [[0.001] * 11] * 3, [[0.0] * 11] * 3)
+    expected = s.ocean_tide_loading_arg2(station.copy(), *args)
+    assert s.ocean_tide_loading_arg2(station, *args).tobytes() == expected.tobytes()
+
+
+def test_arg2_finite_radius_with_overflowing_square():
+    args = (2024, 6, 15, 12.5, [[0.001] * 11] * 3, [[0.0] * 11] * 3)
+    expected = s.ocean_tide_loading_arg2([6_378_137.0, 0.0, 0.0], *args)
+    assert s.ocean_tide_loading_arg2([1.4e154, 0.0, 0.0], *args).tobytes() == (
+        expected.tobytes()
+    )
 
 
 @pytest.mark.parametrize(

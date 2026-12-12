@@ -16,6 +16,7 @@ use pyo3::Bound;
 
 use sidereon_core::tides::{
     ocean_tide_loading as core_ocean_tide_loading,
+    ocean_tide_loading_arg2 as core_ocean_tide_loading_arg2,
     ocean_tide_loading_rtklib as core_ocean_tide_loading_rtklib,
     parse_ocean_loading_blq_block as core_parse_ocean_loading_blq_block,
     parse_ocean_loading_blq_blocks as core_parse_ocean_loading_blq_blocks,
@@ -939,6 +940,56 @@ fn ocean_tide_loading<'py>(
     Ok(PyArray1::from_slice(py, &d))
 }
 
+/// Displacement in ECEF metres from the eleven IERS ARG2 constituents.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn ocean_tide_loading_arg2<'py>(
+    py: Python<'py>,
+    station_ecef_m: &Bound<'_, PyAny>,
+    year: i32,
+    month: i32,
+    day: i32,
+    fhr: f64,
+    amplitude_m: Vec<Vec<f64>>,
+    phase_deg: Vec<Vec<f64>>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let station = fixed_array_from_any::<3>(
+        "station_ecef_m",
+        station_ecef_m,
+        FinitePolicy::AllowNonFinite,
+    )?;
+    let blq = OceanLoadingBlq {
+        amplitude_m: blq_block("amplitude_m", &amplitude_m)?,
+        phase_deg: blq_block("phase_deg", &phase_deg)?,
+    };
+    let displacement = core_ocean_tide_loading_arg2(&station, year, month, day, fhr, &blq)
+        .or_else(|error| match error {
+            TideError::InvalidInput {
+                field: "station radius",
+                kind: TideInputErrorKind::NonFinite,
+            } => {
+                let [x, y, z] = station;
+                let horizontal = x.abs().max(y.abs());
+                let largest = horizontal.max(z.abs());
+                // Scale by an exact power of two so the squared radius fits.
+                // At 2^500 m the ellipsoid correction is below binary64 precision.
+                let exponent = largest.to_bits() >> 52;
+                let scale = f64::from_bits(((2 * 1023 + 500) - exponent) << 52);
+                let mut scaled = station.map(|value| value * scale);
+                if horizontal > 0.0 && horizontal * scale < 1.0 {
+                    // Latitude is already polar. Keep the meridian through
+                    // the conversion to kilometres and then astronomical units.
+                    scaled[0] = x / horizontal;
+                    scaled[1] = y / horizontal;
+                }
+                core_ocean_tide_loading_arg2(&scaled, year, month, day, fhr, &blq)
+            }
+            error => Err(error),
+        })
+        .map_err(|error| tide_err(py, error))?;
+    Ok(PyArray1::from_slice(py, &displacement))
+}
+
 /// WGS84 ECEF ocean tide loading displacement (m) using RTKLIB's HARDISP model.
 #[pyfunction]
 #[pyo3(signature = (station_ecef_m, year, month, day, fhr, amplitude_m, phase_deg))]
@@ -1450,6 +1501,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(station_displacement_ecef_m_batch, m)?)?;
     m.add_function(wrap_pyfunction!(solid_earth_pole_tide, m)?)?;
     m.add_function(wrap_pyfunction!(ocean_tide_loading, m)?)?;
+    m.add_function(wrap_pyfunction!(ocean_tide_loading_arg2, m)?)?;
     m.add_function(wrap_pyfunction!(ocean_tide_loading_rtklib, m)?)?;
     m.add_function(wrap_pyfunction!(ocean_loading_constituents, m)?)?;
     m.add_class::<PyBlqErrorDetail>()?;
