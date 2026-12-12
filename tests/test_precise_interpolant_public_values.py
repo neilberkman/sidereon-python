@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 import sidereon
+from _helpers import core_goldens, hex_to_f64
 
 C_M_S = 299_792_458.0
 STEP_S = 900.0
@@ -75,7 +76,10 @@ def test_precise_interpolant_scalar_batch_and_exact_query_values():
         pytest.approx(expected_clock, rel=0.0, abs=1e-16),
         None,
     )
-    assert interpolant.ephemeris_variance_at_epoch_query("G01", query, query) == 0.0
+    variance = interpolant.ephemeris_variance_at_epoch_query("G01", query, query)
+    assert (
+        variance.hex() == hex_to_f64(core_goldens()["measurements"]["variance"]).hex()
+    )
 
     # The core's peph2pos term uses the exact query advanced by its 1 ms step.
     after_query = query.checked_add_binary_seconds(0.001)

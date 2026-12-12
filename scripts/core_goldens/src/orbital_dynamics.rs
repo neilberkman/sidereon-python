@@ -28,8 +28,8 @@ use sidereon_core::astro::frames::{
 };
 use sidereon_core::astro::propagator::analytic::*;
 use sidereon_core::astro::propagator::{
-    propagate_variational, ForceModelKind, IntegratorKind, IntegratorOptions, PropagationContext,
-    StatePropagator, VariationalEpoch, VariationalEquations,
+    propagate_variational, ForceModelKind, IntegrationMethod, IntegratorKind, IntegratorOptions,
+    PropagationContext, StatePropagator, VariationalEpoch, VariationalEquations,
 };
 use sidereon_core::astro::propagator::{
     CovarianceFrame, CovariancePropagationOptions, LabeledCovariance6,
@@ -441,6 +441,7 @@ fn attitude_trajectories(core: &Path, fixtures: &Path) -> Value {
 
     let de_epoch = de.coverage_tdb_seconds().0 + 500.0;
     let mut options = IntegratorOptions::default();
+    options.method = Some(IntegrationMethod::DormandPrince54);
     options.dense_output = true;
     let propagator = StatePropagator::new(
         0.0,
@@ -537,6 +538,7 @@ fn additional_force_propagation(core: &Path) -> Value {
     let epoch = 120_614_400.0;
     let targets = [epoch + 120.0, epoch + 240.0];
     let mut options = IntegratorOptions::default();
+    options.method = Some(IntegrationMethod::DormandPrince54);
     options.dense_output = true;
     let base = || {
         StatePropagator::new(

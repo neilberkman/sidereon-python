@@ -596,7 +596,9 @@ def test_gnss_attitude_turn_timing_and_stateful_provider(goldens):
             s.CartesianState(0.0, r0, v0),
             s.ForceModelKind.two_body(),
             s.Integrator.DP54,
-            options=s.IntegratorOptions(dense_output=True),
+            options=s.IntegratorOptions(
+                dense_output=True, method=s.IntegrationMethod.DORMAND_PRINCE_54
+            ),
         )
         .propagate_to(300.0)
         .dense
@@ -1092,13 +1094,34 @@ def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
     )
     dp853_opts = s.IntegratorOptions(method=s.IntegrationMethod.DORMAND_PRINCE_853)
     assert dp853_opts.method == s.IntegrationMethod.DORMAND_PRINCE_853
-    assert s.IntegratorOptions().method is None
+    assert s.IntegratorOptions().method == s.IntegrationMethod.AUTOMATIC
+    assert s.IntegratorOptions(method=None).method is None
     initial = s.CartesianState(0.0, [7000.0, 0.0, 0.0], [0.0, 7.5, 0.5])
     prop_dp853 = s.StatePropagator(
         initial, s.ForceModelKind.two_body(), s.Integrator.DP54, options=dp853_opts
     )
     dp853_state = prop_dp853.propagate_to(300.0).final_state
     exact([dp853_state.position_km, dp853_state.velocity_km_s], fx["dp853_state"])
+
+    automatic = (
+        s.StatePropagator(
+            initial,
+            s.ForceModelKind.two_body(),
+            s.Integrator.DP54,
+            options=s.IntegratorOptions(method=s.IntegrationMethod.AUTOMATIC),
+        )
+        .propagate_to(300.0)
+        .final_state
+    )
+    exact([automatic.position_km, automatic.velocity_km_s], fx["dp853_state"])
+    arc = s.propagate_state(
+        0.0,
+        np.array([7000.0, 0.0, 0.0]),
+        np.array([0.0, 7.5, 0.5]),
+        np.array([300.0]),
+        force_model="two_body",
+    )
+    exact([arc.position_km[0], arc.velocity_km_s[0]], fx["dp853_state"])
 
     # NormalizedQrOptions and OrbitParameterEstimator.
     qr_default = s.NormalizedQrOptions.default()
@@ -1373,6 +1396,7 @@ def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
             s.CalendarEpoch(1900, 1, 1, 0, 0, 0.0), s.ReducedOrbitFrame.ECEF
         )
     assert caught.value.detail == {
-        "kind": "ut1_outside_coverage",
-        "reason": "before_coverage",
+        "kind": "invalid_input",
+        "field": "epoch",
+        "reason": "invalid calendar epoch",
     }

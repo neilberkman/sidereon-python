@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, core_goldens, hex_to_f64
 
 _FIXTURE = "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
 
@@ -43,7 +43,8 @@ def test_stencil_extent_and_window_verdict_map_the_three_core_cases():
     axis = product.epochs_j2000_seconds
 
     before_s, after_s = product.stencil_extent()
-    assert (before_s, after_s) == (3_300.0, 3_300.0)
+    extent = core_goldens()["measurements"]["extent"]
+    assert (before_s, after_s) == tuple(map(hex_to_f64, extent))
 
     inside_one_day = _speed_only_verdict(product, float(axis[24]), float(axis[72]))
     assert inside_one_day == {

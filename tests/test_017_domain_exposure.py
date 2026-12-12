@@ -117,14 +117,16 @@ def test_geofence_probability_and_crossing_bits():
     assert fence.planar_fast_path_applies(inside) is True
     assert fence.contains(inside) is True
     assert fence.contains(outside) is False
-    assert _bits(fence.distance_to_boundary(inside)) == 0x409146F89A157D9A
-    assert _bits(fence.distance_to_boundary(outside)) == 0xC0A164C795F1FD1B
-    assert _bits(fence.distance_to_boundary(near)) == 0x404BD47289804B58
-    assert _bits(fence.containment_probability(near, uncertainty)) == (
-        0x3FEFFFFFF9008B00
+    expected = core_goldens()["geometry"]["geofence"]
+    for point, distance in zip(
+        (inside, outside, near), expected["distances"], strict=True
+    ):
+        assert _bits(fence.distance_to_boundary(point)) == int(distance, 16)
+    assert _bits(fence.containment_probability(near, uncertainty)) == int(
+        expected["probability"], 16
     )
-    assert _bits(fence.containment_probability(near, uncertainty, quadrature)) == (
-        0x3FEFFFFFF9008ADB
+    assert _bits(fence.containment_probability(near, uncertainty, quadrature)) == int(
+        expected["quadrature"], 16
     )
 
     events = fence.crossing([outside, inside, near, outside])
@@ -445,10 +447,11 @@ def test_precise_interpolant_artifact_round_trip_and_typed_errors():
 
     artifact = sidereon.PreciseInterpolantArtifact.from_bytes(artifact_bytes)
     assert artifact_bytes[:8] == b"PEMAP001"
-    assert struct.unpack_from("<H", artifact_bytes, 8)[0] == 2
+    store = core_goldens()["geometry"]["precise_store"]
+    assert struct.unpack_from("<H", artifact_bytes, 8)[0] == store["version"]
     assert len(sp3.epochs_j2000_seconds) == 11
     assert len(artifact.satellites) == 31
-    assert artifact.byte_len == 31 * 4096 + 11 * 160 + 32 == 128_768
+    assert artifact.byte_len == len(artifact_bytes) == store["length"]
     assert struct.unpack_from("<Q", artifact_bytes, 32)[0] == artifact.byte_len
     checksum = 0xCBF29CE484222325
     for index, byte in enumerate(artifact_bytes):
@@ -460,17 +463,10 @@ def test_precise_interpolant_artifact_round_trip_and_typed_errors():
     assert artifact.as_bytes() == artifact_bytes
 
     state = artifact.position_at_j2000_seconds("G01", 830_818_800.0)
-    assert np.array_equal(
-        _array_bits(state.position_m),
-        _expect_bits(
-            [
-                "0x416b9b88594fdf3b",
-                "0xc1747e3808b851eb",
-                "0xc155928c6e872b02",
-            ]
-        ),
+    np.testing.assert_array_equal(
+        _array_bits(state.position_m), _expect_bits(store["position"])
     )
-    assert _bits(state.clock_s) == 0x3F32C01C0ACC1CF9
+    assert _bits(state.clock_s) == int(store["clock"], 16)
 
     with pytest.raises(sidereon.PreciseInterpolantArtifactTruncatedError):
         sidereon.PreciseInterpolantArtifact.from_bytes(artifact_bytes[:-1])

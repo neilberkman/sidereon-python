@@ -47,26 +47,27 @@ def test_merge_sp3_real_gbm_products_spans_union_coverage_and_interpolates():
         systems=["C"],
     )
 
-    merged, report = sidereon.merge_sp3([full, trim], options)
+    product, report = sidereon.merge_sp3([full, trim], options)
 
     full_axis = full.epochs_j2000_seconds
     trim_axis = trim.epochs_j2000_seconds
-    merged_axis = merged.epochs_j2000_seconds
-    assert merged_axis[0] == min(full_axis[0], trim_axis[0])
-    assert merged_axis[-1] == max(full_axis[-1], trim_axis[-1])
-    assert {"C08", "C21"}.issubset(merged.satellites)
-    assert all(sat.startswith("C") for sat in merged.satellites)
+    product_axis = product.epochs_j2000_seconds
+    assert product_axis[0] == min(full_axis[0], trim_axis[0])
+    assert product_axis[-1] == max(full_axis[-1], trim_axis[-1])
+    assert {"C08", "C21"}.issubset(product.satellites)
+    assert all(sat.startswith("C") for sat in product.satellites)
     assert report.quarantined_count == 0
     assert report.position_outlier_count == 0
     assert report.single_source_count > 0
 
-    query = np.asarray([(merged_axis[-3] + merged_axis[-2]) / 2.0], dtype=np.float64)
+    query = np.asarray([(product_axis[-3] + product_axis[-2]) / 2.0], dtype=np.float64)
     expected = trim.interpolate("C21", query)
-    actual = merged.interpolate("C21", query)
-    np.testing.assert_allclose(
-        actual.position_m, expected.position_m, rtol=0.0, atol=1.0e-6
-    )
-    assert np.isfinite(actual.clock_s[0])
+    actual = product.interpolate("C21", query)
+    np.testing.assert_array_equal(actual.position_m, expected.position_m)
+    assert np.isfinite(expected.clock_s[0])
+    for index in (product.epoch_count - 3, product.epoch_count - 2):
+        assert product.state("C21", index).clock_s is None
+    assert np.isnan(actual.clock_s[0])
 
 
 def test_merge_sp3_degenerate_single_source_reports_single_source_cells():

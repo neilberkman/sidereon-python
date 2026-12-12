@@ -33,12 +33,12 @@
         "0x4012c73c3e761c93",
         "0xc009f3378fdc48e0"
       ],
-      "azimuth_deg": 332.47014917972115,
-      "elevation_deg": -38.63169266449541,
-      "range_km": 8608.946530167726,
-      "azimuth_deg_hex": "0x4074c785bb25724c",
-      "elevation_deg_hex": "0xc04350db4e2390c1",
-      "range_km_hex": "0x40c0d07927e68988"
+      "azimuth_deg": 332.47014917972086,
+      "elevation_deg": -38.63169266449537,
+      "range_km": 8608.946530167756,
+      "azimuth_deg_hex": "0x4074c785bb257247",
+      "elevation_deg_hex": "0xc04350db4e2390bb",
+      "range_km_hex": "0x40c0d07927e68998"
     },
     {
       "unix_microseconds": 1530646260000000,
@@ -62,12 +62,12 @@
         "0x401140dfe3c5f140",
         "0xc00ca39442cb63ad"
       ],
-      "azimuth_deg": 328.81700608289043,
-      "elevation_deg": -39.110067944128375,
-      "range_km": 8685.317830727943,
-      "azimuth_deg_hex": "0x40748d1274f86a5c",
-      "elevation_deg_hex": "0xc0438e16b4d62f46",
-      "range_km_hex": "0x40c0f6a8aead6317"
+      "azimuth_deg": 328.81700608289026,
+      "elevation_deg": -39.110067944128346,
+      "range_km": 8685.317830727974,
+      "azimuth_deg_hex": "0x40748d1274f86a59",
+      "elevation_deg_hex": "0xc0438e16b4d62f42",
+      "range_km_hex": "0x40c0f6a8aead6328"
     },
     {
       "unix_microseconds": 1530646320000000,
@@ -91,12 +91,12 @@
         "0x400f4c487027dde0",
         "0xc00f324253b8e8c1"
       ],
-      "azimuth_deg": 325.1837564909968,
-      "elevation_deg": -39.61536075209701,
-      "range_km": 8765.484346144849,
-      "azimuth_deg_hex": "0x407452f0aaa57425",
-      "elevation_deg_hex": "0xc043cec42420bfd3",
-      "range_km_hex": "0x40c11ebdff0df209"
+      "azimuth_deg": 325.1837564909966,
+      "elevation_deg": -39.615360752096976,
+      "range_km": 8765.484346144876,
+      "azimuth_deg_hex": "0x407452f0aaa57421",
+      "elevation_deg_hex": "0xc043cec42420bfce",
+      "range_km_hex": "0x40c11ebdff0df218"
     },
     {
       "unix_microseconds": 1530646380000000,
@@ -120,12 +120,12 @@
         "0x400bf1d583d7fba1",
         "0xc010ce1d13ef488c"
       ],
-      "azimuth_deg": 321.5690569193205,
-      "elevation_deg": -40.14475061660679,
-      "range_km": 8848.913532328137,
-      "azimuth_deg_hex": "0x4074191adb6da0b4",
-      "elevation_deg_hex": "0xc0441287302e3375",
-      "range_km_hex": "0x40c14874eea09898"
+      "azimuth_deg": 321.5690569193203,
+      "elevation_deg": -40.14475061660674,
+      "range_km": 8848.91353232817,
+      "azimuth_deg_hex": "0x4074191adb6da0b1",
+      "elevation_deg_hex": "0xc0441287302e336e",
+      "range_km_hex": "0x40c14874eea098aa"
     },
     {
       "unix_microseconds": 1530646440000000,
@@ -149,12 +149,12 @@
         "0x40087656fff8e4f8",
         "0xc011ef4f3979a7e8"
       ],
-      "azimuth_deg": 317.97115148495385,
-      "elevation_deg": -40.6953310416548,
-      "range_km": 8935.06426269217,
-      "azimuth_deg_hex": "0x4073df89d623b56b",
-      "elevation_deg_hex": "0xc04459009b89e687",
-      "range_km_hex": "0x40c1738839c2889d"
+      "azimuth_deg": 317.9711514849537,
+      "elevation_deg": -40.69533104165474,
+      "range_km": 8935.064262692205,
+      "azimuth_deg_hex": "0x4073df89d623b568",
+      "elevation_deg_hex": "0xc04459009b89e67e",
+      "range_km_hex": "0x40c1738839c288b0"
     },
     {
       "unix_microseconds": 1530646500000000,
@@ -178,12 +178,12 @@
         "0x4004dde559320e34",
         "0xc012fb5fe5dfcb9c"
       ],
-      "azimuth_deg": 314.3879111346581,
-      "elevation_deg": -41.26412495634283,
-      "range_km": 9023.391379372182,
-      "azimuth_deg_hex": "0x4073a634e24e51c6",
-      "elevation_deg_hex": "0xc044a1ced8b8c663",
-      "range_km_hex": "0x40c19fb218b821ed"
+      "azimuth_deg": 314.38791113465794,
+      "elevation_deg": -41.26412495634278,
+      "range_km": 9023.391379372213,
+      "azimuth_deg_hex": "0x4073a634e24e51c3",
+      "elevation_deg_hex": "0xc044a1ced8b8c65c",
+      "range_km_hex": "0x40c19fb218b821fe"
     },
     {
       "unix_microseconds": 1530646560000000,
@@ -207,12 +207,12 @@
         "0x40012cbcc1d69ac2",
         "0xc013f1100a72b081"
       ],
-      "azimuth_deg": 310.81687761823736,
-      "elevation_deg": -41.84809777994528,
-      "range_km": 9113.349819683082,
-      "azimuth_deg_hex": "0x40736d11ee43f29f",
-      "elevation_deg_hex": "0xc044ec8e77d2566c",
-      "range_km_hex": "0x40c1ccacc6e4312b"
+      "azimuth_deg": 310.8168776182372,
+      "elevation_deg": -41.84809777994521,
+      "range_km": 9113.349819683117,
+      "azimuth_deg_hex": "0x40736d11ee43f29c",
+      "elevation_deg_hex": "0xc044ec8e77d25663",
+      "range_km_hex": "0x40c1ccacc6e4313e"
     },
     {
       "unix_microseconds": 1530646620000000,
@@ -236,12 +236,12 @@
         "0x3fface7067a74d76",
         "0xc014cf3ad99e5cae"
       ],
-      "azimuth_deg": 307.25531116331126,
-      "elevation_deg": -42.44416825117543,
-      "range_km": 9204.398305655302,
-      "azimuth_deg_hex": "0x40733415c1288b9c",
-      "elevation_deg_hex": "0xc04538da81585c28",
-      "range_km_hex": "0x40c1fa32fbae01ab"
+      "azimuth_deg": 307.25531116331115,
+      "elevation_deg": -42.44416825117536,
+      "range_km": 9204.398305655339,
+      "azimuth_deg_hex": "0x40733415c1288b9a",
+      "elevation_deg_hex": "0xc04538da81585c1f",
+      "range_km_hex": "0x40c1fa32fbae01bf"
     },
     {
       "unix_microseconds": 1530646680000000,
@@ -265,12 +265,12 @@
         "0x3ff3239886dac0d7",
         "0xc01594d745826a0a"
       ],
-      "azimuth_deg": 303.70024104892656,
-      "elevation_deg": -43.04921726760757,
-      "range_km": 9296.002599971735,
-      "azimuth_deg_hex": "0x4072fb342ff5474d",
-      "elevation_deg_hex": "0xc045864cc05d62f1",
-      "range_km_hex": "0x40c22800553224c9"
+      "azimuth_deg": 303.7002410489265,
+      "elevation_deg": -43.04921726760749,
+      "range_km": 9296.00259997177,
+      "azimuth_deg_hex": "0x4072fb342ff5474c",
+      "elevation_deg_hex": "0xc045864cc05d62e6",
+      "range_km_hex": "0x40c22800553224dd"
     },
     {
       "unix_microseconds": 1530646740000000,
@@ -294,12 +294,12 @@
         "0x3fe6c4070472de1b",
         "0xc01640f95e9865b5"
       ],
-      "azimuth_deg": 300.1485185135978,
-      "elevation_deg": -43.66009505872916,
-      "range_km": 9387.638343675075,
-      "azimuth_deg_hex": "0x4072c26054f2ec0d",
-      "elevation_deg_hex": "0xc045d47dfeb0bf19",
-      "range_km_hex": "0x40c255d1b53edc07"
+      "azimuth_deg": 300.14851851359776,
+      "elevation_deg": -43.660095058729105,
+      "range_km": 9387.638343675111,
+      "azimuth_deg_hex": "0x4072c26054f2ec0c",
+      "elevation_deg_hex": "0xc045d47dfeb0bf11",
+      "range_km_hex": "0x40c255d1b53edc1b"
     }
   ]
 }

@@ -115,12 +115,12 @@ def validate_trust_region_dependency(
     value, engine_dependencies, package_version, *, allow_candidate
 ):
     """Accept the registry release or its exact coordinated Git candidate."""
-    if value in ("0.11.0", "=0.11.0"):
+    if value in ("0.12.0", "=0.12.0"):
         return
     if not allow_candidate:
         raise ValueError(
             "trust-region-least-squares dependency must be the compliant "
-            f"0.11.0 release, found {value!r}"
+            f"0.12.0 release, found {value!r}"
         )
     if not isinstance(value, dict) or set(value) != {"version", "git", "rev"}:
         raise ValueError(
@@ -136,10 +136,10 @@ def validate_trust_region_dependency(
             "trust-region-least-squares candidate requires the approved "
             f"coordinated engine revision: {error}"
         ) from error
-    if value.get("version") != "=0.11.0":
+    if value.get("version") != "=0.12.0":
         raise ValueError(
             "trust-region-least-squares candidate version must be exactly "
-            f"'=0.11.0', found {value.get('version')!r}"
+            f"'=0.12.0', found {value.get('version')!r}"
         )
     if value.get("git") != CORE_GIT_URL:
         raise ValueError(

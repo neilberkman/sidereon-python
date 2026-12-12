@@ -61,6 +61,7 @@ use crate::marshal::{
 use crate::omm::PyOmm;
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
+use crate::variational::PyIntegrationMethod;
 use crate::{to_solve_err, to_tle_err, SolveError, TleParseError};
 use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::forces::ForceModel as CoreForceModel;
@@ -1009,7 +1010,7 @@ fn force_kind_from_any(
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::upper_case_acronyms)]
 pub enum PyIntegrator {
-    /// Dormand-Prince 5(4) adaptive integrator.
+    /// Adaptive integration. Automatic state propagation uses Dormand-Prince 8(5,3).
     DP54,
     /// Fixed-step fourth-order Runge-Kutta integrator.
     RK4,
@@ -1201,7 +1202,7 @@ impl PyLookAngles {
 /// `epoch_unix_us` is the UTC unix-microsecond input grid. `azimuth_deg`,
 /// `elevation_deg`, and `range_km` have shape `(n_epochs,)`; `visible` is true
 /// where `elevation_deg >= elevation_mask_deg`. `passes` is computed by the
-/// core dense pass finder over `[epoch_unix_us[0], epoch_unix_us[-1]]`.
+/// core pass finder over `[epoch_unix_us[0], epoch_unix_us[-1]]`.
 #[pyclass(module = "sidereon._sidereon", name = "VisibilitySeries")]
 pub struct PyVisibilitySeries {
     epochs_unix_us: Vec<i64>,
@@ -2340,20 +2341,19 @@ impl PyTle {
         })
     }
 
-    /// Topocentric visibility arrays and dense pass list over an epoch grid.
+    /// Topocentric visibility arrays and pass list over an epoch grid.
     ///
     /// `epochs_unix_us` must be a strictly increasing 1-D numpy `int64` array of
     /// UTC unix microseconds with at least two samples. The azimuth/elevation
     /// geometry is evaluated exactly through the same core path as
-    /// [`Tle.look_angles`]. The pass list is computed by the core dense
-    /// pass-finder over the window from the first epoch to the last epoch.
+    /// [`Tle.look_angles`]. The pass search spans the first through last epochs.
     #[pyo3(signature = (
         station,
         epochs_unix_us,
         *,
         elevation_mask_deg = 0.0,
-        step_seconds = 30.0,
-        time_tolerance_s = 1.0e-3,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ))]
     fn visibility_series(
         &self,
@@ -2369,8 +2369,10 @@ impl PyTle {
         if !step_seconds.is_finite() || step_seconds <= 0.0 {
             return Err(PyValueError::new_err("step_seconds must be positive"));
         }
-        if !time_tolerance_s.is_finite() || time_tolerance_s <= 0.0 {
-            return Err(PyValueError::new_err("time_tolerance_s must be positive"));
+        if !time_tolerance_s.is_finite() || time_tolerance_s < 0.0 {
+            return Err(PyValueError::new_err(
+                "time_tolerance_s must be nonnegative",
+            ));
         }
 
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
@@ -2417,13 +2419,10 @@ impl PyTle {
         })
     }
 
-    /// Find passes over `station` within `[start_unix_us, end_unix_us)` by dense
-    /// elevation sampling.
+    /// Find passes over `station` in a window of UTC unix microseconds.
     ///
-    /// `start_unix_us` / `end_unix_us` are UTC unix microseconds. The elevation
-    /// is sampled every `step_seconds`, sign changes of `elevation -
-    /// elevation_mask_deg` are bracketed, and each AOS/LOS crossing plus the
-    /// culmination (the elevation-rate zero) is refined to `time_tolerance_s`.
+    /// The default search samples by orbital period, capped by `step_seconds`.
+    /// A positive `time_tolerance_s` selects crossing refinement by bisection.
     /// Returns a list of [`SatellitePass`]. Raises `ValueError` on a
     /// non-positive step or an end at or before the start.
     #[pyo3(signature = (
@@ -2432,8 +2431,8 @@ impl PyTle {
         end_unix_us,
         *,
         elevation_mask_deg = 0.0,
-        step_seconds = 30.0,
-        time_tolerance_s = 1.0e-3,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ))]
     fn find_passes(
         &self,
@@ -2876,7 +2875,8 @@ impl PyEphemeris {
 /// evaluates the configured gravity and optional fixed or table-driven drag,
 /// then sums `additional_forces` in list order. Choose the numerical `integrator`
 /// (`Integrator.DP54` adaptive, default, or `Integrator.RK4` fixed-step). The
-/// tolerance / step keywords are forwarded to the integrator. Bad input
+/// `method` keyword overrides automatic selection, including explicit DP54.
+/// The tolerance and step keywords are forwarded to the integrator. Bad input
 /// (wrong array length, unknown selector, non-positive step) raises
 /// `ValueError`; a propagation failure raises `SidereonError`.
 #[pyfunction]
@@ -2888,6 +2888,7 @@ impl PyEphemeris {
     *,
     force_model = None,
     integrator = PyIntegrator::DP54,
+    method = Some(PyIntegrationMethod::AUTOMATIC),
     abs_tol = 1.0e-9,
     rel_tol = 1.0e-12,
     initial_step_s = 60.0,
@@ -2908,6 +2909,7 @@ fn propagate_state(
     times_s: PyReadonlyArray1<'_, f64>,
     force_model: Option<&Bound<'_, PyAny>>,
     #[pyo3(from_py_with = extract_integrator)] integrator: PyIntegrator,
+    method: Option<PyIntegrationMethod>,
     abs_tol: f64,
     rel_tol: f64,
     initial_step_s: f64,
@@ -2935,6 +2937,7 @@ fn propagate_state(
     let drag = drag.map(|value| value.borrow(py).inner());
 
     let mut options = IntegratorOptions::default();
+    options.method = method.map(Into::into);
     options.abs_tol = abs_tol;
     options.rel_tol = rel_tol;
     options.initial_step = initial_step_s;
@@ -3762,9 +3765,8 @@ impl PyConstellation {
     /// satellite, flattened across the constellation: each [`FleetPass`] carries
     /// the fleet-order `satellite_index` it belongs to.
     ///
-    /// The elevation is dense-sampled exactly as [`Tle.find_passes`].
-    /// `elevation_mask_deg` defaults to 0, `step_seconds` to 30,
-    /// `time_tolerance_s` to 1e-3. A satellite that fails to scan contributes no
+    /// The search uses the same defaults as [`Tle.find_passes`].
+    /// A satellite that fails to scan contributes no
     /// passes. Raises `ValueError` on a non-positive step or an end at or before
     /// the start.
     #[pyo3(signature = (
@@ -3773,8 +3775,8 @@ impl PyConstellation {
         end_unix_us,
         *,
         elevation_mask_deg = 0.0,
-        step_seconds = 30.0,
-        time_tolerance_s = 1.0e-3,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ))]
     fn passes(
         &self,
@@ -3827,8 +3829,8 @@ impl PyConstellation {
         end_unix_us,
         *,
         elevation_mask_deg = 0.0,
-        step_seconds = 30.0,
-        time_tolerance_s = 1.0e-3,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn passes_detailed<'py>(

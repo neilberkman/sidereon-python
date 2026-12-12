@@ -783,7 +783,8 @@ def test_signal_correlate_and_acquire_match_rust_oracle_bits():
     doppler = float.fromhex("0x1.f400000000000p+9")
     code_phase = float.fromhex("0x1.ff00000000000p+8")
 
-    iq = _clean_signal(prn, code_phase, doppler, 64, fs)
+    # Quantize the input to signed 16-bit levels before coherent accumulation.
+    iq = np.rint(32767.0 * _clean_signal(prn, code_phase, doppler, 64, fs))
     correlation = sidereon.correlate(
         iq,
         prn,
@@ -793,12 +794,11 @@ def test_signal_correlate_and_acquire_match_rust_oracle_bits():
             code_phase_chips=code_phase,
         ),
     )
-    assert _bits(correlation.i) == _bits(float.fromhex("0x1.0000000000000p+6"))
-    # q is zero for an in-phase replica; the portable math kernels leave a
-    # 2.8e-17 cancellation residue where the host libm happened to cancel to
-    # exactly 0.0. Pin the residue: it is this build's reproducible output.
-    assert _bits(correlation.q) == _bits(2.7755575615628914e-17)
-    assert _bits(correlation.power) == _bits(float.fromhex("0x1.0000000000000p+12"))
+    expected = core_goldens()["measurements"]["correlation"]
+    np.testing.assert_array_equal(
+        _array_bits([correlation.i, correlation.q, correlation.power]),
+        _expect_bits(expected),
+    )
 
     samples = _clean_signal(prn, code_phase, doppler, 2046, fs)
     acquisition = sidereon.acquire(

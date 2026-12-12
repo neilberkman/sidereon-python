@@ -135,11 +135,11 @@ def test_016_egm2008_crop_undulations_match_core_bits():
     )
 
     got = grid.undulations_deg(points)
-    assert got.tobytes() == bytes.fromhex(
-        "232a127bef1440c0000000c08ccd40c000000040edd83fc"
-        "00000006091c43fc000000060eb3f42c0"
+    expected = core_goldens()["geometry"]["geoid"]
+    np.testing.assert_array_equal(
+        got.view(np.uint64), np.array([int(bits, 16) for bits in expected], np.uint64)
     )
-    assert grid.undulation_deg(37.7749, -122.4194).hex() == ("-0x1.014ef7b122a23p+5")
+    assert grid.undulation_deg(*points[0]).hex() == hex_to_f64(expected[0]).hex()
 
 
 def test_016_tdm_annex_round_trips_canonical_kvn():

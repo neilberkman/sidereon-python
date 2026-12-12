@@ -352,8 +352,73 @@ fn position_fix(
         .with_fix_status(GnssFixStatus::Single)
 }
 
+fn tight_gates() -> Value {
+    use sidereon_core::astro::time::{Instant, TimeScale};
+    use sidereon_core::ephemeris::{PreciseEphemerisInterpolant, PreciseEphemerisSample};
+    use sidereon_core::fusion::{TightGnssEpoch, TightGnssObservation, TightRangeRateObservation};
+    let sat = "G01".parse().unwrap();
+    let samples = (-8..=8)
+        .map(|t| {
+            PreciseEphemerisSample::new(
+                sat,
+                Instant::from_nanos(TimeScale::Gpst, i128::from(t) * 1_000_000_000),
+                [6_378_169., 0., 0.],
+                Some(0.),
+            )
+        })
+        .collect::<Vec<_>>();
+    let source = PreciseEphemerisInterpolant::from_samples(samples).unwrap();
+    let gate = |kind, code, rate| {
+        let mut config = InertialFilterConfig::new(ImuSpec::mems()).unwrap();
+        config.filter_kind = kind;
+        config.tight.light_time = false;
+        config.tight.sagnac = false;
+        config.tight.initial_clock_bias_variance_m2 = 2.;
+        config.tight.initial_clock_drift_variance_m2_s2 = 3.;
+        if kind == FusionFilterKind::Ekf {
+            config
+                .tight
+                .update_options
+                .joint_innovation_gate_probability = Some(0.01);
+        } else {
+            config.ukf_update_options.joint_innovation_gate_probability = Some(0.01);
+        }
+        let state = InsFilterState::from_diagonal(
+            nav_state(0., [WGS84_A_M, 0., 0.], [0.; 3]),
+            ErrorStateLayout::Fifteen,
+            &[0.; 15],
+        )
+        .unwrap();
+        let mut filter = InertialFilter::with_config(state, config).unwrap();
+        let obs = TightGnssObservation {
+            satellite_id: sat,
+            pseudorange_m: 32. + code,
+            pseudorange_sigma_m: 1.,
+            range_rate: Some(TightRangeRateObservation {
+                measured_range_rate_m_s: rate,
+                sigma_m_s: 2.,
+                satellite_clock_drift_m_s: 0.,
+            }),
+            carrier_phase: None,
+            ionosphere_delay_m: 0.,
+            troposphere_delay_m: 0.,
+        };
+        let epoch = TightGnssEpoch::new(0., vec![obs]).unwrap();
+        let report = filter
+            .update_tight(&source, &epoch)
+            .unwrap()
+            .ekf
+            .joint_innovation_gate
+            .unwrap();
+        json!({"statistic":hex(report.statistic), "threshold":hex(report.threshold)})
+    };
+    let cases = |kind| [gate(kind, 1., 2.), gate(kind, 8., 9.)];
+    json!({"ekf":cases(FusionFilterKind::Ekf),"ukf":cases(FusionFilterKind::Ukf)})
+}
+
 fn fusion() -> Value {
     json!({
+        "tight_gates": tight_gates(),
         "loose_default": loose_default(),
         "stationary": stationary(),
         "fix_status_weighting": fix_status_weighting(),

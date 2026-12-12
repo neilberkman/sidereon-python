@@ -5,7 +5,7 @@ import os
 
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, hex_to_f64
 
 
 def _fixture_text(rel):
@@ -51,7 +51,7 @@ def test_observation_qc_matches_real_oracle_summary():
     assert report.event_records == oracle["event_records"]
     assert report.power_failure_epochs == oracle["power_failure_epochs"]
     assert report.skipped_records == oracle["skipped_records"]
-    assert report.interval_s == pytest.approx(oracle["interval_s"])
+    assert report.interval_s == hex_to_f64(oracle["interval_s"])
     assert report.interval_source == sidereon.IntervalSource.HEADER
     assert report.missing_epochs == oracle["missing_epochs"]
     assert oracle["data_gaps"] == []
@@ -77,10 +77,13 @@ def test_observation_qc_matches_real_oracle_summary():
     assert gps_s1c.value_observations == 1293
     assert gps_s1c.ssi.counts == [1293, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     assert gps_s1c.snr.n == 1293
-    assert gps_s1c.snr.mean == pytest.approx(42.54891724671307)
-    assert gps_s1c.snr.min == 19.75
-    assert gps_s1c.snr.max == 51.75
-    assert gps_s1c.snr.std == pytest.approx(6.226261014936549)
+    expected = next(
+        row["snr"]
+        for row in oracle["system_signals"]
+        if row["system"] == "G" and row["code"] == "S1C"
+    )
+    for field in ("mean", "min", "max", "std"):
+        assert getattr(gps_s1c.snr, field).hex() == hex_to_f64(expected[field]).hex()
     assert report.clock_jumps == []
     assert report.notes == []
 

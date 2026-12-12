@@ -4,7 +4,7 @@
 `sidereon_core::atmosphere::ionosphere::klobuchar_native`, the 0-ULP entry in the
 model's published native units. The test replays the core's own hex-float golden
 cases (`klobuchar_golden.json`) and asserts the returned L1 delay is bit-exact to
-the recorded `delay_l1_m`.
+the corresponding core delay.
 """
 
 import json
@@ -12,7 +12,7 @@ import os
 import struct
 
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, core_goldens
 
 GOLDEN = os.path.join(CORE_FIXTURES, "klobuchar_golden.json")
 
@@ -31,7 +31,8 @@ def test_klobuchar_native_matches_golden_l1_delay_bit_exact():
     f_l1 = float.fromhex(golden["constants"]["f_l1"])
     cases = golden["cases"]
     assert len(cases) > 0
-    for case in cases:
+    expected = core_goldens()["measurements"]["delays"]["klobuchar"]
+    for case, bits in zip(cases, expected, strict=True):
         inp = case["inputs"]
         alpha = [float.fromhex(v) for v in inp["alpha"]]
         beta = [float.fromhex(v) for v in inp["beta"]]
@@ -45,8 +46,7 @@ def test_klobuchar_native_matches_golden_l1_delay_bit_exact():
             float.fromhex(inp["t_gps_s"]),
             f_l1,
         )
-        expected = float.fromhex(case["expect"]["delay_l1_m"])
-        assert _bits(delay) == _bits(expected), case["name"]
+        assert _bits(delay) == int(bits, 16), case["name"]
 
 
 def test_klobuchar_native_is_dispersive_in_frequency():

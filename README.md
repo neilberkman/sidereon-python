@@ -171,16 +171,16 @@ The Python package mirrors the full breadth of the engine.
   validity latch, batch and constellation arcs (`propagate_batch`,
   `look_angles_batch`, `ground_tracks_batch` returning `BatchGroundTracks`, and
   `Constellation`), pass prediction, look angles, ground tracks, and coverage
-  analysis.
+  analysis. Pass searches sample by orbital period by default. A positive
+  `time_tolerance_s` selects crossing refinement by bisection.
 - **Orbital mechanics:** classical, equinoctial, and modified equinoctial
   elements, anomaly conversions and Kepler propagation, Lambert transfers,
   initial orbit determination (IOD), batch least-squares orbit fitting against
   precise ephemerides (including terrestrial-frame SP3 products through the
   Earth-orientation chain) with a per-satellite residual ledger, and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.
-- **GNSS positioning:** single-point positioning (SPP, whose default solve runs
-  SciPy's trust-region reflective algorithm with netlib numerics
-  (Reference BLAS/LAPACK 3.12.1) and matches SciPy run with netlib),
+- **GNSS positioning:** single-point positioning (SPP) with RTKLIB's
+  weighted least-squares step on the settled satellite selection,
   `solve_static` multi-epoch static positioning with covariance,
   RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`
   and `solve_spp_from_rinex_obs`), leave-one-out redundancy diagnostics, and
@@ -276,9 +276,9 @@ The Python package mirrors the full breadth of the engine.
   raises a typed `Sp3WriteError` rather than round a value; see
   `docs/sp3.md`), JPL SPK (DAF/.bsp) kernels, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
-  SP3 coverage-gap interpolation policy (`gap_threshold_factor`, default 1.5)
-  and window-scoped continuity verification options (`check_continuity` and
-  `continuity_verdict`), scale-aware time (UTC/TAI/TT/TDB/UT1 and the GNSS
+  SP3 gap policy (`gap_threshold_factor`) and window-scoped continuity
+  verification (`check_continuity` and `continuity_verdict`), scale-aware
+  time (UTC/TAI/TT/TDB/UT1 and the GNSS
   system times) with leap-second handling, and Earth orientation parameters
   (EOP).
 - **Timing and clocks:** Allan-family stability analysis (ADEV/MDEV/HDEV/TDEV)
@@ -405,7 +405,8 @@ retain Orekit's turn-span cache across calls, construct a stateful
 `OrekitGnssAttitudeProvider(law)` and call `provider.attitude(trajectory, t_s)`.
 Build an `OrbitAttitudeTrajectory` from SP3, broadcast navigation, an orbit-scoring
 source, an Eckstein–Hechler or Brouwer–Lyddane propagator, or DP54 dense
-output. For dense output, set `IntegratorOptions(dense_output=True)` on a
+output. For dense output, set `dense_output=True` and
+`method=IntegrationMethod.DORMAND_PRINCE_54` in `IntegratorOptions` on a
 `StatePropagator` and pass `propagate_to(end_tdb_seconds).dense` to
 `OrbitAttitudeTrajectory.from_dense_output`. Use `DenseOutput.coverage` for
 the earliest and latest covered epochs and `DenseOutput.eval(t)` to
@@ -466,8 +467,12 @@ empirical acceleration together.
 Use `CompositeForceModel` to evaluate a sum of force objects directly and
 `propagate_variational` with `VariationalEquations` for state-transition and
 sensitivity matrices. `IntegratorOptions.method` accepts `IntegrationMethod`
-(`RUNGE_KUTTA_4`, `DORMAND_PRINCE_54`, `DORMAND_PRINCE_853`). The inertial and
-SP3 orbit-parameter fits accept `additional_forces` through
+(`AUTOMATIC`, `RUNGE_KUTTA_4`, `DORMAND_PRINCE_54`, `DORMAND_PRINCE_853`).
+For state and variational propagation, the default `AUTOMATIC` selects
+Dormand–Prince 8(5,3) with `Integrator.DP54` and RK4 with `Integrator.RK4`.
+`propagate_state` accepts the same `method` keyword. Select
+`IntegrationMethod.DORMAND_PRINCE_54` for the adaptive 5(4) method.
+The inertial and SP3 orbit-parameter fits accept `additional_forces` through
 `OrbitParameterFitOptions`. The default normalized-QR Gauss–Newton
 estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
 `BatchLSEstimator` with matching force models and ephemerides. Its defaults are
@@ -477,11 +482,11 @@ estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
 `FormalOrbitParameterFit.evaluations` gives Orekit's count including the seed
 evaluation for normalized QR and is `None` for column-scaled fits.
 
-Both estimators honour any explicit `integrator_options.method`. When
-`method` is `None`, `integrator=Integrator.RK4` selects RK4. Otherwise the
+Fit options leave the integration method unset. Both estimators honour
+explicit method choices. With automatic selection,
+`integrator=Integrator.RK4` selects RK4. Otherwise the
 estimator chooses its own default, DP853 for normalized QR and
-Dormand–Prince 5(4) (DP54) for column-scaled. The fit defaults leave
-`integrator_options.method` unset. To select the 4.2.0 algorithm, pass
+Dormand–Prince 5(4) (DP54) for column-scaled. To select the 4.2.0 algorithm, pass
 `estimator=OrbitParameterEstimator.column_scaled()`, `integrator=Integrator.DP54`,
 `integrator_options=IntegratorOptions()`, and `max_iterations=25`.
 To retrieve the unscaled physical formal covariance alongside the scaled fit
