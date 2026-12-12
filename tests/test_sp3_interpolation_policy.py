@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, core_goldens
 
 _FIXTURE = "GAP_G01_20201760000_15M.sp3"
 _MID_HOLE_J2000_S = 646_260_300.0
@@ -137,6 +137,19 @@ def test_continuity_verdict_interpolation_policy():
         )
 
 
+def _check_sample_midpoint(interpolant):
+    # Eleven sample nodes span this irregular interval under the default policy.
+    state = interpolant.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+    bits = core_goldens()["measurements"]["midpoint"]
+    np.testing.assert_array_equal(
+        state.position_m.view(np.uint64),
+        np.array([int(v, 16) for v in bits], np.uint64),
+    )
+    bounded = interpolant.with_interpolation_options(2.0)
+    with pytest.raises(sidereon.SolveError, match="epoch out of range"):
+        bounded.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+
+
 def test_precise_ephemeris_samples_interpolation_policy():
     path = _gapped_sp3_path()
     sp3 = sidereon.load_sp3(path)
@@ -144,10 +157,9 @@ def test_precise_ephemeris_samples_interpolation_policy():
 
     pes_def = sidereon.PreciseEphemerisSamples.from_samples(samples)
     assert pes_def.gap_threshold_factor == 1.5
-    with pytest.raises(sidereon.SolveError, match="epoch out of range"):
-        sidereon.PreciseEphemerisInterpolant.from_precise_ephemeris_samples(
-            pes_def
-        ).position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+    _check_sample_midpoint(
+        sidereon.PreciseEphemerisInterpolant.from_precise_ephemeris_samples(pes_def)
+    )
 
     pes_wide = sidereon.PreciseEphemerisSamples.from_samples(
         samples, gap_threshold_factor=13.0
@@ -208,8 +220,7 @@ def test_precise_ephemeris_interpolant_from_samples():
 
     interp_def = sidereon.PreciseEphemerisInterpolant.from_samples(samples)
     assert interp_def.gap_threshold_factor == 1.5
-    with pytest.raises(sidereon.SolveError, match="epoch out of range"):
-        interp_def.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+    _check_sample_midpoint(interp_def)
 
     interp_wide = sidereon.PreciseEphemerisInterpolant.from_samples(
         samples, gap_threshold_factor=13.0
@@ -235,8 +246,7 @@ def test_precise_ephemeris_interpolant_from_precise_ephemeris_samples():
         samples_src
     )
     assert interp_def.gap_threshold_factor == 1.5
-    with pytest.raises(sidereon.SolveError, match="epoch out of range"):
-        interp_def.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+    _check_sample_midpoint(interp_def)
 
     interp_wide = sidereon.PreciseEphemerisInterpolant.from_precise_ephemeris_samples(
         samples_src, gap_threshold_factor=13.0

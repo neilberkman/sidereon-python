@@ -6,7 +6,7 @@ import struct
 import numpy as np
 import pytest
 import sidereon
-from _helpers import FIXTURES
+from _helpers import FIXTURES, core_goldens
 
 CLK_FIXTURES = os.path.join(FIXTURES, "clk")
 CLK = "synthetic_rinex_clock.clk"
@@ -51,9 +51,8 @@ def test_parse_rinex_clock_fixture_series_and_interpolation():
     g24_exact = sidereon.ClockEpoch(2026, 5, 13, 0, 0, 0.0)
     g24_mid = sidereon.ClockEpoch(2026, 5, 13, 0, 0, 15.0)
     assert _float_bits(clock.clock_s("G24", g24_exact)) == 0x3F0A36E2EB1C432D
-    assert (
-        _float_bits(clock.clock_s_at_gps_seconds("G24", g24_mid.gps_seconds))
-        == 0x3F0A36E4A2EA40CA
+    assert _float_bits(clock.clock_s_at_gps_seconds("G24", g24_mid.gps_seconds)) == int(
+        core_goldens()["measurements"]["clock"], 16
     )
     assert clock.clock_s("G99", epoch) is None
     assert clock.clock_s("G05", sidereon.ClockEpoch(2026, 5, 13, 1, 0, 0.0)) is None

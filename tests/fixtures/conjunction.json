@@ -171,19 +171,19 @@
     ],
     "covariance_eci_hex": [
       [
-        "0x4010077f74cce7ac",
-        "0xbfd92b0043adb450",
+        "0x4010077f74cce7ae",
+        "0xbfd92b0043adb44e",
         "0x3fe26dc422b0767a"
       ],
       [
-        "0xbfd92b0043adb44a",
-        "0x402207fb1ad4c218",
-        "0xbfb9ef5fd1874930"
+        "0xbfd92b0043adb44e",
+        "0x402207fb1ad4c21b",
+        "0xbfb9ef5fd1874940"
       ],
       [
         "0x3fe26dc422b0767a",
-        "0xbfb9ef5fd1874930",
-        "0x402ff4452ac4ca0f"
+        "0xbfb9ef5fd1874938",
+        "0x402ff4452ac4ca13"
       ]
     ],
     "symmetric": true,

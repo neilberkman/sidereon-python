@@ -9209,6 +9209,7 @@ def propagate_state(
     *,
     force_model: ForceModel | ForceModelKind | str | None = ...,
     integrator: Integrator | str = ...,
+    method: IntegrationMethod | None = ...,
     abs_tol: float = ...,
     rel_tol: float = ...,
     initial_step_s: float = ...,
@@ -25267,6 +25268,7 @@ def score_orbit_with_hermite_reference(
 ) -> OrbitScoreReport: ...
 
 class IntegrationMethod:
+    AUTOMATIC: IntegrationMethod
     RUNGE_KUTTA_4: IntegrationMethod
     DORMAND_PRINCE_54: IntegrationMethod
     DORMAND_PRINCE_853: IntegrationMethod

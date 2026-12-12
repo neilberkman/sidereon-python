@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES, FIXTURES, hex_to_f64
+from _helpers import CORE_FIXTURES, FIXTURES, core_goldens, hex_to_f64
 
 
 def _fixture():
@@ -23,10 +23,6 @@ def _bits(arr):
 
 def _expect_bits(hex_values):
     return np.asarray([int(h, 16) for h in hex_values], dtype=np.uint64)
-
-
-def _assert_bits_within_one_ulp(value, expected_hex):
-    assert abs(int(_bits(value)) - int(expected_hex, 16)) <= 1
 
 
 def _array3(entries, key):
@@ -119,13 +115,7 @@ def test_dop_from_az_el_matches_symmetric_rust_geometry_bits():
 
     dop = sidereon.Dop.from_az_el(azimuth_deg, elevation_deg, receiver)
 
-    expected = {
-        "gdop": "0x3ff94c583ada5b53",
-        "pdop": "0x3ff8000000000000",
-        "hdop": "0x3ff3988e1409212e",
-        "vdop": "0x3febb67ae8584caa",
-        "tdop": "0x3fe0000000000000",
-    }
+    expected = core_goldens()["geometry"]["symmetric"]
     for attr, bits in expected.items():
         assert _bits(getattr(dop, attr)) == _expect_bits([bits])[0]
 
@@ -176,15 +166,11 @@ def test_gnss_dop_series_matches_real_sp3_fixture():
         "G07",
     ]
 
-    expected_first = {
-        "gdop": "0x4000c042642e3cba",
-        "pdop": "0x3ffd34cde2c7e3fd",
-        "hdop": "0x3ff257e7df379517",
-        "vdop": "0x3ff6ba2ad4e284ab",
-        "tdop": "0x3ff069acbf06750c",
-    }
-    for attr, bits in expected_first.items():
-        _assert_bits_within_one_ulp(getattr(series, attr)[0], bits)
+    expected = core_goldens()["geometry"]["series"]
+    for attr in ("gdop", "pdop", "hdop", "vdop", "tdop"):
+        np.testing.assert_array_equal(
+            _bits(getattr(series, attr)), _expect_bits([row[attr] for row in expected])
+        )
 
 
 def test_events_bad_inputs_raise_builtin_errors():

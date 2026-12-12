@@ -848,7 +848,7 @@ impl PyOrbitParameterFitOptions {
         self.inner.estimated_parameters.clone()
     }
 
-    /// Integrator selection when integrator_options.method is None.
+    /// Integrator selection when the method is automatic or unset.
     #[getter]
     fn integrator(&self) -> PyIntegrator {
         match self.inner.integrator {

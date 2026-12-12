@@ -14,16 +14,11 @@ import os
 import numpy as np
 import pytest
 import sidereon
-from _helpers import FIXTURES, hex_to_f64
-
-MAX_ELEVATION_TOL_DEG = 1.0e-9
+from _helpers import FIXTURES, core_goldens, hex_to_f64
 
 
 def _assert_reference_elevation_matches(got_deg, expected):
-    assert (
-        abs(got_deg - hex_to_f64(expected["max_elevation_deg_hex"]))
-        < MAX_ELEVATION_TOL_DEG
-    )
+    assert got_deg.hex() == hex_to_f64(expected["max_elevation_deg_hex"]).hex()
 
 
 def _load_fixture():
@@ -57,6 +52,23 @@ def _tle_and_station(fx):
         altitude_m=fx["station"]["altitude_m"],
     )
     return tle, station
+
+
+def test_default_search_matches_orbital_period_sampling():
+    fx = _load_fixture()
+    tle, station = _tle_and_station(fx)
+    start, end = fx["window"]["start_unix_us"], fx["window"]["end_unix_us"]
+    expected = core_goldens()["geometry"]["passes"]
+    for passes in (
+        tle.find_passes(station, start, end),
+        tle.visibility_series(station, np.array([start, end])).passes,
+    ):
+        assert len(passes) == len(expected) > 0
+        for event, row in zip(passes, expected, strict=True):
+            assert event.aos_unix_us == row["aos"]
+            assert event.los_unix_us == row["los"]
+            assert event.culmination_unix_us == row["peak"]
+            assert event.max_elevation_deg.hex() == hex_to_f64(row["elevation"]).hex()
 
 
 def test_passes_match_reference_bits():

@@ -1,19 +1,15 @@
-"""PreciseEphemerisSamples binding parity tests.
+"""Range predictions for parsed SP3 products and extracted precise samples."""
 
-Mirror the core sample-vs-SP3 rigor: a source rebuilt from an SP3 product's
-extracted samples interpolates and predicts ranges identically (within the
-documented round-trip tolerance) to the SP3-parsed source, the from_samples
-validation failures raise ``ValueError``, and the ``predict_ranges`` batch
-equals the per-request single call bit-for-bit."""
-
+import hashlib
 import os
+import struct
 
 import numpy as np
 import pytest
 import sidereon
 
 try:
-    from _helpers import CORE_FIXTURES
+    from _helpers import CORE_FIXTURES, core_goldens
 
     SP3_PATH = os.path.join(
         CORE_FIXTURES, "sp3", "GRG0MGXFIN_20201760000_01D_15M_ORB.SP3"
@@ -70,48 +66,38 @@ def test_extracted_samples_round_trip_shape():
     assert set(source.satellites) == set(sp3.satellites)
 
 
-def test_from_samples_matches_sp3_across_grid():
-    """The rebuilt source's interpolated states (raw, light-time / Sagnac off)
-    and full predicted ranges must match the SP3-parsed source across a grid,
-    byte-for-byte for the vast majority and within sub-micron everywhere (the
-    documented km->m reconstruction bound on a real product)."""
+def test_range_grid_for_parsed_and_sample_clocks():
+    """Compare every range, transmit time, satellite position and clock to core."""
     sp3 = _sp3()
     source = sidereon.PreciseEphemerisSamples.from_samples(
         sp3.precise_ephemeris_samples()
     )
-    sats = list(sp3.satellites)[:8]
-    # Interior queries only, so the 11-node interpolation window is always
-    # populated for both sources and the batch never aborts on a coverage gap.
     queries = _query_grid(sp3)[12:80]
-
-    compared = 0
-    byte_identical = 0
-    max_abs_diff_m = 0.0
-    for sat in sats:
-        for rx in RECEIVERS:
-            for opts in (dict(light_time=False, sagnac=False), dict()):
-                reqs = [sidereon.RangePredictionRequest(sat, rx, q) for q in queries]
-                a = sidereon.predict_ranges(sp3, reqs, **opts)
-                b = sidereon.predict_ranges(source, reqs, **opts)
-                assert len(a) == len(b) == len(reqs)
-                for ra, rb in zip(a, b):
-                    # Range and transmit time agree byte-for-byte.
-                    if ra.geometric_range_m == rb.geometric_range_m:
-                        byte_identical += 1
-                    compared += 1
-                    max_abs_diff_m = max(
-                        max_abs_diff_m,
-                        abs(ra.geometric_range_m - rb.geometric_range_m),
-                        float(np.max(np.abs(ra.sat_pos_ecef_m - rb.sat_pos_ecef_m))),
-                    )
-                    assert ra.transmit_time_j2000_s == rb.transmit_time_j2000_s
-                    assert ra.sat_clock_s == rb.sat_clock_s
-
-    assert compared > 0
-    assert max_abs_diff_m < 1.0e-6, f"max divergence {max_abs_diff_m:e} m"
-    assert byte_identical * 100 >= compared * 90, (
-        f"expected the vast majority byte-identical, got {byte_identical}/{compared}"
-    )
+    expected = core_goldens()["measurements"]["ranges"]
+    assert expected["parsed"] != expected["samples"]
+    for key, product in (("parsed", sp3), ("samples", source)):
+        digest = hashlib.sha256()
+        for sat in list(sp3.satellites)[:8]:
+            for rx in RECEIVERS:
+                requests = [
+                    sidereon.RangePredictionRequest(sat, rx, q) for q in queries
+                ]
+                for options in (dict(light_time=False, sagnac=False), dict()):
+                    results = sidereon.predict_ranges(product, requests, **options)
+                    assert len(results) == len(requests)
+                    for row in results:
+                        digest.update(
+                            struct.pack(
+                                ">5d?",
+                                row.geometric_range_m,
+                                row.transmit_time_j2000_s,
+                                *row.sat_pos_ecef_m,
+                                row.sat_clock_s is not None,
+                            )
+                        )
+                        if row.sat_clock_s is not None:
+                            digest.update(struct.pack(">d", row.sat_clock_s))
+        assert digest.hexdigest() == expected[key]
 
 
 def test_batch_equals_per_request_single_call():

@@ -3,6 +3,7 @@ import math
 import numpy as np
 import pytest
 import sidereon
+from _helpers import core_goldens, hex_to_f64
 
 
 def _ecef_covariance_from_enu(covariance_enu_m2, receiver):
@@ -68,7 +69,8 @@ def test_position_error_metrics_circular_covariance_oracles_and_helpers():
     ellipse = sidereon.error_ellipse_from_enu_m2(covariance)
     assert ellipse.semi_major_m == pytest.approx(sigma_m, rel=1.0e-12)
     assert ellipse.semi_minor_m == pytest.approx(sigma_m, rel=1.0e-12)
-    assert ellipse.orientation_rad == pytest.approx(0.0, abs=1.0e-12)
+    orientation = core_goldens()["geometry"]["circle_orientation"]
+    assert ellipse.orientation_rad.hex() == hex_to_f64(orientation).hex()
 
     horizontal = sidereon.horizontal_radius_at(covariance, 0.95)
     spherical = sidereon.spherical_radius_at(covariance, 0.5)

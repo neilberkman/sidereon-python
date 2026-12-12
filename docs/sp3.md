@@ -33,6 +33,21 @@ and `KeyError` when the satellite has no such record at that epoch.
 `clock_records_at` returns an empty dict for an epoch with no clock-only
 records.
 
+## Interpolation
+
+Parsed products use RTKLIB's eleven-epoch orbit interpolation with Earth
+rotation correction and linear clocks. Queries can extend up to 900 seconds
+past either end of the retained epochs. A gap in the product timeline can
+be crossed when all eleven records contain the satellite. Use an explicit
+`gap_threshold_factor` to control gaps. A missing clock or an interval that
+ends at a clock event has no interpolated clock.
+
+`PreciseEphemerisInterpolant.from_sp3` and version 3 mapped stores use the
+same orbit and clock rules. Sample-built interpolants and version 1 and 2
+stores use the same orbit interpolation with cubic clock splines. Sample
+nodes can span irregular intervals by default. Set a non-default gap factor
+to restrict them to contiguous arcs.
+
 ## Header
 
 `Sp3Header` carries every header field the core retains, including the

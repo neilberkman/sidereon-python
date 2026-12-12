@@ -323,15 +323,14 @@ def test_merge_window_verdicts_refuse_only_windows_that_use_the_handover():
         assert len(verdict["influencing_splices"]) == expected["influencing_splices"]
 
     # The same findings checked on the product alone bound a window's reach
-    # by the stencil extent: single-epoch windows are refused from epoch 69.
+    # by the stencil extent.
     before_s, after_s = merged_product.stencil_extent()
-    assert before_s == 3_300.0
     assert f64_hex(before_s) == case["stencil_before_s"]
     assert f64_hex(after_s) == case["stencil_after_s"]
     plain = []
     for index, epoch in enumerate(epochs):
         verdict = merged_product.continuity_verdict(epoch, epoch)
-        expected = "refuse" if index >= 69 else "accept"
+        expected = case["plain_single_epoch_decisions"][index]
         assert verdict["decision"] == expected, index
         plain.append(verdict["decision"])
     assert plain == case["plain_single_epoch_decisions"]

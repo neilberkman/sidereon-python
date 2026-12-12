@@ -121,10 +121,13 @@ def test_sp3_and_sample_trajectory_scores():
         s.TrajectorySample(
             "G01",
             epoch,
-            product.state("G01", index).position_m,
-            product.state("G01", index).clock_s,
+            point.position_ecef_m,
+            point.clock_s,
         )
-        for index, epoch in enumerate([first, second])
+        for epoch, point in (
+            (first, state),
+            (second, source.state_at_j2000_s("G01", product.epochs_j2000_seconds[1])),
+        )
     ]
     assert samples[0].satellite == "G01"
     assert samples[0].epoch == first

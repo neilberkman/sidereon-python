@@ -15,7 +15,7 @@ import struct
 import numpy as np
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, core_goldens, hex_to_f64
 
 
 def _load_golden():
@@ -111,7 +111,8 @@ def test_parsed_grid_matches_golden(grid_from_bytes):
 def test_slant_delay_cases_bit_exact(grid_from_bytes):
     cases = GOLDEN["cases"]
     assert len(cases) == 12
-    for case in cases:
+    expected = core_goldens()["measurements"]["delays"]["ionex"]
+    for case, bits in zip(cases, expected, strict=True):
         inputs = case["inputs"]
         got = grid_from_bytes.slant_delay(
             float.fromhex(inputs["lat_deg"]),
@@ -125,7 +126,7 @@ def test_slant_delay_cases_bit_exact(grid_from_bytes):
             # requested explicitly.
             hold_out_of_coverage=True,
         )
-        _assert_bit_exact(got, case["expect"]["delay_m"], f"case {case['name']}")
+        assert _bits(got) == _bits(hex_to_f64(bits)), case["name"]
 
 
 def test_repr_and_dtypes(grid_from_bytes):

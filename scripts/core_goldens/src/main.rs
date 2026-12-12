@@ -16,6 +16,8 @@
 mod core_source_identity;
 mod diagnostics;
 mod field;
+mod geometry;
+mod measurements;
 mod orbital_dynamics;
 mod parity_v3;
 mod reference_models;
@@ -862,6 +864,8 @@ fn main() {
     let doc = json!({
         "source": "scripts/core_goldens",
         "core_revision": core_revision(&core),
+        "geometry": geometry::section(&core, &fixtures),
+        "measurements": measurements::section(&core, &fixtures),
         "orbital_dynamics": orbital_dynamics::section(&core, &fixtures),
         "reference_models": reference_models::section(&fixtures),
         "spp_trace_default": trace_default(&sp3, &trace),

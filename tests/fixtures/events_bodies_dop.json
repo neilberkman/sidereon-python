@@ -148,10 +148,10 @@
       "lon_rad_hex": "0x3fc657184ae74487",
       "height_m_hex": "0x4028000000000000"
     },
-    "gdop_hex": "0x4012b31a0eae9efc",
-    "pdop_hex": "0x400f2c90a6e2bd75",
-    "hdop_hex": "0x40044332dbacc178",
-    "vdop_hex": "0x4007b0d93d801d94",
-    "tdop_hex": "0x4004a93aeb387470"
+    "gdop_hex": "0x4012b31a0eae9f0d",
+    "pdop_hex": "0x400f2c90a6e2bd8f",
+    "hdop_hex": "0x40044332dbacc182",
+    "vdop_hex": "0x4007b0d93d801dae",
+    "tdop_hex": "0x4004a93aeb387487"
   }
 }

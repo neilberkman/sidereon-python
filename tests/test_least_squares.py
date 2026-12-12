@@ -149,13 +149,15 @@ def test_missing_data_arrays_raise():
         )
 
 
-def test_underdetermined_raises():
-    # m < n: the dense exact trust-region solve requires at least as many
-    # residuals as parameters.
+def test_underdetermined_linear_solution():
+    # A single row selects the first coordinate and leaves the other two free.
     a = np.array([[1.0, 0.0, 0.0]])
     b = np.array([1.0])
-    with pytest.raises(ValueError):
-        sidereon.least_squares("linear", [0.0, 0.0, 0.0], a=a, b=b)
+    solution = sidereon.least_squares("linear", [0.0, 0.0, 0.0], a=a, b=b)
+    assert solution.success
+    np.testing.assert_array_equal(solution.x, a[0])
+    np.testing.assert_array_equal(solution.fun, a @ solution.x - b)
+    assert solution.cost == 0.0
 
 
 # --- bit-exact-vs-scipy (Linux x86_64 only) --------------------------------

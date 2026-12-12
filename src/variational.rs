@@ -52,6 +52,8 @@ pub enum PyIntegrationMethod {
     DORMAND_PRINCE_54,
     /// Adaptive Dormand-Prince 8(5,3) with automatic initial step selection.
     DORMAND_PRINCE_853,
+    /// Select the method for the propagator or estimator.
+    AUTOMATIC,
 }
 
 #[pymethods]
@@ -65,6 +67,7 @@ impl PyIntegrationMethod {
 impl From<PyIntegrationMethod> for IntegrationMethod {
     fn from(value: PyIntegrationMethod) -> Self {
         match value {
+            PyIntegrationMethod::AUTOMATIC => Self::Automatic,
             PyIntegrationMethod::RUNGE_KUTTA_4 => Self::RungeKutta4,
             PyIntegrationMethod::DORMAND_PRINCE_54 => Self::DormandPrince54,
             PyIntegrationMethod::DORMAND_PRINCE_853 => Self::DormandPrince853,
@@ -77,6 +80,7 @@ impl TryFrom<IntegrationMethod> for PyIntegrationMethod {
 
     fn try_from(value: IntegrationMethod) -> PyResult<Self> {
         match value {
+            IntegrationMethod::Automatic => Ok(Self::AUTOMATIC),
             IntegrationMethod::RungeKutta4 => Ok(Self::RUNGE_KUTTA_4),
             IntegrationMethod::DormandPrince54 => Ok(Self::DORMAND_PRINCE_54),
             IntegrationMethod::DormandPrince853 => Ok(Self::DORMAND_PRINCE_853),
@@ -97,7 +101,7 @@ impl PyIntegratorOptions {
     /// Build numerical integrator controls.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None, method=None))]
+    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None, method=Some(PyIntegrationMethod::AUTOMATIC)))]
     fn new(
         abs_tol: Option<f64>,
         rel_tol: Option<f64>,
@@ -130,13 +134,11 @@ impl PyIntegratorOptions {
         if let Some(dense_output) = dense_output {
             options.dense_output = dense_output;
         }
-        if let Some(method) = method {
-            options.method = Some(method.into());
-        }
+        options.method = method.map(Into::into);
         Self(options)
     }
 
-    /// Explicit integration method override, or `None` to use the entry point's integrator.
+    /// Integration method, defaulting to the entry point's automatic selection.
     #[getter]
     fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
         self.0.method.map(TryInto::try_into).transpose()

@@ -754,12 +754,11 @@ def _tight_epoch(code_innovation, rate_innovation, time=0.0):
 @pytest.mark.parametrize(
     "innovation,accepted", [([1.0, 2.0], True), ([8.0, 9.0], False)]
 )
-def test_tight_joint_gate_matches_literal_clock_model(kind, innovation, accepted):
-    h = np.eye(2)
-    p = np.diag([2.0, 3.0])
-    r = np.diag([1.0, 4.0])
-    expected_s = h @ p @ h.T + r
-    expected_nis = np.array(innovation) @ np.linalg.solve(expected_s, innovation)
+def test_tight_joint_gate_with_precise_samples(kind, innovation, accepted):
+    gates = core_goldens()["fusion"]["tight_gates"]
+    expected = gates["ekf" if kind == sidereon.FusionFilterKind.EKF else "ukf"][
+        0 if accepted else 1
+    ]
     state = sidereon.InsFilterState.from_diagonal(
         sidereon.NavState(0.0, [6_378_137.0, 0.0, 0.0], [0.0] * 3),
         sidereon.ErrorStateLayout.FIFTEEN,
@@ -791,9 +790,9 @@ def test_tight_joint_gate_matches_literal_clock_model(kind, innovation, accepted
     before_clock = filt.tight_clock_state().covariance.copy()
     update = filt.update_tight(_tight_source(), _tight_epoch(*innovation))
     gate = update.ekf.joint_innovation_gate
-    assert gate.statistic == pytest.approx(expected_nis, rel=1e-7, abs=1e-7)
+    assert _bits(gate.statistic) == int(expected["statistic"], 16)
     assert gate.degrees_of_freedom == 2
-    assert gate.threshold == pytest.approx(9.21034037197618, rel=1e-14)
+    assert _bits(gate.threshold) == int(expected["threshold"], 16)
     assert gate.false_alarm_probability == 0.01
     assert gate.accepted is accepted
     assert update.applied is accepted
