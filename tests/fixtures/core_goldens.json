@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "acf40d9bde05cb7f02484c0178839f543071ef49",
+  "core_revision": "cb192e33bae1625df8818aca83bce5dac69d7dfb",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -189,6 +189,93 @@
       "0xbfe39a0efcf90980",
       "0x428fff80a2d00113"
     ],
+    "carrier_arc": {
+      "slip_combinations": [
+        [
+          "0xc0e07fd931e60c03",
+          "0xc0f7618a9fb55c00"
+        ],
+        [
+          "0xc0e07fd93c7f89d0",
+          "0xc0f76189f4fdef00"
+        ],
+        [
+          "0xc0e07fd947190325",
+          "0xc0f7618b8b4d9c00"
+        ],
+        [
+          "0xc0e07fd951b280f2",
+          "0xc0f76189d67f0500"
+        ],
+        [
+          "0xc0e07fb4d2fb70f5",
+          "0xc0f76136a660bd00"
+        ],
+        [
+          "0xc0e07fb4dd94ea4b",
+          "0xc0f76136155f9c00"
+        ],
+        [
+          "0xc0e07fb4e82e6818",
+          "0xc0f76137a3e94b00"
+        ],
+        [
+          "0xc0e07fb4f2c7e3a9",
+          "0xc0f761373e423d00"
+        ],
+        [
+          null,
+          null
+        ]
+      ],
+      "iono_free": [
+        [
+          "0x4174689c0a4cab98",
+          "0x4174689c0a4cab98",
+          "0x41746197d93b3cb8"
+        ],
+        [
+          "0x417468a1f8be0028",
+          "0x417468a1f195bb1b",
+          "0x4174619dced4d654"
+        ],
+        [
+          "0x417468a7fbcfc0cf",
+          "0x417468a80059a882",
+          "0x417461a3cfa1a322"
+        ],
+        [
+          "0x417468ae0479118a",
+          "0x417468adfa7503c6",
+          "0x417461a9dba1a31e"
+        ],
+        [
+          "0x417468b421b7b0f7",
+          "0x417468b421b7b0f7",
+          "0x417461b021565566"
+        ],
+        [
+          "0x417468ba3c0eec2c",
+          "0x417468ba33ffc0f9",
+          "0x417461b643bcbbce"
+        ],
+        [
+          "0x417468c0711ef759",
+          "0x417468c0711ef759",
+          "0x417461bc71565566"
+        ],
+        [
+          "0x417468c6a35fe7f0",
+          "0x417468c69cd40bb8",
+          "0x417461c2aa232235"
+        ],
+        [
+          null,
+          null,
+          null
+        ]
+      ]
+    },
     "delays": {
       "ionex": [
         "0x400788254ae08284",
@@ -2591,7 +2678,6 @@
         "0xc072c00000000000",
         "0x0000000000000000"
       ],
-      "dense_first_step_end": "0x402da1ca20a34e2b",
       "final_state": [
         [
           "0x40b8d2e16bde0940",
@@ -3682,36 +3768,6 @@
         "pseudorange_m": "0x4176ed9dfa42fde7",
         "day_of_year": "0x4066200000000000"
       }
-    },
-    "geodesics_and_time": {
-      "direct": [
-        "0x4048b5222a563dbb",
-        "0xc065477f227e4b2f",
-        "0x4054ef008c39c18a",
-        "0x41275bf033333333",
-        "0x401b8b45177fb603",
-        "0x41274d9b89deddb8",
-        "0x3fefc52137d9086a",
-        "0x3fefc522a362969e"
-      ],
-      "inverse": [
-        "0x417308f7f44714cd",
-        "0x4064222a5a3f2f53",
-        "0x4032d33ffcd32a1f",
-        "0x406673d4a3a285ba",
-        "0x40f2a9a0da2d67da",
-        "0xbfefd7112b1becf7",
-        "0xbff014046fe0a867"
-      ],
-      "tai": [
-        "0x3ff001b68e9ce656",
-        "0x4142c04cc0000000"
-      ],
-      "utc": [
-        "0x3fefffeb074a771e",
-        "0x4142c04cc0000000"
-      ],
-      "offset": "0x3ff07587d6f97679"
     },
     "rtcm_glonass_record": {
       "body": [
@@ -5013,40 +5069,40 @@
         "G27"
       ],
       "velocity_m_s": [
-        "0x4027fffffffffff4",
-        "0xc01bffffffffffdd",
+        "0x4027ffffffffffec",
+        "0xc01bffffffffffe3",
         "0x4007ffffffffff60"
       ],
-      "speed_m_s": "0x402c6ce322982a24",
-      "clock_drift_s_s": "0x3e112e0be826d2ee",
+      "speed_m_s": "0x402c6ce322982a1f",
+      "clock_drift_s_s": "0x3e112e0be826d360",
       "residuals_m_s": [
-        "0x3d0d000000000000",
+        "0x3d11000000000000",
+        "0xbcf0000000000000",
+        "0xbd2e800000000000",
+        "0xbd21000000000000",
         "0x0000000000000000",
-        "0xbd21800000000000",
-        "0xbd12000000000000",
-        "0x3d09000000000000",
-        "0x3d31400000000000",
-        "0x3d04000000000000",
-        "0x3d2f000000000000",
-        "0x3cf8000000000000"
+        "0x3d27800000000000",
+        "0xbd00000000000000",
+        "0x3d23000000000000",
+        "0xbcf8000000000000"
       ],
       "state_covariance": [
-        "0x3ff0906b12b13d87",
-        "0xbfd3507feaf64e63",
-        "0x3fe4b8aaad332fbc",
-        "0x3e2653d23344de45",
-        "0xbfd3507feaf64e60",
-        "0x3fe06337a5c243da",
-        "0x3f9ceec75f3f580a",
-        "0xbdfba852d042f9f3",
-        "0x3fe4b8aaad332fba",
-        "0x3f9ceec75f3f580a",
-        "0x3ffc72af9d673e10",
-        "0x3e30eae3e3a5c536",
-        "0x3e2653d23344de45",
-        "0xbdfba852d042f9f5",
-        "0x3e30eae3e3a5c536",
-        "0x3c6ae29fdfdf77a1"
+        "0x3ff0906b12b13d8a",
+        "0xbfd3507feaf64e66",
+        "0x3fe4b8aaad332fbe",
+        "0x3e2653d23344de4a",
+        "0xbfd3507feaf64e66",
+        "0x3fe06337a5c243e1",
+        "0x3f9ceec75f3f57f2",
+        "0xbdfba852d042fa03",
+        "0x3fe4b8aaad332fbf",
+        "0x3f9ceec75f3f57ee",
+        "0x3ffc72af9d673e16",
+        "0x3e30eae3e3a5c53a",
+        "0x3e2653d23344de4a",
+        "0xbdfba852d042f9fb",
+        "0x3e30eae3e3a5c53b",
+        "0x3c6ae29fdfdf77a8"
       ]
     },
     "doppler_solution": {
@@ -5062,40 +5118,40 @@
         "G27"
       ],
       "velocity_m_s": [
-        "0x4027fffffffffff0",
-        "0xc01bffffffffffdc",
+        "0x4027ffffffffffe8",
+        "0xc01bffffffffffe1",
         "0x4007ffffffffff40"
       ],
-      "speed_m_s": "0x402c6ce322982a1f",
+      "speed_m_s": "0x402c6ce322982a19",
       "clock_drift_s_s": "0x3e112e0be826d27b",
       "residuals_m_s": [
-        "0x3d0e000000000000",
-        "0x0000000000000000",
-        "0xbd20800000000000",
-        "0xbd10000000000000",
-        "0x3d00000000000000",
-        "0x3d30a00000000000",
-        "0x0000000000000000",
-        "0x3d2e000000000000",
-        "0xbce0000000000000"
+        "0x3d19000000000000",
+        "0x3ce0000000000000",
+        "0xbd28800000000000",
+        "0xbd1a000000000000",
+        "0x3cec000000000000",
+        "0x3d2a400000000000",
+        "0xbd04000000000000",
+        "0x3d27000000000000",
+        "0xbcf8000000000000"
       ],
       "state_covariance": [
-        "0x3ff0906b12b13d87",
-        "0xbfd3507feaf64e63",
-        "0x3fe4b8aaad332fbc",
-        "0x3e2653d23344de45",
-        "0xbfd3507feaf64e60",
-        "0x3fe06337a5c243da",
-        "0x3f9ceec75f3f580a",
-        "0xbdfba852d042f9f3",
-        "0x3fe4b8aaad332fba",
-        "0x3f9ceec75f3f580a",
-        "0x3ffc72af9d673e10",
-        "0x3e30eae3e3a5c536",
-        "0x3e2653d23344de45",
-        "0xbdfba852d042f9f5",
-        "0x3e30eae3e3a5c536",
-        "0x3c6ae29fdfdf77a1"
+        "0x3ff0906b12b13d8a",
+        "0xbfd3507feaf64e66",
+        "0x3fe4b8aaad332fbe",
+        "0x3e2653d23344de4a",
+        "0xbfd3507feaf64e66",
+        "0x3fe06337a5c243e1",
+        "0x3f9ceec75f3f57f2",
+        "0xbdfba852d042fa03",
+        "0x3fe4b8aaad332fbf",
+        "0x3f9ceec75f3f57ee",
+        "0x3ffc72af9d673e16",
+        "0x3e30eae3e3a5c53a",
+        "0x3e2653d23344de4a",
+        "0xbdfba852d042f9fb",
+        "0x3e30eae3e3a5c53b",
+        "0x3c6ae29fdfdf77a8"
       ]
     }
   },
@@ -5110,13 +5166,13 @@
       "G26",
       "G27"
     ],
-    "rx_clock_drift_s_s": "0x3d7a6791a371261d",
+    "rx_clock_drift_s_s": "0x3d7a6791a3712624",
     "velocity_m_s": [
-      "0x3f430c5c1b1def39",
-      "0x3f28bfda1d8c86a0",
-      "0x3f01cfb9a8f93920"
+      "0x3f430c5c1b1def3a",
+      "0x3f28bfda1d8c86a8",
+      "0x3f01cfb9a8f93900"
     ],
-    "clock_drift_s_s": "0x3d7a6791a371261d",
+    "clock_drift_s_s": "0x3d7a6791a3712624",
     "velocity_used_sats": [
       "G08",
       "G10",
@@ -5131,30 +5187,30 @@
   "spp_doppler_terms": {
     "unplaced_sagnac_on": {
       "velocity_m_s": [
-        "0x3d2c25374aaec9e0",
-        "0xbd22175928dd00ea",
-        "0xbcebc4c7dd7fee80"
+        "0x3d2c25374aaeca08",
+        "0xbd22175928dd00f3",
+        "0xbcebc4c7dd7fefc0"
       ],
-      "speed_m_s": 5.951367813849095e-14,
-      "clock_drift_s_s": "0x3b617559b908527a"
+      "speed_m_s": 5.951367813849121e-14,
+      "clock_drift_s_s": "0x3b617559b908528c"
     },
     "unplaced_sagnac_off": {
       "velocity_m_s": [
-        "0x3d0161f8c788ff08",
-        "0xbd0f6a49f84f13ec",
-        "0x3d15ddce53968a14"
+        "0x3d0161f8c788ff00",
+        "0xbd0f6a49f84f13ee",
+        "0x3d15ddce539689e0"
       ],
-      "speed_m_s": 2.5127898397168765e-14,
-      "clock_drift_s_s": "0x3b37059825914e95"
+      "speed_m_s": 2.5127898397168638e-14,
+      "clock_drift_s_s": "0x3b37059825914e78"
     },
     "placement_sagnac_off": {
       "velocity_m_s": [
-        "0x3ed5393edb536120",
-        "0x3ed171c905e7d03a",
-        "0xbebbfb42afa6b000"
+        "0x3ed5393edb536130",
+        "0x3ed171c905e7d03e",
+        "0xbebbfb42afa6b1c0"
       ],
-      "speed_m_s": 6.759016316957104e-6,
-      "clock_drift_s_s": "0xbd10e087e14c7b4d"
+      "speed_m_s": 6.75901631695714e-6,
+      "clock_drift_s_s": "0xbd10e087e14c7b69"
     },
     "placement_rate_change_m_s": [
       -4.152041128691053e-6,
@@ -5800,11 +5856,11 @@
     ],
     "solution": {
       "position_m": [
-        "0x4145be3fb5fbfc0a",
-        "0x4140c18fc1484d3b",
-        "0x415405fd0bf82baa"
+        "0x4145be3fb5fbfc0f",
+        "0x4140c18fc1484d40",
+        "0x415405fd0bf82ba9"
       ],
-      "rx_clock_s": "0xbd6dc3264d9e6469",
+      "rx_clock_s": "0xbd6dc3185bd78e75",
       "used_sats": [
         "G10",
         "G13",
@@ -5818,23 +5874,23 @@
         "G29"
       ],
       "residuals_m": [
-        "0xbf2888a000000000",
-        "0xbf2bab0000000000",
-        "0xbf29502000000000",
-        "0xbf1bf54000000000",
+        "0xbf28888000000000",
+        "0xbf2bab2000000000",
+        "0xbf29500000000000",
+        "0xbf1bf50000000000",
         "0x3f2e792000000000",
-        "0xbf30cbd000000000",
+        "0xbf30cbc000000000",
         "0x3f02590000000000",
-        "0x3f11ccc000000000",
+        "0x3f11cd0000000000",
         "0x3f278d0000000000",
-        "0x3f3d266000000000"
+        "0x3f3d267000000000"
       ],
       "baseline_vector_m": [
-        "0x403dffda42840000",
-        "0xc044000b2f130000",
-        "0x4033ffe3e08c0000"
+        "0x403dffda428e0000",
+        "0xc044000b2f0e0000",
+        "0x4033ffe3e0880000"
       ],
-      "baseline_m": "0x404aecfb6076cc89",
+      "baseline_m": "0x404aecfb607520ac",
       "dropped_sats": []
     }
   },

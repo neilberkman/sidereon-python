@@ -219,8 +219,8 @@ The Python package mirrors the full breadth of the engine.
     `melbourne_wubbena_cycles`, `ppp_geometry_free_m`,
     `update_melbourne_wubbena`, `update_geometry_free`,
     `ppp_detect_cycle_slips`, `prepare_widelane_fixed_epochs`,
-    `split_float_cycle_slip_epochs`, `DEFAULT_MINIMUM_ARC_LENGTH`, and
-    `DEFAULT_RUNNING_STATISTIC_K_FACTOR`.
+    `split_float_cycle_slip_epochs`, `try_split_float_cycle_slip_epochs`,
+    `DEFAULT_MINIMUM_ARC_LENGTH`, and `DEFAULT_RUNNING_STATISTIC_K_FACTOR`.
   - RAIM/FDE: `PppRaimConfig`, `PppRaimStatus`,
     `PppSatelliteTestStatistic`, `PppRaimResult`, `PppRaimGeometryRow`,
     `PppRaimIdentification`, `PppProtectionLevels`, `PppRaimFdeStatus`,
@@ -569,7 +569,8 @@ independently.
   epochs whose `inputs` are ready for an SPP solve. `solve_spp` and
   `solve_spp_batch` retain fractional receive times from RINEX. For RTCM, supply a
   `SignalPolicy` and a `map_epoch(system, epoch_time)` callback returning
-  J2000 seconds and an `ObsEpochTime`, or `None` to skip that group.
+  J2000 seconds and an `ObsEpochTime`, or `None` to skip that group. The
+  assembler groups messages by receiver station, constellation and time.
   Civil labels retain UTC and GLONASS leap seconds. Invalid dates and
   out-of-range clock fields raise `ValueError`.
 - **Sequential positioning** uses `ppp_filter_update` to update a float64 state

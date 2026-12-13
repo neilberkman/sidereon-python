@@ -198,16 +198,7 @@ def test_relpos_lock_counter_first_fix():
     options = _options("wtzz_static", data, min_lock=-(1 << 31) + 1)
     filt = s.RtklibRelpos(options)
     for record in data["epochs"][:6]:
-        try:
-            updated = filt.update(_epoch(record))
-        except BaseException as error:
-            if (
-                type(error).__module__ == "pyo3_runtime"
-                and str(error) == "attempt to add with overflow"
-            ):
-                pytest.xfail("Core overflows the lock counter at the first fix")
-            raise
-        assert updated
+        assert filt.update(_epoch(record))
         assert filt.status.rtklib_code() == record["status"]
         np.testing.assert_array_equal(
             _bits(filt.position_ecef_m), _bits(_values(record["rr"]))
@@ -215,11 +206,6 @@ def test_relpos_lock_counter_first_fix():
     assert filt.status == s.RelposStatus.FIXED
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts a lock setting that overflows during initialization",
-)
 def test_relpos_rejects_unnegatable_lock():
     options = s.RelposOptions(
         dynamics=False,

@@ -240,6 +240,9 @@ def test_rinex_spp_config_preserves_fractional_receive_epoch():
     single = sidereon.solve_spp(sp3, row.inputs)
     [serial] = sidereon.solve_spp_batch(sp3, [row.inputs], parallel=False)
     [parallel] = sidereon.solve_spp_batch(sp3, [row.inputs])
-    for result in (explicit, single, serial, parallel):
+    position_only = sidereon.solve_spp_with_doppler_velocity(sp3, row.inputs, [])
+    assert position_only.velocity is None
+    assert position_only.velocity_error_detail is None
+    for result in (explicit, single, serial, parallel, position_only.receiver):
         assert result.position.tobytes() == expected.position.tobytes()
         assert result.rx_clock_s.hex() == expected.rx_clock_s.hex()

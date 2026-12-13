@@ -100,6 +100,27 @@ def test_gnss_dop_matches_reference_bits():
         assert _bits(getattr(dop, attr)) == _expect_bits([case[f"{attr}_hex"]])[0]
 
 
+def test_gnss_dop_matches_numpy_netlib():
+    with open(os.path.join(CORE_FIXTURES, "dop_golden.json")) as handle:
+        cases = json.load(handle)["cases"]
+    assert cases
+    for case in cases:
+        inputs = case["inputs"]
+        los = np.asarray(
+            [[float.fromhex(value) for value in row] for row in inputs["los_ecef"]]
+        )
+        weights = np.asarray([float.fromhex(value) for value in inputs["weights"]])
+        receiver = sidereon.Wgs84Geodetic(
+            float.fromhex(inputs["lat_rad"]), float.fromhex(inputs["lon_rad"])
+        )
+        dop = sidereon.gnss_dop(los, weights, receiver)
+        for field in ("gdop", "pdop", "hdop", "vdop", "tdop"):
+            assert getattr(dop, field).hex() == case["expect"][field], (
+                case["name"],
+                field,
+            )
+
+
 def test_dop_from_az_el_matches_symmetric_rust_geometry_bits():
     receiver = sidereon.Wgs84Geodetic(0.0, 0.0)
     azimuth_deg = np.asarray([45.0, 225.0, 135.0, 315.0], dtype=np.float64)

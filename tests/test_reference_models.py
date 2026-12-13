@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import sidereon as s
-from _helpers import FIXTURES, hex_to_f64
+from _helpers import CORE_FIXTURES, FIXTURES, hex_to_f64
 
 
 @pytest.fixture(scope="module")
@@ -28,39 +28,68 @@ def exact(actual, expected):
         assert actual == expected
 
 
-def test_detailed_geodesics(goldens):
-    fx = goldens["geodesics_and_time"]
-    d = s.geodesic_direct_detailed(48.2, 179.5, 76.0, 765432.1)
-    i = s.geodesic_inverse_detailed(-41.32, 174.81, 40.96, -5.50)
-    assert isinstance(d, s.GeodesicDirectResult)
-    assert isinstance(i, s.GeodesicInverseResult)
-    exact(
-        [
-            d.lat2_deg,
-            d.lon2_deg,
-            d.azi2_deg,
-            d.s12_m,
-            d.a12_deg,
-            d.m12_m,
-            d.scale12,
-            d.scale21,
-        ],
-        fx["direct"],
-    )
-    exact(
-        [i.s12_m, i.azi1_deg, i.azi2_deg, i.a12_deg, i.m12_m, i.scale12, i.scale21],
-        fx["inverse"],
-    )
+@pytest.mark.parametrize(
+    ("kind", "evaluate", "result_type", "fields"),
+    [
+        (
+            "D",
+            s.geodesic_direct_detailed,
+            s.GeodesicDirectResult,
+            (
+                "lat2_deg",
+                "lon2_deg",
+                "azi2_deg",
+                "s12_m",
+                "a12_deg",
+                "m12_m",
+                "scale12",
+                "scale21",
+            ),
+        ),
+        (
+            "I",
+            s.geodesic_inverse_detailed,
+            s.GeodesicInverseResult,
+            ("s12_m", "azi1_deg", "azi2_deg", "a12_deg", "m12_m", "scale12", "scale21"),
+        ),
+    ],
+)
+def test_detailed_geodesics_match_geographiclib(kind, evaluate, result_type, fields):
+    path = Path(CORE_FIXTURES) / "geodesic" / "geographiclib.bits"
+    cases = [
+        line.split()[1:]
+        for line in path.read_text().splitlines()
+        if line.startswith(kind + " ")
+    ]
+    assert cases
+    for name, *bits in cases:
+        result = evaluate(*(hex_to_f64(value) for value in bits[:4]))
+        assert isinstance(result, result_type)
+        actual = [struct.pack(">d", getattr(result, field)).hex() for field in fields]
+        assert actual == bits[4:], name
+
+
+def test_detailed_geodesic_rejects_invalid_latitude():
     with pytest.raises(s.GeodesicError):
         s.geodesic_direct_detailed(91, 0, 0, 0)
 
 
-def test_split_utc_and_tai(goldens):
-    fx = goldens["geodesics_and_time"]
-    tai = s.utc_to_tai_jd((0.99999, 2457753.5))
-    exact(tai, fx["tai"])
-    exact(s.tai_to_utc_jd(tai), fx["utc"])
-    exact(s.try_find_leap_seconds(2437000.25), fx["offset"])
+def test_split_utc_and_tai_match_erfa():
+    fx = json.loads((Path(CORE_FIXTURES) / "erfa_utc.json").read_text())
+    for evaluate, key in ((s.utc_to_tai_jd, "utctai"), (s.tai_to_utc_jd, "taiutc")):
+        assert fx[key]
+        for a, b, x, y in fx[key]:
+            result = evaluate((hex_to_f64(a), hex_to_f64(b)))
+            exact(result, ["0x" + x, "0x" + y])
+
+    for _, _, _, fraction_hex, mjd_hex, offset_hex, _ in fx["dat"]:
+        fraction = hex_to_f64(fraction_hex)
+        if fraction in (0.0, 0.125, 0.25, 0.5, 0.75):
+            jd = 2400000.5 + hex_to_f64(mjd_hex) + fraction
+            exact(s.try_find_leap_seconds(jd), "0x" + offset_hex)
+
+
+def test_split_utc_and_tai_reject_invalid_dates():
     for func, arg, reason in (
         (s.try_find_leap_seconds, 2400000.5, "out_of_range"),
         (s.utc_to_tai_jd, (2400000.5, 0), "out_of_range"),
@@ -115,11 +144,6 @@ def test_ppp_filter_update(goldens, order):
         exact(p.ravel(order="F"), fx["ppp_covariance"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts a singular innovation covariance",
-)
 def test_ppp_filter_dependent_innovations():
     # The two noiseless measurements require incompatible corrections.
     # Their covariance has determinant 9 * 289 - 51**2 = 0.
@@ -140,11 +164,6 @@ def test_ppp_filter_nearly_dependent_innovations():
     assert np.isfinite(x).all() and np.isfinite(p).all()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts singular noise with no active states",
-)
 def test_ppp_filter_inactive_state_uses_noise_only():
     x, p = np.array([-0.0]), np.eye(1)
     h, v = np.full((1, 2), math.nan), np.full(2, math.nan)
@@ -373,11 +392,6 @@ def test_galileo_rtcm_epoch_inputs(goldens):
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Core groups observations from separate receivers",
-)
 def test_rtcm_msm_keeps_receivers_separate():
     nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))
@@ -397,11 +411,6 @@ def test_rtcm_msm_keeps_receivers_separate():
     assert calls == [(s.GnssSystem.GALILEO, 345600000)] * 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Core returns midnight for the final ordinary second",
-)
 def test_rtcm_msm_uses_seconds_before_midnight():
     nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))
@@ -414,11 +423,6 @@ def test_rtcm_msm_uses_seconds_before_midnight():
     assert row.inputs.t_rx_second_of_day_s == math.nextafter(86400.0, 0.0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts a single eligible azimuth",
-)
 @pytest.mark.parametrize("masked_direction", [[], [(2.0, 0.05)]])
 def test_checked_dop_single_azimuth(masked_direction):
     directions = [(1.0, el) for el in (0.1, 0.3, 0.5, 0.7)]
@@ -440,11 +444,6 @@ def test_checked_dop_adjacent_azimuths():
 DOP_REPEATED = [(0.0, 0.4), (0.0, 0.4), (1.0, 0.6), (2.0, 0.8)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts rank-deficient directions",
-)
 @pytest.mark.parametrize(
     ("rows", "mask"),
     [
@@ -478,11 +477,6 @@ def test_checked_dop_independent_fourth_direction():
             assert getattr(checked, field).hex() == getattr(reference, field).hex()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="Core accepts coplanar directions",
-)
 def test_checked_dop_parallel_chords():
     rows = [(0.0, 0.1), (0.0, 0.3), (0.1, 0.1), (0.1, 0.3)]
     with pytest.raises(s.DopError) as caught:
@@ -679,11 +673,6 @@ def test_arg2_packed_station(step):
     assert s.ocean_tide_loading_arg2(station, *args).tobytes() == expected.tobytes()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=s.TideEvaluationError,
-    reason="Core squares the station coordinates before taking the radius",
-)
 def test_arg2_finite_radius_with_overflowing_square():
     args = (2024, 6, 15, 12.5, [[0.001] * 11] * 3, [[0.0] * 11] * 3)
     expected = s.ocean_tide_loading_arg2([6_378_137.0, 0.0, 0.0], *args)

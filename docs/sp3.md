@@ -42,11 +42,14 @@ be crossed when all eleven records contain the satellite. Use an explicit
 `gap_threshold_factor` to control gaps. A missing clock or an interval that
 ends at a clock event has no interpolated clock.
 
-`PreciseEphemerisInterpolant.from_sp3` and version 3 mapped stores use the
-same orbit and clock rules. Sample-built interpolants and version 1 and 2
-stores use the same orbit interpolation with cubic clock splines. Sample
-nodes can span irregular intervals by default. Set a non-default gap factor
-to restrict them to contiguous arcs.
+`PreciseEphemerisInterpolant.from_sp3` and version 3 mapped stores preserve
+the parsed product's orbit and clock rules. `Sp3.precise_ephemeris_samples()`
+exports the individual position and clock samples. Rebuilding them with
+`PreciseEphemerisSamples.from_samples` uses cubic clock splines and selects
+orbit nodes per satellite, so queries between records can give different
+results. Sample-built interpolants and version 1 and 2 stores also use
+cubic clock splines. Sample nodes can span irregular intervals by default.
+Set a non-default gap factor to restrict them to contiguous arcs.
 
 ## Header
 

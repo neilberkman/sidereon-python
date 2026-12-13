@@ -1,12 +1,13 @@
 """Observable binding tests use canonical GNSS constants and Rust oracle bits."""
 
+import json
 import os
 import struct
 
 import numpy as np
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES, core_goldens
+from _helpers import CORE_FIXTURES, FIXTURES, core_goldens
 
 SP3_PATH = os.path.join(CORE_FIXTURES, "sp3", "GRG0MGXFIN_20201760000_01D_15M_ORB.SP3")
 
@@ -18,107 +19,11 @@ VELOCITY_OBS_BITS = [
     for sat, bits in zip(_VELOCITY["satellites"], _VELOCITY["range_rate_m_s"])
 ]
 
-CARRIER_ARC_ROWS = [
-    (
-        0,
-        0x419AD7697CF35157,
-        0x4194F2CAD78DD8CA,
-        0x4174689C023D70A4,
-        0x4174689BFD06A506,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        1,
-        0x419AD771514355CD,
-        0x4194F2D0F16095A4,
-        0x417468A1F420C49C,
-        0x417468A1F5C5F3EE,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        2,
-        0x419AD779344A2977,
-        0x4194F2D716AA7F95,
-        0x417468A7F9374BC6,
-        0x417468A7F499BDB8,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        3,
-        0x419AD7812607CC59,
-        0x4194F2DD476B96A2,
-        0x417468ADFFE76C8B,
-        0x417468AE036D8781,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        4,
-        0x419AD7893E7C3E72,
-        0x4194F2E383A3DAC9,
-        0x417468B41A45A1CB,
-        0x417468B41574847E,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        5,
-        0x419AD7914DA77FC0,
-        0x4194F2E9CB534C08,
-        0x417468BA38A3D70A,
-        0x417468BA3BA4773D,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        6,
-        0x419AD7996B899045,
-        0x4194F2F01E79EA62,
-        0x417468C06AD91687,
-        0x417468C066CA2C8C,
-        0,
-        1,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        7,
-        0x419AD7A198226FFF,
-        0x4194F2F67D17B5D4,
-        0x417468C6A06A7EF9,
-        0x417468C6A2BCAEA7,
-        0,
-        0,
-        0x41D779C018000000,
-        0x41D24AEC20000000,
-    ),
-    (
-        8,
-        0x419AD7A9D3721EF1,
-        0x4194F2FCE72CAE62,
-        0x417468CCE5D2F1A9,
-        0x417468CCE471C01E,
-        0,
-        0,
-        None,
-        0x41D24AEC20000000,
-    ),
-]
+with open(os.path.join(FIXTURES, "carrier_arc.json")) as handle:
+    CARRIER_ARC_ROWS = [
+        tuple(int(value, 16) if isinstance(value, str) else value for value in row)
+        for row in json.load(handle)
+    ]
 
 SIGNAL_PRN1_CHIPS = [
     -1,
@@ -405,39 +310,22 @@ def test_cycle_slips_detect_clean_and_injected_arc_bits():
     assert [result.skipped for result in clean] == [False, False, False, False]
 
     actual = sidereon.detect_cycle_slips(_carrier_arc(), opts)
-    expected = [
-        (False, [], 0xC0E07FD931E60E00, 0xC0F7618A9FB55C00, False),
-        (False, [], 0xC0E07FD93C7F8A00, 0xC0F76189F4FDF000, False),
-        (False, [], 0xC0E07FD947190400, 0xC0F7618B8B4D9C00, False),
-        (False, [], 0xC0E07FD951B28000, 0xC0F76189D67F0600, False),
-        (
-            True,
-            [sidereon.SlipReason.GEOMETRY_FREE, sidereon.SlipReason.MELBOURNE_WUBBENA],
-            0xC0E07FB4D2FB7200,
-            0xC0F76136A660BE00,
-            False,
-        ),
-        (False, [], 0xC0E07FB4DD94EC00, 0xC0F76136155F9C00, False),
-        (
-            True,
-            [sidereon.SlipReason.LLI],
-            0xC0E07FB4E82E6800,
-            0xC0F76137A3E94C00,
-            False,
-        ),
-        (False, [], 0xC0E07FB4F2C7E200, 0xC0F761373E423D00, False),
-        (False, [], None, None, True),
-    ]
+    expected = core_goldens()["measurements"]["carrier_arc"]["slip_combinations"]
+    slips = {
+        4: [sidereon.SlipReason.GEOMETRY_FREE, sidereon.SlipReason.MELBOURNE_WUBBENA],
+        6: [sidereon.SlipReason.LLI],
+    }
 
     assert actual[4].reasons[0].label == "geometry_free"
     assert actual[6].reasons[0].label == "lli"
     assert len(actual) == len(expected)
-    for got, (slip, reasons, gf, mw, skipped) in zip(actual, expected):
-        assert got.slip is slip
-        assert got.reasons == reasons
-        assert _maybe_bits(got.gf_m) == gf
-        assert _maybe_bits(got.mw_m) == mw
-        assert got.skipped is skipped
+    for index, (got, bits) in enumerate(zip(actual, expected)):
+        assert got.slip is (index in slips)
+        assert got.reasons == slips.get(index, [])
+        assert [_maybe_bits(got.gf_m), _maybe_bits(got.mw_m)] == [
+            None if value is None else int(value, 16) for value in bits
+        ]
+        assert got.skipped is (index == 8)
 
 
 def test_exact_arc_gap_epoch_takes_precedence_over_legacy_float_coordinate():
@@ -517,25 +405,15 @@ def test_hatch_smoothing_matches_rust_oracle_bits():
 
 def test_ionosphere_free_hatch_smoothing_matches_rust_oracle_bits():
     actual = sidereon.smooth_iono_free_code(_carrier_arc(), hatch_window_cap=100)
-    expected = [
-        (0x4174689C0A4CAB98, 0x4174689C0A4CAB98, 0x41746197D93B3CB8, 1, False),
-        (0x417468A1F8BE0026, 0x417468A1F195BB1B, 0x4174619DCED4D652, 2, False),
-        (0x417468A7FBCFC0CC, 0x417468A80059A882, 0x417461A3CFA1A31E, 3, False),
-        (0x417468AE0479118A, 0x417468ADFA7503C6, 0x417461A9DBA1A31E, 4, False),
-        (0x417468B421B7B0F7, 0x417468B421B7B0F7, 0x417461B021565566, 1, True),
-        (0x417468BA3C0EEC2C, 0x417468BA33FFC0F9, 0x417461B643BCBBCE, 2, False),
-        (0x417468C0711EF759, 0x417468C0711EF759, 0x417461BC71565568, 1, True),
-        (0x417468C6A35FE7EF, 0x417468C69CD40BB8, 0x417461C2AA232235, 2, False),
-        (None, None, None, 0, False),
-    ]
+    expected = core_goldens()["measurements"]["carrier_arc"]["iono_free"]
 
     assert len(actual) == len(expected)
-    for got, (p_smooth, p_if, l_if, window, reset) in zip(actual, expected):
-        assert _maybe_bits(got.p_smooth_m) == p_smooth
-        assert _maybe_bits(got.p_if_m) == p_if
-        assert _maybe_bits(got.l_if_m) == l_if
-        assert got.window == window
-        assert got.reset is reset
+    for got, bits in zip(actual, expected):
+        assert [_maybe_bits(x) for x in (got.p_smooth_m, got.p_if_m, got.l_if_m)] == [
+            None if value is None else int(value, 16) for value in bits
+        ]
+    assert [row.window for row in actual] == [1, 2, 3, 4, 1, 2, 1, 2, 0]
+    assert [index for index, row in enumerate(actual) if row.reset] == [4, 6]
 
 
 def test_doppler_range_rate_conversions_match_formula():

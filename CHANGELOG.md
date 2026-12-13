@@ -15,6 +15,8 @@ All notable changes to the Sidereon Python interface are documented here.
 - `try_dop_rtklib`, detailed WGS84 geodesics, checked leap-second lookup,
   two-part UTC/TAI conversion, and `ocean_tide_loading_arg2`.
 - `IntegrationMethod.AUTOMATIC` and the `method` keyword on `propagate_state`.
+- `try_split_float_cycle_slip_epochs` reports carrier-phase errors when
+  tagging float PPP ambiguity arcs.
 
 ### Changed
 
@@ -32,6 +34,26 @@ All notable changes to the Sidereon Python interface are documented here.
 - SP3 orbit interpolation, clock interpolation, and variance weights follow
   RTKLIB. `RinexClock` uses linear interpolation with boundary samples held
   for up to 900 seconds. GPS CNAV positions and clocks follow Orekit 13.1.10.
+- Parsed SP3 products use linear clock interpolation. Sources rebuilt from
+  extracted samples use cubic clock splines. Use
+  `PreciseEphemerisInterpolant.from_sp3` to retain the parsed product's rules.
+- New precise-interpolant artifacts use format 3. Versions 1 and 2 can still
+  be opened and retain cubic clock interpolation.
+- External-product scenario digests change with the ephemeris query
+  sequence. Recompute stored digests with
+  `scenario_source_transcript_fingerprint` to clear
+  `external_source_mismatch` for the same inputs.
+- Circular horizontal error ellipses report an orientation of π/2 radians,
+  following NumPy's eigensolver convention.
+- Receiver velocity uses the RTKLIB normal equations and reports the full
+  covariance for velocity and clock drift. Velocity and drift estimates
+  can change in standalone and combined SPP/Doppler solves.
+- Exact-epoch DGNSS base corrections use the same range arithmetic as
+  placed pseudorange geometry, which can change correction and solve
+  results in the low bits.
+- Carrier slip detection follows RTKLIB's geometry-free and
+  Melbourne–Wübbena arithmetic. Ionosphere-free Hatch smoothing uses
+  RTKLIB's squared-frequency coefficients.
 
 ### Fixed
 
@@ -41,7 +63,15 @@ All notable changes to the Sidereon Python interface are documented here.
 - `ObsEpochTime` reports invalid civil clock and calendar fields as
   `ValueError` and preserves valid UTC and GLONASS leap-second labels.
 - `SppConfig` from a RINEX observation epoch preserves the fractional receive
-  time in single and batch SPP solves.
+  time in single and batch SPP solves and when the Doppler solver is called
+  without Doppler observations.
+- RTCM MSM assembly keeps receivers separate and preserves the last ordinary
+  instant before midnight as a valid second of day.
+- Checked DOP rejects singular geometry. PPP rejects singular innovations
+  before updating either output. RTK validates ambiguity lock limits, and
+  ARG2 accepts finite station radii whose squares overflow.
+- Dense DP54 queries report `non_finite_epoch` or `non_finite_state` for
+  non-finite query epochs or states.
 
 ## [4.3.0] - 2026-12-03
 

@@ -1458,11 +1458,9 @@ impl PySp3 {
     /// Extract this product as the canonical precise-ephemeris samples, in SI
     /// units, one per parsed position record in ascending epoch order.
     ///
-    /// Round-tripping the result through
-    /// [`PreciseEphemerisSamples.from_samples`] rebuilds the same interpolatable
-    /// source (byte-identical for samples whose metres are the faithful image of
-    /// the fitted kilometres, sub-micron otherwise; see
-    /// [`PreciseEphemerisSamples`]).
+    /// [`PreciseEphemerisSamples.from_samples`] uses cubic clock splines between
+    /// these nodes. Use `PreciseEphemerisInterpolant.from_sp3` to preserve this
+    /// product's linear clock interpolation and SP3 record coverage.
     fn precise_ephemeris_samples(&self) -> Vec<PyPreciseEphemerisSample> {
         self.inner
             .precise_ephemeris_samples()
@@ -2986,12 +2984,9 @@ impl PyPreciseEphemerisSample {
 
 /// A precise-ephemeris source built from samples rather than parsed SP3 text.
 ///
-/// Construct with [`PreciseEphemerisSamples.from_samples`]. It drives the same
-/// interpolation substrate the SP3-parsed product uses, so it can be passed to
-/// [`predict_ranges`](crate) as an ephemeris source and yields interpolated
-/// states / predicted ranges that match the SP3 path byte-for-byte for samples
-/// that are the faithful image of the fitted nodes (the round-trip case), and to
-/// within sub-micron precision otherwise.
+/// Construct with [`PreciseEphemerisSamples.from_samples`] and pass the source
+/// to [`predict_ranges`](crate). Sample sources use cubic clock splines and
+/// select orbit nodes from the supplied samples for each satellite.
 #[pyclass(module = "sidereon._sidereon", name = "PreciseEphemerisSamples")]
 pub struct PyPreciseEphemerisSamples {
     pub(crate) inner: PreciseEphemerisSamples,

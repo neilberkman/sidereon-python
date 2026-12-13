@@ -1,5 +1,5 @@
 //! GNSS media, interpolation and range predictions.
-use crate::{hex, hexes, load_sp3, VEL_SP3};
+use crate::{from_hex, hex, hexes, load_sp3, VEL_SP3};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sidereon_core::astro::time::{ExactEpoch, Instant, TimeScale};
@@ -180,6 +180,51 @@ fn correlation() -> Value {
     hexes(&[result.i, result.q, result.power])
 }
 
+fn carrier_arc(fixtures: &Path) -> Value {
+    use sidereon_core::carrier_phase::{
+        detect_cycle_slips, smooth_iono_free_code, ArcEpoch, CycleSlipOptions,
+    };
+
+    let rows: Vec<Vec<Value>> =
+        serde_json::from_slice(&std::fs::read(fixtures.join("carrier_arc.json")).unwrap()).unwrap();
+    let arc: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let float = |index: usize| row[index].as_str().map(|_| from_hex(&row[index]));
+            ArcEpoch {
+                phi1_cycles: float(1),
+                phi2_cycles: float(2),
+                p1_m: float(3),
+                p2_m: float(4),
+                lli1: row[5].as_i64(),
+                lli2: row[6].as_i64(),
+                f1_hz: float(7),
+                f2_hz: float(8),
+                gap_time_s: row[0].as_f64(),
+                gap_epoch: None,
+            }
+        })
+        .collect();
+    let options = CycleSlipOptions::default();
+    let slip_combinations: Vec<_> = detect_cycle_slips(&arc, options)
+        .unwrap()
+        .iter()
+        .map(|row| [row.gf_m.map(hex), row.mw_m.map(hex)])
+        .collect();
+    let iono_free: Vec<_> = smooth_iono_free_code(&arc, options, 100)
+        .unwrap()
+        .iter()
+        .map(|row| {
+            [
+                row.p_smooth_m.map(hex),
+                row.p_if_m.map(hex),
+                row.l_if_m.map(hex),
+            ]
+        })
+        .collect();
+    json!({"slip_combinations": slip_combinations, "iono_free": iono_free})
+}
+
 pub fn section(core: &Path, fixtures: &Path) -> Value {
     let clock = sidereon_core::rinex::clock::RinexClock::parse(
         &std::fs::read_to_string(fixtures.join("clk/synthetic_rinex_clock.clk")).unwrap(),
@@ -199,6 +244,7 @@ pub fn section(core: &Path, fixtures: &Path) -> Value {
         "variance":sample_variance(),
         "ranges":range_grid(core),
         "correlation":correlation(),
+        "carrier_arc":carrier_arc(fixtures),
         "delays":delays(core),
     })
 }
