@@ -305,20 +305,24 @@ def test_observation_leap_second():
         s.ObsEpochTime(2016, 12, 31, 23, 59, 61.0)
 
 
+def _galileo_msm(station_id, satellite_id):
+    return s.RtcmMsmMessage(
+        1094,
+        "E",
+        "msm4",
+        s.RtcmMsmHeader(station_id, 345600000, False, 0, 0, 0, 0, False, 0),
+        [s.RtcmMsmSatellite(satellite_id, 80, 200)],
+        [s.RtcmMsmSignal(satellite_id, 2, 100, 200, 5, False, 30)],
+    )
+
+
 def test_galileo_rtcm_epoch_inputs(goldens):
     expected = goldens["rtklib"]["galileo_msm"]
     nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     precise = s.load_sp3(
         Path(FIXTURES) / "sp3/IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
     )
-    message = s.RtcmMsmMessage(
-        1094,
-        "E",
-        "msm4",
-        s.RtcmMsmHeader(1, 345600000, False, 0, 0, 0, 0, False, 0),
-        [s.RtcmMsmSatellite(5, 80, 200)],
-        [s.RtcmMsmSignal(5, 2, 100, 200, 5, False, 30)],
-    )
+    message = _galileo_msm(1, 5)
     default = s.RinexSppOptions(
         signal_policy=s.SignalPolicy.default_for(3.05),
         corrections=s.SppCorrections(ionosphere=True),
@@ -367,6 +371,47 @@ def test_galileo_rtcm_epoch_inputs(goldens):
             selected,
             lambda *_: (646272000.0, s.ObsEpochTime(2020, 6, 25, 25, 1, 1)),
         )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Core groups observations from separate receivers",
+)
+def test_rtcm_msm_keeps_receivers_separate():
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))
+    messages = [_galileo_msm(1, 5), _galileo_msm(2, 6), _galileo_msm(1, 7)]
+    calls = []
+
+    def epoch(system, time):
+        calls.append((system, time))
+        return 646315200.0, s.ObsEpochTime(2020, 6, 25)
+
+    rows = s.spp_inputs_from_rtcm_msm(nav, messages, options, epoch)
+    assert [row.epoch_index for row in rows] == [0, 1]
+    assert [[obs.satellite_id for obs in row.inputs.observations] for row in rows] == [
+        ["E05", "E07"],
+        ["E06"],
+    ]
+    assert calls == [(s.GnssSystem.GALILEO, 345600000)] * 2
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Core returns midnight for the final ordinary second",
+)
+def test_rtcm_msm_uses_seconds_before_midnight():
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))
+    label = s.ObsEpochTime(2020, 6, 25, 23, 59, math.nextafter(60.0, 0.0))
+    receive_seconds = math.nextafter(646401600.0, 0.0)
+    (row,) = s.spp_inputs_from_rtcm_msm(
+        nav, [_galileo_msm(1, 5)], options, lambda *_: (receive_seconds, label)
+    )
+    assert row.epoch == label
+    assert row.inputs.t_rx_second_of_day_s == math.nextafter(86400.0, 0.0)
 
 
 @pytest.mark.xfail(

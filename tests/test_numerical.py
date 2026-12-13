@@ -34,7 +34,6 @@ def _propagate(fx):
         ),
         force_model=fx["force_model"],
         integrator=fx["integrator"],
-        method=sidereon.IntegrationMethod.DORMAND_PRINCE_54,
         abs_tol=opts["abs_tol"],
         rel_tol=opts["rel_tol"],
         initial_step_s=opts["initial_step_s"],
@@ -97,7 +96,6 @@ def test_selector_enums_match_string_aliases():
         ),
         force_model=_force_model(fx["force_model"]),
         integrator=_integrator(fx["integrator"]),
-        method=sidereon.IntegrationMethod.DORMAND_PRINCE_54,
         abs_tol=opts["abs_tol"],
         rel_tol=opts["rel_tol"],
         initial_step_s=opts["initial_step_s"],
@@ -110,6 +108,21 @@ def test_selector_enums_match_string_aliases():
     assert np.array_equal(enum_eph.velocity_km_s, legacy.velocity_km_s)
     assert sidereon.ForceModel.TWO_BODY_J2.label == "two_body_j2"
     assert repr(sidereon.Integrator.DP54) == "Integrator.DP54"
+
+
+@pytest.mark.parametrize("integrator", ["dp54", sidereon.Integrator.DP54])
+def test_explicit_dp54_selects_the_adaptive_54_method(integrator):
+    args = (0.0, np.array([7000.0, 0.0, 0.0]), np.array([0.0, 7.5, 0.5]))
+    times = np.array([600.0])
+    explicit = sidereon.propagate_state(*args, times, integrator=integrator)
+    dp54 = sidereon.propagate_state(*args, times, integrator=integrator, method=None)
+    assert explicit.states.tobytes() == dp54.states.tobytes()
+    automatic = sidereon.propagate_state(*args, times)
+    override = sidereon.propagate_state(
+        *args, times, integrator=integrator, method=sidereon.IntegrationMethod.AUTOMATIC
+    )
+    assert override.states.tobytes() == automatic.states.tobytes()
+    assert explicit.states.tobytes() != automatic.states.tobytes()
 
 
 def test_first_sample_is_initial_state():
