@@ -58,7 +58,7 @@ use sidereon_core::quality::{
     chi2_inv_accurate, chi2_inv_cephes, chi2_isf_accurate, chi2_isf_cephes,
 };
 use sidereon_core::rinex::observations::{pseudoranges, RinexObs, SignalPolicy};
-use sidereon_core::tides::{ocean_tide_loading_rtklib, OceanLoadingBlq};
+use sidereon_core::tides::OceanLoadingBlq;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::{hex, hexes};
@@ -233,7 +233,6 @@ fn rtklib_section(fixtures: &Path) -> Value {
     let dop_0 = dop_rtklib(&azels, 0.0);
     let dop_10 = dop_rtklib(&azels, 10.0_f64.to_radians());
 
-    // Ocean tide loading RTKLIB HARDISP.
     let blq = OceanLoadingBlq {
         amplitude_m: [
             [
@@ -261,8 +260,6 @@ fn rtklib_section(fixtures: &Path) -> Value {
             ],
         ],
     };
-    let ocean_disp = ocean_tide_loading_rtklib(&receiver, 2024, 6, 15, 12.5, &blq).unwrap();
-
     let arg2 =
         sidereon_core::tides::ocean_tide_loading_arg2(&receiver, 2024, 6, 15, 12.5, &blq).unwrap();
     let mut state = [2.5, -0.0, -1.25];
@@ -343,7 +340,6 @@ fn rtklib_section(fixtures: &Path) -> Value {
         "azel": azels.iter().map(|pair| hexes(pair)).collect::<Vec<_>>(),
         "dop_0": hexes(&[dop_0.gdop, dop_0.pdop, dop_0.hdop, dop_0.vdop, dop_0.tdop]),
         "dop_10": hexes(&[dop_10.gdop, dop_10.pdop, dop_10.hdop, dop_10.vdop, dop_10.tdop]),
-        "ocean_tide_m": hexes(&ocean_disp),
         "arg2_m": hexes(&arg2),
         "ppp_state": hexes(&state),
         "ppp_covariance": hexes(&covariance),

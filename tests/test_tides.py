@@ -13,7 +13,7 @@ import os
 import numpy as np
 import pytest
 import sidereon
-from _helpers import CORE_FIXTURES
+from _helpers import CORE_FIXTURES, hex_to_f64
 
 DEHANT = os.path.join(CORE_FIXTURES, "tides", "tides_dehant_golden.json")
 N_CONSTITUENTS = 11
@@ -296,6 +296,43 @@ ZIM2
  84.3 115.4 63.3 113.7 98.6 20.7 94.2 -44.5 -170.0 -162.7 -177.8
 -29.3 1.7 -44.0 -4.2 44.2 -39.1 43.7 170.1 -93.3 -118.3 -176.4
 """
+
+
+def test_ocean_tide_loading_matches_rtklib_hardisp():
+    with open(os.path.join(CORE_FIXTURES, "rtklib_ocean_loading.json")) as handle:
+        oracle = json.load(handle)
+    with open(os.path.join(CORE_FIXTURES, "zim2_ocean_loading.blq")) as handle:
+        block = sidereon.parse_ocean_loading_blq_block(handle.read())
+    coefficients = block.coefficients
+
+    station = np.array([hex_to_f64(bits) for bits in oracle["receiver_ecef_m_bits"]])
+    cases = [case for case in oracle["cases"] if hex_to_f64(case["second_bits"]) == 0.0]
+    assert cases
+    for case in cases:
+        year, month, day = case["date"]
+        fhr = case["hour"] + case["minute"] / 60.0
+        args = (
+            station,
+            year,
+            month,
+            day,
+            fhr,
+            coefficients.amplitude_m,
+            coefficients.phase_deg,
+        )
+        expected_bits = [int(bits, 16) for bits in case["displacement_ecef_m_bits"]]
+        expected = np.array(expected_bits, dtype=np.uint64)
+        np.testing.assert_array_equal(
+            sidereon.ocean_tide_loading(*args).view(np.uint64),
+            expected,
+            err_msg=str(case),
+        )
+        if year <= 2099:
+            np.testing.assert_array_equal(
+                sidereon.ocean_tide_loading_rtklib(*args).view(np.uint64),
+                expected,
+                err_msg=str(case),
+            )
 
 
 def test_blq_block_round_trips_with_its_comments_and_station_column():

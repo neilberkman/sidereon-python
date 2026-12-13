@@ -610,7 +610,6 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
         dop_empty.tdop,
     ] == [0.0] * 5
 
-    # ocean_tide_loading_rtklib.
     amplitudes = [
         [
             0.00462,
@@ -657,12 +656,7 @@ def test_rtklib_epoch_sp3_dop_azel_and_ocean_tides(goldens):
         [57.1, 86.2, 34.0, 88.5, 92.3, 12.1, 89.4, -27.5, -173.4, -176.2, -178.1],
         [64.2, 95.3, 41.6, 97.2, 54.8, -45.2, 51.3, -98.1, 15.2, 9.8, 4.1],
     ]
-    disp = s.ocean_tide_loading_rtklib(
-        np.asarray(receiver, dtype=np.float64), 2024, 6, 15, 12.5, amplitudes, phases
-    )
-    exact(disp.tolist(), fx["ocean_tide_m"])
     args = np.asarray(receiver), 2024, 6, 15, 12.5, amplitudes, phases
-    exact(s.ocean_tide_loading(*args), fx["ocean_tide_m"])
     exact(s.ocean_tide_loading_arg2(*args), fx["arg2_m"])
     with pytest.raises(s.TideEvaluationError) as caught:
         s.ocean_tide_loading_rtklib(receiver, 1969, 6, 15, 12.5, amplitudes, phases)
