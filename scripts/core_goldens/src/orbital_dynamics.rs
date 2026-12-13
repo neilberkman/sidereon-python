@@ -459,7 +459,6 @@ fn attitude_trajectories(core: &Path, fixtures: &Path) -> Value {
     let (start, end) = dense.coverage_tdb_seconds().unwrap();
     let (backward_start, backward_end) = backward.dense.unwrap().coverage_tdb_seconds().unwrap();
     let interpolated = dense.eval(123.0).unwrap();
-    let segment = &dense.segments[0];
     json!({
         "sp3": attitude_case(OrbitAttitudeTrajectory::from_sp3(&product, satellite, &iers), precise_epoch),
         "predicted": attitude_case(OrbitAttitudeTrajectory::from_orbit_source(&predicted, satellite, &iers), precise_epoch),
@@ -473,7 +472,6 @@ fn attitude_trajectories(core: &Path, fixtures: &Path) -> Value {
         "dense_state": [hexes(&interpolated.position_array()), hexes(&interpolated.velocity_array())],
         "dense_coverage": hexes(&[start, end]),
         "backward_dense_coverage": hexes(&[backward_start, backward_end]),
-        "dense_first_step_end": hex(segment.t_end()),
         "final_state": [hexes(&result.final_state.position_array()), hexes(&result.final_state.velocity_array())],
     })
 }

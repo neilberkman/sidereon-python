@@ -5,13 +5,13 @@
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
+use sidereon::raw::precise_positioning as core;
 use sidereon_core::carrier_phase::SlipReason;
-use sidereon_core::precise_positioning as core;
 
 use crate::ephemeris::PySp3;
 use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
-use crate::observables::PyCycleSlipOptions;
+use crate::observables::{carrier_phase_error, PyCycleSlipOptions};
 use crate::ppp::{
     PppUnplacedObservationRow, PyPppEpoch, PyPppFloatConfig, PyPppFloatResidual,
     PyPppFloatSolution, PyPppFloatState, PyPppMeasurementWeights, PyPppRangeCorrections,
@@ -938,6 +938,25 @@ fn split_float_cycle_slip_epochs(
         .into_iter()
         .map(|inner| PyFloatCycleSlipTaggedEpoch { inner })
         .collect()
+}
+
+/// Rewrite float PPP ambiguity IDs and raise ValueError for an invalid carrier arc.
+#[pyfunction]
+fn try_split_float_cycle_slip_epochs(
+    py: Python<'_>,
+    epochs: Vec<Py<PyFloatCycleSlipEpoch>>,
+    cycle_slip_options: &PyCycleSlipOptions,
+) -> PyResult<Vec<PyFloatCycleSlipTaggedEpoch>> {
+    let epochs = epochs
+        .iter()
+        .map(|epoch| epoch.borrow(py).inner.clone())
+        .collect::<Vec<_>>();
+    let tagged = core::try_split_float_cycle_slip_epochs(&epochs, cycle_slip_options.inner)
+        .map_err(carrier_phase_error)?;
+    Ok(tagged
+        .into_iter()
+        .map(|inner| PyFloatCycleSlipTaggedEpoch { inner })
+        .collect())
 }
 
 #[pyfunction]
@@ -2597,6 +2616,7 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(detect_cycle_slips, module)?)?;
     module.add_function(wrap_pyfunction!(prepare_widelane_fixed_epochs, module)?)?;
     module.add_function(wrap_pyfunction!(split_float_cycle_slip_epochs, module)?)?;
+    module.add_function(wrap_pyfunction!(try_split_float_cycle_slip_epochs, module)?)?;
     module.add_function(wrap_pyfunction!(code_geometry_free_m, module)?)?;
     module.add_function(wrap_pyfunction!(phase_geometry_free_m, module)?)?;
     module.add_function(wrap_pyfunction!(

@@ -66,6 +66,27 @@ def test_extracted_samples_round_trip_shape():
     assert set(source.satellites) == set(sp3.satellites)
 
 
+def test_sp3_interpolant_preserves_parsed_midpoint_clock():
+    sp3 = _sp3()
+    samples = sidereon.PreciseEphemerisSamples.from_samples(
+        sp3.precise_ephemeris_samples()
+    )
+    interpolant = sidereon.PreciseEphemerisInterpolant.from_sp3(sp3)
+    epochs = sp3.epochs_j2000_seconds
+    midpoint = float((epochs[6] + epochs[7]) / 2.0)
+    request = sidereon.RangePredictionRequest("E01", RECEIVERS[0], midpoint)
+    (parsed,) = sidereon.predict_ranges(sp3, [request], light_time=False, sagnac=False)
+    (sampled,) = sidereon.predict_ranges(
+        samples, [request], light_time=False, sagnac=False
+    )
+    cached = interpolant.position_at_j2000_seconds("E01", midpoint)
+    assert parsed.sat_clock_s is not None
+    assert sampled.sat_clock_s is not None
+    assert cached.clock_s is not None
+    assert cached.clock_s.hex() == parsed.sat_clock_s.hex()
+    assert sampled.sat_clock_s.hex() != parsed.sat_clock_s.hex()
+
+
 def test_range_grid_for_parsed_and_sample_clocks():
     """Compare every range, transmit time, satellite position and clock to core."""
     sp3 = _sp3()

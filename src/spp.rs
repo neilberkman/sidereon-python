@@ -726,6 +726,13 @@ impl PySppConfig {
     pub(crate) fn to_inputs(&self) -> SolveInputs {
         self.inputs.clone()
     }
+
+    pub(crate) fn exact_inputs(&self) -> Option<ExactSolveInputs> {
+        self.receive_epoch.map(|receive_epoch| ExactSolveInputs {
+            inputs: self.to_inputs(),
+            receive_epoch,
+        })
+    }
 }
 
 /// Build the SPP solve policy from the boundary's optional gates: a PDOP ceiling
@@ -1653,7 +1660,7 @@ impl PyRtcmSppEpochInputs {
     }
 }
 
-/// Group MSM messages by constellation and time in stream order.
+/// Group MSM messages by receiver station, constellation and time in stream order.
 /// map_epoch(system, epoch_time) returns (J2000 seconds, ObsEpochTime)
 /// or None to skip a group.
 #[pyfunction]

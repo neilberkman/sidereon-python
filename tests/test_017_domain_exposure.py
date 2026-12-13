@@ -448,7 +448,7 @@ def test_precise_interpolant_artifact_round_trip_and_typed_errors():
     artifact = sidereon.PreciseInterpolantArtifact.from_bytes(artifact_bytes)
     assert artifact_bytes[:8] == b"PEMAP001"
     store = core_goldens()["geometry"]["precise_store"]
-    assert struct.unpack_from("<H", artifact_bytes, 8)[0] == store["version"]
+    assert struct.unpack_from("<H", artifact_bytes, 8)[0] == store["version"] == 3
     assert len(sp3.epochs_j2000_seconds) == 11
     assert len(artifact.satellites) == 31
     assert artifact.byte_len == len(artifact_bytes) == store["length"]

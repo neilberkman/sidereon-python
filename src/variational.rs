@@ -381,6 +381,16 @@ fn dense_output_error(error: DenseOutputError) -> PyErr {
     let exception = SolveError::new_err(error.to_string());
     match error {
         DenseOutputError::Empty => binding_error(exception, "empty", |_| Ok(())),
+        DenseOutputError::NonFiniteEpoch { t } => {
+            binding_error(exception, "non_finite_epoch", |detail| {
+                detail.set_item("t", t)
+            })
+        }
+        DenseOutputError::NonFiniteState { t } => {
+            binding_error(exception, "non_finite_state", |detail| {
+                detail.set_item("t", t)
+            })
+        }
         DenseOutputError::OutputOutOfRange { t, t_min, t_max } => {
             binding_error(exception, "output_out_of_range", |detail| {
                 detail.set_item("t", t)?;

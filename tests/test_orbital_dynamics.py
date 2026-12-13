@@ -1378,13 +1378,9 @@ def test_gnss_attitude_trajectory_sources(orbital):
         result.dense.eval(float("nan"))
     detail = caught.value.detail
     assert math.isnan(detail["t"])
-    assert math.isnan(detail["theta"])
     assert detail == {
-        "kind": "segment_out_of_range",
+        "kind": "non_finite_epoch",
         "t": detail["t"],
-        "t_start": 0.0,
-        "t_end": hex_to_f64(fx["dense_first_step_end"]),
-        "theta": detail["theta"],
     }
     empty_dense = propagator.propagate_to(0.0).dense
     assert empty_dense is not None

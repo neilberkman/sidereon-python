@@ -28,7 +28,7 @@ use sidereon_core::observables::{
     PredictedObservables, RangePrediction, RangePredictionRequest,
 };
 use sidereon_core::positioning::{
-    solve_with_doppler_velocity as core_solve_with_doppler_velocity,
+    solve_with_doppler_velocity as core_solve_with_doppler_velocity, solve_with_exact_epoch,
     DopplerObservation as CoreDopplerObservation, ReceiverSolution,
 };
 use sidereon_core::quality::{
@@ -2125,6 +2125,18 @@ fn solve_spp_with_doppler_velocity(
     config: &PySppConfig,
     doppler_observations: Vec<Py<PyVelocityObservation>>,
 ) -> PyResult<PySppDopplerSolution> {
+    if doppler_observations.is_empty() {
+        if let Some(inputs) = config.exact_inputs() {
+            let receiver = solve_with_exact_epoch(&sp3.inner, &inputs, config.with_geodetic_flag())
+                .map_err(|error| spp_solve_error(py, error))?;
+            return Ok(PySppDopplerSolution {
+                receiver,
+                velocity: None,
+                velocity_error: None,
+                velocity_error_detail: None,
+            });
+        }
+    }
     let observations: Vec<_> = doppler_observations
         .iter()
         .map(|obs| obs.borrow(py).to_core_doppler())
@@ -2820,7 +2832,7 @@ fn ionosphere_free_error(err: IonosphereFreeError) -> PyErr {
     })
 }
 
-fn carrier_phase_error(err: CarrierPhaseError) -> PyErr {
+pub(crate) fn carrier_phase_error(err: CarrierPhaseError) -> PyErr {
     let message = err.to_string();
     typed_value_error(message, |_py, payload| {
         payload.set_item("family", "CarrierPhaseError")?;

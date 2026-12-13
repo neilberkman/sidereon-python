@@ -124,6 +124,32 @@ def test_precise_cycle_slip_collision_names_and_prep():
     assert short.value.detail["minimum"] == 2
 
 
+def test_checked_float_cycle_slip_tags_and_carrier_error():
+    options = sidereon.CycleSlipOptions()
+    epochs = [
+        sidereon.PppFloatCycleSlipEpoch(
+            [sidereon.PppFloatCycleSlipObservation("G01", "G01", dual())],
+            gap_time_s=0.0,
+        )
+    ]
+    tags = sidereon.try_split_float_cycle_slip_epochs(epochs, options)
+    assert tags == sidereon.split_float_cycle_slip_epochs(epochs, options)
+    assert tags[0].observations[0].ambiguity_id == "G01"
+
+    invalid = sidereon.PppFloatCycleSlipEpoch(
+        [
+            sidereon.PppFloatCycleSlipObservation(
+                "G01", "G01", dual(f2_hz=1_575_420_000.0)
+            )
+        ],
+        gap_time_s=0.0,
+    )
+    with pytest.raises(ValueError) as caught:
+        sidereon.try_split_float_cycle_slip_epochs([invalid], options)
+    assert caught.value.detail["family"] == "CarrierPhaseError"
+    assert caught.value.detail["kind"] == "equal_frequencies"
+
+
 def test_raim_exact_global_values_status_equality_and_refusals():
     rows = [residual("G01", 1.0), residual("G02", 2.0), residual("G03", 3.0)]
     config = sidereon.PppRaimConfig(chi_square_threshold=20.0)

@@ -1179,22 +1179,6 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
     })
 }
 
-fn geodesics_and_time() -> Value {
-    use sidereon_core::astro::time::{tai_to_utc_jd, try_find_leap_seconds, utc_to_tai_jd};
-    use sidereon_core::geodesic::{geodesic_direct_detailed, geodesic_inverse_detailed};
-
-    let d = geodesic_direct_detailed(48.2, 179.5, 76.0, 765432.1).unwrap();
-    let i = geodesic_inverse_detailed(-41.32, 174.81, 40.96, -5.50).unwrap();
-    let tai = utc_to_tai_jd([0.99999, 2457753.5]).unwrap();
-    json!({
-        "direct": hexes(&[d.lat2_deg, d.lon2_deg, d.azi2_deg, d.s12_m, d.a12_deg, d.m12_m, d.scale12, d.scale21]),
-        "inverse": hexes(&[i.s12_m, i.azi1_deg, i.azi2_deg, i.a12_deg, i.m12_m, i.scale12, i.scale21]),
-        "tai": hexes(&tai),
-        "utc": hexes(&tai_to_utc_jd(tai).unwrap()),
-        "offset": hex(try_find_leap_seconds(2437000.25).unwrap()),
-    })
-}
-
 fn rtcm_glonass_record(core: &Path) -> Value {
     use sidereon::rtcm::{decode_stream_with_policy, Message, RtcmPolicy};
 
@@ -1241,7 +1225,6 @@ fn rtcm_glonass_record(core: &Path) -> Value {
 pub fn section(core: &Path, fixtures: &Path) -> Value {
     json!({
         "rtklib": rtklib_section(fixtures),
-        "geodesics_and_time": geodesics_and_time(),
         "rtcm_glonass_record": rtcm_glonass_record(core),
         "araim": araim_section(),
         "chi2": chi2_section(),
