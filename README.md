@@ -566,7 +566,8 @@ independently.
   `galileo_ionosphere` or `with_galileo_ionosphere` to use broadcast
   `GAL` coefficients. Missing coefficients identify the affected epoch.
   Both `spp_inputs_from_rinex_obs` and `spp_inputs_from_rtcm_msm` return
-  epochs whose `inputs` are ready for an SPP solve. For RTCM, supply a
+  epochs whose `inputs` are ready for an SPP solve. `solve_spp` and
+  `solve_spp_batch` retain fractional receive times from RINEX. For RTCM, supply a
   `SignalPolicy` and a `map_epoch(system, epoch_time)` callback returning
   J2000 seconds and an `ObsEpochTime`, or `None` to skip that group.
   Civil labels retain UTC and GLONASS leap seconds. Invalid dates and

@@ -12,10 +12,13 @@ use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
+use rayon::prelude::*;
 
 use sidereon::{
     GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
 };
+use sidereon_core::astro::time::ExactEpoch;
+use sidereon_core::ephemeris::Sp3;
 use sidereon_core::positioning::{
     residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
     ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs, Observation, PseudorangeCode,
@@ -526,6 +529,7 @@ impl PyGalileoNequickCoeffs {
 #[pyclass(module = "sidereon._sidereon", name = "SppConfig")]
 pub struct PySppConfig {
     inputs: SolveInputs,
+    receive_epoch: Option<ExactEpoch>,
     with_geodetic: bool,
 }
 
@@ -616,6 +620,7 @@ impl PySppConfig {
         };
         Self {
             inputs,
+            receive_epoch: None,
             with_geodetic,
         }
     }
@@ -945,8 +950,13 @@ impl PyRinexSppEpochInputs {
     /// Solve configuration including the broadcast coefficients for this epoch.
     #[getter]
     fn inputs(&self) -> PySppConfig {
+        let (inputs, receive_epoch) = match self.inner.exact_solve_inputs() {
+            Some(exact) => (exact.inputs, Some(exact.receive_epoch)),
+            None => (self.inner.inputs.clone(), None),
+        };
         PySppConfig {
-            inputs: self.inner.inputs.clone(),
+            inputs,
+            receive_epoch,
             with_geodetic: true,
         }
     }
@@ -1357,6 +1367,28 @@ fn spp_residual_rms_m(residuals_m: Vec<f64>) -> f64 {
     core_residual_rms(&residuals_m)
 }
 
+fn solve_spp_config(
+    ephemeris: &Sp3,
+    inputs: SolveInputs,
+    receive_epoch: Option<ExactEpoch>,
+    with_geodetic: bool,
+    policy: SolvePolicy,
+) -> sidereon::Result<ReceiverSolution> {
+    match receive_epoch {
+        Some(receive_epoch) => sidereon_core::positioning::solve_with_exact_epoch_and_policy(
+            ephemeris,
+            &ExactSolveInputs {
+                inputs,
+                receive_epoch,
+            },
+            with_geodetic,
+            policy,
+        )
+        .map_err(sidereon::Error::Spp),
+        None => sidereon::solve_spp(ephemeris, &inputs, with_geodetic, policy),
+    }
+}
+
 /// Run single-point positioning.
 ///
 /// `max_gdop` optionally caps RTKLIB single-clock GDOP.
@@ -1377,10 +1409,15 @@ fn solve_spp(
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
 ) -> PyResult<PySppSolution> {
-    let inputs = config.to_inputs();
     let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
-    let inner = sidereon::solve_spp(&sp3.inner, &inputs, config.with_geodetic, policy)
-        .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
+    let inner = solve_spp_config(
+        &sp3.inner,
+        config.to_inputs(),
+        config.receive_epoch,
+        config.with_geodetic,
+        policy,
+    )
+    .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
     Ok(PySppSolution { inner })
 }
 
@@ -1395,20 +1432,15 @@ fn solve_spp_exact(
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
 ) -> PyResult<PySppSolution> {
-    let exact_inputs = ExactSolveInputs {
-        inputs: config.to_inputs(),
-        receive_epoch: receive_epoch.inner,
-    };
     let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
-    let inner = sidereon_core::positioning::solve_with_exact_epoch_and_policy(
+    let inner = solve_spp_config(
         &sp3.inner,
-        &exact_inputs,
+        config.to_inputs(),
+        Some(receive_epoch.inner),
         config.with_geodetic,
         policy,
     )
-    .map_err(|err| {
-        crate::spp_error_detail::facade_spp_error(py, sidereon::Error::Spp(err), "", None)
-    })?;
+    .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
     Ok(PySppSolution { inner })
 }
 
@@ -1438,17 +1470,21 @@ fn solve_spp_batch(
     max_gdop: Option<f64>,
 ) -> PyResult<Vec<PySppSolution>> {
     let with_geodetic = configs.first().map(|c| c.with_geodetic).unwrap_or(false);
-    let epochs: Vec<SolveInputs> = configs.iter().map(|c| c.to_inputs()).collect();
+    let epochs: Vec<_> = configs
+        .iter()
+        .map(|config| (config.to_inputs(), config.receive_epoch))
+        .collect();
     let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
     let eph = &sp3.inner;
 
     // GIL released for the whole batch: the closure owns plain Rust data (the
     // marshalled epochs) and borrows only the immutable ephemeris.
     let results = py.allow_threads(move || {
+        let solve = |(inputs, epoch)| solve_spp_config(eph, inputs, epoch, with_geodetic, policy);
         if parallel {
-            sidereon::solve_spp_batch(eph, &epochs, with_geodetic, policy)
+            epochs.into_par_iter().map(solve).collect::<Vec<_>>()
         } else {
-            sidereon::solve_spp_batch_serial(eph, &epochs, with_geodetic, policy)
+            epochs.into_iter().map(solve).collect()
         }
     });
 
@@ -1611,6 +1647,7 @@ impl PyRtcmSppEpochInputs {
     fn inputs(&self) -> PySppConfig {
         PySppConfig {
             inputs: self.0.inputs.clone(),
+            receive_epoch: None,
             with_geodetic: true,
         }
     }

@@ -35,6 +35,7 @@ pyo3 = { version = "0.25", features = ["abi3-py39"] }
 # the FFI boundary once (1-D epochs in, 2-D states / 1-D angles out) instead of a
 # Python loop. Pinned to the pyo3 0.25 ABI.
 numpy = "0.25"
+rayon = "1"
 # Generic Python-object <-> Rust marshalling for the structured RTK/PPP inputs,
 # so the binding stays a pure interface (no field-by-field hand parsing).
 pythonize = "0.25"
