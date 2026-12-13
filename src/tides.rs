@@ -14,7 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 use pyo3::Bound;
 
-use sidereon_core::tides::{
+use sidereon::tides::{
     ocean_tide_loading as core_ocean_tide_loading,
     ocean_tide_loading_arg2 as core_ocean_tide_loading_arg2,
     ocean_tide_loading_rtklib as core_ocean_tide_loading_rtklib,
@@ -963,29 +963,6 @@ fn ocean_tide_loading_arg2<'py>(
         phase_deg: blq_block("phase_deg", &phase_deg)?,
     };
     let displacement = core_ocean_tide_loading_arg2(&station, year, month, day, fhr, &blq)
-        .or_else(|error| match error {
-            TideError::InvalidInput {
-                field: "station radius",
-                kind: TideInputErrorKind::NonFinite,
-            } => {
-                let [x, y, z] = station;
-                let horizontal = x.abs().max(y.abs());
-                let largest = horizontal.max(z.abs());
-                // Scale by an exact power of two so the squared radius fits.
-                // At 2^500 m the ellipsoid correction is below binary64 precision.
-                let exponent = largest.to_bits() >> 52;
-                let scale = f64::from_bits(((2 * 1023 + 500) - exponent) << 52);
-                let mut scaled = station.map(|value| value * scale);
-                if horizontal > 0.0 && horizontal * scale < 1.0 {
-                    // Latitude is already polar. Keep the meridian through
-                    // the conversion to kilometres and then astronomical units.
-                    scaled[0] = x / horizontal;
-                    scaled[1] = y / horizontal;
-                }
-                core_ocean_tide_loading_arg2(&scaled, year, month, day, fhr, &blq)
-            }
-            error => Err(error),
-        })
         .map_err(|error| tide_err(py, error))?;
     Ok(PyArray1::from_slice(py, &displacement))
 }

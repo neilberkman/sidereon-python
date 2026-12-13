@@ -867,7 +867,7 @@ fn main() {
         "geometry": geometry::section(&core, &fixtures),
         "measurements": measurements::section(&core, &fixtures),
         "orbital_dynamics": orbital_dynamics::section(&core, &fixtures),
-        "reference_models": reference_models::section(&fixtures),
+        "reference_models": reference_models::section(&core, &fixtures),
         "spp_trace_default": trace_default(&sp3, &trace),
         "spp_consistent": spp_consistent,
         "spp_robust_faults": spp_robust_faults,

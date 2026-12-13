@@ -18,7 +18,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyModule};
 use pyo3::Bound;
 
-use sidereon_core::rtcm::{
+use sidereon::rtcm::{
     decode_messages as core_decode_messages, decode_stream_with_policy as core_decode_stream,
     derive_lli as core_derive_lli, encode_frame as core_encode_frame,
     message_number as core_message_number, minimum_lock_time_ms as core_minimum_lock_time_ms,
@@ -42,7 +42,7 @@ use sidereon_core::rtcm::{
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use sidereon_core::GnssSystem;
 
-use crate::RtcmParseError;
+use crate::{rinex::PyGlonassRecord, RtcmParseError};
 
 type PyNetworkCorrectionSatellite = (u8, u8, u8, Option<i32>, Option<u8>, Option<i32>);
 type PyProjectionObliqueParameters = (bool, i64, i64, u64, i32, u32, u64, i64);
@@ -1213,6 +1213,10 @@ fn conversion_kind(error: &sidereon_core::rtcm::RtcmConversionError) -> &'static
         Conversion::NavicWeekMismatch { .. } => "navic_week_mismatch",
         Conversion::TimeNotRepresentable { .. } => "time_not_representable",
         Conversion::GalileoWeekOverflow => "galileo_week_overflow",
+        Conversion::GlonassFrequencyChannelOutOfRange { .. } => {
+            "glonass_frequency_channel_out_of_range"
+        }
+        Conversion::GlonassStatusOutOfRange { .. } => "glonass_status_out_of_range",
         Conversion::SisaSpare { .. } => "sisa_spare",
         Conversion::SisaNoPrediction => "sisa_no_prediction",
         Conversion::UraOutOfRange { .. } => "ura_out_of_range",
@@ -1327,6 +1331,13 @@ fn to_rtcm_conversion_err(py: Python<'_>, error: sidereon_core::Error) -> PyErr 
             let _ = fields.set_item("field", field);
         }
         Conversion::GalileoWeekOverflow | Conversion::SisaNoPrediction => {}
+        Conversion::GlonassFrequencyChannelOutOfRange { value } => {
+            let _ = fields.set_item("value", value);
+        }
+        Conversion::GlonassStatusOutOfRange { field, value } => {
+            let _ = fields.set_item("field", field);
+            let _ = fields.set_item("value", value);
+        }
         Conversion::SisaSpare { index } => {
             let _ = fields.set_item("index", index);
         }
@@ -4313,6 +4324,19 @@ impl PyRtcmGlonassEphemeris {
             "RtcmGlonassEphemeris(satellite_id={}, frequency_channel={})",
             self.inner.satellite_id, self.inner.frequency_channel
         )
+    }
+
+    /// Convert to an SI state-vector record. The reception time is GPS seconds
+    /// since J2000 and resolves the broadcast reference and frame times.
+    fn to_broadcast_record(
+        &self,
+        py: Python<'_>,
+        reception_gpst_j2000_s: f64,
+    ) -> PyResult<PyGlonassRecord> {
+        self.inner
+            .to_broadcast_record(reception_gpst_j2000_s)
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
     }
 }
 

@@ -44,8 +44,6 @@ use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
 use sidereon_core::GnssSatelliteId;
 
-mod innovation;
-
 fn parse_sat(token: &str) -> PyResult<GnssSatelliteId> {
     GnssSatelliteId::from_str(token)
         .map_err(|_| PyValueError::new_err(format!("invalid satellite token: {token}")))
@@ -3506,7 +3504,7 @@ pyo3::create_exception!(
     "A PPP measurement update failed."
 );
 
-fn filter_error(error: sidereon_core::precise_positioning::PppFilterError) -> PyErr {
+fn filter_error(error: sidereon::precise_positioning::PppFilterError) -> PyErr {
     crate::binding_error(
         PppFilterError::new_err(error.to_string()),
         &debug_variant_snake(&error),
@@ -3549,10 +3547,7 @@ fn ppp_filter_update(
     innovation: &Bound<'_, PyArray1<f64>>,
     noise: &Bound<'_, PyArray2<f64>>,
 ) -> PyResult<()> {
-    use sidereon_core::precise_positioning::{
-        ppp_filter_update as update,
-        PppFilterError::{Dimensions, SingularInnovation},
-    };
+    use sidereon::precise_positioning::{ppp_filter_update as update, PppFilterError::Dimensions};
     let n = state.len();
     let m = innovation.len();
     if covariance.shape() != [n, n] || design.shape() != [n, m] || noise.shape() != [m, m] {
@@ -3597,15 +3592,7 @@ fn ppp_filter_update(
         .to_vec();
     let mut covariance = covariance.try_readwrite().map_err(buffer_error)?;
     let mut p: Vec<_> = covariance.as_array().t().iter().copied().collect();
-    let active: Vec<_> = (0..n)
-        .filter(|&i| x[i] != 0.0 && p[i + i * n] > 0.0)
-        .collect();
     update(&mut x, &mut p, &h, &v, &r).map_err(filter_error)?;
-    // The finite posterior can still come from a spurious nonzero LU pivot.
-    // Validate the original active block before writing either output.
-    if !innovation::invertible(&active, covariance.as_array(), &h, &r, m) {
-        return Err(filter_error(SingularInnovation));
-    }
     for (dst, value) in covariance.as_array_mut().reversed_axes().iter_mut().zip(p) {
         *dst = value;
     }

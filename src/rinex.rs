@@ -693,7 +693,7 @@ impl From<CoreObsEpochTime> for PyObsEpochTime {
 }
 
 impl PyObsEpochTime {
-    pub(crate) fn checked(self) -> PyResult<CoreObsEpochTime> {
+    fn validate(self) -> PyResult<()> {
         use sidereon_core::astro::time::{
             civil_from_julian_day_number, scales::julian_day_number, ExactEpoch, TimeScales,
         };
@@ -723,7 +723,7 @@ impl PyObsEpochTime {
             TimeScales::from_utc(y, m, d, h, minute, t.second)
                 .map_err(|_| PyValueError::new_err("invalid civil observation epoch"))?;
         }
-        Ok(t)
+        Ok(())
     }
 }
 
@@ -764,7 +764,7 @@ impl PyObsEpochTime {
             minute,
             second,
         });
-        epoch.checked()?;
+        epoch.validate()?;
         Ok(epoch)
     }
 

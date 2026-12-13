@@ -13,11 +13,13 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 
+use sidereon::{
+    GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
+};
 use sidereon_core::positioning::{
     residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
-    ExactSolveInputs, GalileoIonosphereModel, GalileoNequickCoeffs, KlobucharCoeffs, Observation,
-    PseudorangeCode, QzssClock, ReceiverSolution, RejectedSat, RejectionReason,
-    RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions, RinexSppSource, RobustConfig,
+    ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs, Observation, PseudorangeCode,
+    QzssClock, ReceiverSolution, RejectedSat, RejectionReason, RinexSppSource, RobustConfig,
     RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError, RtklibSppOptions,
     RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
 };
@@ -1577,12 +1579,12 @@ fn spp_inputs_from_rinex_obs(
         source,
         broadcast_context,
         |source| {
-            sidereon_core::positioning::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
+            sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
                 .map(|epochs| epochs.into_iter().map(Into::into).collect())
                 .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
         },
         |source| {
-            sidereon_core::positioning::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
+            sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
                 .map(|epochs| epochs.into_iter().map(Into::into).collect())
                 .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
         },
@@ -1591,7 +1593,7 @@ fn spp_inputs_from_rinex_obs(
 
 /// One RTCM observation epoch with its stream index and complete solve inputs.
 #[pyclass(module = "sidereon._sidereon", name = "RtcmSppEpochInputs", frozen)]
-struct PyRtcmSppEpochInputs(sidereon_core::positioning::RtcmSppEpochInputs);
+struct PyRtcmSppEpochInputs(sidereon::RtcmSppEpochInputs);
 
 #[pymethods]
 impl PyRtcmSppEpochInputs {
@@ -1627,9 +1629,7 @@ fn spp_inputs_from_rtcm_msm(
     map_epoch: &Bound<'_, PyAny>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
 ) -> PyResult<Vec<PyRtcmSppEpochInputs>> {
-    use sidereon_core::positioning::{
-        spp_inputs_from_rtcm_msm as assemble, RinexSppAssemblySource,
-    };
+    use sidereon::{spp_inputs_from_rtcm_msm as assemble, RinexSppAssemblySource};
 
     let messages: Vec<_> = messages.into_iter().map(|m| m.inner).collect();
     let run = |source: &dyn RinexSppAssemblySource| {
@@ -1642,10 +1642,9 @@ fn spp_inputs_from_rtcm_msm(
                 .call1((PyGnssSystem::from(system), time))
                 .and_then(|value| value.extract::<Option<(f64, PyObsEpochTime)>>())
             {
-                Ok(Some((seconds, epoch))) if seconds.is_finite() => match epoch.checked() {
-                    Ok(label) => return Some((seconds, label)),
-                    Err(error) => failure = Some(error),
-                },
+                Ok(Some((seconds, epoch))) if seconds.is_finite() => {
+                    return Some((seconds, epoch.inner));
+                }
                 Ok(Some(_)) => {
                     failure = Some(PyValueError::new_err("expected finite J2000 seconds"))
                 }

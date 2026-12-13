@@ -268,9 +268,12 @@ The Python package mirrors the full breadth of the engine.
 - **GNSS corrections and products:** SBAS and RTCM SSR corrections applied to
   broadcast ephemeris, RTCM 3 broadcast ephemeris decode for GPS (1019),
   GLONASS (1020), Galileo (1045/1046), BeiDou (1042), and QZSS (1044), each
-  real-data validated, Bias-SINEX code and phase biases (DCB/OSB), Klobuchar
-  and NeQuick-G ionosphere, IONEX maps, troposphere models, top-level SBAS/SSR
-  decode and SSR store helpers, and NTRIP client stream handling.
+  real-data validated. `RtcmGlonassEphemeris.to_broadcast_record` converts a
+  1020 message to a `GlonassRecord` using the reception epoch in GPS seconds
+  since J2000. Other products include Bias-SINEX code and phase biases
+  (DCB/OSB), Klobuchar and NeQuick-G ionosphere, IONEX maps, troposphere
+  models, top-level SBAS/SSR decode and SSR store helpers, and NTRIP
+  client stream handling.
 - **Ephemeris and time:** broadcast ephemeris and precise SP3 products (full
   header descriptors, clocks kept beside missing orbits, and a writer that
   raises a typed `Sp3WriteError` rather than round a value; see

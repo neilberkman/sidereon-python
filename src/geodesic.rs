@@ -75,9 +75,8 @@ fn geodesic_direct_detailed(
     azi1_deg: f64,
     s12_m: f64,
 ) -> PyResult<PyGeodesicDirectResult> {
-    let result =
-        sidereon_core::geodesic::geodesic_direct_detailed(lat1_deg, lon1_deg, azi1_deg, s12_m)
-            .map_err(to_geodesic_err)?;
+    let result = sidereon::geodesic_direct_detailed(lat1_deg, lon1_deg, azi1_deg, s12_m)
+        .map_err(to_geodesic_err)?;
     Ok(PyGeodesicDirectResult {
         lat2_deg: result.lat2_deg,
         lon2_deg: result.lon2_deg,
@@ -115,9 +114,8 @@ fn geodesic_inverse_detailed(
     lat2_deg: f64,
     lon2_deg: f64,
 ) -> PyResult<PyGeodesicInverseResult> {
-    let result =
-        sidereon_core::geodesic::geodesic_inverse_detailed(lat1_deg, lon1_deg, lat2_deg, lon2_deg)
-            .map_err(to_geodesic_err)?;
+    let result = sidereon::geodesic_inverse_detailed(lat1_deg, lon1_deg, lat2_deg, lon2_deg)
+        .map_err(to_geodesic_err)?;
     Ok(PyGeodesicInverseResult {
         s12_m: result.s12_m,
         azi1_deg: result.azi1_deg,

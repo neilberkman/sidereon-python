@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "20529ba8876c72672ce2072beb7d92b654489a12",
+  "core_revision": "acf40d9bde05cb7f02484c0178839f543071ef49",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -3401,7 +3401,7 @@
         "0x3ffe946869df8c3e"
       ],
       "condition": "0x4049474f566dfdc1",
-      "rms_3d_m": "0x400738b5ee67c33d",
+      "rms_3d_m": "0x400738b5ee77b180",
       "observation_count": 11
     }
   },
@@ -3730,6 +3730,88 @@
         "0x4142c04cc0000000"
       ],
       "offset": "0x3ff07587d6f97679"
+    },
+    "rtcm_glonass_record": {
+      "body": [
+        63,
+        192,
+        80,
+        2,
+        132,
+        139,
+        131,
+        160,
+        5,
+        202,
+        71,
+        165,
+        18,
+        128,
+        35,
+        254,
+        194,
+        45,
+        144,
+        4,
+        56,
+        246,
+        76,
+        132,
+        221,
+        83,
+        128,
+        128,
+        0,
+        23,
+        26,
+        176,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "reception_gpst_j2000_s": 403531200.25,
+      "record": {
+        "satellite": "R01",
+        "position_m": [
+          "0xc172227dc8800000",
+          "0xc170281fa8000000",
+          "0xc133008e2c000000"
+        ],
+        "velocity_m_s": [
+          "0xc06c522710000000",
+          "0xc021930600000000",
+          "0x40abd0431c000000"
+        ],
+        "acceleration_m_s2": [
+          "0xbebf400000000000",
+          "0x3ecf400000000000",
+          "0x0000000000000000"
+        ],
+        "toe_utc_j2000_s": "0x41b80d623c000000",
+        "epoch_utc_j2000_s": "0x41b80d623c000000",
+        "toe_gpst_j2000_s": "0x41b80d624c000000",
+        "message_frame_time_s": "0x40f4b2c000000000",
+        "clock_bias_s": "0xbf271ab000000000",
+        "gamma_n": "0x0000000000000000",
+        "sv_health": "0x0000000000000000",
+        "freq_channel": 1,
+        "stated_freq_channel": 1,
+        "age_days": "0x0000000000000000",
+        "status_flags": "0x4048000000000000",
+        "l1_l2_group_delay_field_s": "0x0000000000000000",
+        "urai": "0x0000000000000000",
+        "health_flags": "0x0000000000000000"
+      }
     },
     "araim": {
       "conservative": {
