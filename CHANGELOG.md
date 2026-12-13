@@ -10,6 +10,8 @@ All notable changes to the Sidereon Python interface are documented here.
   static and kinematic relative positioning.
 - `GalileoIonosphereModel` for RINEX and RTCM solves, and
   `RtcmGlonassEphemeris.to_broadcast_record` for RTCM 1020 messages.
+- `spp_inputs_from_rtcm_msm` prepares RTCM MSM pseudoranges and correction
+  inputs for SPP using a caller-supplied epoch mapping.
 - `try_dop_rtklib`, detailed WGS84 geodesics, checked leap-second lookup,
   two-part UTC/TAI conversion, and `ocean_tide_loading_arg2`.
 - `IntegrationMethod.AUTOMATIC` and the `method` keyword on `propagate_state`.
@@ -25,6 +27,8 @@ All notable changes to the Sidereon Python interface are documented here.
   is available through `ocean_tide_loading_arg2`.
 - Galileo code corrections default to GPS Klobuchar. Select `NEQUICK_G` to
   use broadcast `GAL` coefficients.
+- `least_squares` accepts underdetermined problems with fewer residuals than
+  parameters and returns a trust-region reflective result.
 - SP3 orbit interpolation, clock interpolation, and variance weights follow
   RTKLIB. `RinexClock` uses linear interpolation with boundary samples held
   for up to 900 seconds. GPS CNAV positions and clocks follow Orekit 13.1.10.
@@ -36,6 +40,8 @@ All notable changes to the Sidereon Python interface are documented here.
   coordinates respect the byte strides of packed arrays.
 - `ObsEpochTime` reports invalid civil clock and calendar fields as
   `ValueError` and preserves valid UTC and GLONASS leap-second labels.
+- `SppConfig` from a RINEX observation epoch preserves the fractional receive
+  time in single and batch SPP solves.
 
 ## [4.3.0] - 2026-12-03
 

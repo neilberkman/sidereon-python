@@ -5,7 +5,7 @@ import os
 import numpy as np
 import pytest
 import sidereon
-from _helpers import FIXTURES
+from _helpers import CORE_FIXTURES, FIXTURES
 
 OBS_FIXTURES = os.path.join(FIXTURES, "obs")
 NAV_FIXTURES = os.path.join(FIXTURES, "nav")
@@ -218,3 +218,28 @@ def test_rinex_obs_spp_inputs_and_solve_convenience_with_broadcast_nav():
     assert solved[0].solution.geodetic is not None
     assert solved[0].solution.position.shape == (3,)
     assert np.all(np.isfinite(solved[0].solution.position))
+
+
+def test_rinex_spp_config_preserves_fractional_receive_epoch():
+    text = _read_obs().replace(
+        "> 2020 06 25 00 00 00.0000000", "> 2020 06 25 00 00 00.0000001", 1
+    )
+    obs = sidereon.parse_rinex_obs(text)
+    sp3 = sidereon.load_sp3(
+        os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+    )
+    options = sidereon.RinexSppOptions(obs)
+    row = sidereon.spp_inputs_from_rinex_obs(sp3, obs, options)[0]
+    expected = sidereon.solve_spp_from_rinex_obs(sp3, obs, options)[0].solution
+    assert expected is not None
+    assert row.epoch.second == 0.0000001
+    receive_epoch = row.exact_receive_epoch
+    assert receive_epoch is not None
+
+    explicit = sidereon.solve_spp_exact(sp3, row.inputs, receive_epoch)
+    single = sidereon.solve_spp(sp3, row.inputs)
+    [serial] = sidereon.solve_spp_batch(sp3, [row.inputs], parallel=False)
+    [parallel] = sidereon.solve_spp_batch(sp3, [row.inputs])
+    for result in (explicit, single, serial, parallel):
+        assert result.position.tobytes() == expected.position.tobytes()
+        assert result.rx_clock_s.hex() == expected.rx_clock_s.hex()

@@ -652,6 +652,7 @@ dependencies = [
  "numpy",
  "pyo3",
  "pythonize",
+ "rayon",
  "serde",
  "serde_json",
  "sidereon",
