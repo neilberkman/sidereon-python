@@ -788,11 +788,31 @@ def test_tight_joint_gate_with_precise_samples(kind, innovation, accepted):
     before_position = filt.state.nominal.position_ecef_m.copy()
     before_velocity = filt.state.nominal.velocity_ecef_mps.copy()
     before_clock = filt.tight_clock_state().covariance.copy()
-    update = filt.update_tight(_tight_source(), _tight_epoch(*innovation))
+    source = _tight_source()
+    update = filt.update_tight(source, _tight_epoch(*innovation))
     gate = update.ekf.joint_innovation_gate
     assert _bits(gate.statistic) == int(expected["statistic"], 16)
     assert gate.degrees_of_freedom == 2
     assert _bits(gate.threshold) == int(expected["threshold"], 16)
+
+    # Only the clock states have nonzero prior variance. With unit response
+    # to clock bias and drift, the innovation variances are 2 + 1 and 3 + 4.
+    # The satellite is on the positive x-axis at reception, with zero product
+    # clock bias. Use RTKLIB's 1 ms SP3 velocity for the radial rate and
+    # the relativistic range correction.
+    x = source.position_at_j2000_seconds("G01", 0.0).position_m[0]
+    next_x = source.position_at_j2000_seconds("G01", 0.001).position_m[0]
+    radial_rate = (next_x - x) / 0.001
+    predicted_code = x - 6_378_137.0 + 2.0 * x * radial_rate / 299_792_458.0
+    code_residual = 32.0 + innovation[0] - predicted_code
+    rate_residual = innovation[1] - radial_rate
+    expected_nis = code_residual**2 / 3.0 + rate_residual**2 / 7.0
+    # For two degrees of freedom the chi-square survival function is exp(-x/2).
+    expected_threshold = -2.0 * math.log(0.01)
+    # Allow for direct division versus a factorized solve and the order of
+    # the weighted sum. The exact EKF and UKF values are checked above.
+    assert abs(gate.statistic - expected_nis) <= 8 * math.ulp(expected_nis)
+    assert abs(gate.threshold - expected_threshold) <= 8 * math.ulp(expected_threshold)
     assert gate.false_alarm_probability == 0.01
     assert gate.accepted is accepted
     assert update.applied is accepted

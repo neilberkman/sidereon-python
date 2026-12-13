@@ -61,7 +61,7 @@ use crate::marshal::{
 use crate::omm::PyOmm;
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
-use crate::variational::PyIntegrationMethod;
+use crate::variational::IntegrationMethodArgument;
 use crate::{to_solve_err, to_tle_err, SolveError, TleParseError};
 use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::forces::ForceModel as CoreForceModel;
@@ -1010,7 +1010,7 @@ fn force_kind_from_any(
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::upper_case_acronyms)]
 pub enum PyIntegrator {
-    /// Adaptive integration. Automatic state propagation uses Dormand-Prince 8(5,3).
+    /// Dormand-Prince 5(4) adaptive integrator.
     DP54,
     /// Fixed-step fourth-order Runge-Kutta integrator.
     RK4,
@@ -1061,6 +1061,10 @@ pub(crate) fn extract_integrator(obj: &Bound<'_, PyAny>) -> PyResult<PyIntegrato
         return Ok(integrator);
     }
     PyIntegrator::from_label(&obj.extract::<String>()?)
+}
+
+fn extract_explicit_integrator(obj: &Bound<'_, PyAny>) -> PyResult<Option<PyIntegrator>> {
+    extract_integrator(obj).map(Some)
 }
 
 /// A geodetic ground station: WGS84 latitude/longitude in degrees and altitude
@@ -2873,9 +2877,9 @@ impl PyEphemeris {
 /// 1-D numpy `float64` array of absolute TDB epochs (seconds) at which to sample
 /// the trajectory, monotonic in the propagation direction. The propagator
 /// evaluates the configured gravity and optional fixed or table-driven drag,
-/// then sums `additional_forces` in list order. Choose the numerical `integrator`
-/// (`Integrator.DP54` adaptive, default, or `Integrator.RK4` fixed-step). The
-/// `method` keyword overrides automatic selection, including explicit DP54.
+/// then sums `additional_forces` in list order. Omit `integrator` for automatic
+/// method selection, or pass `Integrator.DP54` or `Integrator.RK4` directly.
+/// The `method` keyword overrides that selection.
 /// The tolerance and step keywords are forwarded to the integrator. Bad input
 /// (wrong array length, unknown selector, non-positive step) raises
 /// `ValueError`; a propagation failure raises `SidereonError`.
@@ -2887,8 +2891,8 @@ impl PyEphemeris {
     times_s,
     *,
     force_model = None,
-    integrator = PyIntegrator::DP54,
-    method = Some(PyIntegrationMethod::AUTOMATIC),
+    integrator = None,
+    method = IntegrationMethodArgument::Omitted,
     abs_tol = 1.0e-9,
     rel_tol = 1.0e-12,
     initial_step_s = 60.0,
@@ -2908,8 +2912,8 @@ fn propagate_state(
     velocity_km_s: PyReadonlyArray1<'_, f64>,
     times_s: PyReadonlyArray1<'_, f64>,
     force_model: Option<&Bound<'_, PyAny>>,
-    #[pyo3(from_py_with = extract_integrator)] integrator: PyIntegrator,
-    method: Option<PyIntegrationMethod>,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
     abs_tol: f64,
     rel_tol: f64,
     initial_step_s: f64,
@@ -2937,7 +2941,7 @@ fn propagate_state(
     let drag = drag.map(|value| value.borrow(py).inner());
 
     let mut options = IntegratorOptions::default();
-    options.method = method.map(Into::into);
+    options.method = method.resolve(integrator.is_some());
     options.abs_tol = abs_tol;
     options.rel_tol = rel_tol;
     options.initial_step = initial_step_s;
@@ -2952,7 +2956,7 @@ fn propagate_state(
     let propagator = StatePropagator {
         initial,
         force_model,
-        integrator: IntegratorKind::from(integrator),
+        integrator: integrator.unwrap_or(PyIntegrator::DP54).into(),
         options,
         drag,
         space_weather: space_weather_table.map(|table| table.borrow(py).source()),

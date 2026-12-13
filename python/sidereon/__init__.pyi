@@ -25106,7 +25106,7 @@ class IntegratorOptions:
         initial_step: float | None = None,
         max_steps: int | None = None,
         dense_output: bool | None = None,
-        method: IntegrationMethod | None = None,
+        method: IntegrationMethod | None = ...,
     ) -> None: ...
     @property
     def method(self) -> IntegrationMethod | None: ...

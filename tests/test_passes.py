@@ -10,11 +10,12 @@ same passes -- a wrapper that diverges is a wrapper bug, not a new answer.
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 import sidereon
-from _helpers import FIXTURES, core_goldens, hex_to_f64
+from _helpers import CORE_FIXTURES, FIXTURES, core_goldens, hex_to_f64
 
 
 def _assert_reference_elevation_matches(got_deg, expected):
@@ -69,6 +70,32 @@ def test_default_search_matches_orbital_period_sampling():
             assert event.los_unix_us == row["los"]
             assert event.culmination_unix_us == row["peak"]
             assert event.max_elevation_deg.hex() == hex_to_f64(row["elevation"]).hex()
+
+
+def test_default_search_matches_skyfield_events():
+    path = Path(CORE_FIXTURES) / "skyfield_passes/skyfield_passes.json"
+    reference = json.loads(path.read_text())
+    assert reference["skyfield"] == "1.54"
+    (window,) = (
+        row
+        for row in reference["passes"]
+        if row["satellite"] == "25544"
+        and row["station"] == "london_80m"
+        and row["mask_deg"] == 0.0
+    )
+    tle = sidereon.Tle(**reference["satellites"][window["satellite"]])
+    station = sidereon.GroundStation(**reference["stations"][window["station"]])
+    passes = tle.find_passes(station, window["start_unix_us"], window["end_unix_us"])
+    assert len(passes) == len(window["passes"]) > 0
+    for event, expected in zip(passes, window["passes"], strict=True):
+        assert (
+            event.aos_unix_us,
+            event.culmination_unix_us,
+            event.los_unix_us,
+        ) == tuple(
+            round(expected[kind]["skyfield_unix_s"] * 1_000_000)
+            for kind in ("rise", "culmination", "set")
+        )
 
 
 def test_passes_match_reference_bits():

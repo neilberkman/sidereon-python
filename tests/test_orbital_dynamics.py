@@ -844,9 +844,7 @@ def test_state_propagation_with_additional_forces(orbital):
         Path(CORE_FIXTURES) / "space_weather/SW-All-20260702-trim.csv"
     )
     context = s.PropagationContext()
-    options = s.IntegratorOptions(
-        dense_output=True, method=s.IntegrationMethod.DORMAND_PRINCE_54
-    )
+    options = s.IntegratorOptions(dense_output=True)
 
     for case, drag_parameters, table in (
         ("base", None, None),
@@ -1349,9 +1347,7 @@ def test_gnss_attitude_trajectory_sources(orbital):
         s.CartesianState(0.0, [7000.0, 1000.0, 200.0], [-1.0, 7.5, 0.8]),
         s.ForceModelKind.two_body(398600.4418),
         s.Integrator.DP54,
-        s.IntegratorOptions(
-            dense_output=True, method=s.IntegrationMethod.DORMAND_PRINCE_54
-        ),
+        s.IntegratorOptions(dense_output=True),
     )
     result = propagator.propagate_to(300.0)
     final = result.final_state

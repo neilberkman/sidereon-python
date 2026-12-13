@@ -2,6 +2,41 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- In-place `ppp_filter_update` and the stateful `RtklibRelpos` filter for
+  static and kinematic relative positioning.
+- `GalileoIonosphereModel` for RINEX and RTCM solves, and
+  `RtcmGlonassEphemeris.to_broadcast_record` for RTCM 1020 messages.
+- `try_dop_rtklib`, detailed WGS84 geodesics, checked leap-second lookup,
+  two-part UTC/TAI conversion, and `ocean_tide_loading_arg2`.
+- `IntegrationMethod.AUTOMATIC` and the `method` keyword on `propagate_state`.
+
+### Changed
+
+- Pass searches in `Tle` and `Constellation` default to Skyfield 1.54's
+  orbital-period sampling and half-second event refinement. A positive
+  `time_tolerance_s` selects bisection.
+- Automatic adaptive state and variational propagation uses Orekit's
+  Dormand–Prince 8(5,3). Explicit DP54 and DP54 dense output remain available.
+- `ocean_tide_loading` uses RTKLIB HARDISP. The eleven-constituent IERS model
+  is available through `ocean_tide_loading_arg2`.
+- Galileo code corrections default to GPS Klobuchar. Select `NEQUICK_G` to
+  use broadcast `GAL` coefficients.
+- SP3 orbit interpolation, clock interpolation, and variance weights follow
+  RTKLIB. `RinexClock` uses linear interpolation with boundary samples held
+  for up to 900 seconds. GPS CNAV positions and clocks follow Orekit 13.1.10.
+
+### Fixed
+
+- In-place PPP updates accept disjoint views and packed measurements and
+  reject overlapping outputs before writing. Station and initial-state
+  coordinates respect the byte strides of packed arrays.
+- `ObsEpochTime` reports invalid civil clock and calendar fields as
+  `ValueError` and preserves valid UTC and GLONASS leap-second labels.
+
 ## [4.3.0] - 2026-12-03
 
 ### Added

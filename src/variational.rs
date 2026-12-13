@@ -91,6 +91,25 @@ impl TryFrom<IntegrationMethod> for PyIntegrationMethod {
     }
 }
 
+pub(crate) enum IntegrationMethodArgument {
+    Omitted,
+    Explicit(Option<PyIntegrationMethod>),
+}
+
+impl IntegrationMethodArgument {
+    pub(crate) fn extract(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self::Explicit(value.extract()?))
+    }
+
+    pub(crate) fn resolve(self, use_entry_point_integrator: bool) -> Option<IntegrationMethod> {
+        match self {
+            Self::Explicit(method) => method.map(Into::into),
+            Self::Omitted if use_entry_point_integrator => None,
+            Self::Omitted => Some(IntegrationMethod::Automatic),
+        }
+    }
+}
+
 /// Step and error controls for numerical integration.
 #[pyclass(module = "sidereon._sidereon", name = "IntegratorOptions", eq, frozen)]
 #[derive(Clone, PartialEq)]
@@ -101,7 +120,7 @@ impl PyIntegratorOptions {
     /// Build numerical integrator controls.
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None, method=Some(PyIntegrationMethod::AUTOMATIC)))]
+    #[pyo3(signature = (abs_tol=None, rel_tol=None, min_step=None, max_step=None, initial_step=None, max_steps=None, dense_output=None, method=IntegrationMethodArgument::Omitted))]
     fn new(
         abs_tol: Option<f64>,
         rel_tol: Option<f64>,
@@ -110,7 +129,8 @@ impl PyIntegratorOptions {
         initial_step: Option<f64>,
         max_steps: Option<u32>,
         dense_output: Option<bool>,
-        method: Option<PyIntegrationMethod>,
+        #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
+        method: IntegrationMethodArgument,
     ) -> Self {
         let mut options = IntegratorOptions::default();
         if let Some(abs_tol) = abs_tol {
@@ -134,11 +154,11 @@ impl PyIntegratorOptions {
         if let Some(dense_output) = dense_output {
             options.dense_output = dense_output;
         }
-        options.method = method.map(Into::into);
+        options.method = method.resolve(options.dense_output);
         Self(options)
     }
 
-    /// Integration method, defaulting to the entry point's automatic selection.
+    /// Integration method. Dense output defaults to the entry point's integrator.
     #[getter]
     fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
         self.0.method.map(TryInto::try_into).transpose()

@@ -477,8 +477,11 @@ sensitivity matrices. `IntegratorOptions.method` accepts `IntegrationMethod`
 (`AUTOMATIC`, `RUNGE_KUTTA_4`, `DORMAND_PRINCE_54`, `DORMAND_PRINCE_853`).
 For state and variational propagation, the default `AUTOMATIC` selects
 Dormand–Prince 8(5,3) with `Integrator.DP54` and RK4 with `Integrator.RK4`.
-`propagate_state` accepts the same `method` keyword. Select
-`IntegrationMethod.DORMAND_PRINCE_54` for the adaptive 5(4) method.
+`propagate_state` uses automatic selection when `integrator` is omitted.
+An explicit `integrator="dp54"` or `Integrator.DP54` selects the adaptive
+5(4) method, and `method` can override either choice. For a `StatePropagator`
+using `Integrator.DP54`, `IntegratorOptions(dense_output=True)` selects the
+5(4) method and makes `PropagationResult.dense` available.
 The inertial and SP3 orbit-parameter fits accept `additional_forces` through
 `OrbitParameterFitOptions`. The default normalized-QR Gauss–Newton
 estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
