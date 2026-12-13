@@ -48,13 +48,6 @@ def _golden_case(name):
     return next(case for case in doc["cases"] if case["name"] == name)
 
 
-def _cnav_golden_case(name):
-    path = os.path.join(CORE_FIXTURES, "cnav_broadcast_golden.json")
-    with open(path, encoding="utf-8") as fh:
-        doc = json.load(fh)
-    return next(case for case in doc["cases"] if case["name"] == name)
-
-
 def _matching_record(records, case):
     message = MESSAGE_BY_GOLDEN[case["message"]]
     expected = case["elements_hex"]
@@ -223,16 +216,31 @@ def test_broadcast_record_evaluate_rejects_non_finite_epoch():
         record.evaluate(float("nan"))
 
 
-def test_cnav_rinex4_eval_and_accessors_match_core_golden():
+def test_cnav_rinex4_eval_and_accessors_match_orekit():
     path = os.path.join(CORE_FIXTURES, "nav", "BRD400DLR_S_20261800000_01H_MN_trim.rnx")
     with open(path, encoding="utf-8") as fh:
         text = fh.read()
     records = sidereon.parse_rinex_nav_records(text)
-    case = _cnav_golden_case("g01_gps_cnav_toe")
-    record = _matching_record(records, case)
+    oracle = os.path.join(CORE_FIXTURES, "orekit_cnav_oracle.json")
+    with open(oracle, encoding="utf-8") as fh:
+        cases = json.load(fh)["cases"]
+    case = next(
+        row
+        for row in cases
+        if (row["satellite"], row["message"], row["variant"], row["offset_s"])
+        == ("G01", "CNAV", "broadcast", 0.0)
+    )
+    (record,) = [
+        row
+        for row in records
+        if row.satellite == case["satellite"]
+        and row.message == sidereon.NavMessage.GPS_CNAV
+    ]
 
     assert record.is_cnav_family
     assert record.cnav is not None
+    assert record.week == case["toe_week"]
+    assert _float_bits(record.elements.toe_sow) == int(case["toe_sow"], 16)
     assert record.cnav.ura_ed_index == 0
     assert record.cnav.ura_ed_m == pytest.approx(2.0)
     assert record.cnav.ura_ned_m(
@@ -247,12 +255,14 @@ def test_cnav_rinex4_eval_and_accessors_match_core_golden():
         record.cnav, record.cnav.top_week, record.cnav.top_tow_s
     ) == pytest.approx(1.0)
 
-    state = record.evaluate(_float_from_hex_bits(case["t_sow_hex"]))
-    expected = case["expect_hex"]
-    assert _float_bits(state.x_m) == int(expected["x_m"], 16)
-    assert _float_bits(state.y_m) == int(expected["y_m"], 16)
-    assert _float_bits(state.z_m) == int(expected["z_m"], 16)
-    assert _float_bits(state.clock_s) == int(expected["dt_clock_total_s"], 16)
+    state = record.evaluate(_float_from_hex_bits(case["toe_sow"]))
+    assert [_float_bits(value) for value in state.position_m] == [
+        int(value, 16) for value in case["position_m"]
+    ]
+    assert _float_bits(state.clock_polynomial_s) == int(case["clock_poly_s"], 16)
+    assert _float_bits(state.relativistic_clock_s) == int(case["clock_rel_s"], 16)
+    assert _float_bits(state.group_delay_s) == int(case["group_delay_s"], 16)
+    assert _float_bits(state.clock_s) == int(case["l1ca_clock_s"], 16)
 
 
 def test_rinex4_lenient_parse_lint_and_message_preference_are_exposed():

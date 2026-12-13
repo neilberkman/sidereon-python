@@ -12,20 +12,18 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 
-use sidereon_core::astro::angles as core_angles;
-use sidereon_core::astro::events::eclipse as core_eclipse;
-use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
-use sidereon_core::geometry::{
+use sidereon::geometry::{
     self as core_geometry, dop_rtklib as core_dop_rtklib,
     dop_with_convention as core_dop_with_convention, DopError as CoreDopError, DopOptions,
     DopWeighting as CoreDopWeighting, EnuConvention, LineOfSight, VisibilityOptions, Wgs84Geodetic,
 };
+use sidereon_core::astro::angles as core_angles;
+use sidereon_core::astro::events::eclipse as core_eclipse;
+use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::marshal::{fixed_array, rows3_from_array, EmptyPolicy, FinitePolicy, PyGnssSystem};
 use crate::{np_array, to_solve_err, PySp3};
-
-mod rtklib_rank;
 
 fn ensure_finite(name: &str, value: f64) -> PyResult<f64> {
     if value.is_finite() {
@@ -1377,18 +1375,6 @@ fn try_dop_rtklib(
     elevation_mask_rad: f64,
 ) -> PyResult<PyDop> {
     core_geometry::try_dop_rtklib(&azimuth_elevation_rad, elevation_mask_rad)
-        .and_then(|dop| {
-            let eligible = azimuth_elevation_rad
-                .iter()
-                .copied()
-                .take(sidereon_core::rtk_filter::RTKLIB_MAXSAT)
-                .filter(|&[_, el]| el > 0.0 && el >= elevation_mask_rad);
-            if rtklib_rank::full_rank(eligible) {
-                Ok(dop)
-            } else {
-                Err(CoreDopError::Singular)
-            }
-        })
         .map(Into::into)
         .map_err(|error| {
             let exc = DopError::new_err(error.to_string());

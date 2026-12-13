@@ -1199,10 +1199,54 @@ fn geodesics_and_time() -> Value {
     })
 }
 
-pub fn section(fixtures: &Path) -> Value {
+fn rtcm_glonass_record(core: &Path) -> Value {
+    use sidereon::rtcm::{decode_stream_with_policy, Message, RtcmPolicy};
+
+    let bytes = std::fs::read(core.join("rtcm/gmsd7_20121014.rtcm3")).unwrap();
+    let message = decode_stream_with_policy(&bytes, RtcmPolicy::Strict)
+        .messages
+        .into_iter()
+        .find(|message| matches!(message, Message::GlonassEphemeris(_)))
+        .unwrap();
+    let body = message.encode().unwrap();
+    let Message::GlonassEphemeris(ephemeris) = message else {
+        unreachable!();
+    };
+    let reception_gpst_j2000_s = 403_531_200.25;
+    let record = ephemeris
+        .to_broadcast_record(reception_gpst_j2000_s)
+        .unwrap();
+    json!({
+        "body": body,
+        "reception_gpst_j2000_s": reception_gpst_j2000_s,
+        "record": {
+            "satellite": record.satellite_id.to_string(),
+            "position_m": hexes(&record.pos_m),
+            "velocity_m_s": hexes(&record.vel_m_s),
+            "acceleration_m_s2": hexes(&record.acc_m_s2),
+            "toe_utc_j2000_s": hex(record.toe_utc_j2000_s),
+            "epoch_utc_j2000_s": hex(record.epoch_utc_j2000_s),
+            "toe_gpst_j2000_s": hex(record.toe_gpst_j2000_s()),
+            "message_frame_time_s": record.message_frame_time_s.map(hex),
+            "clock_bias_s": hex(record.clk_bias),
+            "gamma_n": hex(record.gamma_n),
+            "sv_health": hex(record.sv_health),
+            "freq_channel": record.freq_channel,
+            "stated_freq_channel": record.stated_freq_channel,
+            "age_days": record.age_days.map(hex),
+            "status_flags": record.status_flags.map(hex),
+            "l1_l2_group_delay_field_s": record.l1_l2_group_delay_field_s.map(hex),
+            "urai": record.urai.map(hex),
+            "health_flags": record.health_flags.map(hex),
+        },
+    })
+}
+
+pub fn section(core: &Path, fixtures: &Path) -> Value {
     json!({
         "rtklib": rtklib_section(fixtures),
         "geodesics_and_time": geodesics_and_time(),
+        "rtcm_glonass_record": rtcm_glonass_record(core),
         "araim": araim_section(),
         "chi2": chi2_section(),
         "attitude": attitude_section(),

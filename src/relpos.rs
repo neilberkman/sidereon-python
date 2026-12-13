@@ -2,7 +2,7 @@
 
 use numpy::{ndarray::Array2, PyArray1, PyArray2};
 use pyo3::prelude::*;
-use sidereon_core::rtk_filter as core;
+use sidereon::rtk_filter as core;
 
 use crate::exact_time::PyRtklibEpoch;
 use crate::marshal::{debug_variant_snake, PyGnssSystem};
@@ -397,20 +397,7 @@ fn covariance_matrix<'py>(py: Python<'py>, values: &[f64], n: usize) -> Bound<'p
 impl PyRtklibRelpos {
     #[new]
     fn new(options: &PyRelposOptions) -> PyResult<Self> {
-        // A new phase bias initializes the lock counter to -min_lock.
-        if options.0.min_lock == i32::MIN {
-            return Err(relpos_error(core::RelposError::InvalidOptions(
-                "min_lock must be greater than -2147483648",
-            )));
-        }
-        let mut options = options.0.clone();
-        // RTKLIB tests only the sign and zero of the lock counter. The
-        // ambiguity filter can subtract up to two epochs per satellite
-        // and carrier. Any larger initial count stays positive even then.
-        // Use the smallest such count to leave room for subsequent fixes.
-        const MAX_DELAY: i32 = 2 * 3 * core::RTKLIB_MAXSAT as i32;
-        options.min_lock = options.min_lock.max(-MAX_DELAY - 1);
-        core::RtklibRelpos::new(options)
+        core::RtklibRelpos::new(options.0.clone())
             .map(Self)
             .map_err(relpos_error)
     }

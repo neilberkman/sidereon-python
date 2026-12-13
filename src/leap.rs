@@ -54,13 +54,13 @@ fn coverage_error(error: sidereon_core::astro::time::CoverageError) -> PyErr {
 /// TAI minus UTC in seconds for a UTC Julian date from 1960 onwards.
 #[pyfunction]
 fn try_find_leap_seconds(jd_utc: f64) -> PyResult<f64> {
-    sidereon_core::astro::time::try_find_leap_seconds(jd_utc).map_err(coverage_error)
+    sidereon::astro::time::try_find_leap_seconds(jd_utc).map_err(coverage_error)
 }
 
 /// Convert a two-part UTC quasi-Julian date to TAI, preserving part order.
 #[pyfunction]
 fn utc_to_tai_jd(utc: [f64; 2]) -> PyResult<(f64, f64)> {
-    sidereon_core::astro::time::utc_to_tai_jd(utc)
+    sidereon::astro::time::utc_to_tai_jd(utc)
         .map(Into::into)
         .map_err(coverage_error)
 }
@@ -68,7 +68,7 @@ fn utc_to_tai_jd(utc: [f64; 2]) -> PyResult<(f64, f64)> {
 /// Convert a two-part TAI Julian date to UTC, preserving part order.
 #[pyfunction]
 fn tai_to_utc_jd(tai: [f64; 2]) -> PyResult<(f64, f64)> {
-    sidereon_core::astro::time::tai_to_utc_jd(tai)
+    sidereon::astro::time::tai_to_utc_jd(tai)
         .map(Into::into)
         .map_err(coverage_error)
 }
