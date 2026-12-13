@@ -9,6 +9,7 @@ aarch64-apple-darwin, so every comparison is exact bit equality, not a tolerance
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
 
@@ -109,6 +110,7 @@ def test_parsed_grid_matches_golden(grid_from_bytes):
 
 
 def test_slant_delay_cases_bit_exact(grid_from_bytes):
+    # The synthetic grid includes the hold-at-edge extension beyond RTKLIB coverage.
     cases = GOLDEN["cases"]
     assert len(cases) == 12
     expected = core_goldens()["measurements"]["delays"]["ionex"]
@@ -127,6 +129,48 @@ def test_slant_delay_cases_bit_exact(grid_from_bytes):
             hold_out_of_coverage=True,
         )
         assert _bits(got) == _bits(hex_to_f64(bits)), case["name"]
+
+
+def test_slant_delay_matches_rtklib_iontec():
+    name = "COD0OPSFIN_20240010000_01D_01H_GIM_trim.INX"
+    directory = os.path.join(CORE_FIXTURES, "ionex")
+    with open(os.path.join(directory, "rtklib_iontec_oracle.json")) as handle:
+        oracle = json.load(handle)
+    product = next(product for product in oracle["products"] if product["file"] == name)
+    grid = sidereon.load_ionex(os.path.join(directory, name))
+    frequencies = [hex_to_f64(bits) for bits in oracle["frequencies_hz"]]
+    tested = set()
+
+    for index, case in enumerate(product["cases"]):
+        lat, lon, height, az, el = (hex_to_f64(bits) for bits in case["in"])
+        if height != 0.0 or case["iontec"] != 1 or case["w"] is None:
+            continue
+        # Compare interpolated cells from every map with a nonzero weight.
+        earlier, later = case["cells"]
+        weight = hex_to_f64(case["w"][1])
+        if not earlier[-1] or (weight != 0.0 and not later[-1]):
+            continue
+        radians = (lat, lon, az, el)
+        degrees = tuple(math.degrees(angle) for angle in radians)
+        # The public entry points take degrees. Use angles that retain the
+        # oracle's radian bits through the degrees-to-radians conversion.
+        round_trip = tuple(map(math.radians, degrees))
+        if tuple(map(_bits, round_trip)) != tuple(map(_bits, radians)):
+            continue
+        utc_s, gpst_s, nanos = case["t"]
+        epoch = sidereon.ClockInstant.from_nanos(
+            sidereon.TimeScale.GPST, gpst_s * 1_000_000_000 + nanos
+        )
+        for frequency, delay in zip(frequencies, case["delay"], strict=True):
+            expected = _bits(hex_to_f64(delay))
+            instant_delay = grid.slant_delay_at_instant(*degrees, epoch, frequency)
+            assert _bits(instant_delay) == expected, index
+            if nanos == 0:
+                scalar_delay = grid.slant_delay(*degrees, utc_s, frequency)
+                assert _bits(scalar_delay) == expected, index
+        tested.add(nanos)
+
+    assert 0 in tested and any(tested)
 
 
 def test_repr_and_dtypes(grid_from_bytes):

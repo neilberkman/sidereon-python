@@ -33,38 +33,12 @@ fn binary(value: &Value) -> f64 {
 }
 
 fn delays(core: &Path) -> Value {
-    use sidereon_core::atmosphere::ionosphere::{klobuchar_native, KlobucharParams};
     use sidereon_core::atmosphere::{
         ionex_slant_delay_with_policy, Ionex, IonexCoveragePolicy, IonexSlantPolicy,
     };
     use sidereon_core::Wgs84Geodetic;
-    let read = |name: &str| -> Value {
-        serde_json::from_slice(&std::fs::read(core.join(name)).unwrap()).unwrap()
-    };
-    let klobuchar = read("klobuchar_golden.json");
-    let native = klobuchar["cases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|case| {
-            let row = &case["inputs"];
-            let params = KlobucharParams {
-                alpha: std::array::from_fn(|i| binary(&row["alpha"][i])),
-                beta: std::array::from_fn(|i| binary(&row["beta"][i])),
-            };
-            hex(klobuchar_native(
-                &params,
-                binary(&row["lat_deg"]),
-                binary(&row["lon_deg"]),
-                binary(&row["az_deg"]),
-                binary(&row["el_deg"]),
-                binary(&row["t_gps_s"]),
-                binary(&klobuchar["constants"]["f_l1"]),
-            )
-            .unwrap())
-        })
-        .collect::<Vec<_>>();
-    let ionex = read("ionex_golden.json");
+    let ionex: Value =
+        serde_json::from_slice(&std::fs::read(core.join("ionex_golden.json")).unwrap()).unwrap();
     let file = core
         .join("ionex")
         .join(ionex["ionex_file"]["name"].as_str().unwrap());
@@ -98,7 +72,7 @@ fn delays(core: &Path) -> Value {
             .delay_m)
         })
         .collect::<Vec<_>>();
-    json!({"klobuchar":native,"ionex":slant})
+    json!({"ionex":slant})
 }
 
 fn sample_variance() -> Value {
