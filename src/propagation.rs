@@ -55,8 +55,8 @@ use crate::force_models::{
 };
 use crate::forces::PyDragParameters;
 use crate::marshal::{
-    fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array, scalar_rows_to_array2,
-    unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
+    aligned_f64_copy, fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array,
+    scalar_rows_to_array2, unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
 };
 use crate::omm::PyOmm;
 use crate::relative::PyCartesianState;
@@ -2931,10 +2931,9 @@ fn propagate_state(
         &velocity_km_s,
         FinitePolicy::AllowNonFinite,
     )?;
-    let times = times_s
-        .as_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    let times_vec = times.to_vec();
+    let aligned_times = aligned_f64_copy(&times_s)?;
+    let times = aligned_times.as_ref().unwrap_or(&times_s);
+    let times_vec = times.as_array().iter().copied().collect::<Vec<_>>();
     if initial_step_s <= 0.0 {
         return Err(PyValueError::new_err("initial_step_s must be positive"));
     }
