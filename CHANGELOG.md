@@ -6,54 +6,282 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Added
 
-- In-place `ppp_filter_update` and the stateful `RtklibRelpos` filter for
-  static and kinematic relative positioning.
-- `GalileoIonosphereModel` for RINEX and RTCM solves, and
-  `RtcmGlonassEphemeris.to_broadcast_record` for RTCM 1020 messages.
+- RTKLIB demo5 relative positioning for static and kinematic arcs:
+  `RtklibRelpos` (`update`, `valid_satellite`, `state`, `covariance`,
+  `fixed_state`, `fixed_covariance`, `position_ecef_m`, `status`,
+  `satellites`, `ratio`, `fix_count`, `base_ecef_m`, `relative_epochs`),
+  `RelposOptions`, `RelposEpoch`, `RelposObservation`, `RelposRoverFix`,
+  `RelposMode`, `RelposAmbiguityMode`, `RelposGlonassAmbiguityMode`,
+  `RelposReceiver`, `RelposStatus`, and `RelposError`. `RTKLIB_MAXSAT`,
+  `rtklib_satellite_number`, and `rtklib_satellite_system` convert between a
+  system and PRN and RTKLIB's satellite number.
+- `ppp_filter_update` applies the RTKLIB demo5 PPP measurement update to a
+  float64 state vector and covariance in place. `PppFilterError` carries the
+  failure in `detail`.
+- `try_split_float_cycle_slip_epochs` raises the first carrier-phase detector
+  error when tagging float PPP ambiguity arcs.
+- `GalileoIonosphereModel` (`GPS_KLOBUCHAR`, `NEQUICK_G`) for RINEX and RTCM
+  solves, selected with the `galileo_ionosphere` argument and property of
+  `RinexSppOptions` or `RinexSppOptions.with_galileo_ionosphere`.
+  `GalileoNequickCoeffs` carries broadcast `GAL` coefficients through the
+  `galileo_nequick` argument and property of `SppConfig`.
 - `spp_inputs_from_rtcm_msm` prepares RTCM MSM pseudoranges and correction
-  inputs for SPP using a caller-supplied epoch mapping.
-- `try_dop_rtklib`, detailed WGS84 geodesics, checked leap-second lookup,
-  two-part UTC/TAI conversion, and `ocean_tide_loading_arg2`.
+  inputs for SPP using a caller-supplied epoch mapping and returns
+  `RtcmSppEpochInputs` (`epoch_index`, `epoch`, `inputs`). `RinexSppOptions`
+  accepts `obs=None` for RTCM assembly.
+- `RinexSppEpochInputs.exact_receive_epoch` and `SppConfig.observations`.
+- `RtcmGlonassEphemeris.to_broadcast_record` converts an RTCM 1020 message to
+  a `GlonassRecord` from the reception epoch in GPS seconds since J2000.
+- `try_dop_rtklib` raises `DopError` for invalid input, fewer than four
+  eligible satellites, or singular geometry.
+- `geodesic_direct_detailed` and `geodesic_inverse_detailed` return
+  `GeodesicDirectResult` and `GeodesicInverseResult` with the auxiliary arc
+  (`a12_deg`), reduced length (`m12_m`), and both geodesic scales (`scale12`,
+  `scale21`).
+- `ocean_tide_loading_arg2` evaluates the IERS eleven-constituent ARG2 model
+  that `ocean_tide_loading` used in 4.3.0.
+- `try_find_leap_seconds` returns TAI minus UTC for UTC Julian dates on or
+  after 1960-01-01 and raises `CoverageError` otherwise. `utc_to_tai_jd` and
+  `tai_to_utc_jd` convert two-part Julian dates with ERFA 2.0.1 arithmetic,
+  keeping the order of the parts.
 - `IntegrationMethod.AUTOMATIC` and the `method` keyword on `propagate_state`.
-- `try_split_float_cycle_slip_epochs` reports carrier-phase errors when
-  tagging float PPP ambiguity arcs.
 
 ### Changed
 
-- Pass searches in `Tle` and `Constellation` default to Skyfield 1.54's
-  orbital-period sampling and half-second event refinement. A positive
-  `time_tolerance_s` selects bisection.
-- Automatic adaptive state and variational propagation uses Orekit's
-  Dormand–Prince 8(5,3). Explicit DP54 and DP54 dense output remain available.
+- Upgrade the underlying Rust engine to `sidereon` and `sidereon-core` 4.4.0
+  and `trust-region-least-squares` to 0.12.0. Each entry below ends with the
+  `sidereon-core` 4.4.0 Changed entry or entries it follows, named by the
+  API or opening words of the entry.
+- Pass searches in `Tle` and `Constellation` default to
+  Skyfield 1.54's orbital-period sampling and half-second event refinement,
+  with exterior samples one step beyond the requested endpoints. A positive
+  `time_tolerance_s` selects bisection. Rise, set, and culmination times and
+  peak elevations can change. (Core: `find_passes`; "Default pass searches
+  use exterior samples".)
+- `visible`, `visibility_series`, `passes`, `gnss_dop_at_epoch`, and
+  `gnss_dop_series` form azimuth and elevation in RTKLIB's receiver geodetic
+  frame from satellite positions at reception alone. A receiver at or
+  below a geodetic height of minus the WGS84 equatorial radius has no local
+  frame: `azimuth_elevation_rtklib` returns two NaNs and the checked entry
+  points raise. (Core: `geometry::visible`; "A receiver whose RTKLIB
+  geodetic height".)
+- `teme_to_gcrs` and satellite look angles rotate positions and velocities
+  in astronomical units and days. IAU 1982 sidereal angles, IAU 2000A
+  nutation, and Delta T follow Skyfield 1.54's arithmetic. (Core:
+  "The default TEME/GCRS transforms"; "IAU 1982 Greenwich sidereal angles";
+  "The IAU 2000A nutation angles"; "Delta T within the UT1 table".)
+- `observe` and `observe_spk_body` use split TDB for Chebyshev interpolation
+  and light time and Skyfield 1.54's deflection, aberration, and
+  true-of-date rotation. `seasons`, `moon_phases`, `planetary_events`,
+  `lunar_solar_eclipses`, and `meridian_transits` use Skyfield 1.54's
+  discrete searches. (Core: "Full SPK and supplied-state observations";
+  `almanac::seasons`; `almanac::lunar_solar_eclipses`;
+  `almanac::meridian_transits`.)
+- `angular_separation`, `angular_separation_coords`, `position_angle`, and
+  `parallactic_angle_deg` follow ERFA 2.0.1. `parallactic_angle_deg` returns
+  +0° where both `atan2` arguments are zero, which can change the result by
+  180° at the zenith. (Core: `angles::angular_separation`;
+  `parallactic_angle_deg`.)
+- `range_rate_and_ratio` and `doppler_shift` follow Skyfield 1.54's
+  `frame_latlon_and_rates` for a WGS84 station. `itrs_to_topocentric_skyfield`
+  takes the displacement in kilometres where the astronomical-unit offset
+  vanishes or overflows. (Core: `range_rate_and_ratio`; "Where the
+  astronomical-unit offset vanishes or overflows".)
+- Pre-1972 TAI minus UTC in `tai_utc_offset_s`, `gps_utc_offset_s`, and the
+  time-scale conversions follows ERFA 2.0.1 `eraDat`. UTC and GLONASST labels
+  before 1960-01-01 are rejected. (Core: "Pre-1972 TAI-UTC";
+  `TimeScales::from_utc`.)
+- Automatic adaptive state and variational propagation uses Orekit 13.1.10's
+  Dormand–Prince 8(5,3) configuration in SI units. This changes
+  `StatePropagator`, `propagate_state`, `propagate_variational`,
+  `propagate_covariance`, covariance ephemerides, and `estimate_decay`
+  results. Explicit DP54 and DP54 dense output remain available. (Core:
+  `IntegratorOptions::default().method`; "An explicit
+  `IntegrationMethod::DormandPrince853`"; "The default integration also
+  changes state-transition matrices".)
+- `propagate_covariance` and `find_tca_conjunctions_with_propagated_covariance`
+  form `Φ (P Φᵀ)` as Orekit 13.1.10 does, without averaging mirrored entries.
+  `collision_probability` and `encounter_plane_covariance` accept 3×3
+  covariances whose mirrored entries differ by up to `1e-9` times the largest
+  absolute entry. (Core: `Covariance6::propagate_with_stm`;
+  `encounter_plane_covariance`.)
+- `rtn_to_inertial_rotation`, `ric_to_inertial_rotation`,
+  `rsw_to_inertial_rotation`, `lvlh_to_inertial_rotation`,
+  `eci_to_rtn_covariance6`, `rtn_to_eci_covariance6`, `relative_state`, and
+  `absolute_from_relative` follow Orekit 13.1.10's `LOFType.QSW` transforms.
+  `cw_propagate` and `cw_stm` evaluate Vallado's `hillsr` directly. (Core:
+  `rtn_to_eci_rotation`; `eci_to_rtn_covariance6`; `relative_state`;
+  `cw_propagate`.)
+- `rv2coe`, `coe2rv`, `solve_kepler`, `mean_to_eccentric`, `mean_to_true`,
+  `eccentric_to_mean`, `eccentric_to_true`, `true_to_eccentric`,
+  `true_to_mean`, `propagate_kepler`, `coe2eq`, `rv2eq`, `coe2mee`, and
+  `rv2mee` follow Vallado's Python reference code. `lambert_battin`, `gibbs`,
+  `hgibbs`, and `gauss_angles` use Vallado's arithmetic order with Netlib
+  products. `fit_tle` seeds from the same `rv2eq` algebra and sums Jacobian
+  columns pairwise, so fitted elements can change. (Core: `rv2coe`;
+  `solve_kepler`; `eccentric_to_mean`; `propagate_kepler`; `coe2eq`;
+  `lambert::battin`; `iod::gibbs`; `fit_tle`; "The `fit_tle` seed".)
+- `sun_moon_eci` matches RTKLIB demo5 `sunpos_eci` and `moonpos_eci`.
+  Third-body accelerations, eclipse fractions, solar radiation pressure,
+  `station_displacement_ecef_m`, and PPP wind-up, antenna, and tide
+  corrections inherit the change. (Core: `sun_moon_eci`; "Solid Earth tide
+  displacements"; "The revised Earth-fixed analytic Sun and Moon
+  positions".)
+- `SpaceWeatherTable.ap_array_at`, `ap_history_at_with_policy`, `sample_at`,
+  `sample_at_with_policy`, and `space_weather_at` follow Orekit 13.1.10
+  `CssiSpaceWeatherData` for daily and monthly predictions, which can change
+  table-driven drag. (Core: `SpaceWeatherTable::ap_array_at`; "After midnight
+  on the last daily prediction"; "All `SpaceWeatherTable` flux and Ap
+  lookups".)
+- `geodesic_direct` and `geodesic_inverse` follow GeographicLib 2.2 on WGS84.
+  (Core: `geodesic_direct`.)
+- `GeoidGrid`, `egm96_undulation`, `geoid_undulation`, their batch forms, and
+  the orthometric and ellipsoidal height conversions interpolate as PROJ
+  9.3.0's vertical-grid shift does. Bilinear `DtedTerrain` and `MmapTerrain`
+  heights follow GDAL 3.10.3. `gravity_ecef_mps2` evaluates normal gravity
+  directly on the rotation axis. (Core: "`GeoidGrid` values loaded from NGA
+  EGM2008 rasters"; "Every other geoid grid"; "Bilinear DTED heights";
+  `gravity_ecef_mps2`.)
 - `ocean_tide_loading` uses RTKLIB HARDISP. The eleven-constituent IERS model
-  is available through `ocean_tide_loading_arg2`.
-- Galileo code corrections default to GPS Klobuchar. Select `NEQUICK_G` to
-  use broadcast `GAL` coefficients.
+  is available through `ocean_tide_loading_arg2`. `solid_earth_pole_tide`
+  evaluates RTKLIB demo5 `tide_pole` with the IERS 2018 secular pole. (Core:
+  `tides::ocean_tide_loading`; `solid_earth_pole_tide`.)
+- `mad_spread` follows SciPy 1.18's `median_abs_deviation` with normal
+  scaling, which feeds `detect_steps`, `velocity_midas`, `sidereal_filter`,
+  `fit_power_law_noise`, `periodicity_strength`, and `network_field`.
+  `moments` and the normality tests follow NumPy and SciPy 1.18.
+  `observation_qc` forms signal-strength means and deviations with
+  compensated sums. (Core: `estimation::mad_spread`; `quality::normality`;
+  `observation_qc`.)
 - `least_squares` accepts underdetermined problems with fewer residuals than
   parameters and returns a trust-region reflective result.
+  `normal_covariance`, `covariance_from_jacobian`, and `hessian_trace` use
+  SciPy's SVD covariance arithmetic and netlib dot products. The thin SVD
+  path changes default SPP solutions and reduced-orbit fits for some
+  residual counts. (Core: `astro::math::least_squares::solve_trf`;
+  `astro::math::least_squares::cost`; "`NetlibNumerics` thin SVD".)
+- `gnss_dop`, `gnss_dop_with_convention`, `source_dop`, `source_crlb`,
+  `protection_levels`, and `protection_levels_with_weights` invert the
+  weighted normal matrix as NumPy's `linalg.inv` does and accept full-rank
+  geometry with small elimination pivots. `dop_rtklib` returns zero DOPs for
+  a NaN elevation mask. (Core: "Multi-system positioning DOP"; "Single-clock
+  DOP inverts"; "Single-clock DOP and cofactors"; `dop_rtklib`.)
+- Confidence ellipses, including `error_ellipse_2x2`, follow NumPy's
+  `linalg.eigh`. Circular horizontal error ellipses report an
+  orientation of π/2 radians. `horizontal_radius_at`, `vertical_radius_at`,
+  `spherical_radius_at`, and `sep_m` can change in their last bits. (Core:
+  "The confidence ellipses in `dop` and `integrity`"; "`error_metrics` 3x3
+  symmetric eigensolves"; `error_metrics::vertical_radius_at`.)
+- `araim`, `araim_with_algorithm`, and `araim_detailed` report an infinite
+  protection level on an axis whose integrity allocation is zero. (Core:
+  "ARAIM protection levels".)
+- `lambda_ils_search` reports RTKLIB's decorrelated best and runner-up
+  residuals and tie ordering. The ratio and fix verdict follow, including
+  in RTK and PPP ambiguity resolution. (Core: `ils::lambda_ils_search`.)
 - SP3 orbit interpolation, clock interpolation, and variance weights follow
-  RTKLIB. `RinexClock` uses linear interpolation with boundary samples held
-  for up to 900 seconds. GPS CNAV positions and clocks follow Orekit 13.1.10.
+  RTKLIB `pephpos` and `peph2pos` in `Sp3.position`,
+  `Sp3.position_at_j2000_seconds`, `Sp3.position_at_epoch_query`,
+  `ephemeris_variance_m2`, `ephemeris_variance_at_epoch_query`,
+  `PreciseEphemerisInterpolant`, and `PreciseEphemerisSamples`. (Core:
+  "Parsed SP3 products evaluate positions"; "Parsed SP3 product clocks";
+  "`Sp3`, `PreciseEphemerisInterpolant` and
+  `MmapPreciseEphemerisInterpolant` use RTKLIB"; "`PreciseEphemerisSamples`,
+  sample-built".)
 - Parsed SP3 products use linear clock interpolation. Sources rebuilt from
   extracted samples use cubic clock splines. Use
   `PreciseEphemerisInterpolant.from_sp3` to retain the parsed product's rules.
+  (Core: `PreciseEphemerisInterpolant::from_sp3`; "Cubic SP3 clocks".)
+- UTC and GLO SP3 products keep a leap-second label distinct from the
+  following civil boundary. `Sp3.epochs_j2000_seconds` stays ascending
+  through leap labels, `Sp3.declared_start_j2000_s` reads the header label
+  under the product's time system, and `check_continuity` retains
+  fractional-second record epochs. (Core: "UTC SP3 products keep a
+  leap-second label"; "SP3 GLO epochs"; `Sp3::epochs_j2000_seconds`; "SP3
+  continuity inspection".)
 - New precise-interpolant artifacts use format 3. Versions 1 and 2 can still
-  be opened and retain cubic clock interpolation.
+  be opened and retain cubic clock interpolation. (Core: "New Version 3
+  stores"; "For Version 1 and 2 stores".)
 - External-product scenario digests change with the ephemeris query
   sequence. Recompute stored digests with
   `scenario_source_transcript_fingerprint` to clear
-  `external_source_mismatch` for the same inputs.
-- Circular horizontal error ellipses report an orientation of π/2 radians,
-  following NumPy's eigensolver convention.
+  `external_source_mismatch` for the same inputs. (Core:
+  `scenario_source_transcript_fingerprint`.)
+- `RinexClock.clock_s`, `clock_s_at_instant`, and `clock_s_at_gps_seconds`
+  use RTKLIB `pephclk` linear interpolation with boundary samples held for
+  up to 900 seconds. (Core: `RinexClock::clock_s`.)
+- GPS and QZSS CNAV positions and clocks follow Orekit 13.1.10. Other
+  broadcast velocities difference RTKLIB `ephpos` positions 1 ms apart.
+  Broadcast records from RTCM 1019, 1041, 1042, 1044, 1045, and 1046 use
+  RTKLIB's scale constants. (Core: "GPS and QZSS CNAV/CNAV-2 positions";
+  "The CNAV/CNAV-2 clock"; "Broadcast satellite velocities"; "RTCM 1019,
+  1041".)
+- `predict`, `predict_ranges`, and their batch and media forms use RTKLIB's
+  geometric range, `satazel` angles, record selection, and precise-product
+  velocities. (Core: "`predict` and its batch forms"; "The geometric range
+  of `predict`"; "The azimuth and elevation of those predictions"; "`Sp3`,
+  `PreciseEphemerisInterpolant`, `MmapPreciseEphemerisInterpolant` and
+  `PreciseEphemerisSamples` return RTKLIB `peph2pos`'s satellite velocity".)
+- `klobuchar` and `klobuchar_native` are RTKLIB `ionmodel` bit for bit and
+  use its 2004-01-01 coefficients when all eight coefficients are zero.
+  `nequick_g_stec_tecu` and `nequick_g_delay_m` follow the JRC NeQuick-G 0.1
+  reference and cover both legs of a ray that passes its closest point to
+  the Earth. (Core: "The broadcast Klobuchar delay"; "When all eight
+  Klobuchar coefficients are zero"; `nequick_g_stec_tecu`; "NeQuick-G slant
+  TEC and group delay".)
+- `ionex_slant_delay`, `ionex_slant_delay_with_policy`, and `Ionex`
+  slant-delay methods follow RTKLIB demo5 `iontec` and use the receiver's
+  height. (Core: "The IONEX slant delay follows RTKLIB demo5 `iontec`";
+  "The IONEX slant delay uses the receiver's height".)
+- `RtcmSsrVtecMessage` and `SsrCorrectionStore` VTEC evaluation follows BNC
+  2.13.7. `SsrCorrectedEphemeris` holds one high-rate clock per satellite.
+  (Core: `SsrVtecMessage::evaluate`; "An RTCM or IGS SSR high-rate clock
+  correction".)
+- `SbasIonoGrid.slant_delay_m`, `SbasCorrectionStore`, and
+  `SbasCorrectedEphemeris` follow RTKLIB `sbsioncorr`, `sbssatcorr`,
+  `sbsfastcorr`, and `sbslongcorr`. Fast corrections expire after 30 s and
+  long-term corrections after 1800 s by default, and each IGP band keeps its
+  own IODI. (Core: `SbasIonoGrid::slant_delay_m`;
+  `SbasCorrectionStore::ingest`;
+  "An SBAS-corrected satellite clock"; "By default fast and long-term SBAS
+  corrections expire".)
+- `tropo_zenith_delay`, `tropo_mapping_factors`, and `tropo_slant_delay`
+  follow RTKLIB `tropmodel` and `tropmapf` for Saastamoinen and Niell. (Core:
+  `tropo_zenith`; `tropo_mapping`; "Through those zenith terms and mapping
+  factors".)
+- `Antenna.pcv` interpolates zenith-only rows as RTKLIB `interpvar` does.
+  (Core: `Antenna::pcv`.)
+- `solve_spp`, `solve_spp_batch`, and `solve_static` whiten the settled
+  satellite selection by pseudorange standard deviation and apply RTKLIB's
+  least-squares step, with RTKLIB `geodist` ranges, `satazel` angles,
+  `ionmodel` Klobuchar delays, and `timeadd` transmit epochs. Positions,
+  clocks, iteration counts, residuals, and covariances can change. (Core:
+  "Single-point positioning and single-epoch static positioning"; "The
+  single-point measurement model takes the broadcast Klobuchar delay";
+  "The single-point measurement model's azimuth and elevation"; "The
+  single-point measurement model's geometric range"; "SPP, static
+  positioning, scenario generation".)
+- Galileo code corrections default to GPS Klobuchar. Select `NEQUICK_G` to
+  use broadcast `GAL` coefficients. (Core: "The single-point measurement
+  model gives Galileo pseudoranges".)
 - Receiver velocity uses the RTKLIB normal equations and reports the full
   covariance for velocity and clock drift. Velocity and drift estimates
-  can change in standalone and combined SPP/Doppler solves.
-- Exact-epoch DGNSS base corrections use the same range arithmetic as
-  placed pseudorange geometry, which can change correction and solve
-  results in the low bits.
+  can change in `solve_velocity_least_squares` and
+  `solve_spp_with_doppler_velocity`. (Core: "Standalone velocity least
+  squares".)
+- Exact-epoch DGNSS base corrections in `dgnss_pseudorange_corrections` and
+  `dgnss_solve` use the same range arithmetic as placed pseudorange
+  geometry, which can change correction and solve results in the low bits.
+  (Core: "Exact-epoch DGNSS base corrections".)
 - Carrier slip detection follows RTKLIB's geometry-free and
   Melbourne–Wübbena arithmetic. Ionosphere-free Hatch smoothing uses
-  RTKLIB's squared-frequency coefficients.
+  RTKLIB's squared-frequency coefficients. (Core: "Melbourne–Wübbena
+  meters"; "Ionosphere-free code and meter-valued phase".)
+- Integrators, SGP4, SPK queries, element conversions, and geoid
+  interpolation can return finite results where an intermediate previously
+  left the binary64 range. (Core: "Dormand–Prince 8(5,3), Dormand–Prince
+  5(4), and Runge–Kutta 4 recover"; "SGP4 propagation"; "SPK Type 2 position
+  queries"; "Circular and Keplerian elements"; "Scalar and batch geoid
+  interpolation".)
 
 ### Fixed
 

@@ -18,7 +18,7 @@ install.
 ## Install
 
 ```
-pip install sidereon==4.3.0
+pip install sidereon==4.4.0
 ```
 
 ```python
@@ -585,6 +585,26 @@ independently.
   `RelposEpoch` to `update` with rover observations first, then base
   observations, and a `RelposRoverFix`. Check `status` before reading the
   fixed solution. The state and covariance arrays are independent copies.
+  `rtklib_satellite_number` and `rtklib_satellite_system` convert between a
+  system and PRN and the RTKLIB satellite number that `valid_satellite` takes.
+
+  ```python
+  import numpy as np
+  import sidereon
+
+  state = np.array([2.5, 0.0, -1.25])
+  covariance = np.array([[4.0, 0.2, 0.125], [0.2, 1.0, 0.3], [0.125, 0.3, 2.0]])
+  design = np.array([[1.0, -0.5], [0.0, 0.0], [-0.25, 1.0]])  # one column per innovation
+  innovation = np.array([1.1, -2.3])
+  noise = np.array([[1.0, 0.15], [0.15, 0.75]])
+
+  try:
+      sidereon.ppp_filter_update(state, covariance, design, innovation, noise)
+  except sidereon.PppFilterError as err:
+      print(err.detail["kind"])  # state and covariance are unchanged
+  else:
+      print(state, np.diag(covariance))
+  ```
 - **ARAIM and chi-square:** `araim_with_algorithm` and `araim_detailed` select
   `AraimAlgorithm.CONSERVATIVE` (the default MAAST 0.4 baseline using the caller's
   `max_fault_order`), `AraimAlgorithm.MAAST_AUTOMATIC` (fault order derived from
