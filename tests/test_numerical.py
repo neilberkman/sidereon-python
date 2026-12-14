@@ -155,6 +155,33 @@ def test_strided_propagation_epochs(stride):
     assert actual.states.tobytes() == expected.states.tobytes()
 
 
+def test_explicit_dp853_dense_output_requires_ephemeris_sampling():
+    initial = sidereon.CartesianState(0.0, [7000.0, 0.0, 0.0], [0.0, 7.5, 0.0])
+    force = sidereon.ForceModelKind.two_body(398600.4418)
+    method = sidereon.IntegrationMethod.DORMAND_PRINCE_853
+    dense = sidereon.StatePropagator(
+        initial,
+        force,
+        sidereon.Integrator.DP54,
+        sidereon.IntegratorOptions(dense_output=True, method=method),
+    )
+    plain = sidereon.StatePropagator(
+        initial,
+        force,
+        sidereon.Integrator.DP54,
+        sidereon.IntegratorOptions(method=method),
+    )
+    with pytest.raises(sidereon.SolveError, match="dense interpolant") as caught:
+        dense.propagate_to(300.0)
+    assert caught.value.detail["kind"] == "invalid_input"
+    context = sidereon.PropagationContext()
+    states = dense.ephemeris_with_context([150.0, 300.0], context)
+    assert [state.epoch_tdb_seconds for state in states] == [150.0, 300.0]
+    assert dense.state_transition_matrix_to_with_context(300.0, context).tobytes() == (
+        plain.state_transition_matrix_to_with_context(300.0, context).tobytes()
+    )
+
+
 def test_two_body_circular_returns_to_start():
     # A circular orbit returns to its start after one dynamical period in TT.
     mu = 398600.4418

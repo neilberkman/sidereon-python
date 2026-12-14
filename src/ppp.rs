@@ -3508,7 +3508,15 @@ fn filter_error(error: sidereon::precise_positioning::PppFilterError) -> PyErr {
     crate::binding_error(
         PppFilterError::new_err(error.to_string()),
         &debug_variant_snake(&error),
-        |_| Ok(()),
+        |detail| {
+            if let sidereon::precise_positioning::PppFilterError::NegativePosteriorVariance {
+                state_index,
+            } = error
+            {
+                detail.set_item("state_index", state_index)?;
+            }
+            Ok(())
+        },
     )
 }
 

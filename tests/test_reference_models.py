@@ -156,12 +156,16 @@ def test_ppp_filter_dependent_innovations():
     assert (x.tobytes(), p.tobytes()) == before
 
 
-def test_ppp_filter_nearly_dependent_innovations():
+def test_ppp_filter_negative_posterior_variance_preserves_prior():
     x, p = np.ones(1), np.eye(1)
     h, v = np.array([[3.0, 17.0]]), np.ones(2)
     r = np.diag([0.0, math.ulp(0.0)])
-    s.ppp_filter_update(x, p, h, v, r)
-    assert np.isfinite(x).all() and np.isfinite(p).all()
+    before = x.tobytes(), p.tobytes()
+    with pytest.raises(s.PppFilterError) as caught:
+        s.ppp_filter_update(x, p, h, v, r)
+    assert caught.value.detail["kind"] == "negative_posterior_variance"
+    assert caught.value.detail["state_index"] == 0
+    assert (x.tobytes(), p.tobytes()) == before
 
 
 def test_ppp_filter_inactive_state_uses_noise_only():
@@ -421,6 +425,32 @@ def test_rtcm_msm_uses_seconds_before_midnight():
     )
     assert row.epoch == label
     assert row.inputs.t_rx_second_of_day_s == math.nextafter(86400.0, 0.0)
+
+
+def test_rtcm_msm_validates_utc_receive_labels():
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))
+    messages = [_galileo_msm(1, 5)]
+
+    def assemble(label):
+        return s.spp_inputs_from_rtcm_msm(
+            nav, messages, options, lambda *_: (1.0, label)
+        )
+
+    skipped = s.ObsEpochTime(1961, 7, 31, 23, 59, 59.97)
+    with pytest.raises(ValueError) as caught:
+        assemble(skipped)
+    assert caught.value.detail["kind"] == "observation"
+    assert caught.value.detail["cause"]["kind"] == "invalid_input"
+
+    ordinary = s.ObsEpochTime(1961, 7, 31, 23, 59, 59.94)
+    leap = s.ObsEpochTime(2016, 12, 31, 23, 59, 60.5)
+    for label in (ordinary, leap):
+        (row,) = assemble(label)
+        assert row.epoch == label
+        assert row.inputs.t_rx_j2000_s == 1.0
+    assert row.inputs.t_rx_second_of_day_s == math.nextafter(86400.0, 0.0)
+    assert row.inputs.day_of_year == math.nextafter(367.0, 0.0)
 
 
 @pytest.mark.parametrize("masked_direction", [[], [(2.0, 0.05)]])

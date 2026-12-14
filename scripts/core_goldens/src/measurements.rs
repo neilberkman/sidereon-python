@@ -4,7 +4,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sidereon_core::astro::time::{ExactEpoch, Instant, TimeScale};
 use sidereon_core::ephemeris::{
-    PreciseEphemerisInterpolant, PreciseEphemerisSample, PreciseEphemerisSamples, StencilExtent,
+    PreciseEphemerisInterpolant, PreciseEphemerisSample, PreciseEphemerisSamples,
+    Sp3InterpolationOptions, StencilExtent,
 };
 use sidereon_core::observables::{
     predict_ranges, ObservableEphemerisSource, PredictOptions, RangePrediction,
@@ -233,6 +234,7 @@ pub fn section(core: &Path, fixtures: &Path) -> Value {
     let gap = load_sp3(core, "GAP_G01_20201760000_15M.sp3");
     let midpoint = PreciseEphemerisInterpolant::from_samples(gap.precise_ephemeris_samples())
         .unwrap()
+        .with_interpolation_options(Sp3InterpolationOptions::new(13.0).unwrap())
         .position_at_j2000_seconds("G01".parse().unwrap(), 646_260_300.)
         .unwrap();
     let daily = load_sp3(core, "COD0MGXFIN_20201770000_01D_05M_ORB.SP3");

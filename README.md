@@ -11,9 +11,8 @@ implementation; frames and time check against Skyfield and IERS; the
 positioning stack checks against IGS products), so the numbers match the
 sources the field already trusts.
 
-The Rust core is compiled into the wheel and linked statically, so the package
-is fast and the only runtime dependency is numpy. There is no separate native
-install.
+The wheel links the published Sidereon 4.4.0 engine statically. Installing
+the wheel includes the native extension.
 
 ## Install
 
@@ -630,7 +629,8 @@ See the live demo and docs at [sidereon.dev](https://sidereon.dev).
 ## Building from source
 
 For contributors: `pip install maturin`, then `maturin develop` from the repo.
-Run the tests with `pytest`.
+For tests, set `SIDEREON_CORE_FIXTURES` to
+`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.4.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.4.0).
 
 ## License
 

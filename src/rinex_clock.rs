@@ -13,7 +13,11 @@ use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyIterator, PyModule, PyTuple, PyType};
 
-use sidereon_core::astro::time::{Instant as CoreInstant, InstantRepr, TimeScale as CoreTimeScale};
+use sidereon_core::astro::constants::time::SECONDS_PER_DAY;
+use sidereon_core::astro::time::{
+    Instant as CoreInstant, InstantRepr, JulianDateSplit, TimeScale as CoreTimeScale,
+};
+use sidereon_core::constants::J2000_JD;
 use sidereon_core::rinex::clock::{
     civil_to_clock_instant as core_civil_to_clock_instant,
     civil_to_gps_seconds as core_civil_to_gps_seconds, ClockEpoch as CoreClockEpoch,
@@ -616,7 +620,7 @@ impl PyClockWriteDeparture {
     fn epoch(&self) -> Option<PyClockInstant> {
         match &self.inner {
             CoreClockWriteDeparture::EpochAtNearestMicrosecond { epoch, .. } => {
-                epoch.map(|inner| PyClockInstant { inner })
+                epoch.map(PyClockInstant::from_core)
             }
             _ => None,
         }
@@ -652,7 +656,7 @@ impl PyClockWriteDeparture {
             } => {
                 dict.set_item("record", *record)?;
                 dict.set_item("name", name.as_str())?;
-                dict.set_item("epoch", epoch.map(|inner| PyClockInstant { inner }))?;
+                dict.set_item("epoch", epoch.map(PyClockInstant::from_core))?;
                 dict.set_item("written", written.as_str())?;
             }
             other => {
@@ -1336,7 +1340,7 @@ impl PyClockRecord {
     /// product's time system resolves to no time scale.
     #[getter]
     fn epoch(&self) -> Option<PyClockInstant> {
-        self.inner.epoch().map(|inner| PyClockInstant { inner })
+        self.inner.epoch().map(PyClockInstant::from_core)
     }
 
     /// Declared number of values.
@@ -1532,11 +1536,26 @@ impl PyClockDiagnostic {
 #[derive(Clone, Copy, Debug)]
 pub struct PyClockInstant {
     inner: CoreInstant,
+    scalar_epoch_seconds: Option<f64>,
 }
 
 impl PyClockInstant {
     pub(crate) fn from_core(inner: CoreInstant) -> Self {
-        Self { inner }
+        Self::from_core_with_scalar_epoch(inner, None)
+    }
+
+    pub(crate) fn from_core_with_scalar_epoch(
+        inner: CoreInstant,
+        scalar_epoch_seconds: Option<f64>,
+    ) -> Self {
+        Self {
+            inner,
+            scalar_epoch_seconds,
+        }
+    }
+
+    pub(crate) fn scalar_epoch_seconds(self) -> Option<f64> {
+        self.scalar_epoch_seconds
     }
 
     pub(crate) fn to_core(self) -> CoreInstant {
@@ -1548,18 +1567,17 @@ impl PyClockInstant {
 impl PyClockInstant {
     #[staticmethod]
     fn from_nanos(scale: PyTimeScale, nanos: i128) -> Self {
-        Self {
-            inner: CoreInstant::from_nanos(scale.into(), nanos),
-        }
+        Self::from_core(CoreInstant::from_nanos(scale.into(), nanos))
     }
 
     #[staticmethod]
     fn from_split_julian_date(scale: PyTimeScale, jd_whole: f64, fraction: f64) -> PyResult<Self> {
-        let split = sidereon_core::astro::time::JulianDateSplit::new(jd_whole, fraction)
+        let split = JulianDateSplit::new(jd_whole, fraction)
             .map_err(|error| crate::time_model_error::py_error(error, error.to_string()))?;
-        Ok(Self {
-            inner: CoreInstant::from_julian_date(scale.into(), split),
-        })
+        Ok(Self::from_core(CoreInstant::from_julian_date(
+            scale.into(),
+            split,
+        )))
     }
 
     /// Build a clock instant from civil fields read in `scale`.
@@ -1592,7 +1610,7 @@ impl PyClockInstant {
             minute,
             second,
         )
-        .map(|inner| Self { inner })
+        .map(Self::from_core)
         .ok_or_else(|| {
             PyValueError::new_err("invalid civil clock epoch fields for the given time scale")
         })
@@ -1642,13 +1660,20 @@ impl PyClockInstant {
 
     /// Seconds since the GPS epoch, or None when the core declines to project.
     ///
-    /// The core projection is the one `ClockPoint.gps_seconds` uses: it is
-    /// available for a GPST or QZSST split-Julian-date epoch (QZSST shares the
-    /// GPST alignment to TAI) and returns None for every other scale, and for
-    /// a `Nanos` epoch of any scale.
+    /// This projection is available for GPST and QZSST split-Julian-date
+    /// epochs and GPST and QZSST epochs from scalar precise ephemeris samples.
     #[getter]
     fn gps_seconds(&self) -> Option<f64> {
-        clock_instant_gps_seconds(self.inner)
+        let epoch = if let Some(seconds) = self.scalar_epoch_seconds {
+            // Scalar samples use the split-Julian-date GPS projection from 4.3.0.
+            let days = seconds / SECONDS_PER_DAY;
+            let whole_days = days.floor();
+            let split = JulianDateSplit::new(J2000_JD + whole_days, days - whole_days).ok()?;
+            CoreInstant::from_julian_date(self.inner.scale, split)
+        } else {
+            self.inner
+        };
+        clock_instant_gps_seconds(epoch)
     }
 
     fn __repr__(&self) -> String {
@@ -1711,9 +1736,7 @@ impl PyClockPoint {
     /// The sample epoch, scale-tagged and in its native representation.
     #[getter]
     fn epoch(&self) -> PyClockInstant {
-        PyClockInstant {
-            inner: self.inner.epoch,
-        }
+        PyClockInstant::from_core(self.inner.epoch)
     }
 
     /// Satellite clock bias in seconds.
@@ -2017,7 +2040,7 @@ impl PyClockSeries {
     fn epochs(&self) -> Vec<PyClockInstant> {
         self.points
             .iter()
-            .map(|point| PyClockInstant { inner: point.epoch })
+            .map(|point| PyClockInstant::from_core(point.epoch))
             .collect()
     }
 
@@ -2329,7 +2352,7 @@ impl PyRinexClock {
                     satellite,
                     points
                         .into_iter()
-                        .map(|(inner, bias_s)| (PyClockInstant { inner }, bias_s))
+                        .map(|(inner, bias_s)| (PyClockInstant::from_core(inner), bias_s))
                         .collect(),
                 )
             })

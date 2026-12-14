@@ -66,25 +66,56 @@ def test_extracted_samples_round_trip_shape():
     assert set(source.satellites) == set(sp3.satellites)
 
 
-def test_sp3_interpolant_preserves_parsed_midpoint_clock():
+def test_sp3_rebuilt_sources_preserve_parsed_midpoint(tmp_path):
     sp3 = _sp3()
-    samples = sidereon.PreciseEphemerisSamples.from_samples(
-        sp3.precise_ephemeris_samples()
+    samples = sp3.precise_ephemeris_samples()
+    accuracy = sp3.precise_ephemeris_positioning_accuracy_samples()
+    source = sidereon.PreciseEphemerisSamples.from_samples(samples)
+    weighted = sidereon.PreciseEphemerisInterpolant.from_samples_with_accuracy(
+        samples, accuracy
     )
-    interpolant = sidereon.PreciseEphemerisInterpolant.from_sp3(sp3)
+    artifact_path = tmp_path / "ephemeris.bin"
+    artifact_path.write_bytes(sp3.precise_interpolant_artifact_bytes())
+    artifact = sidereon.PreciseInterpolantArtifact.from_path(artifact_path)
     epochs = sp3.epochs_j2000_seconds
     midpoint = float((epochs[6] + epochs[7]) / 2.0)
     request = sidereon.RangePredictionRequest("E01", RECEIVERS[0], midpoint)
     (parsed,) = sidereon.predict_ranges(sp3, [request], light_time=False, sagnac=False)
     (sampled,) = sidereon.predict_ranges(
-        samples, [request], light_time=False, sagnac=False
+        source, [request], light_time=False, sagnac=False
     )
-    cached = interpolant.position_at_j2000_seconds("E01", midpoint)
     assert parsed.sat_clock_s is not None
-    assert sampled.sat_clock_s is not None
-    assert cached.clock_s is not None
-    assert cached.clock_s.hex() == parsed.sat_clock_s.hex()
-    assert sampled.sat_clock_s.hex() != parsed.sat_clock_s.hex()
+    assert sampled.sat_clock_s.hex() == parsed.sat_clock_s.hex()
+    assert _bits_equal(sampled.sat_pos_ecef_m, parsed.sat_pos_ecef_m)
+    assert sampled.geometric_range_m.hex() == parsed.geometric_range_m.hex()
+
+    for interpolant in (
+        weighted,
+        sidereon.PreciseEphemerisInterpolant.from_sp3_samples(samples),
+        sidereon.PreciseEphemerisInterpolant.from_sp3(sp3),
+        artifact,
+    ):
+        state = interpolant.position_at_j2000_seconds("E01", midpoint)
+        assert state.clock_s.hex() == parsed.sat_clock_s.hex()
+        assert _bits_equal(state.position_m, parsed.sat_pos_ecef_m)
+
+    epoch = sidereon.ExactEpochQuery.from_binary_j2000_seconds(midpoint)
+    assert (
+        weighted.ephemeris_variance_at_epoch_query("E01", epoch, epoch).hex()
+        == sp3.ephemeris_variance_at_epoch_query("E01", epoch, epoch).hex()
+    )
+
+    cubic = (
+        sidereon.PreciseEphemerisSamples.from_cubic_clock_samples(samples),
+        sidereon.PreciseEphemerisSamples.from_cubic_clock_samples_with_accuracy(
+            samples, accuracy
+        ),
+    )
+    for product in cubic:
+        (rebuilt,) = sidereon.predict_ranges(
+            product, [request], light_time=False, sagnac=False
+        )
+        assert rebuilt.sat_clock_s.hex() != parsed.sat_clock_s.hex()
 
 
 def test_range_grid_for_parsed_and_sample_clocks():
@@ -95,7 +126,7 @@ def test_range_grid_for_parsed_and_sample_clocks():
     )
     queries = _query_grid(sp3)[12:80]
     expected = core_goldens()["measurements"]["ranges"]
-    assert expected["parsed"] != expected["samples"]
+    assert expected["parsed"] == expected["samples"]
     for key, product in (("parsed", sp3), ("samples", source)):
         digest = hashlib.sha256()
         for sat in list(sp3.satellites)[:8]:
