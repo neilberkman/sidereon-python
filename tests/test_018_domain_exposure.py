@@ -724,8 +724,11 @@ def test_invalid_joint_gate_probability_refused(area, probability):
 def _tight_source():
     return sidereon.PreciseEphemerisInterpolant.from_samples(
         [
-            sidereon.PreciseEphemerisSample(
-                "G01", float(t), [6_378_169.0, 0.0, 0.0], 0.0
+            sidereon.PreciseEphemerisSample.from_instant(
+                "G01",
+                sidereon.ClockInstant.from_nanos(sidereon.TimeScale.GPST, t * 10**9),
+                [6_378_169.0, 0.0, 0.0],
+                0.0,
             )
             for t in range(-8, 9)
         ]

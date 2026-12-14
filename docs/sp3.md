@@ -35,21 +35,34 @@ records.
 
 ## Interpolation
 
-Parsed products use RTKLIB's eleven-epoch orbit interpolation with Earth
+Sidereon 4.4.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
 rotation correction and linear clocks. Queries can extend up to 900 seconds
 past either end of the retained epochs. A gap in the product timeline can
 be crossed when all eleven records contain the satellite. Use an explicit
 `gap_threshold_factor` to control gaps. A missing clock or an interval that
 ends at a clock event has no interpolated clock.
 
-`PreciseEphemerisInterpolant.from_sp3` and version 3 mapped stores preserve
-the parsed product's orbit and clock rules. `Sp3.precise_ephemeris_samples()`
-exports the individual position and clock samples. Rebuilding them with
-`PreciseEphemerisSamples.from_samples` uses cubic clock splines and selects
-orbit nodes per satellite, so queries between records can give different
-results. Sample-built interpolants and version 1 and 2 stores also use
-cubic clock splines. Sample nodes can span irregular intervals by default.
-Set a non-default gap factor to restrict them to contiguous arcs.
+`PreciseEphemerisInterpolant.from_sp3` and mapped stores preserve the
+parsed orbit and clock rules. New stores use format 3 for continuous time
+scales and format 6 for UTC and GLONASS.
+
+`Sp3.precise_ephemeris_samples()` exports position records with their clocks.
+`PreciseEphemerisSamples.from_samples` and
+`PreciseEphemerisInterpolant.from_sp3_samples` reproduce parsed positions
+and clocks when all contributing records and epochs are present.
+Use `Sp3.precise_ephemeris_positioning_accuracy_samples()` with
+`from_samples_with_accuracy` to include the RTKLIB positioning variances.
+Build directly from the product to carry clock-only records and epochs
+without position samples.
+
+`PreciseEphemerisSample` and `PreciseEphemerisAccuracySample.new` store scalar
+epochs as integer nanoseconds when the binary seconds value lies exactly on
+that grid. For those samples, `epoch_j2000_seconds` reports the scalar input
+and `epoch` retains the exact nanosecond count.
+
+`PreciseEphemerisSamples.from_cubic_clock_samples` and
+`from_cubic_clock_samples_with_accuracy` select whole-second orbit nodes
+and cubic clock splines. Version 1 and 2 stores retain cubic clocks.
 
 ## Header
 

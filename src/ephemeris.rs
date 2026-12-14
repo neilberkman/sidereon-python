@@ -70,6 +70,7 @@ use crate::{
 
 /// Seconds in one day, for the J2000-second <-> split-Julian-date reconstruction.
 const SECONDS_PER_DAY: f64 = 86_400.0;
+const NANOS_PER_SECOND: i128 = 1_000_000_000;
 
 /// A parsed SP3 precise-ephemeris product.
 ///
@@ -491,11 +492,15 @@ impl PySp3RecordAccuracy {
 #[derive(Clone, Copy)]
 pub struct PyPreciseEphemerisAccuracySample {
     inner: PreciseEphemerisAccuracySample,
+    scalar_epoch_seconds: Option<f64>,
 }
 
 impl From<PreciseEphemerisAccuracySample> for PyPreciseEphemerisAccuracySample {
     fn from(inner: PreciseEphemerisAccuracySample) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            scalar_epoch_seconds: None,
+        }
     }
 }
 
@@ -532,7 +537,10 @@ impl PyPreciseEphemerisAccuracySample {
             variances,
             clock_variance_m2.borrow(py).to_core()?,
         );
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: Some(epoch_j2000_seconds),
+        })
     }
 
     #[staticmethod]
@@ -558,7 +566,10 @@ impl PyPreciseEphemerisAccuracySample {
             variances,
             clock_variance_m2.borrow(py).to_core()?,
         );
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: epoch.scalar_epoch_seconds(),
+        })
     }
 
     #[getter]
@@ -567,11 +578,13 @@ impl PyPreciseEphemerisAccuracySample {
     }
     #[getter]
     fn epoch_j2000_seconds(&self) -> f64 {
-        instant_to_j2000_seconds(&self.inner.epoch).unwrap_or(f64::NAN)
+        self.scalar_epoch_seconds
+            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .unwrap_or(f64::NAN)
     }
     #[getter]
     fn epoch(&self) -> PyClockInstant {
-        PyClockInstant::from_core(self.inner.epoch)
+        PyClockInstant::from_core_with_scalar_epoch(self.inner.epoch, self.scalar_epoch_seconds)
     }
     #[getter]
     fn time_scale(&self) -> PyTimeScale {
@@ -654,6 +667,12 @@ pub(crate) fn parse_sat(token: &str) -> PyResult<GnssSatelliteId> {
     token
         .parse::<GnssSatelliteId>()
         .map_err(|e| PyValueError::new_err(format!("invalid satellite token {token:?}: {e}")))
+}
+
+fn precise_interpolant_error(py: Python<'_>, error: PreciseInterpolantError) -> PyErr {
+    match error {
+        PreciseInterpolantError::Samples(error) => precise_samples_error(py, error),
+    }
 }
 
 fn precise_samples_error(py: Python<'_>, error: CorePreciseSamplesError) -> PyErr {
@@ -1458,9 +1477,10 @@ impl PySp3 {
     /// Extract this product as the canonical precise-ephemeris samples, in SI
     /// units, one per parsed position record in ascending epoch order.
     ///
-    /// [`PreciseEphemerisSamples.from_samples`] uses cubic clock splines between
-    /// these nodes. Use `PreciseEphemerisInterpolant.from_sp3` to preserve this
-    /// product's linear clock interpolation and SP3 record coverage.
+    /// [`PreciseEphemerisSamples.from_samples`] reproduces the parsed positions
+    /// and clocks when the samples contain all contributing epochs and records.
+    /// Use `PreciseEphemerisInterpolant.from_sp3` to retain clock-only records,
+    /// epochs without positions, and record accuracy.
     fn precise_ephemeris_samples(&self) -> Vec<PyPreciseEphemerisSample> {
         self.inner
             .precise_ephemeris_samples()
@@ -1472,6 +1492,17 @@ impl PySp3 {
     fn precise_ephemeris_accuracy_samples(&self) -> Vec<PyPreciseEphemerisAccuracySample> {
         self.inner
             .precise_ephemeris_accuracy_samples()
+            .into_iter()
+            .map(Into::into)
+            .collect()
+    }
+
+    /// Export the RTKLIB positioning variances aligned with the position samples.
+    fn precise_ephemeris_positioning_accuracy_samples(
+        &self,
+    ) -> Vec<PyPreciseEphemerisAccuracySample> {
+        self.inner
+            .precise_ephemeris_positioning_accuracy_samples()
             .into_iter()
             .map(Into::into)
             .collect()
@@ -2863,11 +2894,15 @@ fn record_lookup_error(err: CoreError, epoch_index: usize, what: &str) -> PyErr 
 #[derive(Clone)]
 pub struct PyPreciseEphemerisSample {
     inner: PreciseEphemerisSample,
+    scalar_epoch_seconds: Option<f64>,
 }
 
 impl From<PreciseEphemerisSample> for PyPreciseEphemerisSample {
     fn from(inner: PreciseEphemerisSample) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            scalar_epoch_seconds: None,
+        }
     }
 }
 
@@ -2908,7 +2943,10 @@ impl PyPreciseEphemerisSample {
         let epoch = instant_from_j2000_seconds(epoch_j2000_seconds, time_scale.into())?;
         let mut inner = PreciseEphemerisSample::new(sat, epoch, position_ecef_m, clock_s);
         inner.clock_event = clock_event;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: Some(epoch_j2000_seconds),
+        })
     }
 
     #[staticmethod]
@@ -2927,7 +2965,10 @@ impl PyPreciseEphemerisSample {
             clock_s,
         );
         inner.clock_event = clock_event;
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: epoch.scalar_epoch_seconds(),
+        })
     }
 
     /// Satellite token, e.g. `"G01"`.
@@ -2939,12 +2980,14 @@ impl PyPreciseEphemerisSample {
     /// Sample epoch as seconds since J2000, in `time_scale`.
     #[getter]
     fn epoch_j2000_seconds(&self) -> f64 {
-        instant_to_j2000_seconds(&self.inner.epoch).unwrap_or(f64::NAN)
+        self.scalar_epoch_seconds
+            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .unwrap_or(f64::NAN)
     }
 
     #[getter]
     fn epoch(&self) -> PyClockInstant {
-        PyClockInstant::from_core(self.inner.epoch)
+        PyClockInstant::from_core_with_scalar_epoch(self.inner.epoch, self.scalar_epoch_seconds)
     }
 
     /// Time scale the epoch is expressed in.
@@ -2985,8 +3028,7 @@ impl PyPreciseEphemerisSample {
 /// A precise-ephemeris source built from samples rather than parsed SP3 text.
 ///
 /// Construct with [`PreciseEphemerisSamples.from_samples`] and pass the source
-/// to [`predict_ranges`](crate). Sample sources use cubic clock splines and
-/// select orbit nodes from the supplied samples for each satellite.
+/// to [`predict_ranges`](crate). Positions and clocks follow parsed SP3 rules.
 #[pyclass(module = "sidereon._sidereon", name = "PreciseEphemerisSamples")]
 pub struct PyPreciseEphemerisSamples {
     pub(crate) inner: PreciseEphemerisSamples,
@@ -2996,8 +3038,8 @@ pub struct PyPreciseEphemerisSamples {
 impl PyPreciseEphemerisSamples {
     /// Build a source from a sequence of [`PreciseEphemerisSample`].
     ///
-    /// Samples are grouped by satellite in supplied order and validated. Raises
-    /// Raises `PreciseSamplesError` for core validation failures; `kind` names
+    /// Samples are grouped by satellite in supplied order and validated.
+    /// Raises `PreciseSamplesError` for validation failures. `kind` names
     /// the core variant and `satellite` is populated for satellite-specific
     /// failures.
     #[staticmethod]
@@ -3028,6 +3070,33 @@ impl PyPreciseEphemerisSamples {
         let accuracy = accuracy.iter().map(|item| item.borrow(py).to_core());
         let inner = PreciseEphemerisSamples::from_samples_with_accuracy(samples, accuracy)
             .map_err(|error| precise_samples_error(py, error))?;
+        Ok(Self { inner })
+    }
+
+    /// Build a source with whole-second orbit nodes and per-arc cubic clocks.
+    #[staticmethod]
+    fn from_cubic_clock_samples(
+        py: Python<'_>,
+        samples: Vec<Py<PyPreciseEphemerisSample>>,
+    ) -> PyResult<Self> {
+        let samples = samples.iter().map(|sample| sample.borrow(py).to_core());
+        let inner = PreciseEphemerisSamples::from_cubic_clock_samples(samples)
+            .map_err(|error| precise_samples_error(py, error))?;
+        Ok(Self { inner })
+    }
+
+    /// Build a cubic clock source with identity-aligned accuracy sidecars.
+    #[staticmethod]
+    fn from_cubic_clock_samples_with_accuracy(
+        py: Python<'_>,
+        samples: Vec<Py<PyPreciseEphemerisSample>>,
+        accuracy: Vec<Py<PyPreciseEphemerisAccuracySample>>,
+    ) -> PyResult<Self> {
+        let samples = samples.iter().map(|sample| sample.borrow(py).to_core());
+        let accuracy = accuracy.iter().map(|item| item.borrow(py).to_core());
+        let inner =
+            PreciseEphemerisSamples::from_cubic_clock_samples_with_accuracy(samples, accuracy)
+                .map_err(|error| precise_samples_error(py, error))?;
         Ok(Self { inner })
     }
 
@@ -3093,6 +3162,19 @@ impl PyPreciseEphemerisInterpolant {
         Ok(Self { inner })
     }
 
+    /// Rebuild the product's orbit and linear clock interpolant from samples.
+    /// Split UTC and GLONASS epoch labels retain their leap seconds.
+    #[staticmethod]
+    fn from_sp3_samples(
+        py: Python<'_>,
+        samples: Vec<Py<PyPreciseEphemerisSample>>,
+    ) -> PyResult<Self> {
+        let samples = samples.iter().map(|sample| sample.borrow(py).to_core());
+        let inner = PreciseEphemerisInterpolant::from_sp3_samples(samples)
+            .map_err(|error| precise_interpolant_error(py, error))?;
+        Ok(Self { inner })
+    }
+
     /// Build a cached interpolant directly from precise-ephemeris samples.
     #[staticmethod]
     #[pyo3(signature = (samples, gap_threshold_factor = None))]
@@ -3102,12 +3184,8 @@ impl PyPreciseEphemerisInterpolant {
         gap_threshold_factor: Option<f64>,
     ) -> PyResult<Self> {
         let samples = samples.iter().map(|s| s.borrow(py).to_core());
-        let mut inner =
-            PreciseEphemerisInterpolant::from_samples(samples).map_err(|error| match error {
-                PreciseInterpolantError::Samples(sample_error) => {
-                    precise_samples_error(py, sample_error)
-                }
-            })?;
+        let mut inner = PreciseEphemerisInterpolant::from_samples(samples)
+            .map_err(|error| precise_interpolant_error(py, error))?;
         if let Some(factor) = gap_threshold_factor {
             let options = Sp3InterpolationOptions::new(factor)
                 .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -3125,11 +3203,7 @@ impl PyPreciseEphemerisInterpolant {
         let samples = samples.iter().map(|sample| sample.borrow(py).to_core());
         let accuracy = accuracy.iter().map(|item| item.borrow(py).to_core());
         let inner = PreciseEphemerisInterpolant::from_samples_with_accuracy(samples, accuracy)
-            .map_err(|error| match error {
-                PreciseInterpolantError::Samples(sample_error) => {
-                    precise_samples_error(py, sample_error)
-                }
-            })?;
+            .map_err(|error| precise_interpolant_error(py, error))?;
         Ok(Self { inner })
     }
 
@@ -3493,10 +3567,10 @@ impl PyPreciseInterpolantArtifact {
     }
 }
 
-/// Build a split-Julian-date [`Instant`] from J2000 seconds in a time scale.
+/// Build a scale-tagged [`Instant`] from binary J2000 seconds.
 ///
-/// The residual day fraction is split off `jd_whole` so it stays within one day,
-/// matching the SP3 parser's node axis after the shared floor.
+/// Use exact nanoseconds when available and a small Julian-date residual
+/// for other epochs within the interpolant's whole-second range.
 fn instant_from_j2000_seconds(
     seconds: f64,
     scale: sidereon_core::astro::time::TimeScale,
@@ -3504,14 +3578,34 @@ fn instant_from_j2000_seconds(
     if !seconds.is_finite() {
         return Err(PyValueError::new_err("epoch_j2000_seconds must be finite"));
     }
+    let whole = seconds.trunc();
+    let fraction = seconds.fract();
+    let whole_seconds_in_range = (i64::MIN as f64..i64::MAX as f64).contains(&whole);
+    let fraction_nanos = (fraction * NANOS_PER_SECOND as f64).round();
+    // The fused residual tests whether the binary fraction lies on the nanosecond grid.
+    if whole_seconds_in_range && fraction.mul_add(NANOS_PER_SECOND as f64, -fraction_nanos) == 0.0 {
+        let nanos = whole as i128 * NANOS_PER_SECOND + fraction_nanos as i128;
+        return Ok(Instant::from_nanos(scale, nanos));
+    }
     let days = seconds / SECONDS_PER_DAY;
-    let whole_days = days.floor();
-    let split = JulianDateSplit::new(J2000_JD + whole_days, days - whole_days)
+    let (jd, fraction) = if whole_seconds_in_range {
+        let nearest_day = days.round();
+        let day_jd = J2000_JD + nearest_day;
+        let seconds_from_day = (-nearest_day).mul_add(SECONDS_PER_DAY, seconds);
+        let mut jd = day_jd + seconds_from_day / SECONDS_PER_DAY;
+        // A split anchored at UTC midnight (03:00 GLONASS) can encode a leap label.
+        if matches!(jd.rem_euclid(1.0), 0.5 | 0.625) {
+            jd = jd.next_down();
+        }
+        let residual_s = (day_jd - jd).mul_add(SECONDS_PER_DAY, seconds_from_day);
+        (jd, residual_s / SECONDS_PER_DAY)
+    } else {
+        let whole_days = days.floor();
+        (J2000_JD + whole_days, days - whole_days)
+    };
+    let split = JulianDateSplit::new(jd, fraction)
         .map_err(|e| PyValueError::new_err(format!("invalid epoch: {e}")))?;
-    Ok(Instant {
-        scale,
-        repr: InstantRepr::JulianDate(split),
-    })
+    Ok(Instant::from_julian_date(scale, split))
 }
 
 fn artifact_looks_truncated(bytes: &[u8]) -> bool {

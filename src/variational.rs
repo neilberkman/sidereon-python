@@ -465,6 +465,9 @@ impl PyStatePropagator {
 
     /// Propagate to an absolute TDB epoch and return the final state and optional dense output.
     ///
+    /// A dense interpolant is available with DP54. An explicit DP853 dense request
+    /// raises `SolveError`. Use `ephemeris_with_context` to sample DP853.
+    ///
     /// Additional forces are summed in list order after configured gravity and drag.
     #[pyo3(signature = (epoch_tdb_seconds, context=None, *, additional_forces=Vec::new()))]
     fn propagate_to(

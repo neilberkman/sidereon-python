@@ -1217,6 +1217,8 @@ fn conversion_kind(error: &sidereon_core::rtcm::RtcmConversionError) -> &'static
             "glonass_frequency_channel_out_of_range"
         }
         Conversion::GlonassStatusOutOfRange { .. } => "glonass_status_out_of_range",
+        Conversion::GlonassUnsignedOutOfRange { .. } => "glonass_unsigned_out_of_range",
+        Conversion::GlonassSignMagnitudeOutOfRange { .. } => "glonass_sign_magnitude_out_of_range",
         Conversion::SisaSpare { .. } => "sisa_spare",
         Conversion::SisaNoPrediction => "sisa_no_prediction",
         Conversion::UraOutOfRange { .. } => "ura_out_of_range",
@@ -1337,6 +1339,24 @@ fn to_rtcm_conversion_err(py: Python<'_>, error: sidereon_core::Error) -> PyErr 
         Conversion::GlonassStatusOutOfRange { field, value } => {
             let _ = fields.set_item("field", field);
             let _ = fields.set_item("value", value);
+        }
+        Conversion::GlonassUnsignedOutOfRange {
+            field,
+            value,
+            width,
+        } => {
+            let _ = fields.set_item("field", field);
+            let _ = fields.set_item("value", value);
+            let _ = fields.set_item("width", width);
+        }
+        Conversion::GlonassSignMagnitudeOutOfRange {
+            field,
+            value,
+            width,
+        } => {
+            let _ = fields.set_item("field", field);
+            let _ = fields.set_item("value", value);
+            let _ = fields.set_item("width", width);
         }
         Conversion::SisaSpare { index } => {
             let _ = fields.set_item("index", index);

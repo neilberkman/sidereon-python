@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.4.0] - 2026-12-14
 
 ### Added
 
@@ -45,13 +45,19 @@ All notable changes to the Sidereon Python interface are documented here.
   `tai_to_utc_jd` convert two-part Julian dates with ERFA 2.0.1 arithmetic,
   keeping the order of the parts.
 - `IntegrationMethod.AUTOMATIC` and the `method` keyword on `propagate_state`.
+- `PreciseEphemerisInterpolant.from_sp3_samples` builds a cached orbit and
+  linear clock interpolant from extracted records, including UTC and GLONASS
+  leap labels. `PreciseEphemerisSamples.from_cubic_clock_samples` and
+  `from_cubic_clock_samples_with_accuracy` select whole-second orbit nodes
+  and cubic clocks.
+- `Sp3.precise_ephemeris_positioning_accuracy_samples` exports the RTKLIB
+  positioning variances used to reproduce parsed-product weights with
+  `PreciseEphemerisSamples.from_samples_with_accuracy`.
 
 ### Changed
 
-- Upgrade the underlying Rust engine to `sidereon` and `sidereon-core` 4.4.0
-  and `trust-region-least-squares` to 0.12.0. Each entry below ends with the
-  `sidereon-core` 4.4.0 Changed entry or entries it follows, named by the
-  API or opening words of the entry.
+- Use the published engine crates `sidereon` and `sidereon-core` 4.4.0 and
+  `trust-region-least-squares` 0.12.0.
 - Pass searches in `Tle` and `Constellation` default to
   Skyfield 1.54's orbital-period sampling and half-second event refinement,
   with exterior samples one step beyond the requested endpoints. A positive
@@ -65,6 +71,10 @@ All notable changes to the Sidereon Python interface are documented here.
   frame: `azimuth_elevation_rtklib` returns two NaNs and the checked entry
   points raise. (Core: `geometry::visible`; "A receiver whose RTKLIB
   geodetic height".)
+- Unit-weight, reception-time `gnss_dop_at_epoch` and `gnss_dop_series` now
+  use RTKLIB's checked ENU normal-matrix calculation. The five DOP scalars
+  can change, and full-rank geometries can succeed where the old check
+  rejected them.
 - `teme_to_gcrs` and satellite look angles rotate positions and velocities
   in astronomical units and days. IAU 1982 sidereal angles, IAU 2000A
   nutation, and Delta T follow Skyfield 1.54's arithmetic. (Core:
@@ -95,7 +105,8 @@ All notable changes to the Sidereon Python interface are documented here.
   Dormand–Prince 8(5,3) configuration in SI units. This changes
   `StatePropagator`, `propagate_state`, `propagate_variational`,
   `propagate_covariance`, covariance ephemerides, and `estimate_decay`
-  results. Explicit DP54 and DP54 dense output remain available. (Core:
+  results, including state-transition matrices and parameter sensitivities.
+  Explicit DP54 and DP54 dense output remain available. (Core:
   `IntegratorOptions::default().method`; "An explicit
   `IntegrationMethod::DormandPrince853`"; "The default integration also
   changes state-transition matrices".)
@@ -112,6 +123,9 @@ All notable changes to the Sidereon Python interface are documented here.
   `cw_propagate` and `cw_stm` evaluate Vallado's `hillsr` directly. (Core:
   `rtn_to_eci_rotation`; `eci_to_rtn_covariance6`; `relative_state`;
   `cw_propagate`.)
+- Reduced-orbit ECEF states rotate the metre-based state directly. This also
+  changes ECEF-fed fits and drift statistics in `ReducedOrbit` and piecewise
+  and source-backed orbit evaluations. RMS drift uses pairwise summation.
 - `rv2coe`, `coe2rv`, `solve_kepler`, `mean_to_eccentric`, `mean_to_true`,
   `eccentric_to_mean`, `eccentric_to_true`, `true_to_eccentric`,
   `true_to_mean`, `propagate_kepler`, `coe2eq`, `rv2eq`, `coe2mee`, and
@@ -124,7 +138,9 @@ All notable changes to the Sidereon Python interface are documented here.
 - `sun_moon_eci` matches RTKLIB demo5 `sunpos_eci` and `moonpos_eci`.
   Third-body accelerations, eclipse fractions, solar radiation pressure,
   `station_displacement_ecef_m`, and PPP wind-up, antenna, and tide
-  corrections inherit the change. (Core: `sun_moon_eci`; "Solid Earth tide
+  corrections inherit the change. Lunar contact times, ECOM1 and ECOM2
+  accelerations, and Earth radiation pressure with lunar occultation can
+  change as well. (Core: `sun_moon_eci`; "Solid Earth tide
   displacements"; "The revised Earth-fixed analytic Sun and Moon
   positions".)
 - `SpaceWeatherTable.ap_array_at`, `ap_history_at_with_policy`, `sample_at`,
@@ -135,17 +151,26 @@ All notable changes to the Sidereon Python interface are documented here.
   lookups".)
 - `geodesic_direct` and `geodesic_inverse` follow GeographicLib 2.2 on WGS84.
   (Core: `geodesic_direct`.)
+- `Geofence.distance_to_boundary` uses the revised GeographicLib 2.2
+  geodesics for edge searches. Containment probabilities can also change
+  because both the boundary geometry and covariance eigensolves feed the
+  estimate.
 - `GeoidGrid`, `egm96_undulation`, `geoid_undulation`, their batch forms, and
   the orthometric and ellipsoidal height conversions interpolate as PROJ
   9.3.0's vertical-grid shift does. Bilinear `DtedTerrain` and `MmapTerrain`
   heights follow GDAL 3.10.3. `gravity_ecef_mps2` evaluates normal gravity
-  directly on the rotation axis. (Core: "`GeoidGrid` values loaded from NGA
+  directly on the rotation axis. Default EGM2008 window lookups and height
+  conversions can change with radian indexing and the order of the four
+  bilinear terms. (Core: "`GeoidGrid` values loaded from NGA
   EGM2008 rasters"; "Every other geoid grid"; "Bilinear DTED heights";
   `gravity_ecef_mps2`.)
 - `ocean_tide_loading` uses RTKLIB HARDISP. The eleven-constituent IERS model
   is available through `ocean_tide_loading_arg2`. `solid_earth_pole_tide`
   evaluates RTKLIB demo5 `tide_pole` with the IERS 2018 secular pole. (Core:
   `tides::ocean_tide_loading`; `solid_earth_pole_tide`.)
+- HARDISP and ARG2 retain longitude near the rotation axis. ECEF
+  displacement can change there, and both models recover finite
+  displacements for stations whose squared radius overflows.
 - `mad_spread` follows SciPy 1.18's `median_abs_deviation` with normal
   scaling, which feeds `detect_steps`, `velocity_midas`, `sidereal_filter`,
   `fit_power_law_noise`, `periodicity_strength`, and `network_field`.
@@ -154,16 +179,19 @@ All notable changes to the Sidereon Python interface are documented here.
   compensated sums. (Core: `estimation::mad_spread`; `quality::normality`;
   `observation_qc`.)
 - `least_squares` accepts underdetermined problems with fewer residuals than
-  parameters and returns a trust-region reflective result.
+  parameters and uses SciPy's trust-region reflective iteration with
+  Reference BLAS/LAPACK. Parameters, residuals, costs, termination status,
+  and evaluation counts can change.
   `normal_covariance`, `covariance_from_jacobian`, and `hessian_trace` use
   SciPy's SVD covariance arithmetic and netlib dot products. The thin SVD
   path changes default SPP solutions and reduced-orbit fits for some
   residual counts. (Core: `astro::math::least_squares::solve_trf`;
   `astro::math::least_squares::cost`; "`NetlibNumerics` thin SVD".)
-- `gnss_dop`, `gnss_dop_with_convention`, `source_dop`, `source_crlb`,
-  `protection_levels`, and `protection_levels_with_weights` invert the
+- `Dop.from_az_el`, `gnss_dop`, `gnss_dop_with_convention`, `source_dop`,
+  `source_crlb`, `protection_levels`, and `protection_levels_with_weights` invert the
   weighted normal matrix as NumPy's `linalg.inv` does and accept full-rank
-  geometry with small elimination pivots. `dop_rtklib` returns zero DOPs for
+  geometry with small elimination pivots. GDOP, PDOP, HDOP, VDOP and TDOP
+  can change. `dop_rtklib` returns zero DOPs for
   a NaN elevation mask. (Core: "Multi-system positioning DOP"; "Single-clock
   DOP inverts"; "Single-clock DOP and cofactors"; `dop_rtklib`.)
 - Confidence ellipses, including `error_ellipse_2x2`, follow NumPy's
@@ -187,10 +215,13 @@ All notable changes to the Sidereon Python interface are documented here.
   "`Sp3`, `PreciseEphemerisInterpolant` and
   `MmapPreciseEphemerisInterpolant` use RTKLIB"; "`PreciseEphemerisSamples`,
   sample-built".)
-- Parsed SP3 products use linear clock interpolation. Sources rebuilt from
-  extracted samples use cubic clock splines. Use
-  `PreciseEphemerisInterpolant.from_sp3` to retain the parsed product's rules.
-  (Core: `PreciseEphemerisInterpolant::from_sp3`; "Cubic SP3 clocks".)
+- Default sources rebuilt from SP3 samples use the shared product epoch axis
+  and RTKLIB linear clocks. They reproduce parsed positions, clocks and
+  predicted ranges when the contributing records and gap policy match.
+  A missing clock at either end of an interval, or a clock event at its
+  end, leaves the clock unavailable. Extraction omits clock-only records,
+  position sentinels and epochs without position samples. Build directly
+  from the parsed product to preserve those records and its weights.
 - UTC and GLO SP3 products keep a leap-second label distinct from the
   following civil boundary. `Sp3.epochs_j2000_seconds` stays ascending
   through leap labels, `Sp3.declared_start_j2000_s` reads the header label
@@ -198,11 +229,19 @@ All notable changes to the Sidereon Python interface are documented here.
   fractional-second record epochs. (Core: "UTC SP3 products keep a
   leap-second label"; "SP3 GLO epochs"; `Sp3::epochs_j2000_seconds`; "SP3
   continuity inspection".)
-- New precise-interpolant artifacts use format 3. Versions 1 and 2 can still
-  be opened and retain cubic clock interpolation. (Core: "New Version 3
-  stores"; "For Version 1 and 2 stores".)
+- New precise-interpolant artifacts use format 3 for continuous time
+  scales and format 6 for UTC and GLONASS to preserve the scalar epoch
+  lookup. Cached and reopened stores preserve the parsed orbit and linear
+  clocks, including gaps, outages and supported extrapolation. Earlier
+  versions remain readable. Versions 1 and 2 retain per-arc cubic clocks
+  and refit irregular clock arcs with the corrected spline endpoints.
+- Parsed, cached and mapped SP3 queries use a continuous axis for pre-1972
+  UTC adjustments. Exact queries keep fractional UTC and GLONASS seconds
+  through leap boundaries. Positions, clocks and variances can change.
+  `score_orbit` uses that continuous axis for Earth-fixed GLONASS reference
+  differences and keeps the original civil labels for prediction horizons.
 - External-product scenario digests change with the ephemeris query
-  sequence. Recompute stored digests with
+  sequence and RTKLIB variances. Recompute stored digests with
   `scenario_source_transcript_fingerprint` to clear
   `external_source_mismatch` for the same inputs. (Core:
   `scenario_source_transcript_fingerprint`.)
@@ -233,14 +272,18 @@ All notable changes to the Sidereon Python interface are documented here.
   height. (Core: "The IONEX slant delay follows RTKLIB demo5 `iontec`";
   "The IONEX slant delay uses the receiver's height".)
 - `RtcmSsrVtecMessage` and `SsrCorrectionStore` VTEC evaluation follows BNC
-  2.13.7. `SsrCorrectedEphemeris` holds one high-rate clock per satellite.
+  2.13.7. Changes include the pierce-point longitude at the pole and
+  elevation near the horizon and zenith. `SsrCorrectedEphemeris` holds one
+  high-rate clock per satellite and applies it when its issue of data
+  matches the clock correction.
   (Core: `SsrVtecMessage::evaluate`; "An RTCM or IGS SSR high-rate clock
   correction".)
 - `SbasIonoGrid.slant_delay_m`, `SbasCorrectionStore`, and
   `SbasCorrectedEphemeris` follow RTKLIB `sbsioncorr`, `sbssatcorr`,
   `sbsfastcorr`, and `sbslongcorr`. Fast corrections expire after 30 s and
   long-term corrections after 1800 s by default, and each IGP band keeps its
-  own IODI. (Core: `SbasIonoGrid::slant_delay_m`;
+  own IODI. A type 6 integrity message can restore a satellite temporarily
+  marked unavailable. (Core: `SbasIonoGrid::slant_delay_m`;
   `SbasCorrectionStore::ingest`;
   "An SBAS-corrected satellite clock"; "By default fast and long-term SBAS
   corrections expire".)
@@ -260,9 +303,17 @@ All notable changes to the Sidereon Python interface are documented here.
   "The single-point measurement model's azimuth and elevation"; "The
   single-point measurement model's geometric range"; "SPP, static
   positioning, scenario generation".)
-- Galileo code corrections default to GPS Klobuchar. Select `NEQUICK_G` to
-  use broadcast `GAL` coefficients. (Core: "The single-point measurement
-  model gives Galileo pseudoranges".)
+- Galileo broadcast code corrections default to GPS Klobuchar. Select
+  `NEQUICK_G` to use the broadcast `GAL` coefficients and Galileo equation
+  202 to convert slant TEC to group delay. A supplied SBAS grid takes
+  precedence when ionosphere correction is enabled.
+- `spp_inputs_from_rtcm_msm` converts the whole-millisecond, fractional and
+  fine pseudorange terms to metres before adding them in RTKLIB's order.
+  MSM4–7 pseudoranges and the solutions they feed can change in the last bits.
+- RINEX and RTCM MSM SPP inputs bound `t_rx_second_of_day_s` and `day_of_year`
+  to the labelled civil day. During a positive UTC leap second, these fields
+  report the largest float below 86,400 and the largest float below the next
+  integral day of year, respectively. The receive epoch retains the leap label.
 - Receiver velocity uses the RTKLIB normal equations and reports the full
   covariance for velocity and clock drift. Velocity and drift estimates
   can change in `solve_velocity_least_squares` and
@@ -286,20 +337,35 @@ All notable changes to the Sidereon Python interface are documented here.
 ### Fixed
 
 - In-place PPP updates accept disjoint views and packed measurements and
-  reject overlapping outputs before writing. Station and initial-state
-  coordinates respect the byte strides of packed arrays.
+  reject overlapping outputs before writing. Station coordinates,
+  propagation initial conditions and one-dimensional epoch arrays respect
+  byte strides.
 - `ObsEpochTime` reports invalid civil clock and calendar fields as
   `ValueError` and preserves valid UTC and GLONASS leap-second labels.
 - `SppConfig` from a RINEX observation epoch preserves the fractional receive
   time in single and batch SPP solves and when the Doppler solver is called
   without Doppler observations.
 - RTCM MSM assembly keeps receivers separate and preserves the last ordinary
-  instant before midnight as a valid second of day.
+  instant before midnight as a valid second of day. It rejects skipped UTC
+  labels and accepts valid positive leap seconds.
+- Scalar precise ephemeris samples preserve exact nanosecond epochs and
+  retain fractional seconds when checking the 900-second extrapolation limit.
+  Position and accuracy samples report the supplied J2000 seconds, including
+  after reconstruction from their `epoch`. Their GPST and QZSST epochs also
+  report GPS seconds.
+- RTCM 1020 broadcast conversion rejects orbit and clock values, age and
+  accuracy outside their field widths. `RtcmConversionError` includes the
+  field, value and width.
 - Checked DOP rejects singular geometry. PPP rejects singular innovations
-  before updating either output. RTK validates ambiguity lock limits, and
-  ARG2 accepts finite station radii whose squares overflow.
+  and negative posterior variances before updating either output.
+  `PppFilterError.detail` includes the state index for a negative variance.
+  RTK validates ambiguity lock limits, and ARG2 accepts finite station radii
+  whose squares overflow.
 - Dense DP54 queries report `non_finite_epoch` or `non_finite_state` for
-  non-finite query epochs or states.
+  non-finite query epochs or states. Explicit DP853 requests for a
+  `PropagationResult` dense interpolant raise `SolveError` with
+  `invalid_input` detail. Use `StatePropagator.ephemeris_with_context`
+  to sample DP853 between steps.
 
 ## [4.3.0] - 2026-12-03
 

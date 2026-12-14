@@ -525,6 +525,9 @@ class Sp3:
     def precise_ephemeris_accuracy_samples(
         self,
     ) -> list[PreciseEphemerisAccuracySample]: ...
+    def precise_ephemeris_positioning_accuracy_samples(
+        self,
+    ) -> list[PreciseEphemerisAccuracySample]: ...
     def precise_interpolant_artifact_bytes(
         self, gap_threshold_factor: float | None = ...
     ) -> bytes: ...
@@ -901,6 +904,15 @@ class PreciseEphemerisSamples:
         samples: Sequence[PreciseEphemerisSample],
         accuracy: Sequence[PreciseEphemerisAccuracySample],
     ) -> PreciseEphemerisSamples: ...
+    @staticmethod
+    def from_cubic_clock_samples(
+        samples: Sequence[PreciseEphemerisSample],
+    ) -> PreciseEphemerisSamples: ...
+    @staticmethod
+    def from_cubic_clock_samples_with_accuracy(
+        samples: Sequence[PreciseEphemerisSample],
+        accuracy: Sequence[PreciseEphemerisAccuracySample],
+    ) -> PreciseEphemerisSamples: ...
     @property
     def gap_threshold_factor(self) -> float: ...
     def with_interpolation_options(
@@ -1228,6 +1240,10 @@ class PreciseEphemerisInterpolant:
     def from_sp3(
         source: Sp3,
         gap_threshold_factor: float | None = ...,
+    ) -> PreciseEphemerisInterpolant: ...
+    @staticmethod
+    def from_sp3_samples(
+        samples: Sequence[PreciseEphemerisSample],
     ) -> PreciseEphemerisInterpolant: ...
     @staticmethod
     def from_samples(

@@ -138,16 +138,18 @@ def test_continuity_verdict_interpolation_policy():
 
 
 def _check_sample_midpoint(interpolant):
-    # Eleven sample nodes span this irregular interval under the default policy.
-    state = interpolant.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+    # The shared epoch grid has an orbit outage for this satellite.
+    for source in (interpolant, interpolant.with_interpolation_options(2.0)):
+        with pytest.raises(sidereon.SolveError, match="epoch out of range"):
+            source.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
+
+    wide = interpolant.with_interpolation_options(13.0)
+    state = wide.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
     bits = core_goldens()["measurements"]["midpoint"]
     np.testing.assert_array_equal(
         state.position_m.view(np.uint64),
         np.array([int(v, 16) for v in bits], np.uint64),
     )
-    bounded = interpolant.with_interpolation_options(2.0)
-    with pytest.raises(sidereon.SolveError, match="epoch out of range"):
-        bounded.position_at_j2000_seconds("G01", _MID_HOLE_J2000_S)
 
 
 def test_precise_ephemeris_samples_interpolation_policy():

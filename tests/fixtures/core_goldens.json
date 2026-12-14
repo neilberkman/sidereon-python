@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "cb192e33bae1625df8818aca83bce5dac69d7dfb",
+  "core_revision": "a7ca3adbbf665907062ac08eaaa1b29af640bd4d",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -182,7 +182,7 @@
     "variance": "0x3fc9eb851eb851ec",
     "ranges": {
       "parsed": "c5a6818302896fcb295a4f1e761533114320ce41e081bad861c8c83f312cd489",
-      "samples": "41dd345f4f13d99fbf88e442a275c9a6791a8a1f7ac50d9423ce961c214aedaa"
+      "samples": "c5a6818302896fcb295a4f1e761533114320ce41e081bad861c8c83f312cd489"
     },
     "correlation": [
       "0x413fffc05128a0f4",

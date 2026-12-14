@@ -1,5 +1,6 @@
 """RINEX OBS parsing through the Python binding uses real committed fixtures."""
 
+import math
 import os
 
 import numpy as np
@@ -218,6 +219,25 @@ def test_rinex_obs_spp_inputs_and_solve_convenience_with_broadcast_nav():
     assert solved[0].solution.geodetic is not None
     assert solved[0].solution.position.shape == (3,)
     assert np.all(np.isfinite(solved[0].solution.position))
+
+
+def test_rinex_spp_receive_time_stays_in_labelled_civil_day():
+    text = _read_obs().split("\n> 2020 06 25 00 00 30.0000000", 1)[0]
+    text = text.replace(
+        "  2020     6    25     0     0    0.0000000     GPS         TIME OF FIRST OBS",
+        "  2016    12    31    23    59   60.5000000     UTC         TIME OF FIRST OBS",
+    ).replace("> 2020 06 25 00 00 00.0000000", "> 2016 12 31 23 59 60.5000000", 1)
+    obs = sidereon.parse_rinex_obs(text)
+    assert obs.header.time_of_first_obs[1] == sidereon.TimeScale.UTC
+    nav = sidereon.load_rinex_nav(os.path.join(NAV_FIXTURES, ESBC_NAV))
+    (row,) = sidereon.spp_inputs_from_rinex_obs(nav, obs, sidereon.RinexSppOptions(obs))
+    epoch = row.epoch
+    assert (epoch.year, epoch.month, epoch.day) == (2016, 12, 31)
+    assert (epoch.hour, epoch.minute, epoch.second) == (23, 59, 60.5)
+    assert row.day_of_year == math.nextafter(367.0, 0.0)
+    assert row.t_rx_second_of_day_s == math.nextafter(86_400.0, 0.0)
+    assert row.inputs.day_of_year == row.day_of_year
+    assert row.inputs.t_rx_second_of_day_s == row.t_rx_second_of_day_s
 
 
 def test_rinex_spp_config_preserves_fractional_receive_epoch():

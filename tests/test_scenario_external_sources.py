@@ -1,6 +1,5 @@
 """External scenario source identity and transcript binding."""
 
-import copy
 import json
 import pathlib
 
@@ -91,25 +90,37 @@ def test_external_sp3_scenario_fingerprint_and_typed_refusals():
     assert caught.value.detail.expected.startswith("Sp3:fixture/sp3:")
     assert caught.value.detail.actual.startswith("Broadcast:fixture/sp3:")
 
-    changed = copy.deepcopy(scenario)
-    changed["constellation"]["source"]["content_digest"] = "sha256:wrong-transcript"
-    wrong_digest = sidereon.ScenarioExternalProduct(
-        "sp3", "fixture/sp3", "sha256:wrong-transcript"
-    )
-    with pytest.raises(
-        sidereon.ScenarioError,
-        match="external source identity mismatch.*content_digest",
-    ) as caught:
-        sidereon.simulate_scenario_with_source(changed, source, wrong_digest)
-    assert caught.value.detail.kind == "external_source_mismatch"
-    assert caught.value.detail.field == "constellation.source.content_digest"
-
     with pytest.raises(
         sidereon.ScenarioError,
         match="scenario requires an external ephemeris source",
     ) as caught:
         sidereon.simulate_scenario(scenario)
     assert caught.value.detail.kind == "external_source_required"
+
+
+def test_external_sp3_scenario_recomputes_4_3_digest():
+    path = CORE_FIXTURE_ROOT / "sp3" / "IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
+    source = sidereon.load_sp3(path)
+    # The published 4.3.0 transcript for these same scenario and product inputs.
+    previous = "sidereon-fnv64:a9c1c79b2a0b1842"
+    identity = sidereon.ScenarioExternalProduct("sp3", "fixture/sp3", previous)
+    scenario = _external_fixture_scenario(source, identity)
+
+    with pytest.raises(sidereon.ScenarioError, match="content_digest") as caught:
+        sidereon.simulate_scenario_with_source(scenario, source, identity)
+    assert caught.value.detail.kind == "external_source_mismatch"
+    assert caught.value.detail.field == "constellation.source.content_digest"
+    assert caught.value.detail.expected == previous
+
+    updated = sidereon.scenario_source_transcript_fingerprint(
+        scenario, source, identity
+    )
+    assert updated != previous
+    assert caught.value.detail.actual == updated
+    scenario["constellation"]["source"]["content_digest"] = updated
+    identity = sidereon.ScenarioExternalProduct("sp3", "fixture/sp3", updated)
+    result = sidereon.simulate_scenario_with_source(scenario, source, identity)
+    assert result.observations.satellite_id == [source.satellites[0]]
 
 
 def test_precise_interpolant_dispatches_as_an_external_scenario_source():

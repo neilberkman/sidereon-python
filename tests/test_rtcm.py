@@ -397,7 +397,7 @@ def test_construct_gps_ephemeris_1019_round_trips():
     assert out.l2_p_data_flag is False
 
 
-def _zero_glonass_ephemeris(negative_zero=0):
+def _zero_glonass_ephemeris(negative_zero=0, *, xn=0, e_n=0):
     return sidereon.RtcmGlonassEphemeris(
         satellite_id=7,
         frequency_channel=0,
@@ -409,7 +409,7 @@ def _zero_glonass_ephemeris(negative_zero=0):
         p2=False,
         t_b=0,
         xn_dot=0,
-        xn=0,
+        xn=xn,
         xn_dot_dot=0,
         yn_dot=0,
         yn=0,
@@ -423,7 +423,7 @@ def _zero_glonass_ephemeris(negative_zero=0):
         m_l_n_third=False,
         tau_n=0,
         delta_tau_n=0,
-        e_n=0,
+        e_n=e_n,
         m_p4=False,
         m_f_t=0,
         m_n_t=0,
@@ -446,6 +446,24 @@ def test_construct_glonass_ephemeris_1020_round_trips():
     out = decoded.glonass_ephemeris
     assert out.satellite_id == 7
     assert out.frequency_channel == 0
+
+
+@pytest.mark.parametrize(
+    ("field", "valid", "invalid", "width", "kind"),
+    [
+        ("xn", -(2**26 - 1), -(2**26), 27, "glonass_sign_magnitude_out_of_range"),
+        ("e_n", 31, 32, 5, "glonass_unsigned_out_of_range"),
+    ],
+)
+def test_glonass_broadcast_conversion_validates_field_width(
+    field, valid, invalid, width, kind
+):
+    reception = 646_272_000.0
+    _zero_glonass_ephemeris(**{field: valid}).to_broadcast_record(reception)
+    with pytest.raises(sidereon.RtcmConversionError) as caught:
+        _zero_glonass_ephemeris(**{field: invalid}).to_broadcast_record(reception)
+    assert caught.value.kind == kind
+    assert caught.value.details == {"field": field, "value": invalid, "width": width}
 
 
 def test_glonass_negative_zero_constants_and_lenient_policy():
