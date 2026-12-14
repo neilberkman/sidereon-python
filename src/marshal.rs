@@ -158,21 +158,25 @@ pub(crate) fn fixed_array<const N: usize>(
         )));
     }
 
-    // NumPy handles byte strides and unaligned addresses when copying.
-    let aligned;
-    let values = if values.data().is_aligned()
-        && values.strides()[0] % std::mem::size_of::<f64>() as isize == 0
-    {
-        values
-    } else {
-        aligned = values.cast::<f64>(true)?.readonly();
-        &aligned
-    };
+    let aligned = aligned_f64_copy(values)?;
+    let values = aligned.as_ref().unwrap_or(values);
     let mut out = [0.0; N];
     for (index, value) in values.as_array().iter().copied().enumerate() {
         out[index] = value;
     }
     validate_fixed_array(name, out, finite)
+}
+
+pub(crate) fn aligned_f64_copy<'py>(
+    values: &PyReadonlyArray1<'py, f64>,
+) -> PyResult<Option<PyReadonlyArray1<'py, f64>>> {
+    // NumPy handles byte strides and unaligned addresses when copying.
+    if values.data().is_aligned() && values.strides()[0] % std::mem::size_of::<f64>() as isize == 0
+    {
+        Ok(None)
+    } else {
+        Ok(Some(values.cast::<f64>(true)?.readonly()))
+    }
 }
 
 pub(crate) fn fixed_array_from_any<const N: usize>(

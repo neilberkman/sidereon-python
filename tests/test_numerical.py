@@ -144,6 +144,17 @@ def test_packed_initial_state():
     assert actual.states.tobytes() == expected.states.tobytes()
 
 
+@pytest.mark.parametrize("stride", [2, -2])
+def test_strided_propagation_epochs(stride):
+    position = np.array([7000.0, 0.0, 0.0])
+    velocity = np.array([0.0, 7.5, 0.5])
+    times = np.array([0.0, 999.0, 600.0])[::stride]
+    expected = sidereon.propagate_state(times[0], position, velocity, times.copy())
+    actual = sidereon.propagate_state(times[0], position, velocity, times)
+    assert actual.times_s.tobytes() == expected.times_s.tobytes()
+    assert actual.states.tobytes() == expected.states.tobytes()
+
+
 def test_two_body_circular_returns_to_start():
     # A circular orbit returns to its start after one dynamical period in TT.
     mu = 398600.4418
