@@ -168,8 +168,8 @@ fn correlation() -> Value {
             let angle = std::f64::consts::TAU * doppler / fs * i as f64;
             let scale = f64::from(chip) * 32767.;
             IqSample::new(
-                (scale * angle.cos()).round_ties_even(),
-                (scale * angle.sin()).round_ties_even(),
+                (scale * libm::cos(angle)).round_ties_even(),
+                (scale * libm::sin(angle)).round_ties_even(),
             )
         })
         .collect::<Vec<_>>();

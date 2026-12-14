@@ -384,9 +384,9 @@ fn trajectory() -> Vec<[[f64; 3]; 6]> {
             for prn in 1..=6u8 {
                 let angle = seconds * core::f64::consts::TAU / 43_200.0 + f64::from(prn) * 0.3;
                 row[usize::from(prn - 1)] = [
-                    26_560.0 * angle.cos(),
-                    26_560.0 * angle.sin() * 0.6,
-                    26_560.0 * angle.sin() * 0.8,
+                    26_560.0 * libm::cos(angle),
+                    26_560.0 * libm::sin(angle) * 0.6,
+                    26_560.0 * libm::sin(angle) * 0.8,
                 ];
             }
             row

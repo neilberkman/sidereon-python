@@ -633,11 +633,11 @@ fn geodetic_to_ecef(lat_deg: f64, lon_deg: f64, h_m: f64) -> [f64; 3] {
     let e2 = f * (2.0 - f);
     let lat = lat_deg.to_radians();
     let lon = lon_deg.to_radians();
-    let n = a / (1.0 - e2 * lat.sin().powi(2)).sqrt();
+    let n = a / (1.0 - e2 * libm::sin(lat).powi(2)).sqrt();
     [
-        (n + h_m) * lat.cos() * lon.cos(),
-        (n + h_m) * lat.cos() * lon.sin(),
-        (n * (1.0 - e2) + h_m) * lat.sin(),
+        (n + h_m) * libm::cos(lat) * libm::cos(lon),
+        (n + h_m) * libm::cos(lat) * libm::sin(lon),
+        (n * (1.0 - e2) + h_m) * libm::sin(lat),
     ]
 }
 
@@ -671,7 +671,7 @@ fn synthesize(sp3: &Sp3, position: [f64; 3], t_rx: f64) -> Vec<(String, f64)> {
         ];
         let range = norm(los);
         let up_component = los[0] * up[0] + los[1] * up[1] + los[2] * up[2];
-        let elevation_deg = (up_component / range).asin().to_degrees();
+        let elevation_deg = libm::asin(up_component / range).to_degrees();
         if elevation_deg < DGNSS_ELEVATION_MASK_DEG {
             continue;
         }

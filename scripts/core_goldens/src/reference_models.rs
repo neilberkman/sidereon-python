@@ -1087,7 +1087,7 @@ fn fits_and_reduced_orbit_section(fixtures: &Path) -> Value {
         mean_motion_rad_s: 1.4585e-4,
         h: 0.006,
         k: 0.008,
-        arg_perigee_rad: 0.006_f64.atan2(0.008),
+        arg_perigee_rad: libm::atan2(0.006, 0.008),
     };
     let offsets = [0.0, 900.0, 1800.0, 2700.0, 3600.0, 4500.0, 5400.0, 6300.0];
     let gcrs_samples: Vec<(f64, [f64; 3])> = offsets
