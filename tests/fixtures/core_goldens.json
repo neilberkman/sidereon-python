@@ -3455,7 +3455,28 @@
         ]
       ],
       "conjunction_count": 32,
+      "first_tca_s": "0x406ad8376bc83127",
+      "first_miss_km": "0x40a6ad4fbd9de06e",
+      "first_rel_pos_km": [
+        "0xc0a5617309d814f3",
+        "0xc08e3ab94bd8d000",
+        "0x3fec0fb563f3cc00"
+      ],
+      "first_rel_vel_km_s": [
+        "0x3ff10ad9da25b09c",
+        "0xc008230bcfaf0952",
+        "0xc027de80840ecf12"
+      ],
       "collision": [
+        "0x0000000000000000",
+        "0x40a6ad4fb68dcf5a",
+        "0x3fe7583943f68366",
+        "0x3f8bea124111f085"
+      ],
+      "fixed_step_conjunction_count": 32,
+      "fixed_step_first_tca_s": "0x406ad9c795d302ba",
+      "fixed_step_first_miss_km": "0x40a6ad4fb6062e27",
+      "fixed_step_collision": [
         "0x0000000000000000",
         "0x40a6ad4fb60629ef",
         "0x3fe758348dfc2be3",
