@@ -284,8 +284,12 @@ impl PyTcaScreeningConjunctionHit {
 /// Find local TCA candidates between two TLEs over a two-part Julian-date window.
 ///
 /// `window_start_jd` and `window_end_jd` are `(whole, fraction)` Julian dates.
-/// `coarse_step_seconds` brackets local range minima; each is refined to
-/// `time_tolerance_seconds`. Raises `SolveError` on TLE/SGP4 or finder failure.
+/// Both `coarse_step_seconds` and `time_tolerance_seconds` default to `0.0`,
+/// selecting Skyfield 1.54's TEME range-minima search (falling back to the
+/// fixed-step scan if a sample outside the window fails to propagate). Setting
+/// either control to a positive value selects the fixed-step scan, where a zero
+/// step uses `60.0` s and a zero tolerance uses `1.0e-3` s. Raises `SolveError`
+/// on TLE/SGP4 or finder failure.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -294,8 +298,8 @@ impl PyTcaScreeningConjunctionHit {
     secondary_line2,
     window_start_jd,
     window_end_jd,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_candidates(
@@ -328,8 +332,10 @@ fn find_tca_candidates(
 ///
 /// `hard_body_radius_km` and `method` drive the conjunction Pc module;
 /// `primary_covariance_km2` / `secondary_covariance_km2` are optional `(3, 3)`
-/// GCRS position covariances (each defaulting to the 1 km^2 identity). Raises
-/// `SolveError` on TLE/SGP4, finder, or Pc failure.
+/// GCRS position covariances (each defaulting to the 1 km^2 identity).
+/// `coarse_step_seconds` and `time_tolerance_seconds` default to `0.0`
+/// (Skyfield 1.54 TEME range minima; positive values select the fixed-step
+/// scan). Raises `SolveError` on TLE/SGP4, finder, or Pc failure.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -342,8 +348,8 @@ fn find_tca_candidates(
     method=PyPcMethod::FOSTER_EQUAL_AREA,
     primary_covariance_km2=None,
     secondary_covariance_km2=None,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions(
@@ -404,8 +410,8 @@ fn find_tca_conjunctions(
     max_steps=1_000_000,
     mu_km3_s2=None,
     process_noise=None,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions_with_propagated_covariance(
@@ -493,8 +499,8 @@ fn find_tca_conjunctions_with_propagated_covariance(
     window_start_jd,
     window_end_jd,
     miss_distance_threshold_km,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_candidates(
@@ -543,8 +549,8 @@ fn screen_tca_candidates(
     method=PyPcMethod::FOSTER_EQUAL_AREA,
     primary_covariance_km2=None,
     secondary_covariance_km2=None,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions(
@@ -608,8 +614,8 @@ fn screen_tca_conjunctions(
     max_steps=1_000_000,
     mu_km3_s2=None,
     process_noise=None,
-    coarse_step_seconds=60.0,
-    time_tolerance_seconds=1.0e-3,
+    coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
+    time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions_with_propagated_covariance(

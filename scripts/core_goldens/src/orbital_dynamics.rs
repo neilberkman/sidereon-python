@@ -890,15 +890,12 @@ fn covariance_transport() -> Value {
     let primary2 = "2 25544  51.6414 295.8524 0003435 262.6267 204.2868 15.54005638121106";
     let secondary2 = "2 25544  51.6414 100.0000 0003435 262.6267 010.0000 15.54005638121103";
     let covariance = diagonal_covariance([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10]);
-    let mut finder = TcaFinderOptions::default();
-    finder.coarse_step_seconds = 60.0;
-    finder.time_tolerance_seconds = 1e-3;
     let conjunctions = find_tca_conjunctions_with_propagated_covariance_from_tles(
         TcaTle::new(tle1, primary2),
         TcaTle::new(tle1, secondary2),
         JulianDate(2458303.0, 0.0),
         JulianDate(2458304.0, 0.0),
-        finder,
+        TcaFinderOptions::default(),
         TcaPropagatedCovariancePcOptions::new(
             0.02,
             PcMethod::FosterEqualArea,
@@ -907,13 +904,48 @@ fn covariance_transport() -> Value {
         ),
     )
     .unwrap();
-    let collision = conjunctions[0].collision_probability;
+    let first = conjunctions[0];
+    let collision = first.collision_probability;
+
+    let mut fixed_finder = TcaFinderOptions::default();
+    fixed_finder.coarse_step_seconds = 60.0;
+    fixed_finder.time_tolerance_seconds = 1e-3;
+    let fixed_conjunctions = find_tca_conjunctions_with_propagated_covariance_from_tles(
+        TcaTle::new(tle1, primary2),
+        TcaTle::new(tle1, secondary2),
+        JulianDate(2458303.0, 0.0),
+        JulianDate(2458304.0, 0.0),
+        fixed_finder,
+        TcaPropagatedCovariancePcOptions::new(
+            0.02,
+            PcMethod::FosterEqualArea,
+            covariance,
+            covariance,
+        ),
+    )
+    .unwrap();
+    let fixed_first = fixed_conjunctions[0];
+    let fixed_collision = fixed_first.collision_probability;
+
     json!({
         "position": hexes(&node.state.position_array()),
         "covariance": matrix_hex(node.covariance.as_matrix()),
         "interpolated": matrix_hex(ephemeris.covariance_at(90.0).unwrap().as_matrix()),
         "conjunction_count": conjunctions.len(),
+        "first_tca_s": hex(first.candidate.tca_seconds_since_window_start),
+        "first_miss_km": hex(first.candidate.miss_distance_km),
+        "first_rel_pos_km": hexes(&first.candidate.relative_position_km),
+        "first_rel_vel_km_s": hexes(&first.candidate.relative_velocity_km_s),
         "collision": hexes(&[collision.pc, collision.miss_km, collision.sigma_x_km, collision.sigma_z_km]),
+        "fixed_step_conjunction_count": fixed_conjunctions.len(),
+        "fixed_step_first_tca_s": hex(fixed_first.candidate.tca_seconds_since_window_start),
+        "fixed_step_first_miss_km": hex(fixed_first.candidate.miss_distance_km),
+        "fixed_step_collision": hexes(&[
+            fixed_collision.pc,
+            fixed_collision.miss_km,
+            fixed_collision.sigma_x_km,
+            fixed_collision.sigma_z_km,
+        ]),
     })
 }
 

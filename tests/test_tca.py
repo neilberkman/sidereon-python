@@ -131,6 +131,16 @@ def test_find_tca_conjunctions_with_propagated_covariance_is_pinned():
     golden = core_goldens()["orbital_dynamics"]["covariance_transport"]
     assert len(conjunctions) == golden["conjunction_count"]
     first = conjunctions[0]
+    assert first.candidate.tca_seconds_since_window_start == hex_to_f64(
+        golden["first_tca_s"]
+    )
+    assert first.candidate.miss_distance_km == hex_to_f64(golden["first_miss_km"])
+    assert list(first.candidate.relative_position_km) == [
+        hex_to_f64(value) for value in golden["first_rel_pos_km"]
+    ]
+    assert list(first.candidate.relative_velocity_km_s) == [
+        hex_to_f64(value) for value in golden["first_rel_vel_km_s"]
+    ]
     assert [first.pc, first.miss_km, first.sigma_x_km, first.sigma_z_km] == [
         hex_to_f64(value) for value in golden["collision"]
     ]
@@ -162,15 +172,224 @@ def test_screen_tca_conjunctions_with_propagated_covariance_matches_pairwise():
         hard_body_radius_km=0.02,
     )
 
-    assert len(hits) == len(pairwise) == 32
+    golden = core_goldens()["orbital_dynamics"]["covariance_transport"]
+    assert len(hits) == len(pairwise) == golden["conjunction_count"]
     hit = hits[0]
     assert hit.secondary_index == 0
     assert hit.conjunction.pc == pairwise[0].pc
-    assert hit.conjunction.miss_km == pytest.approx(2902.655685608501)
+    assert hit.conjunction.miss_km == hex_to_f64(golden["collision"][1])
     assert (
         hit.conjunction.candidate.tca_seconds_since_window_start
         == pairwise[0].candidate.tca_seconds_since_window_start
+        == hex_to_f64(golden["first_tca_s"])
     )
-    assert hit.conjunction.candidate.tca_seconds_since_window_start == pytest.approx(
-        214.80561343396204
+
+
+def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
+    sl1, sl2 = _secondary()
+    covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
+    golden = core_goldens()["orbital_dynamics"]["covariance_transport"]
+
+    default_tca = hex_to_f64(golden["first_tca_s"])
+    default_miss = hex_to_f64(golden["first_miss_km"])
+    default_pos = [hex_to_f64(value) for value in golden["first_rel_pos_km"]]
+    default_vel = [hex_to_f64(value) for value in golden["first_rel_vel_km_s"]]
+    default_collision = [hex_to_f64(value) for value in golden["collision"]]
+
+    fixed_tca = hex_to_f64(golden["fixed_step_first_tca_s"])
+    fixed_miss = hex_to_f64(golden["fixed_step_first_miss_km"])
+    fixed_collision = [hex_to_f64(value) for value in golden["fixed_step_collision"]]
+    assert default_tca != fixed_tca
+
+    # All six TCA entry points default to Skyfield 1.54 range minima (0.0, 0.0).
+    cand_default = sidereon.find_tca_candidates(
+        PRIMARY_L1, PRIMARY_L2, sl1, sl2, WINDOW_START, WINDOW_END
     )
+    cand_zero = sidereon.find_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        coarse_step_seconds=0.0,
+        time_tolerance_seconds=0.0,
+    )
+    conj_default = sidereon.find_tca_conjunctions(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        hard_body_radius_km=0.02,
+    )
+    prop_default = sidereon.find_tca_conjunctions_with_propagated_covariance(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        covariance0,
+        covariance0,
+        WINDOW_START,
+        WINDOW_END,
+        hard_body_radius_km=0.02,
+    )
+    screen_cand_default = sidereon.screen_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        [(sl1, sl2)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+    )
+    screen_conj_default = sidereon.screen_tca_conjunctions(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        [(sl1, sl2)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+        hard_body_radius_km=0.02,
+    )
+    screen_prop_default = sidereon.screen_tca_conjunctions_with_propagated_covariance(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        covariance0,
+        [(sl1, sl2, covariance0)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+        hard_body_radius_km=0.02,
+    )
+
+    for candidate in (
+        cand_default[0],
+        cand_zero[0],
+        conj_default[0].candidate,
+        prop_default[0].candidate,
+        screen_cand_default[0].candidate,
+        screen_conj_default[0].conjunction.candidate,
+        screen_prop_default[0].conjunction.candidate,
+    ):
+        assert candidate.tca_seconds_since_window_start == default_tca
+        assert candidate.miss_distance_km == default_miss
+        assert list(candidate.relative_position_km) == default_pos
+        assert list(candidate.relative_velocity_km_s) == default_vel
+
+    for conjunction in (prop_default[0], screen_prop_default[0].conjunction):
+        assert [
+            conjunction.pc,
+            conjunction.miss_km,
+            conjunction.sigma_x_km,
+            conjunction.sigma_z_km,
+        ] == default_collision
+
+    # Explicit positive controls select the fixed-step scan across all six entry points.
+    cand_fixed = sidereon.find_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+    cand_step_only = sidereon.find_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        coarse_step_seconds=60.0,
+    )
+    cand_tol_only = sidereon.find_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        time_tolerance_seconds=1.0e-3,
+    )
+    conj_fixed = sidereon.find_tca_conjunctions(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        WINDOW_START,
+        WINDOW_END,
+        hard_body_radius_km=0.02,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+    prop_fixed = sidereon.find_tca_conjunctions_with_propagated_covariance(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        sl1,
+        sl2,
+        covariance0,
+        covariance0,
+        WINDOW_START,
+        WINDOW_END,
+        hard_body_radius_km=0.02,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+    screen_cand_fixed = sidereon.screen_tca_candidates(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        [(sl1, sl2)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+    screen_conj_fixed = sidereon.screen_tca_conjunctions(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        [(sl1, sl2)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+        hard_body_radius_km=0.02,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+    screen_prop_fixed = sidereon.screen_tca_conjunctions_with_propagated_covariance(
+        PRIMARY_L1,
+        PRIMARY_L2,
+        covariance0,
+        [(sl1, sl2, covariance0)],
+        WINDOW_START,
+        WINDOW_END,
+        miss_distance_threshold_km=3000.0,
+        hard_body_radius_km=0.02,
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=1.0e-3,
+    )
+
+    assert len(prop_fixed) == golden["fixed_step_conjunction_count"]
+    for candidate in (
+        cand_fixed[0],
+        cand_step_only[0],
+        cand_tol_only[0],
+        conj_fixed[0].candidate,
+        prop_fixed[0].candidate,
+        screen_cand_fixed[0].candidate,
+        screen_conj_fixed[0].conjunction.candidate,
+        screen_prop_fixed[0].conjunction.candidate,
+    ):
+        assert candidate.tca_seconds_since_window_start == fixed_tca
+        assert candidate.miss_distance_km == fixed_miss
+
+    for conjunction in (prop_fixed[0], screen_prop_fixed[0].conjunction):
+        assert [
+            conjunction.pc,
+            conjunction.miss_km,
+            conjunction.sigma_x_km,
+            conjunction.sigma_z_km,
+        ] == fixed_collision
