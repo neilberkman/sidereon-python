@@ -436,6 +436,10 @@ impl PySp3Selection {
         )
     }
 
+    fn query_time_scale(&self) -> Option<crate::frames::PyTimeScale> {
+        crate::ephemeris::source_query_time_scale(&self.sp3)
+    }
+
     /// Interpolate `satellite` at a J2000-second epoch on the selected product.
     ///
     /// Delegates to the engine's `position_at_j2000_seconds`, so an exact

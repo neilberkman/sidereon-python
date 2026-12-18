@@ -2013,6 +2013,33 @@ impl PySbasCorrectedEphemeris {
         )
     }
 
+    fn query_time_scale(&self, py: Python<'_>) -> Option<PyTimeScale> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+            .with_mode(self.mode);
+        crate::ephemeris::source_query_time_scale(&source)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        py: Python<'_>,
+        satellite_id: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+            .with_mode(self.mode);
+        crate::ephemeris::source_velocity_selected_at_epoch_query(
+            &source,
+            satellite_id,
+            epoch,
+            selection_j2000_s,
+        )
+    }
+
     /// Return the active ionospheric grid for the selected GEO.
     fn iono_grid(&self, py: Python<'_>) -> Option<PySbasIonoGrid> {
         let broadcast = self.broadcast.borrow(py);
@@ -3038,6 +3065,31 @@ impl PySsrCorrectedEphemeris {
             satellite_id,
             epoch,
             position_ecef_m,
+        )
+    }
+
+    fn query_time_scale(&self, py: Python<'_>) -> Option<PyTimeScale> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = self.source(&broadcast, &store);
+        crate::ephemeris::source_query_time_scale(&source)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        py: Python<'_>,
+        satellite_id: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = self.source(&broadcast, &store);
+        crate::ephemeris::source_velocity_selected_at_epoch_query(
+            &source,
+            satellite_id,
+            epoch,
+            selection_j2000_s,
         )
     }
 }

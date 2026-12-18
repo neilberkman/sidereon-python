@@ -492,6 +492,11 @@ class Sp3:
     def clock_relativity_for_state_at_epoch_query(
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def rinex_spp_receive_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self, satellite: str, epoch: ExactEpochQuery, selection_j2000_s: float
+    ) -> list[float]: ...
     def state(self, satellite: str, epoch_index: int) -> Sp3State: ...
     def position_rtklib(self, satellite: str, epoch: RtklibEpoch) -> Sp3State: ...
     def transmit_state_rtklib(
@@ -922,7 +927,25 @@ class PreciseEphemerisSamples:
     def time_scale(self) -> TimeScale: ...
     @property
     def satellites(self) -> list[str]: ...
+    def velocity_selected_at_epoch_query(
+        self, satellite: str, epoch: ExactEpochQuery, selection_j2000_s: float
+    ) -> list[float]: ...
     def __repr__(self) -> str: ...
+
+class OrbitFitEstimator:
+    AUTO: OrbitFitEstimator
+    NORMALIZED_QR: OrbitFitEstimator
+    TRUST_REGION: OrbitFitEstimator
+    @staticmethod
+    def default() -> OrbitFitEstimator: ...
+    def __hash__(self) -> int: ...
+
+class TrustRegionSolve:
+    NALGEBRA_LU: TrustRegionSolve
+    OWNED_GAUSSIAN_FIRST_TIE: TrustRegionSolve
+    @staticmethod
+    def default() -> TrustRegionSolve: ...
+    def __hash__(self) -> int: ...
 
 class OrbitFitOptions:
     """Options controlling precise-orbit fitting."""
@@ -940,7 +963,17 @@ class OrbitFitOptions:
         min_ledger_samples: int = ...,
         drag: DragParameters | None = ...,
         space_weather_table: SpaceWeatherTable | None = ...,
+        estimator: OrbitFitEstimator = ...,
+        linear_solve: TrustRegionSolve | None = ...,
     ) -> None: ...
+    @staticmethod
+    def trust_region(
+        linear_solve: TrustRegionSolve = ...,
+    ) -> OrbitFitOptions: ...
+    @property
+    def estimator(self) -> OrbitFitEstimator: ...
+    @property
+    def linear_solve(self) -> TrustRegionSolve: ...
     @property
     def min_ledger_samples(self) -> int: ...
 
@@ -1290,6 +1323,10 @@ class PreciseEphemerisInterpolant:
     def clock_relativity_for_state_at_epoch_query(
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self, satellite: str, epoch: ExactEpochQuery, selection_j2000_s: float
+    ) -> list[float]: ...
     def observable_states_at_j2000_s(
         self,
         satellites: Sequence[str],
@@ -1346,6 +1383,10 @@ class PreciseInterpolantArtifact:
     def clock_relativity_for_state_at_epoch_query(
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self, satellite: str, epoch: ExactEpochQuery, selection_j2000_s: float
+    ) -> list[float]: ...
     def observable_states_at_j2000_s(
         self,
         satellites: Sequence[str],
@@ -4962,6 +5003,18 @@ class BroadcastEphemeris:
     def clock_relativity_for_state_at_epoch_query(
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def rinex_spp_receive_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self, satellite: str, epoch: ExactEpochQuery, selection_j2000_s: float
+    ) -> list[float]: ...
+    def record_velocity_at_epoch_query(
+        self,
+        satellite: str,
+        iode: int | None,
+        epoch: ExactEpochQuery,
+        selection_epoch: ExactEpochQuery,
+    ) -> list[float]: ...
     def __repr__(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
@@ -9627,6 +9680,11 @@ def solve_spp_batch_exact(
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
 ) -> list[SppSolution]: ...
+def rinex_spp_receive_time_scale(
+    source: Sp3 | BroadcastEphemeris,
+    *,
+    broadcast_context: BroadcastEphemeris | None = ...,
+) -> TimeScale | None: ...
 def spp_inputs_from_rinex_obs(
     source: Sp3 | BroadcastEphemeris,
     obs: RinexObs,
@@ -13308,6 +13366,7 @@ class Sp3Selection:
     def clock_relativity_for_state_at_epoch_query(
         self, satellite: str, epoch: ExactEpochQuery, position_ecef_m: Sequence[float]
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
     def __repr__(self) -> str: ...
 
 class FixSource:
@@ -20279,6 +20338,13 @@ class SbasCorrectedEphemeris:
         epoch: ExactEpochQuery,
         position_ecef_m: Sequence[float],
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self,
+        satellite_id: str,
+        epoch: ExactEpochQuery,
+        selection_j2000_s: float,
+    ) -> list[float]: ...
     def iono_grid(self) -> SbasIonoGrid | None: ...
 
 def decode_sbas_block(
@@ -20531,6 +20597,13 @@ class SsrCorrectedEphemeris:
         epoch: ExactEpochQuery,
         position_ecef_m: Sequence[float],
     ) -> ClockRelativity: ...
+    def query_time_scale(self) -> TimeScale | None: ...
+    def velocity_selected_at_epoch_query(
+        self,
+        satellite_id: str,
+        epoch: ExactEpochQuery,
+        selection_j2000_s: float,
+    ) -> list[float]: ...
     def corrected_state_checked(
         self, satellite_id: str, t_j2000_s: float
     ) -> tuple[tuple[list[float], float] | None, str | None]: ...
@@ -25595,19 +25668,58 @@ class GnssAttitudeEvaluation:
     @property
     def dyb(self) -> DybAxes | None: ...
 
+class GnssAttitudeProvider:
+    def __init__(self, law: GnssAttitudeLaw) -> None: ...
+    @property
+    def law(self) -> GnssAttitudeLaw: ...
+    def clear_cache(self) -> None: ...
+    def attitude(
+        self, trajectory: OrbitAttitudeTrajectory, t_s: float
+    ) -> GnssAttitude: ...
+    def evaluation(
+        self, trajectory: OrbitAttitudeTrajectory, t_s: float
+    ) -> GnssAttitudeEvaluation: ...
+    def attitude_batch(
+        self,
+        trajectory: OrbitAttitudeTrajectory,
+        epochs_s: Sequence[float] | npt.NDArray[np.float64],
+    ) -> list[GnssAttitude]: ...
+    def evaluation_batch(
+        self,
+        trajectory: OrbitAttitudeTrajectory,
+        epochs_s: Sequence[float] | npt.NDArray[np.float64],
+    ) -> list[GnssAttitudeEvaluation]: ...
+    def __repr__(self) -> str: ...
+
 class OrekitGnssAttitudeProvider:
     def __init__(self, law: GnssAttitudeLaw) -> None: ...
     def attitude(
         self, trajectory: OrbitAttitudeTrajectory, t_s: float
     ) -> GnssAttitudeEvaluation: ...
+    def attitude_batch(
+        self,
+        trajectory: OrbitAttitudeTrajectory,
+        epochs_s: Sequence[float] | npt.NDArray[np.float64],
+    ) -> list[GnssAttitudeEvaluation]: ...
     def __repr__(self) -> str: ...
 
+def gnss_attitude_batch(
+    law: GnssAttitudeLaw,
+    trajectory: OrbitAttitudeTrajectory,
+    epochs_s: Sequence[float] | npt.NDArray[np.float64],
+) -> list[GnssAttitude]: ...
 def gnss_attitude_with_turn_timing(
     law: GnssAttitudeLaw,
     trajectory: OrbitAttitudeTrajectory,
     t_s: float,
     timing: TurnTiming,
 ) -> GnssAttitudeEvaluation: ...
+def gnss_attitude_batch_with_turn_timing(
+    law: GnssAttitudeLaw,
+    trajectory: OrbitAttitudeTrajectory,
+    epochs_s: Sequence[float] | npt.NDArray[np.float64],
+    timing: TurnTiming,
+) -> list[GnssAttitudeEvaluation]: ...
 def orekit_earth_lighting_ratio_m(
     satellite_position_m: Sequence[float],
     sun_position_m: Sequence[float],

@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
+use numpy::PyReadonlyArray1;
 use pyo3::create_exception;
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::attitude::gnss::{self, AttitudeTrajectory, OrbitAttitudeTrajectory};
 use sidereon_core::astro::frames::{EarthOrientationProvider, TdbEarthOrientationProvider};
 use sidereon_core::orbit_scoring::DEFAULT_VELOCITY_HALF_STEP_S;
@@ -14,7 +15,7 @@ use crate::analytic::{PyBrouwerLyddanePropagator, PyEcksteinHechlerPropagator};
 use crate::de::PyDeEphemeris;
 use crate::earth_orientation::PyIers2010EarthOrientationProvider;
 use crate::ephemeris::{parse_sat, PySp3};
-use crate::marshal::PyGnssSystem;
+use crate::marshal::{aligned_f64_copy, PyGnssSystem};
 use crate::orbit_scoring::{orbit_score_error, PyOrbitSource};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::variational::PyDenseOutput;
@@ -1005,6 +1006,109 @@ impl PyGnssAttitudeEvaluation {
     }
 }
 
+fn extract_epochs_s(epochs_s: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
+    if let Ok(array) = epochs_s.extract::<PyReadonlyArray1<'_, f64>>() {
+        let aligned = aligned_f64_copy(&array)?;
+        let array = aligned.as_ref().unwrap_or(&array);
+        return Ok(array.as_array().iter().copied().collect());
+    }
+    epochs_s.extract::<Vec<f64>>()
+}
+
+/// GNSS attitude evaluator with a turn cache for geometric turn timing.
+#[pyclass(module = "sidereon._sidereon", name = "GnssAttitudeProvider")]
+pub struct PyGnssAttitudeProvider {
+    inner: gnss::GnssAttitudeProvider,
+}
+
+#[pymethods]
+impl PyGnssAttitudeProvider {
+    /// Create a provider for `law` with an empty turn cache.
+    #[new]
+    fn new(law: &PyGnssAttitudeLaw) -> Self {
+        Self {
+            inner: gnss::GnssAttitudeProvider::new(law.0),
+        }
+    }
+
+    /// The attitude law configured on this provider.
+    #[getter]
+    fn law(&self) -> PyGnssAttitudeLaw {
+        PyGnssAttitudeLaw(*self.inner.law())
+    }
+
+    /// Clear all cached half-orbit and turn solutions.
+    fn clear_cache(&mut self) {
+        self.inner.clear_cache();
+    }
+
+    /// Evaluate attitude at `t_s` (TDB seconds past J2000), reusing solved turn windows.
+    fn attitude(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        t_s: f64,
+    ) -> PyResult<PyGnssAttitude> {
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .attitude(&trajectory, t_s)
+                .map(PyGnssAttitude)
+                .map_err(attitude_error)
+        })
+    }
+
+    /// Evaluate attitude as `GnssAttitudeEvaluation` at `t_s`, reusing solved turn windows.
+    fn evaluation(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        t_s: f64,
+    ) -> PyResult<PyGnssAttitudeEvaluation> {
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .evaluation(&trajectory, t_s)
+                .map(PyGnssAttitudeEvaluation)
+                .map_err(attitude_error)
+        })
+    }
+
+    /// Evaluate attitude at every epoch in `epochs_s`, reusing solved turn windows.
+    fn attitude_batch(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        epochs_s: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyGnssAttitude>> {
+        let epochs = extract_epochs_s(epochs_s)?;
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .attitude_batch(&trajectory, &epochs)
+                .map(|rows| rows.into_iter().map(PyGnssAttitude).collect())
+                .map_err(attitude_error)
+        })
+    }
+
+    /// Evaluate `GnssAttitudeEvaluation` at every epoch in `epochs_s`, reusing solved turn windows.
+    fn evaluation_batch(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        epochs_s: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyGnssAttitudeEvaluation>> {
+        let epochs = extract_epochs_s(epochs_s)?;
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .evaluation_batch(&trajectory, &epochs)
+                .map(|rows| rows.into_iter().map(PyGnssAttitudeEvaluation).collect())
+                .map_err(attitude_error)
+        })
+    }
+
+    fn __repr__(&self) -> String {
+        format!("{:?}", self.inner)
+    }
+}
+
 /// Stateful GNSS attitude provider retaining Orekit 13.1.10's turn-span cache across calls.
 #[pyclass(module = "sidereon._sidereon", name = "OrekitGnssAttitudeProvider")]
 pub struct PyOrekitGnssAttitudeProvider {
@@ -1032,6 +1136,22 @@ impl PyOrekitGnssAttitudeProvider {
             self.inner
                 .attitude(&trajectory, t_s)
                 .map(PyGnssAttitudeEvaluation)
+                .map_err(attitude_error)
+        })
+    }
+
+    /// Evaluate attitude at every epoch in `epochs_s`, retaining Orekit's turn spans across calls.
+    fn attitude_batch(
+        &mut self,
+        py: Python<'_>,
+        trajectory: &PyOrbitAttitudeTrajectory,
+        epochs_s: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<PyGnssAttitudeEvaluation>> {
+        let epochs = extract_epochs_s(epochs_s)?;
+        trajectory.with_core(py, |trajectory| {
+            self.inner
+                .attitude_batch(&trajectory, &epochs)
+                .map(|rows| rows.into_iter().map(PyGnssAttitudeEvaluation).collect())
                 .map_err(attitude_error)
         })
     }
@@ -1273,6 +1393,22 @@ fn gnss_attitude(
     })
 }
 
+/// Evaluate a GNSS yaw law in GCRF at every epoch in `epochs_s`, reusing solved geometric turns.
+#[pyfunction]
+fn gnss_attitude_batch(
+    py: Python<'_>,
+    law: &PyGnssAttitudeLaw,
+    trajectory: &PyOrbitAttitudeTrajectory,
+    epochs_s: &Bound<'_, PyAny>,
+) -> PyResult<Vec<PyGnssAttitude>> {
+    let epochs = extract_epochs_s(epochs_s)?;
+    trajectory.with_core(py, |trajectory| {
+        gnss::gnss_attitude_batch(&law.0, &trajectory, &epochs)
+            .map(|rows| rows.into_iter().map(PyGnssAttitude).collect())
+            .map_err(attitude_error)
+    })
+}
+
 /// Evaluate a GNSS yaw law in GCRF at TDB seconds past J2000 with explicit turn timing.
 #[pyfunction]
 fn gnss_attitude_with_turn_timing(
@@ -1285,6 +1421,23 @@ fn gnss_attitude_with_turn_timing(
     trajectory.with_core(py, |trajectory| {
         gnss::gnss_attitude_with_turn_timing(&law.0, &trajectory, t_s, timing.into())
             .map(PyGnssAttitudeEvaluation)
+            .map_err(attitude_error)
+    })
+}
+
+/// Evaluate a GNSS yaw law in GCRF at every epoch in `epochs_s` with explicit turn timing.
+#[pyfunction]
+fn gnss_attitude_batch_with_turn_timing(
+    py: Python<'_>,
+    law: &PyGnssAttitudeLaw,
+    trajectory: &PyOrbitAttitudeTrajectory,
+    epochs_s: &Bound<'_, PyAny>,
+    timing: PyTurnTiming,
+) -> PyResult<Vec<PyGnssAttitudeEvaluation>> {
+    let epochs = extract_epochs_s(epochs_s)?;
+    trajectory.with_core(py, |trajectory| {
+        gnss::gnss_attitude_batch_with_turn_timing(&law.0, &trajectory, &epochs, timing.into())
+            .map(|rows| rows.into_iter().map(PyGnssAttitudeEvaluation).collect())
             .map_err(attitude_error)
     })
 }
@@ -1311,12 +1464,15 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGnssAttitude>()?;
     m.add_class::<PyTurnTiming>()?;
     m.add_class::<PyGnssAttitudeEvaluation>()?;
+    m.add_class::<PyGnssAttitudeProvider>()?;
     m.add_class::<PyOrekitGnssAttitudeProvider>()?;
     m.add_class::<PyOrbitAttitudeTrajectory>()?;
     m.add_function(wrap_pyfunction!(nominal_yaw, m)?)?;
     m.add_function(wrap_pyfunction!(dyb_axes, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_attitude, m)?)?;
+    m.add_function(wrap_pyfunction!(gnss_attitude_batch, m)?)?;
     m.add_function(wrap_pyfunction!(gnss_attitude_with_turn_timing, m)?)?;
+    m.add_function(wrap_pyfunction!(gnss_attitude_batch_with_turn_timing, m)?)?;
     m.add_function(wrap_pyfunction!(gps_iia_default_yaw_rate_rad_s, m)?)?;
     m.add(
         "GPS_IIA_DEFAULT_YAW_BIAS_RAD",

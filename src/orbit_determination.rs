@@ -6,13 +6,15 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use sidereon_core::astro::frames::orientation::TdbEarthOrientationProvider;
+use sidereon_core::astro::math::least_squares::TrustRegionSolve;
 use sidereon_core::orbit_determination::{
     fit_all_sp3_ecef_precise_orbits as core_fit_all_sp3_ecef_precise_orbits,
     fit_precise_ephemeris_sample_orbit as core_fit_precise_ephemeris_sample_orbit,
     fit_sp3_ecef_precise_orbit as core_fit_sp3_ecef_precise_orbit,
     fit_sp3_ecef_precise_orbits as core_fit_sp3_ecef_precise_orbits,
     fit_sp3_precise_orbit as core_fit_sp3_precise_orbit, OrbitArcSpan, OrbitFitCovariance,
-    OrbitFitOptions, OrbitFitReport, OrbitFitSolution, OrbitResidualLedger, OrbitResidualStats,
+    OrbitFitEstimator, OrbitFitOptions, OrbitFitReport, OrbitFitSolution, OrbitResidualLedger,
+    OrbitResidualStats,
 };
 use sidereon_core::GnssSatelliteId;
 
@@ -37,6 +39,111 @@ fn parse_satellites(tokens: &[String]) -> PyResult<Vec<GnssSatelliteId>> {
 
 fn to_orbit_fit_err<E: std::fmt::Display>(err: E) -> PyErr {
     PyValueError::new_err(err.to_string())
+}
+
+/// Least-squares estimator for a state-only precise-orbit fit.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "OrbitFitEstimator",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyOrbitFitEstimator {
+    /// Try normalized QR and fall back to trust region on failure.
+    AUTO,
+    /// Orekit normalized Gauss-Newton QR with six Cartesian drivers.
+    NORMALIZED_QR,
+    /// Levenberg-damped finite-difference trust-region solver.
+    TRUST_REGION,
+}
+
+#[pymethods]
+impl PyOrbitFitEstimator {
+    /// Core default orbit-fit estimator.
+    #[staticmethod]
+    fn default() -> PyResult<Self> {
+        OrbitFitEstimator::default().try_into()
+    }
+
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyOrbitFitEstimator> for OrbitFitEstimator {
+    fn from(value: PyOrbitFitEstimator) -> Self {
+        match value {
+            PyOrbitFitEstimator::AUTO => Self::Auto,
+            PyOrbitFitEstimator::NORMALIZED_QR => Self::NormalizedQr,
+            PyOrbitFitEstimator::TRUST_REGION => Self::TrustRegion,
+        }
+    }
+}
+
+impl TryFrom<OrbitFitEstimator> for PyOrbitFitEstimator {
+    type Error = PyErr;
+
+    fn try_from(value: OrbitFitEstimator) -> PyResult<Self> {
+        match value {
+            OrbitFitEstimator::Auto => Ok(Self::AUTO),
+            OrbitFitEstimator::NormalizedQr => Ok(Self::NORMALIZED_QR),
+            OrbitFitEstimator::TrustRegion => Ok(Self::TRUST_REGION),
+            _ => Err(PyValueError::new_err("unsupported OrbitFitEstimator value")),
+        }
+    }
+}
+
+/// Dense subproblem linear solver used by the trust-region orbit-fit estimator.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TrustRegionSolve",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyTrustRegionSolve {
+    /// Dense nalgebra LU factorization.
+    NALGEBRA_LU,
+    /// Fixed-order Gaussian elimination with partial pivoting.
+    OWNED_GAUSSIAN_FIRST_TIE,
+}
+
+#[pymethods]
+impl PyTrustRegionSolve {
+    /// Core default trust-region linear solver.
+    #[staticmethod]
+    fn default() -> Self {
+        TrustRegionSolve::default().into()
+    }
+
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyTrustRegionSolve> for TrustRegionSolve {
+    fn from(value: PyTrustRegionSolve) -> Self {
+        match value {
+            PyTrustRegionSolve::NALGEBRA_LU => Self::NalgebraLu,
+            PyTrustRegionSolve::OWNED_GAUSSIAN_FIRST_TIE => Self::OwnedGaussianFirstTie,
+        }
+    }
+}
+
+impl From<TrustRegionSolve> for PyTrustRegionSolve {
+    fn from(value: TrustRegionSolve) -> Self {
+        match value {
+            TrustRegionSolve::NalgebraLu => Self::NALGEBRA_LU,
+            TrustRegionSolve::OwnedGaussianFirstTie => Self::OWNED_GAUSSIAN_FIRST_TIE,
+        }
+    }
 }
 
 /// Options controlling precise-orbit fitting.
@@ -68,6 +175,8 @@ impl PyOrbitFitOptions {
         min_ledger_samples=3,
         drag=None,
         space_weather_table=None,
+        estimator=PyOrbitFitEstimator::AUTO,
+        linear_solve=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -83,8 +192,14 @@ impl PyOrbitFitOptions {
         min_ledger_samples: usize,
         drag: Option<Py<PyDragParameters>>,
         space_weather_table: Option<Py<PySpaceWeatherTable>>,
+        estimator: PyOrbitFitEstimator,
+        linear_solve: Option<PyTrustRegionSolve>,
     ) -> Self {
         let mut inner = OrbitFitOptions::default();
+        inner.estimator = estimator.into();
+        if let Some(linear_solve) = linear_solve {
+            inner.linear_solve = linear_solve.into();
+        }
         if let Some(force_model) = force_model {
             inner.force_model = force_model.inner();
         }
@@ -99,6 +214,27 @@ impl PyOrbitFitOptions {
         inner.drag = drag.map(|value| value.borrow(py).inner());
         inner.space_weather = space_weather_table.map(|value| value.borrow(py).source());
         Self { inner }
+    }
+
+    /// Select the damped finite-difference trust-region fit and its default settings.
+    #[staticmethod]
+    #[pyo3(signature = (linear_solve=PyTrustRegionSolve::OWNED_GAUSSIAN_FIRST_TIE))]
+    fn trust_region(linear_solve: PyTrustRegionSolve) -> Self {
+        Self {
+            inner: OrbitFitOptions::trust_region(linear_solve.into()),
+        }
+    }
+
+    /// Estimator selection and recovery policy.
+    #[getter]
+    fn estimator(&self) -> PyResult<PyOrbitFitEstimator> {
+        self.inner.estimator.try_into()
+    }
+
+    /// Dense subproblem linear solver used by the trust-region estimator.
+    #[getter]
+    fn linear_solve(&self) -> PyTrustRegionSolve {
+        self.inner.linear_solve.into()
     }
 
     /// Minimum residual count before a ledger entry is no longer low sample count.
@@ -460,6 +596,8 @@ fn fit_precise_ephemeris_sample_orbit(
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyOrbitFitEstimator>()?;
+    m.add_class::<PyTrustRegionSolve>()?;
     m.add_class::<PyOrbitFitOptions>()?;
     m.add_class::<PyOrbitFitCovariance>()?;
     m.add_class::<PyOrbitFitSolution>()?;

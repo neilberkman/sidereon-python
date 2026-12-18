@@ -47,7 +47,9 @@ use sidereon_core::ephemeris::{
     SpeedBound, StencilExtent, UnusableSampleReason, WindowContinuityDecision,
     WindowContinuityVerdict,
 };
-use sidereon_core::positioning::{ClockRelativity as CoreClockRelativity, EphemerisSource};
+use sidereon_core::positioning::{
+    ClockRelativity as CoreClockRelativity, EphemerisSource, RinexSppAssemblySource,
+};
 use sidereon_core::DigestProvenance;
 use sidereon_core::Error as CoreError;
 use sidereon_core::GnssSatelliteId;
@@ -208,6 +210,26 @@ pub(crate) fn source_clock_relativity_at_epoch_query<Source: EphemerisSource + ?
             position_ecef_m,
         ),
     })
+}
+
+pub(crate) fn source_query_time_scale<Source: EphemerisSource + ?Sized>(
+    source: &Source,
+) -> Option<PyTimeScale> {
+    source.query_time_scale().map(Into::into)
+}
+
+pub(crate) fn source_velocity_selected_at_epoch_query<
+    Source: ObservableEphemerisSource + ?Sized,
+>(
+    source: &Source,
+    satellite_id: &str,
+    epoch: &PyExactEpochQuery,
+    selection_j2000_s: f64,
+) -> PyResult<[f64; 3]> {
+    let satellite = parse_sat(satellite_id)?;
+    source
+        .velocity_selected_at_epoch_query(satellite, &epoch.inner, selection_j2000_s)
+        .map_err(observable_state_batch_error)
 }
 
 pub(crate) fn ephemeris_source_query_error(error: sidereon_core::Error) -> PyErr {
@@ -1290,6 +1312,23 @@ impl PySp3 {
         position_ecef_m: [f64; 3],
     ) -> PyResult<PyClockRelativity> {
         source_clock_relativity_at_epoch_query(&self.inner, satellite, epoch, position_ecef_m)
+    }
+
+    fn query_time_scale(&self) -> Option<PyTimeScale> {
+        source_query_time_scale(&self.inner)
+    }
+
+    fn rinex_spp_receive_time_scale(&self) -> Option<PyTimeScale> {
+        self.inner.rinex_spp_receive_time_scale().map(Into::into)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        satellite: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        source_velocity_selected_at_epoch_query(&self.inner, satellite, epoch, selection_j2000_s)
     }
 
     /// The exact parsed state of `satellite` at the record with index
@@ -3127,6 +3166,15 @@ impl PyPreciseEphemerisSamples {
         self.inner.satellites().map(|sat| sat.to_string()).collect()
     }
 
+    fn velocity_selected_at_epoch_query(
+        &self,
+        satellite: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        source_velocity_selected_at_epoch_query(&self.inner, satellite, epoch, selection_j2000_s)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "PreciseEphemerisSamples(satellites={})",
@@ -3314,6 +3362,19 @@ impl PyPreciseEphemerisInterpolant {
         position_ecef_m: [f64; 3],
     ) -> PyResult<PyClockRelativity> {
         source_clock_relativity_at_epoch_query(&self.inner, satellite, epoch, position_ecef_m)
+    }
+
+    fn query_time_scale(&self) -> Option<PyTimeScale> {
+        source_query_time_scale(&self.inner)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        satellite: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        source_velocity_selected_at_epoch_query(&self.inner, satellite, epoch, selection_j2000_s)
     }
 
     /// Evaluate ECEF states for parallel satellite and epoch arrays.
@@ -3527,6 +3588,19 @@ impl PyPreciseInterpolantArtifact {
         position_ecef_m: [f64; 3],
     ) -> PyResult<PyClockRelativity> {
         source_clock_relativity_at_epoch_query(&self.inner, satellite, epoch, position_ecef_m)
+    }
+
+    fn query_time_scale(&self) -> Option<PyTimeScale> {
+        source_query_time_scale(&self.inner)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        satellite: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        source_velocity_selected_at_epoch_query(&self.inner, satellite, epoch, selection_j2000_s)
     }
 
     /// Evaluate ECEF states for parallel satellite and epoch arrays.
