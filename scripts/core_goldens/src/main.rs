@@ -46,7 +46,7 @@ use sidereon_core::ppp_corrections::{
     build as build_ppp_corrections, CivilDateTime, PppCorrectionEpoch, PppCorrectionObservation,
     PppCorrectionsOptions, SatelliteAntenna, SatelliteAntennaFrequency, SatelliteAntennaOptions,
 };
-use sidereon_core::quality::SolutionValidationOptions;
+use sidereon_core::quality::{raim_for_solution, RaimOptions, SolutionValidationOptions};
 use sidereon_core::scenario::{simulate_scenario, Scenario};
 use sidereon_core::velocity::{
     range_rate_to_doppler, solve as solve_velocity, VelocityObservable, VelocityObservation,
@@ -237,12 +237,24 @@ fn consistent(sp3: &Sp3, trace: &Trace) -> Value {
         observations = next;
     }
     let (max_residual, observations, solution) = best.expect("at least one round");
+    let mut raim_options = RaimOptions::default();
+    raim_options.p_fa = 0.01;
+    let raim = raim_for_solution(&solution, &raim_options).expect("consistent RAIM");
     json!({
         "satellites": observations.iter().map(|(sat, _)| sat.clone()).collect::<Vec<_>>(),
         "pseudoranges_m": hexes(&observations.iter().map(|(_, p)| *p).collect::<Vec<_>>()),
         "position_m": hexes(&position(&solution)),
         "rx_clock_s": hex(solution.rx_clock_s),
         "max_residual_m": max_residual,
+        "raim_pfa_001": {
+            "test_statistic": hex(raim.test_statistic),
+            "threshold": raim.threshold.map(hex),
+            "normalized_residuals": raim
+                .normalized_residuals
+                .iter()
+                .map(|(sat, value)| (sat.clone(), hex(*value)))
+                .collect::<serde_json::Map<String, Value>>(),
+        },
     })
 }
 
@@ -346,6 +358,12 @@ fn robust_faults(sp3: &Sp3, trace: &Trace, consistent: &Value) -> Value {
         eprintln!("{report}");
     }
 
+    let g08_static = spp(
+        sp3,
+        &robust_scenario_inputs(trace, &observations, "G08", None),
+    );
+    let g08_static_raim =
+        raim_for_solution(&g08_static, &RaimOptions::default()).expect("G08 static RAIM");
     let g08 = spp(
         sp3,
         &robust_scenario_inputs(trace, &observations, "G08", Some(RobustConfig::default())),
@@ -353,6 +371,15 @@ fn robust_faults(sp3: &Sp3, trace: &Trace, consistent: &Value) -> Value {
     json!({
         "bias_m": ROBUST_BIAS_M,
         "redundancy": Value::Object(redundancy),
+        "g08_static_raim": {
+            "test_statistic": hex(g08_static_raim.test_statistic),
+            "threshold": g08_static_raim.threshold.map(hex),
+            "normalized_residuals": g08_static_raim
+                .normalized_residuals
+                .iter()
+                .map(|(sat, value)| (sat.clone(), hex(*value)))
+                .collect::<serde_json::Map<String, Value>>(),
+        },
         "g08_robust_default": {
             "position_m": hexes(&position(&g08)),
             "rx_clock_s": hex(g08.rx_clock_s),
