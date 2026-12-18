@@ -11,13 +11,13 @@ implementation; frames and time check against Skyfield and IERS; the
 positioning stack checks against IGS products), so the numbers match the
 sources the field already trusts.
 
-The wheel links the published Sidereon 4.4.0 engine statically. Installing
+The wheel links the published Sidereon 4.5.0 engine statically. Installing
 the wheel includes the native extension.
 
 ## Install
 
 ```
-pip install sidereon==4.4.0
+pip install sidereon==4.5.0
 ```
 
 ```python
@@ -178,11 +178,14 @@ The Python package mirrors the full breadth of the engine.
   precise ephemerides (including terrestrial-frame SP3 products through the
   Earth-orientation chain) with a per-satellite residual ledger, and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.
-- **GNSS positioning:** single-point positioning (SPP) with RTKLIB's
-  weighted least-squares step on the settled satellite selection,
+- **GNSS positioning:** single-point positioning (SPP) with RTKLIB demo5
+  `pntpos` (`estpos`) iteration and `estvel` Doppler velocity,
   `solve_static` multi-epoch static positioning with covariance,
-  RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`
-  and `solve_spp_from_rinex_obs`), leave-one-out redundancy diagnostics, and
+  RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`,
+  `solve_spp_from_rinex_obs`, and `rinex_spp_receive_time_scale`) converting
+  non-GPS observation scales into GPS and product time (reporting undefined
+  receive epochs via `UndefinedReceiveTime`), leave-one-out redundancy
+  diagnostics, and
   robust weighting, RTK (float and fixed), PPP (float and fixed), static PPP
   temporal-correlation covariance, selectable PPP estimator strategies,
   dual-frequency TEC estimation and cycle-slip-aware epoch preparation,
@@ -274,7 +277,10 @@ The Python package mirrors the full breadth of the engine.
   models, top-level SBAS/SSR decode and SSR store helpers, and NTRIP
   client stream handling.
 - **Ephemeris and time:** broadcast ephemeris and precise SP3 products (full
-  header descriptors, clocks kept beside missing orbits, and a writer that
+  header descriptors, clocks kept beside missing orbits, query time-scale
+  inspection via `query_time_scale`, split-epoch velocity queries via
+  `velocity_selected_at_epoch_query` and
+  `BroadcastEphemeris.record_velocity_at_epoch_query`, and a writer that
   raises a typed `Sp3WriteError` rather than round a value; see
   `docs/sp3.md`), JPL SPK (DAF/.bsp) kernels, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
@@ -300,7 +306,9 @@ The Python package mirrors the full breadth of the engine.
   fields with common-mode removal, and repeating-geometry (sidereal)
   filtering.
 - **Geometry and events:** reference frames, geodetic and ECEF conversions,
-  look angles, eclipse, conjunction screening with collision probability, and
+  look angles, eclipse, conjunction screening (Skyfield 1.54 range minima for
+  TCA, Orekit 13.1.10 encounter frames, and `Alfano2005` collision
+  probability), and
   angular geometry (separation, position angle, phase angle, beta angle).
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
@@ -408,7 +416,10 @@ axes. Use `gnss_attitude_with_turn_timing` with `TurnTiming` (`GEOMETRIC` or
 `nominal_yaw_rad` and `orbit_angle_rad` are `None` where undefined while the
 law still supplies a finite orientation. For sequential evaluations that
 retain Orekit's turn-span cache across calls, construct a stateful
-`OrekitGnssAttitudeProvider(law)` and call `provider.attitude(trajectory, t_s)`.
+`OrekitGnssAttitudeProvider(law)` and call `provider.attitude(trajectory, t_s)`
+or `provider.attitude_batch(trajectory, epochs_s)`. For multi-epoch geometric
+evaluation with cached turn windows, use `GnssAttitudeProvider(law)`,
+`gnss_attitude_batch`, or `gnss_attitude_batch_with_turn_timing`.
 Build an `OrbitAttitudeTrajectory` from SP3, broadcast navigation, an orbit-scoring
 source, an Eckstein–Hechler or Brouwer–Lyddane propagator, or DP54 dense
 output. For dense output, set `dense_output=True` and
@@ -482,7 +493,10 @@ An explicit `integrator="dp54"` or `Integrator.DP54` selects the adaptive
 using `Integrator.DP54`, `IntegratorOptions(dense_output=True)` selects the
 5(4) method and makes `PropagationResult.dense` available.
 The inertial and SP3 orbit-parameter fits accept `additional_forces` through
-`OrbitParameterFitOptions`. The default normalized-QR Gauss–Newton
+`OrbitParameterFitOptions`. State-only precise orbit fits (`OrbitFitOptions`)
+select between automatic fallback, Orekit 13.1.10 normalized QR, and damped
+trust-region estimation via `OrbitFitEstimator` (`AUTO`, `NORMALIZED_QR`,
+`TRUST_REGION`) and `OrbitFitOptions.trust_region(linear_solve=...)`. The default normalized-QR Gauss–Newton
 estimator uses Dormand–Prince 8(5,3) (DP853) to reproduce Orekit 13.1.10's
 `BatchLSEstimator` with matching force models and ephemerides. Its defaults are
 `abs_tol=1.0e-6 / 1000.0` km (a `1.0e-6` m position tolerance),
@@ -630,7 +644,7 @@ See the live demo and docs at [sidereon.dev](https://sidereon.dev).
 
 For contributors: `pip install maturin`, then `maturin develop` from the repo.
 For tests, set `SIDEREON_CORE_FIXTURES` to
-`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.4.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.4.0).
+`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.5.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.5.0).
 
 ## License
 
