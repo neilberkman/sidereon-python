@@ -43,7 +43,8 @@ All notable changes to the Sidereon Python interface are documented here.
 - Use the published engine crates `sidereon` 4.5.0, `sidereon-core` 4.5.0, and
   `trust-region-least-squares` 0.13.0.
 - Default single-point positioning (`solve_spp`, `solve_spp_exact`,
-  `solve_spp_batch`, `solve_spp_batch_exact`, `solve_spp_from_rinex_obs`,
+  `solve_spp_batch`, `solve_spp_batch_exact`, `solve_broadcast`,
+  `solve_with_fallback`, `solve_spp_from_rinex_obs`,
   `solve_spp_with_doppler_velocity`, solves built from
   `spp_inputs_from_rtcm_msm`, and dependent validation, fusion, and PPP
   initialization paths) uses RTKLIB demo5 `pntpos` (`estpos`) iteration with
@@ -51,12 +52,9 @@ All notable changes to the Sidereon Python interface are documented here.
   GDOP checking (`<= 30`) on native broadcast and precise placement, pre-update
   DOP reporting, and RTKLIB precise placement (`EPHOPT_PREC`) when solving SP3
   products with broadcast context.
-- Without robust reweighting, `qc_fde_broadcast` and `fde_broadcast` (and
-  `solve_spp_robust_fde` on `BroadcastEphemeris` with robust weighting
-  disabled) directly use RTKLIB demo5 `estpos` and `raim_fde`; with precise
-  placement (`qc_fde` and `solve_spp_robust_fde` on `Sp3`), the solver places
-  the epoch once and retains the placed states and variances across exclusion
-  candidates.
+- Without robust reweighting (`config.robust` omitted or `max_outer == 1`),
+  `qc_fde_broadcast` and `fde_broadcast` directly use RTKLIB demo5 `estpos` and
+  `raim_fde` for the full solve and leave-one-out search.
 - `raim_for_solution` under `RaimWeights.solution()` matches the last pre-update
   residuals by satellite ID, whitens them with the current variances, and uses
   RTKLIB `valsol`'s reverse-order dot product.
@@ -82,11 +80,12 @@ All notable changes to the Sidereon Python interface are documented here.
   `source_dop`, and `source_crlb` follow SciPy 1.18.0 `least_squares` with
   Jacobian column scaling, non-contracted netlib arithmetic,
   bounding-box-midpoint seed scoring, and column-scaled SVD rank tests.
-- `dgnss_solve`, `dgnss_pseudorange_corrections`, and
-  `solve_static_reference_station_rinex` place base codes with RTKLIB `satposs`
-  two-step `timeadd` arithmetic, use raw rover codes in multi-epoch code mode,
-  use Skyfield 1.54 geodetic coordinates and RTKLIB `covenu` covariance
-  rotation for carrier baselines, and sum residual RMS pairwise.
+- `dgnss_solve` and `solve_static_reference_station_rinex` place base codes
+  with RTKLIB `satposs` two-step `timeadd` arithmetic; in
+  `solve_static_reference_station_rinex`, multi-epoch code mode places rover
+  satellites from raw rover codes, carrier baselines use Skyfield 1.54 geodetic
+  coordinates and RTKLIB `covenu` covariance rotation, and per-epoch residual
+  RMS sums squared residuals pairwise.
 - State-only precise orbit fits (`fit_sp3_precise_orbit`,
   `fit_sp3_ecef_precise_orbit`, and `fit_sp3_ecef_precise_orbits`) default to
   Orekit 13.1.10 `BatchLSEstimator` normalized QR with Dormand–Prince 8(5,3)
