@@ -237,6 +237,16 @@ pub(crate) fn rinex_spp_detail<'py>(
         RinexSppError::MissingApproxPosition => {
             detail.set_item("kind", "missing_approx_position")?;
         }
+        RinexSppError::UndefinedReceiveTime {
+            epoch_index,
+            observation_scale,
+            target_scale,
+        } => {
+            detail.set_item("kind", "undefined_receive_time")?;
+            detail.set_item("epoch_index", epoch_index)?;
+            detail.set_item("observation_scale", observation_scale.abbrev())?;
+            detail.set_item("target_scale", target_scale.abbrev())?;
+        }
         _ => detail.set_item("kind", "unknown")?,
     }
     Ok(detail)

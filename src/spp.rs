@@ -1607,6 +1607,23 @@ fn with_source<T>(
     ))
 }
 
+/// Time scale of the receive epochs RINEX SPP assembly gives the solve for `source`.
+#[pyfunction]
+#[pyo3(signature = (source, *, broadcast_context=None))]
+fn rinex_spp_receive_time_scale(
+    source: &Bound<'_, PyAny>,
+    broadcast_context: Option<&PyBroadcastEphemeris>,
+) -> PyResult<Option<crate::frames::PyTimeScale>> {
+    use sidereon_core::positioning::RinexSppAssemblySource;
+
+    with_source(
+        source,
+        broadcast_context,
+        |source| Ok(source.rinex_spp_receive_time_scale().map(Into::into)),
+        |source| Ok(source.rinex_spp_receive_time_scale().map(Into::into)),
+    )
+}
+
 /// Assemble RINEX OBS epochs into SPP solve inputs.
 #[pyfunction]
 #[pyo3(signature = (source, obs, options=None, *, broadcast_context=None))]
@@ -2013,6 +2030,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solve_spp_exact, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_batch, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_batch_exact, m)?)?;
+    m.add_function(wrap_pyfunction!(rinex_spp_receive_time_scale, m)?)?;
     m.add_function(wrap_pyfunction!(spp_inputs_from_rinex_obs, m)?)?;
     m.add_function(wrap_pyfunction!(spp_inputs_from_rtcm_msm, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_from_rinex_obs, m)?)?;

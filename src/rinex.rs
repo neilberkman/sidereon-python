@@ -50,6 +50,8 @@ use sidereon_core::rinex::qc::{
 };
 
 use crate::exact_time::PyExactEpochQuery;
+use sidereon_core::positioning::RinexSppAssemblySource;
+use sidereon_core::sbas::IssueAwareBroadcast;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::frames::PyTimeScale;
@@ -3682,6 +3684,41 @@ impl PyBroadcastEphemeris {
             epoch,
             position_ecef_m,
         )
+    }
+
+    fn query_time_scale(&self) -> Option<PyTimeScale> {
+        crate::ephemeris::source_query_time_scale(&self.inner)
+    }
+
+    fn rinex_spp_receive_time_scale(&self) -> Option<PyTimeScale> {
+        self.inner.rinex_spp_receive_time_scale().map(Into::into)
+    }
+
+    fn velocity_selected_at_epoch_query(
+        &self,
+        satellite: &str,
+        epoch: &PyExactEpochQuery,
+        selection_j2000_s: f64,
+    ) -> PyResult<[f64; 3]> {
+        crate::ephemeris::source_velocity_selected_at_epoch_query(
+            &self.inner,
+            satellite,
+            epoch,
+            selection_j2000_s,
+        )
+    }
+
+    fn record_velocity_at_epoch_query(
+        &self,
+        satellite: &str,
+        iode: Option<u8>,
+        epoch: &PyExactEpochQuery,
+        selection_epoch: &PyExactEpochQuery,
+    ) -> PyResult<[f64; 3]> {
+        let satellite = crate::ephemeris::parse_sat(satellite)?;
+        self.inner
+            .record_velocity_at_epoch_query(satellite, iode, &epoch.inner, &selection_epoch.inner)
+            .map_err(crate::ephemeris::observable_state_batch_error)
     }
 
     /// GPS/QZSS message-family selection preference.
