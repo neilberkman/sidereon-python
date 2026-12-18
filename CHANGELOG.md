@@ -2,6 +2,21 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [4.5.1] - 2026-12-18
+
+### Changed
+
+- Use the published engine crates `sidereon` 4.5.1, `sidereon-core` 4.5.1, and
+  `trust-region-least-squares` 0.13.1.
+
+### Fixed
+
+- Windows builds now evaluate runtime integer powers by repeated
+  multiplication rather than calling the C library's `pow`. Previously,
+  Windows wheels could differ from Linux and macOS by one or two units in the
+  last place per term in zonal gravity and orbit fits that use it, and in the
+  last bits of robust-loss fits. Linux and macOS outputs are unchanged.
+
 ## [4.5.0] - 2026-12-18
 
 ### Added

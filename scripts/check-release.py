@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "0df27c582267ffbb5a37a191604d2218937aaf68"
+CORE_SOURCE_REVISION = "7694336d9e25022fcb10df1485304e1762f84f54"
 
 
 def registry_version(name, value, package_version):
@@ -115,12 +115,12 @@ def validate_trust_region_dependency(
     value, engine_dependencies, package_version, *, allow_candidate
 ):
     """Accept the registry release or its exact coordinated Git candidate."""
-    if value in ("0.13.0", "=0.13.0"):
+    if value in ("0.13.1", "=0.13.1"):
         return
     if not allow_candidate:
         raise ValueError(
             "trust-region-least-squares dependency must be the compliant "
-            f"0.13.0 release, found {value!r}"
+            f"0.13.1 release, found {value!r}"
         )
     if not isinstance(value, dict) or set(value) != {"version", "git", "rev"}:
         raise ValueError(
@@ -136,10 +136,10 @@ def validate_trust_region_dependency(
             "trust-region-least-squares candidate requires the approved "
             f"coordinated engine revision: {error}"
         ) from error
-    if value.get("version") != "=0.13.0":
+    if value.get("version") != "=0.13.1":
         raise ValueError(
             "trust-region-least-squares candidate version must be exactly "
-            f"'=0.13.0', found {value.get('version')!r}"
+            f"'=0.13.1', found {value.get('version')!r}"
         )
     if value.get("git") != CORE_GIT_URL:
         raise ValueError(
@@ -310,7 +310,7 @@ def main() -> None:
         ),
         "pole.rs": "244176c6aff5c48c37447ea2a487471cc4e373c0a8697c20ed2f1c2bbc2396ad",
     }
-    tide_root = ROOT / "third_party_source" / "sidereon-core-4.5.0" / "tides"
+    tide_root = ROOT / "third_party_source" / "sidereon-core-4.5.1" / "tides"
     for filename, expected_digest in tide_sources.items():
         source = tide_root / filename
         if not source.is_file():
@@ -319,7 +319,7 @@ def main() -> None:
         if digest != expected_digest:
             raise SystemExit(
                 f"IERS-derived source disclosure {source} has digest {digest}, "
-                f"expected {expected_digest} from sidereon-core 4.5.0 at "
+                f"expected {expected_digest} from sidereon-core 4.5.1 at "
                 f"{CORE_SOURCE_REVISION}"
             )
 
