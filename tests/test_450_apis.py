@@ -285,17 +285,30 @@ def test_split_epoch_velocity_queries():
     sel_query = sidereon.ExactEpochQuery.from_binary_j2000_seconds(sel_s)
 
     assert _bits_list(
-        nav.velocity_selected_at_epoch_query("G01", tx_query, sel_s)
+        nav.velocity_selected_at_epoch_query(
+            satellite="G01", epoch=tx_query, selection_j2000_s=sel_s
+        )
     ) == _hex_bits_list(fx["broadcast"])
     assert _bits_list(
-        nav.record_velocity_at_epoch_query("G01", None, tx_query, sel_query)
+        nav.record_velocity_at_epoch_query(
+            satellite="G01", iode=None, epoch=tx_query, selection_epoch=sel_query
+        )
     ) == _hex_bits_list(fx["broadcast_record_none"])
     assert _bits_list(
-        nav.record_velocity_at_epoch_query("G01", fx["nav_iode"], tx_query, sel_query)
+        nav.record_velocity_at_epoch_query(
+            satellite="G01",
+            iode=fx["nav_iode"],
+            epoch=tx_query,
+            selection_epoch=sel_query,
+        )
     ) == _hex_bits_list(fx["broadcast_record_iode"])
     assert _bits_list(
-        sbas.velocity_selected_at_epoch_query("G01", tx_query, sel_s)
+        sbas.velocity_selected_at_epoch_query(
+            satellite_id="G01", epoch=tx_query, selection_j2000_s=sel_s
+        )
     ) == _hex_bits_list(fx["sbas"])
     assert _bits_list(
-        ssr.velocity_selected_at_epoch_query("G01", tx_query, sel_s)
+        ssr.velocity_selected_at_epoch_query(
+            satellite_id="G01", epoch=tx_query, selection_j2000_s=sel_s
+        )
     ) == _hex_bits_list(fx["ssr"])

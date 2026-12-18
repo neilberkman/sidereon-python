@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [4.5.0] - 2026-12-17
+## [4.5.0] - 2026-12-18
 
 ### Added
 
@@ -13,10 +13,11 @@ All notable changes to the Sidereon Python interface are documented here.
 - `rinex_spp_receive_time_scale()` on `Sp3` and `BroadcastEphemeris`, plus
   top-level `rinex_spp_receive_time_scale(source, *, broadcast_context=None)`
   reporting the receive-time scale supplied by RINEX SPP assembly.
-- `RinexSppError` structured `detail` support for
-  `kind="undefined_receive_time"` (with `epoch_index`, `observation_scale`, and
-  `target_scale`) when a RINEX receive epoch has no representable label in GPS
-  time or the ephemeris scale.
+- `ValueError` exceptions raised by `spp_inputs_from_rinex_obs` and
+  `solve_spp_from_rinex_obs` (with `detail["family"] == "RinexSppError"`) now
+  report `detail["kind"] == "undefined_receive_time"` (with `epoch_index`,
+  `observation_scale`, and `target_scale`) when a RINEX receive epoch has no
+  representable label in GPS time or the ephemeris scale.
 - Multi-epoch GNSS attitude APIs with cached turn windows:
   `GnssAttitudeProvider` (`law`, `clear_cache`, `attitude`, `evaluation`,
   `attitude_batch`, `evaluation_batch`), `gnss_attitude_batch`,
@@ -30,95 +31,112 @@ All notable changes to the Sidereon Python interface are documented here.
   fallback, normalized QR, or damped finite-difference trust-region orbit
   fitting.
 - Split-epoch velocity queries:
-  `velocity_selected_at_epoch_query(satellite, epoch, selection_epoch_j2000_s)`
-  on `Sp3`, `PreciseEphemerisSamples`, `PreciseEphemerisInterpolant`,
-  `PreciseInterpolantArtifact`, `BroadcastEphemeris`,
-  `SbasCorrectedEphemeris`, and `SsrCorrectedEphemeris`, plus
-  `BroadcastEphemeris.record_velocity_at_epoch_query(satellite, gps_iode, epoch, selection_epoch)`.
+  `velocity_selected_at_epoch_query(satellite, epoch, selection_j2000_s)` on
+  `Sp3`, `PreciseEphemerisSamples`, `PreciseEphemerisInterpolant`,
+  `PreciseInterpolantArtifact`, and `BroadcastEphemeris`;
+  `velocity_selected_at_epoch_query(satellite_id, epoch, selection_j2000_s)` on
+  `SbasCorrectedEphemeris` and `SsrCorrectedEphemeris`; and
+  `BroadcastEphemeris.record_velocity_at_epoch_query(satellite, iode, epoch, selection_epoch)`.
 
 ### Changed
 
 - Use the published engine crates `sidereon` 4.5.0, `sidereon-core` 4.5.0, and
   `trust-region-least-squares` 0.13.0.
 - Default single-point positioning (`solve_spp`, `solve_spp_exact`,
-  `solve_spp_batch`, `solve_spp_from_rinex_obs`, `solve_spp_from_rtcm_msm`,
-  `solve_spp_with_doppler_velocity`, and dependent validation, fusion, and PPP
+  `solve_spp_batch`, `solve_spp_batch_exact`, `solve_spp_from_rinex_obs`,
+  `solve_spp_with_doppler_velocity`, solves built from
+  `spp_inputs_from_rtcm_msm`, and dependent validation, fusion, and PPP
   initialization paths) uses RTKLIB demo5 `pntpos` (`estpos`) iteration with
   `satposs` placement for broadcast ephemerides, RTKLIB `valsol` single-clock
   GDOP checking (`<= 30`) on native broadcast and precise placement, pre-update
   DOP reporting, and RTKLIB precise placement (`EPHOPT_PREC`) when solving SP3
   products with broadcast context.
-- Without robust reweighting, `fde_spp` with `BroadcastEphemeris` directly uses
-  RTKLIB demo5 `estpos` and `raim_fde`; with precise placement it places the
-  epoch once and retains the placed states and variances across exclusion
+- Without robust reweighting, `qc_fde_broadcast` and `fde_broadcast` (and
+  `solve_spp_robust_fde` on `BroadcastEphemeris` with robust weighting
+  disabled) directly use RTKLIB demo5 `estpos` and `raim_fde`; with precise
+  placement (`qc_fde` and `solve_spp_robust_fde` on `Sp3`), the solver places
+  the epoch once and retains the placed states and variances across exclusion
   candidates.
-- `raim_for_solution` under `RaimWeights.SOLUTION` matches the last pre-update
+- `raim_for_solution` under `RaimWeights.solution()` matches the last pre-update
   residuals by satellite ID, whitens them with the current variances, and uses
   RTKLIB `valsol`'s reverse-order dot product.
 - `solve_spp_with_doppler_velocity` uses RTKLIB demo5 `estvel` with
   single-precision Doppler, a 1 Hz error model, Earth-rotation terms in
-  range-rate residuals, and split-epoch satellite velocities across broadcast,
-  SP3, SBAS, SSR, and scenario sources.
+  range-rate residuals, and split-epoch satellite velocities (also inherited by
+  engine Doppler solves across broadcast, SP3, SBAS, and SSR sources).
 - RINEX SPP assembly (`spp_inputs_from_rinex_obs` and helpers built on it)
   converts receive epochs whose observation time system differs from GPS time
   or the ephemeris scale into GPS time for broadcast, ionosphere, and seasonal
   model arguments and into the source's query scale for ephemeris queries,
   while keeping each row's `epoch` label in the observation file's own scale.
-  `exact_receive_epoch` returns `None` when scale conversion moves by
-  non-integer seconds (such as TT, TDB, TCG, or TCB).
+  `RinexSppEpochInputs.exact_receive_epoch` returns `None` when scale
+  conversion moves by non-integer seconds (such as TT, TDB, TCG, or TCB).
 - Single-epoch unweighted non-robust `solve_static` with `BroadcastEphemeris`
   uses `estpos` and RTKLIB's GDOP check; multi-epoch `solve_static` uses
   SciPy 1.18.0 dense trust-region reflective iteration with netlib built
   without FMA contraction, SVD-based unweighted GDOP, and `lstsq`/thin-SVD
-  settling. The default trust-region stage of SPP and `fde_spp` uses the same
-  non-contracted netlib arithmetic.
-- `locate_source`, `locate_source_with`, `closed_form_initial_guess`,
-  `chan_ho_initial_guess`, `source_dop`, and `source_crlb` follow SciPy 1.18.0
-  `least_squares` with Jacobian column scaling, non-contracted netlib
-  arithmetic, bounding-box-midpoint seed scoring, and column-scaled SVD rank
-  tests.
-- `solve_dgnss` and `solve_static_reference_station_rinex` place base codes
-  with RTKLIB `satposs` two-step `timeadd` arithmetic, use raw rover codes in
-  multi-epoch code mode, use Skyfield 1.54 geodetic coordinates and RTKLIB
-  `covenu` covariance rotation for carrier baselines, and sum residual RMS
-  pairwise.
-- State-only precise orbit fits (`fit_sp3_ecef_precise_orbit` and siblings)
-  default to Orekit 13.1.10 `BatchLSEstimator` normalized QR with
-  Dormand–Prince 8(5,3) and nine-point velocity seeding, falling back to
-  trust-region estimation on error. Normalized QR fits use per-sample TDB
-  epochs, retain split TT in drag partials, and allow 1 s probe buffering
-  inside available frame and weather coverage.
+  settling. The default trust-region stage of SPP and FDE (`qc_fde`,
+  `qc_fde_broadcast`, `fde_broadcast`, and `solve_spp_robust_fde`) uses the
+  same non-contracted netlib arithmetic.
+- `locate_source`, `closed_form_initial_guess`, `chan_ho_initial_guess`,
+  `source_dop`, and `source_crlb` follow SciPy 1.18.0 `least_squares` with
+  Jacobian column scaling, non-contracted netlib arithmetic,
+  bounding-box-midpoint seed scoring, and column-scaled SVD rank tests.
+- `dgnss_solve`, `dgnss_pseudorange_corrections`, and
+  `solve_static_reference_station_rinex` place base codes with RTKLIB `satposs`
+  two-step `timeadd` arithmetic, use raw rover codes in multi-epoch code mode,
+  use Skyfield 1.54 geodetic coordinates and RTKLIB `covenu` covariance
+  rotation for carrier baselines, and sum residual RMS pairwise.
+- State-only precise orbit fits (`fit_sp3_precise_orbit`,
+  `fit_sp3_ecef_precise_orbit`, and `fit_sp3_ecef_precise_orbits`) default to
+  Orekit 13.1.10 `BatchLSEstimator` normalized QR with Dormand–Prince 8(5,3)
+  and nine-point velocity seeding, falling back to trust-region estimation on
+  error. Normalized QR fits use per-sample TDB epochs, retain split TT in drag
+  partials, and allow 1 s probe buffering inside available frame and weather
+  coverage.
 - `encounter_frame`, `encounter_plane_covariance`, and `collision_probability`
-  follow Orekit 13.1.10 `DefaultEncounterLOF`, Hipparchus 4.0.3 matrix products
-  and eigensolver, and Orekit's dispersion-dependent `Alfano2005` Simpson
-  order. `CatalogScreeningOptions` defaults to `PcMethod.ALFANO_2005`.
-- `TcaFinderOptions` fields default to zero, selecting Skyfield 1.54 TEME range
-  minima in `find_tca_candidates*`, `find_tca_conjunctions*`, and
-  `screen_tca_*` (positive step or tolerance still selects the fixed-step
-  scan).
+  (plus the conjunction probabilities returned by `find_tca_conjunctions`,
+  `find_tca_conjunctions_with_propagated_covariance`, `screen_tca_conjunctions`,
+  and `screen_tca_conjunctions_with_propagated_covariance`) follow Orekit
+  13.1.10 `DefaultEncounterLOF`, Hipparchus 4.0.3 matrix products and
+  eigensolver, and Orekit's dispersion-dependent `PcMethod.ALFANO_2005` Simpson
+  order. Python conjunction and TCA functions taking `method` keep
+  `PcMethod.FOSTER_EQUAL_AREA` as their default.
+- `coarse_step_seconds` and `time_tolerance_seconds` now default to `0.0` in
+  `find_tca_candidates`, `find_tca_conjunctions`,
+  `find_tca_conjunctions_with_propagated_covariance`, `screen_tca_candidates`,
+  `screen_tca_conjunctions`, and
+  `screen_tca_conjunctions_with_propagated_covariance`, selecting Skyfield 1.54
+  TEME range minima (passing a positive `coarse_step_seconds` or
+  `time_tolerance_seconds` selects the fixed-step scan, where `0.0` step uses
+  `60.0` s and `0.0` tolerance uses `1.0e-3` s).
 - `smooth_code` and `smooth_iono_free_code` evaluate Hatch updates with
   Orekit 13.1.10's single-division numerator order.
 - `sbas_protection_levels` evaluates weighted gain, ENU projection, covariance,
   and horizontal eigendecomposition matching NumPy 2.5.5 and SciPy 1.18.0 on
   netlib BLAS/LAPACK 3.12.1.
-- `spp_inputs_from_rtcm_msm` applies `RinexSppOptions.satellites` before
-  skipping empty epochs and before checking Galileo NeQuick-G coefficients.
-- Newly written version 3 mapped SP3 stores (`precise_interpolant_artifact_bytes`)
-  for GPS-labelled SP3 products with default interpolation use time-scale tag
-  12 and require a reader newer than 4.4.0; earlier stores remain readable.
+- `spp_inputs_from_rtcm_msm` applies the `RinexSppOptions(satellites=...)`
+  allow-list before skipping empty epochs and before checking Galileo NeQuick-G
+  coefficients.
+- Newly written version 3 mapped SP3 stores
+  (`Sp3.precise_interpolant_artifact_bytes` and
+  `build_precise_interpolant_artifact_bytes`) for GPS-labelled SP3 products
+  with default interpolation use time-scale tag 12 and require a reader newer
+  than 4.4.0; earlier stores remain readable.
 - SP3 interpolation beside a satellite outage falls back to an earlier complete
   eleven-node run ending within one nominal spacing when the preferred later
   run is too short, affecting interpolants, continuity checks, and observables.
-- `ionex_slant_delay*` serves finite delays on carriers below ~1.2e-145 Hz;
-  `klobuchar*` matches RTKLIB's squared-ratio overflow check.
-- `TimeScales`, `EarthOrientation`, `Iau2006Rotation`, bias queries, and RINEX
-  clock lookups refine leap-second handling for UTC and GLONASST (preserving
-  fractional seconds across the +3 h shift), custom leap tables, and extreme
-  DUT1, polar-motion, carrier-phase, Helmert, covariance, and matrix
-  arithmetic. `geodetic_from_ecef_proj` returns `+0.0` longitude where
-  `y = -0.0` and `x >= 0`.
-- `BroadcastEphemeris.retain` also filters Galileo records held for broadcast
-  placement and group-delay selection.
+- `ionex_slant_delay`, `ionex_slant_delay_with_policy`,
+  `ionex_slant_delay_results`, their `*_at_instant*` variants, and the
+  corresponding `Ionex.slant_delay*` methods serve finite delays on carriers
+  below ~1.2e-145 Hz; `klobuchar_native` and `ionosphere_delay_klobuchar` match
+  RTKLIB's squared-ratio overflow check.
+- Time-scale conversions (`Instant`, `ClockInstant`, `utc_to_tai_jd`,
+  `tai_to_utc_jd`, `try_find_leap_seconds`), `EarthOrientation`,
+  `Iau2006Rotation`, bias queries, and RINEX clock lookups refine leap-second
+  handling for UTC and GLONASST (preserving fractional seconds across the +3 h
+  shift), custom leap tables, and extreme DUT1, polar-motion, carrier-phase,
+  Helmert, covariance, and matrix arithmetic.
 - Geometric GNSS attitude avoids querying the preceding half orbit once more
   than 1800 s into the current half orbit.
 
@@ -134,9 +152,8 @@ All notable changes to the Sidereon Python interface are documented here.
   `encounter_frame` and `collision_probability` overflow scaling, IONEX
   low-frequency slant delay, SP3 outage-gap interpolation fallback, multi-epoch
   DGNSS raw-code rover placement, `sbas_protection_levels` exact
-  rank-deficiency detection, `geodetic_from_ecef_proj` signed-zero longitude,
-  Hatch smoother numerator overflow recovery, and `ClockInstant`, UTC,
-  GLONASST, and polar-motion validation.
+  rank-deficiency detection, Hatch smoother numerator overflow recovery, and
+  `ClockInstant`, UTC, GLONASST, and polar-motion validation.
 
 ## [4.4.0] - 2026-12-14
 

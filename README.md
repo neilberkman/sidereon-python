@@ -184,7 +184,8 @@ The Python package mirrors the full breadth of the engine.
   RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`,
   `solve_spp_from_rinex_obs`, and `rinex_spp_receive_time_scale`) converting
   non-GPS observation scales into GPS and product time (reporting undefined
-  receive epochs via `UndefinedReceiveTime`), leave-one-out redundancy
+  receive epochs via `ValueError` with
+  `detail["kind"] == "undefined_receive_time"`), leave-one-out redundancy
   diagnostics, and
   robust weighting, RTK (float and fixed), PPP (float and fixed), static PPP
   temporal-correlation covariance, selectable PPP estimator strategies,
@@ -307,8 +308,8 @@ The Python package mirrors the full breadth of the engine.
   filtering.
 - **Geometry and events:** reference frames, geodetic and ECEF conversions,
   look angles, eclipse, conjunction screening (Skyfield 1.54 range minima for
-  TCA, Orekit 13.1.10 encounter frames, and `Alfano2005` collision
-  probability), and
+  TCA, Orekit 13.1.10 encounter frames, and Foster or `PcMethod.ALFANO_2005`
+  collision probability, defaulting to `PcMethod.FOSTER_EQUAL_AREA`), and
   angular geometry (separation, position angle, phase angle, beta angle).
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
