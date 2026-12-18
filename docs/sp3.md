@@ -35,16 +35,19 @@ records.
 
 ## Interpolation
 
-Sidereon 4.4.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
+Sidereon 4.5.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
 rotation correction and linear clocks. Queries can extend up to 900 seconds
 past either end of the retained epochs. A gap in the product timeline can
-be crossed when all eleven records contain the satellite. Use an explicit
-`gap_threshold_factor` to control gaps. A missing clock or an interval that
-ends at a clock event has no interpolated clock.
+be crossed when all eleven records contain the satellite. Beside a satellite
+outage, a query inside a gap falls back to an earlier complete eleven-node run
+that ends within one nominal spacing when the preferred later run is too short.
+Use an explicit `gap_threshold_factor` to control gaps. A missing clock or an
+interval that ends at a clock event has no interpolated clock.
 
 `PreciseEphemerisInterpolant.from_sp3` and mapped stores preserve the
 parsed orbit and clock rules. New stores use format 3 for continuous time
-scales and format 6 for UTC and GLONASS.
+scales (time-scale tag 12 for GPS-labelled SP3 with default interpolation,
+requiring a reader newer than 4.4.0) and format 6 for UTC and GLONASS.
 
 `Sp3.precise_ephemeris_samples()` exports position records with their clocks.
 `PreciseEphemerisSamples.from_samples` and
