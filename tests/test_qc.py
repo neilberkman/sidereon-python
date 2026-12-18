@@ -108,9 +108,15 @@ def test_raim_typed_input_and_solution_path_use_real_spp_residuals():
     direct = sidereon.raim(typed, p_fa=0.01)
     from_solution = sidereon.raim_for_solution(solution, p_fa=0.01)
 
-    # Both default to the solve's own variances and count one GPS clock, so
-    # they are the same test of the same residuals.
-    assert direct.test_statistic == from_solution.test_statistic
+    # Direct RAIM operates on the post-update residuals in forward order;
+    # `raim_for_solution` under solution weights follows RTKLIB `valsol` over
+    # the last pre-update residuals in reverse order and matches core bits.
+    expected = _CONSISTENT["raim_pfa_001"]
+    assert (
+        from_solution.test_statistic.hex()
+        == hex_to_f64(expected["test_statistic"]).hex()
+    )
+    assert from_solution.threshold.hex() == hex_to_f64(expected["threshold"]).hex()
     assert direct.threshold == from_solution.threshold
     assert direct.testable
     assert not direct.fault_detected
@@ -118,6 +124,12 @@ def test_raim_typed_input_and_solution_path_use_real_spp_residuals():
     assert not from_solution.fault_detected
     assert from_solution.dof == len(solution.used_sats) - 4
     assert from_solution.rms_m < 1.0e-6
+    assert {
+        sat: value.hex() for sat, value in from_solution.normalized_residuals.items()
+    } == {
+        sat: hex_to_f64(bits).hex()
+        for sat, bits in expected["normalized_residuals"].items()
+    }
 
 
 def test_raim_not_testable_with_too_few_satellites():
@@ -213,8 +225,23 @@ def test_solution_raim_is_the_chi_square_over_the_solution_variances():
         normalized[sat] = value
         statistic += value * value
 
-    assert result.test_statistic == statistic
-    assert result.normalized_residuals == normalized
+    direct = sidereon.raim(
+        sidereon.RaimInput(
+            solution.used_sats,
+            solution.residuals_m,
+            solution.pseudorange_variances_m2,
+        )
+    )
+    assert direct.test_statistic == statistic
+    assert direct.normalized_residuals == normalized
+
+    expected = core_goldens()["spp_robust_faults"]["g08_static_raim"]
+    assert result.test_statistic.hex() == hex_to_f64(expected["test_statistic"]).hex()
+    assert result.threshold.hex() == hex_to_f64(expected["threshold"]).hex()
+    assert {sat: value.hex() for sat, value in result.normalized_residuals.items()} == {
+        sat: hex_to_f64(bits).hex()
+        for sat, bits in expected["normalized_residuals"].items()
+    }
     assert result.dof == len(solution.used_sats) - 4
     # Core ppp_raim_oracles.json: SciPy chi-square ISF at p=0.001, dof=4.
     assert result.threshold == pytest.approx(18.466826952903173, abs=4e-15, rel=0.0)

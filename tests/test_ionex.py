@@ -161,7 +161,11 @@ def test_slant_delay_matches_rtklib_iontec():
         epoch = sidereon.ClockInstant.from_nanos(
             sidereon.TimeScale.GPST, gpst_s * 1_000_000_000 + nanos
         )
-        for frequency, delay in zip(frequencies, case["delay"], strict=True):
+        assert [row[1] for row in case["rescode"]] == oracle["frequencies_hz"]
+        assert case["rescode"][0][2] == case["delay"]
+        for frequency, (_l1_delay, _freq_hex, delay) in zip(
+            frequencies, case["rescode"], strict=True
+        ):
             expected = _bits(hex_to_f64(delay))
             instant_delay = grid.slant_delay_at_instant(*degrees, epoch, frequency)
             assert _bits(instant_delay) == expected, index
