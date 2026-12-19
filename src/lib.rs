@@ -31,6 +31,7 @@ mod bias;
 mod bodies;
 mod body_observe;
 mod broadcast_comparison;
+mod broadcast_fit;
 mod cdm;
 mod celestial;
 mod clock_stability;
@@ -46,6 +47,7 @@ mod dgnss;
 mod doppler;
 mod earth_orientation;
 mod eclipse;
+mod eclipse_season;
 mod elements;
 mod emission;
 mod ephemeris;
@@ -70,7 +72,9 @@ mod geometry;
 mod geometry_quality;
 mod gnss_attitude;
 mod gravity_field;
+mod has;
 mod ils;
+mod integrity;
 mod iod;
 mod ionex;
 mod lambert;
@@ -92,6 +96,7 @@ mod orbit_scoring;
 mod ppp;
 mod ppp_corrections;
 mod ppp_precise;
+mod prediction_quality;
 mod products;
 mod propagation;
 mod qc;
@@ -110,6 +115,8 @@ pub(crate) use rtcm::to_rtcm_encode_err;
 pub(crate) use spp_error_detail::spp_detail;
 mod relpos;
 mod rtk;
+mod sat_metadata;
+mod satellite_events;
 mod sbas_pl;
 mod sbas_ssr;
 mod scenario;
@@ -726,6 +733,15 @@ impl From<PyValidityMode> for sidereon_core::astro::time::ValidityMode {
     }
 }
 
+impl From<sidereon_core::astro::time::ValidityMode> for PyValidityMode {
+    fn from(mode: sidereon_core::astro::time::ValidityMode) -> Self {
+        match mode {
+            sidereon_core::astro::time::ValidityMode::Strict => PyValidityMode::STRICT,
+            sidereon_core::astro::time::ValidityMode::Permissive => PyValidityMode::PERMISSIVE,
+        }
+    }
+}
+
 /// The label of a core UT1 degrade reason.
 pub(crate) fn degrade_reason_label(
     reason: sidereon_core::astro::time::DegradeReason,
@@ -1118,6 +1134,8 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     exact_time::register(m)?;
     ephemeris::register(m)?;
     orbit_determination::register(m)?;
+    has::register(m)?;
+    integrity::register(m)?;
     estimation::register(m)?;
     products::register(m)?;
     antex::register(m)?;
@@ -1149,6 +1167,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     tropo::register(m)?;
     dgnss::register(m)?;
     broadcast_comparison::register(m)?;
+    broadcast_fit::register(m)?;
     ppp_corrections::register(m)?;
     static_positioning::register(m)?;
     emission::register(m)?;
@@ -1157,6 +1176,8 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     signal_analysis::register(m)?;
     qc::register(m)?;
     constellation::register(m)?;
+    sat_metadata::register(m)?;
+    satellite_events::register(m)?;
     staleness::register(m)?;
     fallback::register(m)?;
     ils::register(m)?;
@@ -1190,6 +1211,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     orbit_parameters::register(m)?;
     variational::register(m)?;
     orbit_scoring::register(m)?;
+    prediction_quality::register(m)?;
     gravity_field::register(m)?;
     force_models::register(m)?;
     gnss_attitude::register(m)?;
@@ -1197,6 +1219,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     analytic::register(m)?;
     de::register(m)?;
     eclipse::register(m)?;
+    eclipse_season::register(m)?;
     celestial::register(m)?;
     anomaly::register(m)?;
     bias::register(m)?;

@@ -3089,7 +3089,7 @@ impl PyClockPolynomial {
 #[pyclass(module = "sidereon._sidereon", name = "BroadcastRecord")]
 #[derive(Clone, Copy)]
 pub struct PyBroadcastRecord {
-    inner: BroadcastRecord,
+    pub(crate) inner: BroadcastRecord,
 }
 
 impl From<BroadcastRecord> for PyBroadcastRecord {
@@ -3688,6 +3688,21 @@ impl PyBroadcastEphemeris {
 
     fn query_time_scale(&self) -> Option<PyTimeScale> {
         crate::ephemeris::source_query_time_scale(&self.inner)
+    }
+
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<crate::ephemeris::PyPositionOptionalClock>> {
+        crate::ephemeris::source_position_optional_clock_selected_at_j2000_s(
+            &self.inner,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
     }
 
     fn rinex_spp_receive_time_scale(&self) -> Option<PyTimeScale> {

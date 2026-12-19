@@ -3,7 +3,10 @@
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use sidereon_core::geometry_quality::{GeometryQuality as CoreGeometryQuality, ObservabilityTier};
+use sidereon_core::geometry_quality::{
+    classify as core_classify_geometry_quality, GeometryQuality as CoreGeometryQuality,
+    GeometryQualityThresholds as CoreGeometryQualityThresholds, ObservabilityTier,
+};
 
 /// Observability and covariance-validation tier for an estimated geometry.
 #[pyclass(module = "sidereon._sidereon", name = "ObservabilityTier", eq, eq_int)]
@@ -51,6 +54,52 @@ impl PyObservabilityTier {
             Self::WEAK => "ObservabilityTier.WEAK",
             Self::NOMINAL => "ObservabilityTier.NOMINAL",
         }
+    }
+}
+
+/// Configurable cutoffs for `classify_geometry_quality` / `GeometryQuality.classify`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "GeometryQualityThresholds",
+    eq,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyGeometryQualityThresholds {
+    inner: CoreGeometryQualityThresholds,
+}
+
+#[pymethods]
+impl PyGeometryQualityThresholds {
+    /// Build cutoffs for design condition number and GDOP.
+    #[new]
+    #[pyo3(signature = (cond_cutoff=1.0e8, gdop_cutoff=10.0))]
+    fn new(cond_cutoff: f64, gdop_cutoff: f64) -> Self {
+        Self {
+            inner: CoreGeometryQualityThresholds {
+                cond_cutoff,
+                gdop_cutoff,
+            },
+        }
+    }
+
+    /// Maximum accepted singular-value condition number for a nominal solve.
+    #[getter]
+    fn cond_cutoff(&self) -> f64 {
+        self.inner.cond_cutoff
+    }
+
+    /// Maximum accepted GDOP for a nominal solve.
+    #[getter]
+    fn gdop_cutoff(&self) -> f64 {
+        self.inner.gdop_cutoff
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "GeometryQualityThresholds(cond_cutoff={}, gdop_cutoff={})",
+            self.inner.cond_cutoff, self.inner.gdop_cutoff
+        )
     }
 }
 
@@ -115,6 +164,39 @@ impl PyGeometryQuality {
         self.inner.covariance_validated
     }
 
+    /// Classify geometry observability and covariance validation from scalar diagnostics.
+    #[staticmethod]
+    #[pyo3(signature = (
+        rank,
+        n_params,
+        redundancy,
+        condition_number,
+        gdop,
+        has_valid_prior=false,
+        thresholds=None,
+    ))]
+    fn classify(
+        rank: usize,
+        n_params: usize,
+        redundancy: i32,
+        condition_number: f64,
+        gdop: f64,
+        has_valid_prior: bool,
+        thresholds: Option<&PyGeometryQualityThresholds>,
+    ) -> Self {
+        let cutoffs = thresholds.map(|t| t.inner).unwrap_or_default();
+        core_classify_geometry_quality(
+            rank,
+            n_params,
+            redundancy,
+            condition_number,
+            gdop,
+            has_valid_prior,
+            cutoffs,
+        )
+        .into()
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "GeometryQuality(tier={}, redundancy={}, rank={}, gdop={})",
@@ -126,8 +208,41 @@ impl PyGeometryQuality {
     }
 }
 
+/// Classify geometry observability and covariance validation from scalar diagnostics.
+#[pyfunction]
+#[pyo3(signature = (
+    rank,
+    n_params,
+    redundancy,
+    condition_number,
+    gdop,
+    has_valid_prior=false,
+    thresholds=None,
+))]
+fn classify_geometry_quality(
+    rank: usize,
+    n_params: usize,
+    redundancy: i32,
+    condition_number: f64,
+    gdop: f64,
+    has_valid_prior: bool,
+    thresholds: Option<&PyGeometryQualityThresholds>,
+) -> PyGeometryQuality {
+    PyGeometryQuality::classify(
+        rank,
+        n_params,
+        redundancy,
+        condition_number,
+        gdop,
+        has_valid_prior,
+        thresholds,
+    )
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyObservabilityTier>()?;
+    m.add_class::<PyGeometryQualityThresholds>()?;
     m.add_class::<PyGeometryQuality>()?;
+    m.add_function(wrap_pyfunction!(classify_geometry_quality, m)?)?;
     Ok(())
 }

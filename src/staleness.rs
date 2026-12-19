@@ -367,7 +367,7 @@ impl PyIonexSelection {
 /// it; for an exact selection both are bit-identical to the caller's product.
 #[pyclass(module = "sidereon._sidereon", name = "Sp3Selection")]
 pub struct PySp3Selection {
-    sp3: Sp3,
+    pub(crate) sp3: Sp3,
     metadata: StalenessMetadata,
 }
 
@@ -438,6 +438,21 @@ impl PySp3Selection {
 
     fn query_time_scale(&self) -> Option<crate::frames::PyTimeScale> {
         crate::ephemeris::source_query_time_scale(&self.sp3)
+    }
+
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<crate::ephemeris::PyPositionOptionalClock>> {
+        crate::ephemeris::source_position_optional_clock_selected_at_j2000_s(
+            &self.sp3,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
     }
 
     /// Interpolate `satellite` at a J2000-second epoch on the selected product.

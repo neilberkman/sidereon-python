@@ -2,6 +2,102 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Satellite metadata SINEX parsing and dated constellation lookup:
+  `parse_sat_metadata`, `load_sat_metadata`, `SatelliteMetadata`, `Svn`,
+  `MetadataEpoch`, `Validity`, `Technique`, `SinexHeader`,
+  `SatelliteIdentifier`, `PrnAssignment`, `OrbitalSlot`, `FrequencyChannel`,
+  `SatelliteMass`, `CenterOfMass`, `Eccentricity`, `TransmitPower`, `RawBlock`,
+  `PrnReassignment`, `SatelliteIdentity`, `SatMetadataError`,
+  `SatMetadataSource`, `DatedRecord`, `DatedCatalog`, `dated_records`,
+  `from_sat_metadata_at`, and `merge_sat_metadata_at`.
+- Broadcast ephemeris fitting and quantization for GPS LNAV and CNAV:
+  `fit_broadcast_ephemeris`, `broadcast_record_fit_accuracy`,
+  `quantize_broadcast_record`, `BroadcastFitMessage`, `BroadcastFitOptions`,
+  `BroadcastFitAccuracy`, `BroadcastFitSolution`, `BroadcastFit`,
+  `BroadcastFitError`, `BroadcastQuantizeError`, `GPS_CNAV_A_REF_M`, and
+  `GPS_CNAV_OMEGA_DOT_REF_SEMICIRCLES_S`.
+- Orbit eclipse seasons and GNSS yaw-turn seasons: `season_geometry`,
+  `eclipse_seasons`, `gnss_turn_seasons`, `constellation_seasons_serial`,
+  `constellation_seasons_parallel`, `yaw_rate_beta_limit_rad`,
+  `gnss_turn_limits`, `SeasonError`, `EclipseSeasonLimit`, `SeasonOptions`,
+  `SeasonSpan`, `ShadowPass`, `EclipseSeason`, `SeasonGeometry`, `BetaLimit`,
+  `TurnLimit`, `GnssTurnLimits`, `YawTurnSeason`, `GnssTurnSeasons`, and
+  `SatelliteSeasons`.
+- Ephemeris prediction quality and continuity assessment over receiver grids:
+  `assess_prediction`, `prediction_continuity`, `PredictionQualityError`,
+  `ComparedSource`, `PredictionSpan`, `ReceiverGrid`,
+  `PredictionQualityOptions`, `LineOfSightErrorStats`,
+  `PredictionEpochQuality`, `PredictionCoverage`, `SatellitePredictionQuality`,
+  `PredictionQualityReport`, `PredictionContinuity`,
+  `PredictionContinuityReport`, `MAX_SPAN_EPOCHS`,
+  `DEFAULT_GRID_LATITUDE_BANDS`, `DEFAULT_GRID_LONGITUDES`, and
+  `MAX_GRID_RECEIVERS`.
+- Satellite maneuver and clock-jump detection, event-free arc splitting, and
+  post-event broadcast seeding: `sp3_orbit_events`, `sp3_clock_events`,
+  `clock_series_jumps`, `broadcast_events`, `post_event_broadcast_seed`,
+  `SatelliteEventError`, `SatelliteEventKind`, `UntestedReason`, `FitTarget`,
+  `SatelliteSelection`, `BroadcastIssue`, `EventEvidence`, `EventSize`,
+  `ClockSample`, `GapFitOptions`, `Sp3OrbitEventOptions`, `ClockJumpOptions`,
+  `BroadcastEventOptions`, `SatelliteEvent`, `UntestedInterval`,
+  `EventFreeArc`, `SatelliteTimeline`, `SatelliteEventReport`, and
+  `PostEventSeed`.
+- `try_position_optional_clock_selected_at_j2000_s` returning
+  `PositionOptionalClock` on `Sp3`, `PreciseEphemerisInterpolant`,
+  `PreciseInterpolantArtifact`, `Sp3Selection`, `BroadcastEphemeris`,
+  `SbasCorrectedEphemeris`, and `SsrCorrectedEphemeris`.
+- Galileo High Accuracy Service (HAS) MT1 decoding, encoding, validation, and
+  SSR store ingestion: `HasMt1Header`, `HasGnssMask`, `HasMaskBlock`,
+  `HasOrbitCorrection`, `HasOrbitBlock`, `HasClockSystem`,
+  `HasClockCorrection`, `HasClockBlock`, `HasCodeBias`, `HasCodeBiasBlock`,
+  `HasPhaseBiasConversion`, `HasPhaseBias`, `HasPhaseBiasBlock`,
+  `HasMt1Context`, `HasMt1Message`, `has_mt1_reference_j2000_s`,
+  `has_validity_interval_s`, `dcm_multiplier`, `HAS_ORBIT_RADIAL_INVALID`,
+  `HAS_ORBIT_ALONG_CROSS_INVALID`, `HAS_CLOCK_INVALID`,
+  `HAS_CLOCK_DO_NOT_USE`, `HAS_CODE_BIAS_INVALID`, `HAS_PHASE_BIAS_INVALID`,
+  `ActiveProvenanceStatus`, `HasCodeBiasIngestionRecord`,
+  `HasPhaseBiasIngestionRecord`, `HasIngestionReport`,
+  `SsrCorrectionStore.ingest_has_mt1`, and
+  `SsrCorrectionStore.ingest_has_mt1_with_report`.
+- Engine frame, integrity, tolerance, and orbit-determination additions:
+  `FrameValueError`, `ItrfPositionM`, `ItrfVelocityMS`, `geodetic_to_itrf`,
+  `itrf_to_geodetic`, `geocentric_up`, `geocentric_east`,
+  `geocentric_neu_basis`; `IntegrityError`, `ErrorEllipse2`,
+  `error_ellipse_2x2_unit`, `metric_sigma`, `metric_cross`, `erfc_inv`,
+  `normal_q`, `normal_q_inv`; the numerical tolerance constants
+  (`PIVOT_EPSILON`, `FREQUENCY_MATCH_EPS_HZ`, `FREQUENCY_DENOMINATOR_EPS_HZ`,
+  `WHOLE_SECOND_EPS_S`, `ECCENTRICITY_ZERO_EPS`, `VECTOR_NORM_ZERO_EPS`,
+  `YAW_SINGULARITY_EPS_RAD`, `GLONASS_TIME_EPS_S`, `DOPPLER_GRID_EDGE_EPS_HZ`,
+  `SBAS_IGP_COORD_EPS_DEG`, `PPP_FREQUENCY_REL_EPS`,
+  `PPP_FREQUENCY_ABS_EPS_HZ`, `LAMBDA_REDUCTION_EPS`,
+  `REDUCED_ORBIT_SOLVER_TOL`, `REDUCED_ORBIT_KEPLER_STEP_EPS_RAD`);
+  `Ut1ProviderRole`, `PreciseEphemerisStateSample`,
+  `OrientedPreciseEphemerisStateSample`, optional `orientation_provider` on
+  terrestrial SP3 fits, and the validity, initial-state, multi-satellite, and
+  state-sample orbit-determination fit helpers (`fit_sp3_precise_orbit_*`,
+  `fit_sp3_ecef_precise_orbit*_with_validity`,
+  `fit_all_sp3_*_precise_orbits*`, and `fit_precise_ephemeris_*sample_orbit*`).
+- Positioning configuration, quality classification, and RTK arc options:
+  optional `beidou_klobuchar` and `sbas_iono` on `SppConfig`;
+  `SolutionValidationOptions` plus `min_plausible_radius_m`,
+  `max_plausible_radius_m`, `max_converged_residual_rms_m`, and `validation`
+  keyword options on `qc_fde`, `qc_fde_broadcast`, `fde_broadcast`,
+  `solve_spp_robust_fde`, and `spp_robust_fde_driver`;
+  `GeometryQualityThresholds`, `GeometryQuality.classify`, and
+  `classify_geometry_quality`; support for `PreciseEphemerisInterpolant`,
+  `PreciseInterpolantArtifact`, `BroadcastEphemeris`,
+  `SbasCorrectedEphemeris`, and `SsrCorrectedEphemeris` alongside `Sp3` in
+  `solve_ppp_auto_init_float`, `solve_ppp_auto_init_fixed`,
+  `solve_ppp_auto_init_float_with_strategy`, and
+  `solve_ppp_auto_init_fixed_with_strategy`; `ReceiverAntennaCalibration`,
+  `ReceiverAntennaCorrections`, and `receiver_antenna_corrections` on
+  `RtkArcUpdateOptions` for sequential and static RTK arcs; and
+  `RtkStaticArcConfig` support returning `RtkWideLaneFixedStaticArcSolution` in
+  `solve_wide_lane_fixed_rtk_arc`.
+
 ## [4.5.1] - 2026-12-18
 
 ### Changed

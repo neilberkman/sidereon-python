@@ -511,6 +511,88 @@ fn exclusion_budget(max_exclusions: Option<usize>) -> usize {
     max_exclusions.unwrap_or_else(|| FdeOptions::default().max_exclusions)
 }
 
+/// Validation policy for receiver solutions returned by SPP and FDE solves.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "SolutionValidationOptions",
+    eq,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PySolutionValidationOptions {
+    pub(crate) inner: SolutionValidationOptions,
+}
+
+#[pymethods]
+impl PySolutionValidationOptions {
+    /// Create SPP solution validation options; omitted gates keep core defaults.
+    #[new]
+    #[pyo3(signature = (
+        max_gdop=None,
+        max_pdop=None,
+        min_plausible_radius_m=None,
+        max_plausible_radius_m=None,
+        max_converged_residual_rms_m=None,
+    ))]
+    fn new(
+        max_gdop: Option<f64>,
+        max_pdop: Option<f64>,
+        min_plausible_radius_m: Option<f64>,
+        max_plausible_radius_m: Option<f64>,
+        max_converged_residual_rms_m: Option<f64>,
+    ) -> Self {
+        let mut inner = SolutionValidationOptions::default();
+        inner.max_gdop = max_gdop;
+        inner.max_pdop = max_pdop;
+        if let Some(value) = min_plausible_radius_m {
+            inner.min_plausible_radius_m = value;
+        }
+        if let Some(value) = max_plausible_radius_m {
+            inner.max_plausible_radius_m = value;
+        }
+        if let Some(value) = max_converged_residual_rms_m {
+            inner.max_converged_residual_rms_m = value;
+        }
+        Self { inner }
+    }
+
+    #[getter]
+    fn max_gdop(&self) -> Option<f64> {
+        self.inner.max_gdop
+    }
+
+    #[getter]
+    fn max_pdop(&self) -> Option<f64> {
+        self.inner.max_pdop
+    }
+
+    #[getter]
+    fn min_plausible_radius_m(&self) -> f64 {
+        self.inner.min_plausible_radius_m
+    }
+
+    #[getter]
+    fn max_plausible_radius_m(&self) -> f64 {
+        self.inner.max_plausible_radius_m
+    }
+
+    #[getter]
+    fn max_converged_residual_rms_m(&self) -> f64 {
+        self.inner.max_converged_residual_rms_m
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SolutionValidationOptions(max_gdop={:?}, max_pdop={:?}, min_plausible_radius_m={}, max_plausible_radius_m={}, max_converged_residual_rms_m={})",
+            self.inner.max_gdop,
+            self.inner.max_pdop,
+            self.inner.min_plausible_radius_m,
+            self.inner.max_plausible_radius_m,
+            self.inner.max_converged_residual_rms_m
+        )
+    }
+}
+
 /// The core FDE options for one binding call.
 #[allow(clippy::too_many_arguments)]
 fn fde_spp_options(
@@ -521,16 +603,33 @@ fn fde_spp_options(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<FdeSppOptions> {
-    let mut validation = SolutionValidationOptions::default();
-    validation.max_pdop = max_pdop;
-    validation.max_gdop = max_gdop;
+    let mut resolved = validation.map(|v| v.inner).unwrap_or_default();
+    if max_pdop.is_some() {
+        resolved.max_pdop = max_pdop;
+    }
+    if max_gdop.is_some() {
+        resolved.max_gdop = max_gdop;
+    }
+    if let Some(value) = min_plausible_radius_m {
+        resolved.min_plausible_radius_m = value;
+    }
+    if let Some(value) = max_plausible_radius_m {
+        resolved.max_plausible_radius_m = value;
+    }
+    if let Some(value) = max_converged_residual_rms_m {
+        resolved.max_converged_residual_rms_m = value;
+    }
     let mut fde = FdeOptions::new(
         raim_options(p_fa, weights, n_systems)?,
         exclusion_budget(max_exclusions),
     );
     fde.max_exclusion_rms_m = max_exclusion_rms_m;
-    Ok(FdeSppOptions::new(fde, validation))
+    Ok(FdeSppOptions::new(fde, resolved))
 }
 
 /// Fault detection and exclusion over an SPP solve.
@@ -569,6 +668,10 @@ fn fde_spp_options(
     *,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde(
@@ -582,6 +685,10 @@ fn qc_fde(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyFdeResult> {
     let options = fde_spp_options(
         p_fa,
@@ -591,6 +698,10 @@ fn qc_fde(
         max_pdop,
         max_exclusion_rms_m,
         max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
     )?;
     fde_outcome(
         py,
@@ -617,6 +728,10 @@ fn qc_fde(
     *,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
@@ -630,6 +745,10 @@ fn qc_fde_broadcast(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyFdeResult> {
     let options = fde_spp_options(
         p_fa,
@@ -639,6 +758,10 @@ fn qc_fde_broadcast(
         max_pdop,
         max_exclusion_rms_m,
         max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
     )?;
     fde_outcome(
         py,
@@ -664,6 +787,10 @@ fn qc_fde_broadcast(
     *,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
@@ -677,6 +804,10 @@ fn fde_broadcast(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyFdeResult> {
     qc_fde_broadcast(
         py,
@@ -689,6 +820,10 @@ fn fde_broadcast(
         max_pdop,
         max_exclusion_rms_m,
         max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
     )
 }
 
@@ -705,6 +840,10 @@ fn fde_broadcast(
     *,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 /// Run robust SPP with RAIM fault detection and exclusion.
@@ -726,6 +865,10 @@ fn solve_spp_robust_fde(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyFdeResult> {
     solve_spp_robust_fde_impl(
         py,
@@ -740,6 +883,10 @@ fn solve_spp_robust_fde(
             max_pdop,
             max_exclusion_rms_m,
             max_gdop,
+            min_plausible_radius_m,
+            max_plausible_radius_m,
+            max_converged_residual_rms_m,
+            validation,
         )?,
     )
 }
@@ -757,6 +904,10 @@ fn solve_spp_robust_fde(
     *,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 /// Deprecated alias for `solve_spp_robust_fde`.
@@ -772,6 +923,10 @@ fn spp_robust_fde_driver(
     max_pdop: Option<f64>,
     max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyFdeResult> {
     let warning = py.get_type::<PyDeprecationWarning>();
     PyErr::warn(
@@ -793,6 +948,10 @@ fn spp_robust_fde_driver(
             max_pdop,
             max_exclusion_rms_m,
             max_gdop,
+            min_plausible_radius_m,
+            max_plausible_radius_m,
+            max_converged_residual_rms_m,
+            validation,
         )?,
     )
 }
@@ -1835,6 +1994,7 @@ fn observation_qc(
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRaimInput>()?;
     m.add_class::<PyRaimResult>()?;
+    m.add_class::<PySolutionValidationOptions>()?;
     m.add_class::<PyFdeResult>()?;
     m.add_class::<PyRangeFdeRow>()?;
     m.add_class::<PyRangeChiSquareTest>()?;

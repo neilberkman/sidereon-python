@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use pyo3::Bound;
 
+use sidereon::tolerances as core_tolerances;
 use sidereon_core::astro::atmosphere::{DEFAULT_AP, DEFAULT_F107, DEFAULT_F107A};
 use sidereon_core::carrier_phase::DEFAULT_HATCH_WINDOW_CAP;
 use sidereon_core::positioning::{
@@ -94,6 +95,59 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY",
         surface_met.relative_humidity,
+    )?;
+
+    // Named numerical tolerances (sidereon::tolerances).
+    m.add("PIVOT_EPSILON", core_tolerances::PIVOT_EPSILON)?;
+    m.add(
+        "FREQUENCY_MATCH_EPS_HZ",
+        core_tolerances::FREQUENCY_MATCH_EPS_HZ,
+    )?;
+    m.add(
+        "FREQUENCY_DENOMINATOR_EPS_HZ",
+        core_tolerances::FREQUENCY_DENOMINATOR_EPS_HZ,
+    )?;
+    m.add("WHOLE_SECOND_EPS_S", core_tolerances::WHOLE_SECOND_EPS_S)?;
+    m.add(
+        "ECCENTRICITY_ZERO_EPS",
+        core_tolerances::ECCENTRICITY_ZERO_EPS,
+    )?;
+    m.add(
+        "VECTOR_NORM_ZERO_EPS",
+        core_tolerances::VECTOR_NORM_ZERO_EPS,
+    )?;
+    m.add(
+        "YAW_SINGULARITY_EPS_RAD",
+        core_tolerances::YAW_SINGULARITY_EPS_RAD,
+    )?;
+    m.add("GLONASS_TIME_EPS_S", core_tolerances::GLONASS_TIME_EPS_S)?;
+    m.add(
+        "DOPPLER_GRID_EDGE_EPS_HZ",
+        core_tolerances::DOPPLER_GRID_EDGE_EPS_HZ,
+    )?;
+    m.add(
+        "SBAS_IGP_COORD_EPS_DEG",
+        core_tolerances::SBAS_IGP_COORD_EPS_DEG,
+    )?;
+    m.add(
+        "PPP_FREQUENCY_REL_EPS",
+        core_tolerances::PPP_FREQUENCY_REL_EPS,
+    )?;
+    m.add(
+        "PPP_FREQUENCY_ABS_EPS_HZ",
+        core_tolerances::PPP_FREQUENCY_ABS_EPS_HZ,
+    )?;
+    m.add(
+        "LAMBDA_REDUCTION_EPS",
+        core_tolerances::LAMBDA_REDUCTION_EPS,
+    )?;
+    m.add(
+        "REDUCED_ORBIT_SOLVER_TOL",
+        core_tolerances::REDUCED_ORBIT_SOLVER_TOL,
+    )?;
+    m.add(
+        "REDUCED_ORBIT_KEPLER_STEP_EPS_RAD",
+        core_tolerances::REDUCED_ORBIT_KEPLER_STEP_EPS_RAD,
     )?;
     Ok(())
 }

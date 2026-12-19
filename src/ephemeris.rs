@@ -34,7 +34,7 @@ use sidereon_core::ephemeris::{
     MmapPreciseEphemerisInterpolant, ObservableEphemerisSource, ObservableStateBatch,
     ObservableStateElementStatus, ObservablesError, PreciseEphemerisAccuracySample,
     PreciseEphemerisInterpolant, PreciseEphemerisSample, PreciseEphemerisSamples,
-    PreciseInterpolantError, PreciseInterpolantStoreError,
+    PreciseEphemerisStateSample, PreciseInterpolantError, PreciseInterpolantStoreError,
     PreciseSamplesError as CorePreciseSamplesError, Sp3, Sp3AccuracyCodeGroup,
     Sp3AccuracyRoundingPolicy, Sp3AccuracyRoundingReport, Sp3AccuracyValue, Sp3ClockRecord,
     Sp3DataType, Sp3DetailedRoundingReport, Sp3Header, Sp3PositionClockAccuracy,
@@ -117,6 +117,44 @@ impl PyEphemerisQueryState {
     #[getter]
     fn degraded_reason(&self) -> Option<&'static str> {
         self.degraded_reason
+    }
+}
+
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "PositionOptionalClock",
+    eq,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyPositionOptionalClock {
+    position_m: [f64; 3],
+    clock_s: Option<f64>,
+    degraded_reason: Option<&'static str>,
+}
+
+#[pymethods]
+impl PyPositionOptionalClock {
+    #[getter]
+    fn position_ecef_m(&self) -> [f64; 3] {
+        self.position_m
+    }
+
+    #[getter]
+    fn clock_s(&self) -> Option<f64> {
+        self.clock_s
+    }
+
+    #[getter]
+    fn degraded_reason(&self) -> Option<&'static str> {
+        self.degraded_reason
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PositionOptionalClock(position_ecef_m={:?}, clock_s={:?}, degraded_reason={:?})",
+            self.position_m, self.clock_s, self.degraded_reason
+        )
     }
 }
 
@@ -216,6 +254,28 @@ pub(crate) fn source_query_time_scale<Source: EphemerisSource + ?Sized>(
     source: &Source,
 ) -> Option<PyTimeScale> {
     source.query_time_scale().map(Into::into)
+}
+
+pub(crate) fn source_position_optional_clock_selected_at_j2000_s<
+    Source: EphemerisSource + ?Sized,
+>(
+    source: &Source,
+    satellite_id: &str,
+    t_j2000_s: f64,
+    selection_j2000_s: Option<f64>,
+) -> PyResult<Option<PyPositionOptionalClock>> {
+    let satellite = parse_sat(satellite_id)?;
+    let selection = selection_j2000_s.unwrap_or(t_j2000_s);
+    source
+        .try_position_optional_clock_selected_at_j2000_s(satellite, t_j2000_s, selection)
+        .map(|state| {
+            state.map(|state| PyPositionOptionalClock {
+                position_m: state.value.0,
+                clock_s: state.value.1,
+                degraded_reason: state.degraded.map(crate::degrade_reason_label),
+            })
+        })
+        .map_err(ephemeris_source_query_error)
 }
 
 pub(crate) fn source_velocity_selected_at_epoch_query<
@@ -1318,6 +1378,21 @@ impl PySp3 {
         source_query_time_scale(&self.inner)
     }
 
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<PyPositionOptionalClock>> {
+        source_position_optional_clock_selected_at_j2000_s(
+            &self.inner,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
+    }
+
     fn rinex_spp_receive_time_scale(&self) -> Option<PyTimeScale> {
         self.inner.rinex_spp_receive_time_scale().map(Into::into)
     }
@@ -1525,6 +1600,15 @@ impl PySp3 {
             .precise_ephemeris_samples()
             .into_iter()
             .map(PyPreciseEphemerisSample::from)
+            .collect()
+    }
+
+    /// Extract this product as precise-ephemeris state samples with ECEF velocity.
+    fn precise_ephemeris_state_samples(&self) -> Vec<PyPreciseEphemerisStateSample> {
+        self.inner
+            .precise_ephemeris_state_samples()
+            .into_iter()
+            .map(PyPreciseEphemerisStateSample::from)
             .collect()
     }
 
@@ -3064,6 +3148,165 @@ impl PyPreciseEphemerisSample {
     }
 }
 
+/// One ECEF precise-ephemeris position and velocity sample.
+#[pyclass(module = "sidereon._sidereon", name = "PreciseEphemerisStateSample")]
+#[derive(Clone)]
+pub struct PyPreciseEphemerisStateSample {
+    inner: PreciseEphemerisStateSample,
+    scalar_epoch_seconds: Option<f64>,
+}
+
+impl From<PreciseEphemerisStateSample> for PyPreciseEphemerisStateSample {
+    fn from(inner: PreciseEphemerisStateSample) -> Self {
+        Self {
+            inner,
+            scalar_epoch_seconds: None,
+        }
+    }
+}
+
+impl PyPreciseEphemerisStateSample {
+    pub(crate) fn to_core(&self) -> PreciseEphemerisStateSample {
+        self.inner
+    }
+}
+
+#[pymethods]
+impl PyPreciseEphemerisStateSample {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        satellite,
+        epoch_j2000_seconds,
+        position_ecef_m,
+        velocity_ecef_m_s,
+        clock_s=None,
+        clock_rate_s_s=None,
+        *,
+        time_scale=PyTimeScale::GPST,
+        clock_event=false,
+    ))]
+    fn new(
+        satellite: &str,
+        epoch_j2000_seconds: f64,
+        position_ecef_m: [f64; 3],
+        velocity_ecef_m_s: [f64; 3],
+        clock_s: Option<f64>,
+        clock_rate_s_s: Option<f64>,
+        time_scale: PyTimeScale,
+        clock_event: bool,
+    ) -> PyResult<Self> {
+        let sat = parse_sat(satellite)?;
+        let epoch = instant_from_j2000_seconds(epoch_j2000_seconds, time_scale.into())?;
+        let mut inner = PreciseEphemerisStateSample::new(
+            sat,
+            epoch,
+            position_ecef_m,
+            velocity_ecef_m_s,
+            clock_s,
+            clock_rate_s_s,
+        );
+        inner.clock_event = clock_event;
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: Some(epoch_j2000_seconds),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (
+        satellite,
+        epoch,
+        position_ecef_m,
+        velocity_ecef_m_s,
+        clock_s=None,
+        clock_rate_s_s=None,
+        *,
+        clock_event=false,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn from_instant(
+        satellite: &str,
+        epoch: &PyClockInstant,
+        position_ecef_m: [f64; 3],
+        velocity_ecef_m_s: [f64; 3],
+        clock_s: Option<f64>,
+        clock_rate_s_s: Option<f64>,
+        clock_event: bool,
+    ) -> PyResult<Self> {
+        let mut inner = PreciseEphemerisStateSample::new(
+            parse_sat(satellite)?,
+            epoch.to_core(),
+            position_ecef_m,
+            velocity_ecef_m_s,
+            clock_s,
+            clock_rate_s_s,
+        );
+        inner.clock_event = clock_event;
+        Ok(Self {
+            inner,
+            scalar_epoch_seconds: epoch.scalar_epoch_seconds(),
+        })
+    }
+
+    #[getter]
+    fn satellite(&self) -> String {
+        self.inner.sat.to_string()
+    }
+
+    #[getter]
+    fn epoch_j2000_seconds(&self) -> f64 {
+        self.scalar_epoch_seconds
+            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .unwrap_or(f64::NAN)
+    }
+
+    #[getter]
+    fn epoch(&self) -> PyClockInstant {
+        PyClockInstant::from_core_with_scalar_epoch(self.inner.epoch, self.scalar_epoch_seconds)
+    }
+
+    #[getter]
+    fn time_scale(&self) -> PyTimeScale {
+        self.inner.epoch.scale.into()
+    }
+
+    #[getter]
+    fn position_ecef_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.position_ecef_m)
+    }
+
+    #[getter]
+    fn velocity_ecef_m_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.velocity_ecef_m_s)
+    }
+
+    #[getter]
+    fn clock_s(&self) -> Option<f64> {
+        self.inner.clock_s
+    }
+
+    #[getter]
+    fn clock_rate_s_s(&self) -> Option<f64> {
+        self.inner.clock_rate_s_s
+    }
+
+    #[getter]
+    fn clock_event(&self) -> bool {
+        self.inner.clock_event
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PreciseEphemerisStateSample(satellite={:?}, epoch_j2000_seconds={}, clock_s={:?}, clock_event={})",
+            self.inner.sat.to_string(),
+            self.epoch_j2000_seconds(),
+            self.inner.clock_s,
+            self.inner.clock_event
+        )
+    }
+}
+
 /// A precise-ephemeris source built from samples rather than parsed SP3 text.
 ///
 /// Construct with [`PreciseEphemerisSamples.from_samples`] and pass the source
@@ -3368,6 +3611,21 @@ impl PyPreciseEphemerisInterpolant {
         source_query_time_scale(&self.inner)
     }
 
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<PyPositionOptionalClock>> {
+        source_position_optional_clock_selected_at_j2000_s(
+            &self.inner,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
+    }
+
     fn velocity_selected_at_epoch_query(
         &self,
         satellite: &str,
@@ -3421,7 +3679,7 @@ impl PyPreciseEphemerisInterpolant {
 /// Precise-interpolant artifact opened from canonical store bytes.
 #[pyclass(module = "sidereon._sidereon", name = "PreciseInterpolantArtifact")]
 pub struct PyPreciseInterpolantArtifact {
-    inner: MmapPreciseEphemerisInterpolant<'static>,
+    pub(crate) inner: MmapPreciseEphemerisInterpolant<'static>,
 }
 
 impl PyPreciseInterpolantArtifact {
@@ -3592,6 +3850,21 @@ impl PyPreciseInterpolantArtifact {
 
     fn query_time_scale(&self) -> Option<PyTimeScale> {
         source_query_time_scale(&self.inner)
+    }
+
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<PyPositionOptionalClock>> {
+        source_position_optional_clock_selected_at_j2000_s(
+            &self.inner,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
     }
 
     fn velocity_selected_at_epoch_query(
@@ -4186,6 +4459,41 @@ pub(crate) fn observable_state_batch_error(err: ObservablesError) -> PyErr {
     attach_observables_error_detail(python_error, &err)
 }
 
+pub(crate) fn with_ephemeris_source<R>(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    f: impl FnOnce(&dyn EphemerisSource) -> PyResult<R>,
+) -> PyResult<R> {
+    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
+        f(&sp3.inner)
+    } else if let Ok(interpolant) = source.extract::<PyRef<'_, PyPreciseEphemerisInterpolant>>() {
+        f(&interpolant.inner)
+    } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
+        f(&artifact.inner)
+    } else if let Ok(selection) = source.extract::<PyRef<'_, crate::staleness::PySp3Selection>>() {
+        f(&selection.sp3)
+    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        f(&broadcast.inner)
+    } else if let Ok(sbas) =
+        source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
+    {
+        let broadcast = sbas.broadcast.borrow(py);
+        let store = sbas.store.borrow(py);
+        let src = sbas.source(&broadcast, &store);
+        f(&src)
+    } else if let Ok(ssr) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
+    {
+        let broadcast = ssr.broadcast.borrow(py);
+        let store = ssr.store.borrow(py);
+        let src = ssr.source(&broadcast, &store);
+        f(&src)
+    } else {
+        Err(PyTypeError::new_err(
+            "source must be Sp3, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, Sp3Selection, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
+        ))
+    }
+}
+
 pub(crate) fn with_observable_source<R>(
     source: &Bound<'_, PyAny>,
     f: impl FnOnce(&dyn ObservableEphemerisSource) -> PyResult<R>,
@@ -4350,6 +4658,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySp3AccuracyRoundingReport>()?;
     m.add_class::<PySp3DetailedRoundingReport>()?;
     m.add_class::<PyEphemerisQueryState>()?;
+    m.add_class::<PyPositionOptionalClock>()?;
     m.add_class::<PyClockRelativity>()?;
     m.add_class::<PySp3AccuracyValue>()?;
     m.add_class::<PySp3AccuracyCodeGroup>()?;
@@ -4371,6 +4680,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySp3Header>()?;
     m.add_class::<PySp3WriteErrorDetail>()?;
     m.add_class::<PyPreciseEphemerisSample>()?;
+    m.add_class::<PyPreciseEphemerisStateSample>()?;
     m.add_class::<PyPreciseEphemerisSamples>()?;
     m.add_class::<PyPreciseEphemerisInterpolant>()?;
     m.add_class::<PyPreciseInterpolantArtifact>()?;

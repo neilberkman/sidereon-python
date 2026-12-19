@@ -28,16 +28,19 @@ use sidereon_core::sbas::{
     SpareBits,
 };
 use sidereon_core::ssr::{
-    GnssSignal, MissingCorrectionAction, OrbitReferencePoint, RegionalPolicy, SignalCode,
-    SsrClockCorrection, SsrCorrectedEphemeris, SsrCorrectionSize, SsrCorrectionSizePolicy,
-    SsrCorrectionStore, SsrFallbackPolicy, SsrHighRateClock, SsrNavigationMessage,
-    SsrOrbitCorrection, SsrRawSignal, SsrSatelliteAttitude, SsrSignalKey, SsrSolution, SsrSource,
+    ActiveProvenanceStatus, GnssSignal, HasCodeBiasIngestionRecord, HasIngestionReport,
+    HasPhaseBiasIngestionRecord, MissingCorrectionAction, OrbitReferencePoint, RegionalPolicy,
+    SignalCode, SsrClockCorrection, SsrCorrectedEphemeris, SsrCorrectionSize,
+    SsrCorrectionSizePolicy, SsrCorrectionStore, SsrFallbackPolicy, SsrHighRateClock,
+    SsrNavigationMessage, SsrOrbitCorrection, SsrRawSignal, SsrSatelliteAttitude, SsrSignalKey,
+    SsrSolution, SsrSource,
 };
 use sidereon_core::GnssSatelliteId;
 
 use crate::antex::PyAntex;
 use crate::exact_time::PyExactEpochQuery;
-use crate::frames::PyTimeScale;
+use crate::frames::{PyGnssWeekTow, PyTimeScale};
+use crate::has::PyHasMt1Message;
 use crate::marshal::{debug_variant_snake, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::rtcm::PyRtcmMessage;
@@ -1689,7 +1692,7 @@ impl From<SbasIgp> for PySbasIgp {
 #[derive(Clone)]
 /// SBAS ionospheric grid for one GEO provider.
 pub struct PySbasIonoGrid {
-    inner: SbasIonoGrid,
+    pub(crate) inner: SbasIonoGrid,
 }
 
 #[pymethods]
@@ -2021,6 +2024,25 @@ impl PySbasCorrectedEphemeris {
         crate::ephemeris::source_query_time_scale(&source)
     }
 
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        py: Python<'_>,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<crate::ephemeris::PyPositionOptionalClock>> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = self.source(&broadcast, &store);
+        crate::ephemeris::source_position_optional_clock_selected_at_j2000_s(
+            &source,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
+    }
+
     fn velocity_selected_at_epoch_query(
         &self,
         py: Python<'_>,
@@ -2044,9 +2066,18 @@ impl PySbasCorrectedEphemeris {
     fn iono_grid(&self, py: Python<'_>) -> Option<PySbasIonoGrid> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
-            .with_mode(self.mode);
+        let source = self.source(&broadcast, &store);
         source.iono_grid().cloned().map(Into::into)
+    }
+}
+
+impl PySbasCorrectedEphemeris {
+    pub(crate) fn source<'a>(
+        &'a self,
+        broadcast: &'a PyBroadcastEphemeris,
+        store: &'a PySbasCorrectionStore,
+    ) -> SbasCorrectedEphemeris<'a> {
+        SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo).with_mode(self.mode)
     }
 }
 
@@ -2676,10 +2707,216 @@ impl PySsrMessage {
     }
 }
 
+/// Provenance status of an active SSR/HAS bias entry after ingestion.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ActiveProvenanceStatus",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum PyActiveProvenanceStatus {
+    ACTIVE_HAS_USABLE,
+    ACTIVE_HAS_UNAVAILABLE,
+    ACTIVE_RTCM_USABLE,
+    NO_ACTIVE_ENTRY,
+}
+
+impl From<ActiveProvenanceStatus> for PyActiveProvenanceStatus {
+    fn from(value: ActiveProvenanceStatus) -> Self {
+        match value {
+            ActiveProvenanceStatus::ActiveHasUsable => Self::ACTIVE_HAS_USABLE,
+            ActiveProvenanceStatus::ActiveHasUnavailable => Self::ACTIVE_HAS_UNAVAILABLE,
+            ActiveProvenanceStatus::ActiveRtcmUsable => Self::ACTIVE_RTCM_USABLE,
+            ActiveProvenanceStatus::NoActiveEntry => Self::NO_ACTIVE_ENTRY,
+        }
+    }
+}
+
+/// Diagnostic evaluation record for one incoming HAS code bias record.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "HasCodeBiasIngestionRecord",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyHasCodeBiasIngestionRecord {
+    inner: HasCodeBiasIngestionRecord,
+}
+
+#[pymethods]
+impl PyHasCodeBiasIngestionRecord {
+    #[getter]
+    fn sat(&self) -> String {
+        self.inner.sat.to_string()
+    }
+
+    #[getter]
+    fn signal_index(&self) -> u8 {
+        self.inner.signal.index()
+    }
+
+    #[getter]
+    fn source(&self) -> PySsrSource {
+        self.inner.source.into()
+    }
+
+    #[getter]
+    fn solution(&self) -> PySsrSolution {
+        self.inner.solution.into()
+    }
+
+    #[getter]
+    fn ref_epoch_j2000_s(&self) -> f64 {
+        self.inner.ref_epoch_j2000_s
+    }
+
+    #[getter]
+    fn native_bias_m(&self) -> Option<f64> {
+        self.inner.native_bias_m
+    }
+
+    #[getter]
+    fn reason(&self) -> String {
+        debug_variant_snake(&self.inner.reason)
+    }
+
+    #[getter]
+    fn is_accepted(&self) -> bool {
+        self.inner.reason.is_accepted()
+    }
+
+    #[getter]
+    fn is_retained(&self) -> bool {
+        self.inner.reason.is_retained()
+    }
+
+    #[getter]
+    fn is_refused(&self) -> bool {
+        self.inner.reason.is_refused()
+    }
+
+    #[getter]
+    fn resulting_status(&self) -> PyActiveProvenanceStatus {
+        self.inner.resulting_status.into()
+    }
+}
+
+/// Diagnostic evaluation record for one incoming HAS phase bias record.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "HasPhaseBiasIngestionRecord",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyHasPhaseBiasIngestionRecord {
+    inner: HasPhaseBiasIngestionRecord,
+}
+
+#[pymethods]
+impl PyHasPhaseBiasIngestionRecord {
+    #[getter]
+    fn sat(&self) -> String {
+        self.inner.sat.to_string()
+    }
+
+    #[getter]
+    fn signal_index(&self) -> u8 {
+        self.inner.signal.index()
+    }
+
+    #[getter]
+    fn source(&self) -> PySsrSource {
+        self.inner.source.into()
+    }
+
+    #[getter]
+    fn solution(&self) -> PySsrSolution {
+        self.inner.solution.into()
+    }
+
+    #[getter]
+    fn ref_epoch_j2000_s(&self) -> f64 {
+        self.inner.ref_epoch_j2000_s
+    }
+
+    #[getter]
+    fn native_cycles(&self) -> Option<f64> {
+        self.inner.native_cycles
+    }
+
+    #[getter]
+    fn pdi(&self) -> u8 {
+        self.inner.pdi
+    }
+
+    #[getter]
+    fn reason(&self) -> String {
+        debug_variant_snake(&self.inner.reason)
+    }
+
+    #[getter]
+    fn is_accepted(&self) -> bool {
+        self.inner.reason.is_accepted()
+    }
+
+    #[getter]
+    fn is_retained(&self) -> bool {
+        self.inner.reason.is_retained()
+    }
+
+    #[getter]
+    fn is_refused(&self) -> bool {
+        self.inner.reason.is_refused()
+    }
+
+    #[getter]
+    fn resulting_status(&self) -> PyActiveProvenanceStatus {
+        self.inner.resulting_status.into()
+    }
+}
+
+/// Diagnostic report returned by `SsrCorrectionStore.ingest_has_mt1_with_report`.
+#[pyclass(module = "sidereon._sidereon", name = "HasIngestionReport", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PyHasIngestionReport {
+    inner: HasIngestionReport,
+}
+
+#[pymethods]
+impl PyHasIngestionReport {
+    #[getter]
+    fn code_records(&self) -> Vec<PyHasCodeBiasIngestionRecord> {
+        self.inner
+            .code_records
+            .iter()
+            .cloned()
+            .map(|inner| PyHasCodeBiasIngestionRecord { inner })
+            .collect()
+    }
+
+    #[getter]
+    fn phase_records(&self) -> Vec<PyHasPhaseBiasIngestionRecord> {
+        self.inner
+            .phase_records
+            .iter()
+            .cloned()
+            .map(|inner| PyHasPhaseBiasIngestionRecord { inner })
+            .collect()
+    }
+
+    fn has_refusals(&self) -> bool {
+        self.inner.has_refusals()
+    }
+}
+
 #[pyclass(module = "sidereon._sidereon", name = "SsrCorrectionStore")]
 /// Mutable RTCM SSR correction store.
 pub struct PySsrCorrectionStore {
-    inner: SsrCorrectionStore,
+    pub(crate) inner: SsrCorrectionStore,
 }
 
 #[pymethods]
@@ -2720,6 +2957,31 @@ impl PySsrCorrectionStore {
         let epoch = gnss_week_tow(time_scale, week, tow_s)?;
         self.inner
             .ingest(&message.inner, epoch)
+            .map_err(to_rtcm_err)
+    }
+
+    /// Ingest one decoded Galileo HAS MT1 correction message at a GST reception epoch.
+    #[pyo3(signature = (message, reception_gst))]
+    fn ingest_has_mt1(
+        &mut self,
+        message: &PyHasMt1Message,
+        reception_gst: &PyGnssWeekTow,
+    ) -> PyResult<()> {
+        self.inner
+            .ingest_has_mt1(&message.inner, reception_gst.inner)
+            .map_err(to_rtcm_err)
+    }
+
+    /// Ingest one decoded Galileo HAS MT1 correction message and return its diagnostic report.
+    #[pyo3(signature = (message, reception_gst))]
+    fn ingest_has_mt1_with_report(
+        &mut self,
+        message: &PyHasMt1Message,
+        reception_gst: &PyGnssWeekTow,
+    ) -> PyResult<PyHasIngestionReport> {
+        self.inner
+            .ingest_has_mt1_with_report(&message.inner, reception_gst.inner)
+            .map(|inner| PyHasIngestionReport { inner })
             .map_err(to_rtcm_err)
     }
 
@@ -3073,6 +3335,25 @@ impl PySsrCorrectedEphemeris {
         let store = self.store.borrow(py);
         let source = self.source(&broadcast, &store);
         crate::ephemeris::source_query_time_scale(&source)
+    }
+
+    #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
+    fn try_position_optional_clock_selected_at_j2000_s(
+        &self,
+        py: Python<'_>,
+        satellite: &str,
+        t_j2000_s: f64,
+        selection_j2000_s: Option<f64>,
+    ) -> PyResult<Option<crate::ephemeris::PyPositionOptionalClock>> {
+        let broadcast = self.broadcast.borrow(py);
+        let store = self.store.borrow(py);
+        let source = self.source(&broadcast, &store);
+        crate::ephemeris::source_position_optional_clock_selected_at_j2000_s(
+            &source,
+            satellite,
+            t_j2000_s,
+            selection_j2000_s,
+        )
     }
 
     fn velocity_selected_at_epoch_query(
@@ -3485,6 +3766,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySbasRefusedLine>()?;
     m.add_class::<PySbasLog>()?;
     m.add_class::<PySbasUnavailableIgp>()?;
+    m.add_class::<PyActiveProvenanceStatus>()?;
+    m.add_class::<PyHasCodeBiasIngestionRecord>()?;
+    m.add_class::<PyHasPhaseBiasIngestionRecord>()?;
+    m.add_class::<PyHasIngestionReport>()?;
     m.add_class::<PySsrIngestRefusal>()?;
     m.add_class::<PySsrRtcmIngest>()?;
     Ok(())

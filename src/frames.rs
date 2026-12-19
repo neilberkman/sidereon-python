@@ -12,10 +12,17 @@
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 
+use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
+use sidereon::frame::{
+    geocentric_east as core_geocentric_east, geocentric_neu_basis as core_geocentric_neu_basis,
+    geocentric_up as core_geocentric_up, geodetic_to_itrf as core_geodetic_to_itrf,
+    itrf_to_geodetic as core_itrf_to_geodetic, FrameValueError as CoreFrameValueError,
+    ItrfPositionM, ItrfVelocityMS,
+};
 use sidereon::passes::UtcInstant;
 use sidereon_core::astro::frames::nutation::{
     build_skyfield_nutation_matrix, skyfield_iau2000a_radians, skyfield_mean_obliquity_radians,
@@ -24,7 +31,7 @@ use sidereon_core::astro::frames::precession::compute_skyfield_precession_matrix
 use sidereon_core::astro::frames::transforms::{
     gcrs_to_itrs_compute, geodetic_to_itrs, greenwich_apparent_sidereal_time_radians,
     greenwich_mean_sidereal_time_radians, itrs_to_gcrs_compute, itrs_to_geodetic_compute,
-    teme_to_gcrs_compute, TemeStateKm,
+    teme_to_gcrs_compute, FrameTransformError, TemeStateKm,
 };
 use sidereon_core::astro::time::civil::{
     day_of_year as core_day_of_year, j2000_seconds as core_j2000_seconds,
@@ -37,11 +44,190 @@ use sidereon_core::astro::time::scales::{
 use sidereon_core::astro::time::{GnssWeekTow, TimeScale, TimeScales};
 use sidereon_core::constants::{MICROSECONDS_PER_SECOND, SECONDS_PER_DAY};
 
+use crate::events::PyWgs84Geodetic;
 use crate::marshal::{
     mat3_to_array, rows3_from_array, rows3_to_array, time_scales_from_unix_micros, EmptyPolicy,
     FinitePolicy,
 };
-use crate::np_array;
+use crate::{binding_error, np_array};
+
+create_exception!(
+    _sidereon,
+    FrameValueError,
+    PyValueError,
+    "Raised when constructing or converting a frame-tagged position or velocity from invalid inputs."
+);
+
+fn frame_value_error(err: CoreFrameValueError) -> PyErr {
+    match err {
+        CoreFrameValueError::InvalidInput { field, reason } => binding_error(
+            FrameValueError::new_err(err.to_string()),
+            "invalid_input",
+            |detail| {
+                detail.set_item("field", field)?;
+                detail.set_item("reason", reason)
+            },
+        ),
+    }
+}
+
+fn frame_transform_value_error(err: FrameTransformError) -> PyErr {
+    let msg = err.to_string();
+    match err {
+        FrameTransformError::InvalidInput { field, reason } => {
+            binding_error(FrameValueError::new_err(msg), "invalid_input", |detail| {
+                detail.set_item("field", field)?;
+                detail.set_item("reason", reason)
+            })
+        }
+        FrameTransformError::Ut1OutsideCoverage { reason } => binding_error(
+            FrameValueError::new_err(msg),
+            "ut1_outside_coverage",
+            |detail| detail.set_item("reason", reason.to_string()),
+        ),
+    }
+}
+
+/// An ITRF / IGS-realization ECEF position in metres.
+#[pyclass(module = "sidereon._sidereon", name = "ItrfPositionM", eq, frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyItrfPositionM {
+    pub(crate) inner: ItrfPositionM,
+}
+
+#[pymethods]
+impl PyItrfPositionM {
+    #[new]
+    #[pyo3(signature = (x_m, y_m, z_m))]
+    fn new(x_m: f64, y_m: f64, z_m: f64) -> PyResult<Self> {
+        ItrfPositionM::new(x_m, y_m, z_m)
+            .map(|inner| Self { inner })
+            .map_err(frame_value_error)
+    }
+
+    #[getter]
+    fn x_m(&self) -> f64 {
+        self.inner.x_m
+    }
+
+    #[getter]
+    fn y_m(&self) -> f64 {
+        self.inner.y_m
+    }
+
+    #[getter]
+    fn z_m(&self) -> f64 {
+        self.inner.z_m
+    }
+
+    /// Components as `[x_m, y_m, z_m]`.
+    fn as_array(&self) -> [f64; 3] {
+        self.inner.as_array()
+    }
+
+    fn __str__(&self) -> String {
+        self.inner.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ItrfPositionM(x_m={}, y_m={}, z_m={})",
+            self.inner.x_m, self.inner.y_m, self.inner.z_m
+        )
+    }
+}
+
+/// An ITRF / IGS-realization ECEF velocity in metres per second.
+#[pyclass(module = "sidereon._sidereon", name = "ItrfVelocityMS", eq, frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyItrfVelocityMS {
+    pub(crate) inner: ItrfVelocityMS,
+}
+
+#[pymethods]
+impl PyItrfVelocityMS {
+    #[new]
+    #[pyo3(signature = (vx_m_s, vy_m_s, vz_m_s))]
+    fn new(vx_m_s: f64, vy_m_s: f64, vz_m_s: f64) -> PyResult<Self> {
+        ItrfVelocityMS::new(vx_m_s, vy_m_s, vz_m_s)
+            .map(|inner| Self { inner })
+            .map_err(frame_value_error)
+    }
+
+    #[getter]
+    fn vx_m_s(&self) -> f64 {
+        self.inner.vx_m_s
+    }
+
+    #[getter]
+    fn vy_m_s(&self) -> f64 {
+        self.inner.vy_m_s
+    }
+
+    #[getter]
+    fn vz_m_s(&self) -> f64 {
+        self.inner.vz_m_s
+    }
+
+    /// Components as `[vx_m_s, vy_m_s, vz_m_s]`.
+    fn as_array(&self) -> [f64; 3] {
+        self.inner.as_array()
+    }
+
+    fn __str__(&self) -> String {
+        format!(
+            "ITRF[{:.6}, {:.6}, {:.6}] m/s",
+            self.inner.vx_m_s, self.inner.vy_m_s, self.inner.vz_m_s
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ItrfVelocityMS(vx_m_s={}, vy_m_s={}, vz_m_s={})",
+            self.inner.vx_m_s, self.inner.vy_m_s, self.inner.vz_m_s
+        )
+    }
+}
+
+/// Convert a WGS84 geodetic position to an ITRF/ECEF position in metres.
+#[pyfunction]
+#[pyo3(signature = (geodetic))]
+fn geodetic_to_itrf(geodetic: &PyWgs84Geodetic) -> PyResult<PyItrfPositionM> {
+    let core_geodetic = geodetic.to_core_frame_value().map_err(frame_value_error)?;
+    core_geodetic_to_itrf(core_geodetic)
+        .map(|inner| PyItrfPositionM { inner })
+        .map_err(frame_transform_value_error)
+}
+
+/// Convert an ITRF/ECEF position in metres to a WGS84 geodetic position.
+#[pyfunction]
+#[pyo3(signature = (position))]
+fn itrf_to_geodetic(position: &PyItrfPositionM) -> PyResult<PyWgs84Geodetic> {
+    core_itrf_to_geodetic(position.inner)
+        .map(PyWgs84Geodetic::from_core)
+        .map_err(frame_transform_value_error)
+}
+
+/// Geocentric local vertical unit vector at an ECEF position in metres.
+#[pyfunction]
+#[pyo3(signature = (position_ecef_m))]
+fn geocentric_up(position_ecef_m: [f64; 3]) -> [f64; 3] {
+    core_geocentric_up(position_ecef_m)
+}
+
+/// East unit vector of the geocentric local frame for a given local `up` vector.
+#[pyfunction]
+#[pyo3(signature = (up))]
+fn geocentric_east(up: [f64; 3]) -> [f64; 3] {
+    core_geocentric_east(up)
+}
+
+/// Geocentric local `(north, east, up)` unit basis at an ECEF position in metres.
+#[pyfunction]
+#[pyo3(signature = (position_ecef_m))]
+fn geocentric_neu_basis(position_ecef_m: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    core_geocentric_neu_basis(position_ecef_m)
+}
 
 /// A named time scale, mirroring [`sidereon_core::astro::time::TimeScale`].
 #[pyclass(module = "sidereon._sidereon", name = "TimeScale", eq, eq_int)]
@@ -177,6 +363,16 @@ pub struct PyInstant {
 }
 
 impl PyInstant {
+    pub(crate) fn from_utc_instant(instant: UtcInstant) -> Self {
+        Self {
+            unix_micros: instant.unix_microseconds(),
+        }
+    }
+
+    pub(crate) fn to_utc_instant(self) -> UtcInstant {
+        UtcInstant::from_unix_microseconds(self.unix_micros)
+    }
+
     pub(crate) fn try_time_scales(&self) -> Option<TimeScales> {
         UtcInstant::from_unix_microseconds(self.unix_micros).try_time_scales()
     }
@@ -373,7 +569,7 @@ impl PyInstant {
 #[pyclass(module = "sidereon._sidereon", name = "GnssWeekTow")]
 #[derive(Clone, Copy)]
 pub struct PyGnssWeekTow {
-    inner: GnssWeekTow,
+    pub(crate) inner: GnssWeekTow,
 }
 
 #[pymethods]
@@ -961,6 +1157,12 @@ fn leap_seconds_batch<'py>(
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
+    let frame_value_err = py.get_type::<FrameValueError>();
+    frame_value_err.setattr("detail", py.None())?;
+    m.add("FrameValueError", &frame_value_err)?;
+    m.add_class::<PyItrfPositionM>()?;
+    m.add_class::<PyItrfVelocityMS>()?;
     m.add_class::<PyTimeScale>()?;
     m.add_class::<PyTimeOffsetErrorCode>()?;
     m.add_class::<PyInstant>()?;
@@ -969,6 +1171,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLeapSecondTable>()?;
     m.add_class::<PyUt1Coverage>()?;
     m.add_class::<PyFrameStates>()?;
+    m.add_function(wrap_pyfunction!(geodetic_to_itrf, m)?)?;
+    m.add_function(wrap_pyfunction!(itrf_to_geodetic, m)?)?;
+    m.add_function(wrap_pyfunction!(geocentric_up, m)?)?;
+    m.add_function(wrap_pyfunction!(geocentric_east, m)?)?;
+    m.add_function(wrap_pyfunction!(geocentric_neu_basis, m)?)?;
     m.add_function(wrap_pyfunction!(leap_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(split_julian_date, m)?)?;
     m.add_function(wrap_pyfunction!(j2000_seconds, m)?)?;

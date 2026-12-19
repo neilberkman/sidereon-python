@@ -14,6 +14,7 @@ use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
+use pyo3::IntoPyObjectExt;
 
 use sidereon_core::positioning::{
     solve_static_reference_station_rinex as core_solve_static_reference_station_rinex,
@@ -38,9 +39,10 @@ use sidereon_core::rtk_filter::{
     AmbiguitySet, CycleSlipOptions, CycleSlipPolicy, CycleSlipSplitArc, DynamicsModel, Epoch,
     FilterState, FixedSolveOpts, FloatBaselineSolution, FloatResidual, FloatSolveOpts,
     IntegerSearchMeta, IntegerStatus as RtkIntegerStatus, MeasModel, MovingBaselineEpoch,
-    MovingBaselineEpochSolution, MovingBaselineOpts, MovingBaselineStatus, ResidualValidationOpts,
-    RtkArcConfig, RtkArcEpoch, RtkArcEpochSolution, RtkArcObservation, RtkArcPreprocessing,
-    RtkArcSolution, RtkDualCycleSlipConfig, RtkDualFrequencyArcEpoch, RtkDualFrequencyObservation,
+    MovingBaselineEpochSolution, MovingBaselineOpts, MovingBaselineStatus,
+    ReceiverAntennaCalibration, ReceiverAntennaCorrections, ResidualValidationOpts, RtkArcConfig,
+    RtkArcEpoch, RtkArcEpochSolution, RtkArcObservation, RtkArcPreprocessing, RtkArcSolution,
+    RtkDualCycleSlipConfig, RtkDualFrequencyArcEpoch, RtkDualFrequencyObservation,
     RtkDualFrequencySatelliteObservation, RtkIonosphereFreeArcConfig, RtkIonosphereFreeArcSolution,
     RtkRinexArc as CoreRtkRinexArc, RtkRinexArcOptions as CoreRtkRinexArcOptions,
     RtkRinexDualArcOptions, RtkRinexDualFrequencyArc as CoreRtkRinexDualFrequencyArc,
@@ -1477,6 +1479,115 @@ fn extract_dynamics_model(label: &str) -> PyResult<DynamicsModel> {
     }
 }
 
+/// Receiver-antenna phase-center offset and variation calibration for RTK solves.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ReceiverAntennaCalibration",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyReceiverAntennaCalibration {
+    inner: ReceiverAntennaCalibration,
+}
+
+#[pymethods]
+impl PyReceiverAntennaCalibration {
+    /// Build a receiver-antenna calibration from local NEU PCO (metres) and PCV tables.
+    #[new]
+    #[pyo3(signature = (pco_neu_m, noazi_pcv_m=Vec::new(), azi_pcv_m=Vec::new()))]
+    fn new(
+        pco_neu_m: [f64; 3],
+        noazi_pcv_m: Vec<(f64, f64)>,
+        azi_pcv_m: Vec<(f64, f64, f64)>,
+    ) -> Self {
+        Self {
+            inner: ReceiverAntennaCalibration {
+                pco_neu_m,
+                noazi_pcv_m,
+                azi_pcv_m,
+            },
+        }
+    }
+
+    /// Local North/East/Up phase-center offset in metres.
+    #[getter]
+    fn pco_neu_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.pco_neu_m)
+    }
+
+    /// Elevation-only PCV table as `(zenith_deg, value_m)` pairs.
+    #[getter]
+    fn noazi_pcv_m(&self) -> Vec<(f64, f64)> {
+        self.inner.noazi_pcv_m.clone()
+    }
+
+    /// Azimuth-dependent PCV table as `(azimuth_deg, zenith_deg, value_m)` triples.
+    #[getter]
+    fn azi_pcv_m(&self) -> Vec<(f64, f64, f64)> {
+        self.inner.azi_pcv_m.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ReceiverAntennaCalibration(pco_neu_m={:?}, noazi_pcv_m={}, azi_pcv_m={})",
+            self.inner.pco_neu_m,
+            self.inner.noazi_pcv_m.len(),
+            self.inner.azi_pcv_m.len()
+        )
+    }
+}
+
+/// Base and rover receiver-antenna calibrations applied during RTK updates.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ReceiverAntennaCorrections",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyReceiverAntennaCorrections {
+    inner: ReceiverAntennaCorrections,
+}
+
+#[pymethods]
+impl PyReceiverAntennaCorrections {
+    /// Pair base and rover receiver-antenna calibrations.
+    #[new]
+    #[pyo3(signature = (base, rover))]
+    fn new(base: PyReceiverAntennaCalibration, rover: PyReceiverAntennaCalibration) -> Self {
+        Self {
+            inner: ReceiverAntennaCorrections {
+                base: base.inner,
+                rover: rover.inner,
+            },
+        }
+    }
+
+    /// Base-station receiver antenna calibration.
+    #[getter]
+    fn base(&self) -> PyReceiverAntennaCalibration {
+        PyReceiverAntennaCalibration {
+            inner: self.inner.base.clone(),
+        }
+    }
+
+    /// Rover-station receiver antenna calibration.
+    #[getter]
+    fn rover(&self) -> PyReceiverAntennaCalibration {
+        PyReceiverAntennaCalibration {
+            inner: self.inner.rover.clone(),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ReceiverAntennaCorrections(base_pco={:?}, rover_pco={:?})",
+            self.inner.base.pco_neu_m, self.inner.rover.pco_neu_m
+        )
+    }
+}
+
 /// Per-epoch sequential-update controls for the RTK arc driver.
 #[pyclass(module = "sidereon._sidereon", name = "RtkArcUpdateOptions")]
 #[derive(Clone)]
@@ -1502,6 +1613,7 @@ impl PyRtkArcUpdateOptions {
         report_residuals=false,
         ar_arming_sigma_m=None,
         ratio_threshold=RATIO_THRESHOLD,
+        receiver_antenna_corrections=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1515,6 +1627,7 @@ impl PyRtkArcUpdateOptions {
         report_residuals: bool,
         ar_arming_sigma_m: Option<f64>,
         ratio_threshold: f64,
+        receiver_antenna_corrections: Option<PyReceiverAntennaCorrections>,
     ) -> PyResult<Self> {
         let dynamics_model = extract_dynamics_model(&dynamics)?;
         Ok(Self {
@@ -1527,7 +1640,7 @@ impl PyRtkArcUpdateOptions {
                 dynamics_model,
                 float_only_systems,
                 report_residuals,
-                receiver_antenna_corrections: None,
+                receiver_antenna_corrections: receiver_antenna_corrections.map(|c| c.inner),
                 ar_arming_sigma_m,
                 search: SearchOpts { ratio_threshold },
             },
@@ -1547,6 +1660,14 @@ impl PyRtkArcUpdateOptions {
     #[getter]
     fn ratio_threshold(&self) -> f64 {
         self.inner.search.ratio_threshold
+    }
+
+    #[getter]
+    fn receiver_antenna_corrections(&self) -> Option<PyReceiverAntennaCorrections> {
+        self.inner
+            .receiver_antenna_corrections
+            .clone()
+            .map(|inner| PyReceiverAntennaCorrections { inner })
     }
 
     fn __repr__(&self) -> String {
@@ -1570,6 +1691,7 @@ impl Default for PyRtkArcUpdateOptions {
             false,
             None,
             RATIO_THRESHOLD,
+            None,
         )
         .expect("constant_position is a valid dynamics model")
     }
@@ -4738,15 +4860,70 @@ impl PyRtkWideLaneFixedSequentialArcSolution {
     }
 }
 
-/// Run the combined wide-lane, ionosphere-free and sequential RTK arc driver.
+/// Combined wide-lane and ionosphere-free static RTK result.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "RtkWideLaneFixedStaticArcSolution"
+)]
+pub struct PyRtkWideLaneFixedStaticArcSolution {
+    inner: RtkWideLaneFixedStaticArcSolution,
+}
+
+#[pymethods]
+impl PyRtkWideLaneFixedStaticArcSolution {
+    #[getter]
+    fn wide_lane(&self) -> PyRtkWideLaneArcSolution {
+        PyRtkWideLaneArcSolution {
+            inner: self.inner.wide_lane.clone(),
+        }
+    }
+
+    #[getter]
+    fn ionosphere_free(&self) -> PyRtkIonosphereFreeArcSolution {
+        PyRtkIonosphereFreeArcSolution {
+            inner: self.inner.ionosphere_free.clone(),
+        }
+    }
+
+    #[getter]
+    fn solution(&self) -> PyRtkStaticArcSolution {
+        PyRtkStaticArcSolution {
+            inner: self.inner.solution.clone(),
+            unresolved_carriers: None,
+        }
+    }
+
+    #[getter]
+    fn wide_lane_ambiguities_cycles(&self) -> BTreeMap<String, i64> {
+        self.inner.metadata.wide_lane_ambiguities_cycles.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtkWideLaneFixedStaticArcSolution(wide_lane_ambiguities={})",
+            self.inner.metadata.wide_lane_ambiguities_cycles.len()
+        )
+    }
+}
+
+/// Run the combined wide-lane, ionosphere-free, and sequential or static RTK arc driver.
 #[pyfunction]
 fn solve_wide_lane_fixed_rtk_arc(
     py: Python<'_>,
     epochs: Vec<Py<PyRtkDualFrequencyArcEpoch>>,
     wide_lane: &PyRtkWideLaneArcConfig,
     ionosphere_free: &PyRtkIonosphereFreeArcConfig,
-    arc: &PyRtkArcConfig,
-) -> PyResult<PyRtkWideLaneFixedSequentialArcSolution> {
+    arc: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    let solve = if let Ok(seq) = arc.extract::<PyRef<'_, PyRtkArcConfig>>() {
+        RtkWideLaneFixedArcSolveConfig::Sequential(seq.inner.clone())
+    } else if let Ok(stat) = arc.extract::<PyRef<'_, PyRtkStaticArcConfig>>() {
+        RtkWideLaneFixedArcSolveConfig::Static(stat.inner.clone())
+    } else {
+        return Err(PyTypeError::new_err(
+            "arc must be RtkArcConfig or RtkStaticArcConfig",
+        ));
+    };
     let epochs = epochs
         .iter()
         .map(|epoch| epoch.borrow(py).inner.clone())
@@ -4754,16 +4931,16 @@ fn solve_wide_lane_fixed_rtk_arc(
     let config = RtkWideLaneFixedArcConfig::new(
         wide_lane.inner.clone(),
         ionosphere_free.inner.clone(),
-        RtkWideLaneFixedArcSolveConfig::Sequential(arc.inner.clone()),
+        solve,
     );
     match core_solve_wide_lane_fixed_rtk_arc(&epochs, &config)
         .map_err(|e| crate::solve_error_detail::rtk_wide_lane_fixed_arc_error(py, e))?
     {
         RtkWideLaneFixedArcSolution::Sequential(inner) => {
-            Ok(PyRtkWideLaneFixedSequentialArcSolution { inner })
+            PyRtkWideLaneFixedSequentialArcSolution { inner }.into_py_any(py)
         }
-        RtkWideLaneFixedArcSolution::Static(_) => {
-            Err(PyTypeError::new_err("expected sequential arc solution"))
+        RtkWideLaneFixedArcSolution::Static(inner) => {
+            PyRtkWideLaneFixedStaticArcSolution { inner }.into_py_any(py)
         }
     }
 }
@@ -4788,6 +4965,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRtkFixedConfig>()?;
     m.add_class::<PyRtkArcObservation>()?;
     m.add_class::<PyRtkArcEpoch>()?;
+    m.add_class::<PyReceiverAntennaCalibration>()?;
+    m.add_class::<PyReceiverAntennaCorrections>()?;
     m.add_class::<PyRtkArcUpdateOptions>()?;
     m.add_class::<PyRtkArcPreprocessing>()?;
     m.add_class::<PyRtkArcConfig>()?;
@@ -4802,6 +4981,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(update_rtk_epoch, m)?)?;
     m.add_class::<PyRtkArcSolution>()?;
     m.add_class::<PyRtkWideLaneFixedSequentialArcSolution>()?;
+    m.add_class::<PyRtkWideLaneFixedStaticArcSolution>()?;
     m.add_function(wrap_pyfunction!(solve_wide_lane_fixed_rtk_arc, m)?)?;
     m.add_function(wrap_pyfunction!(solve_rtk_arc, m)?)?;
     m.add_class::<PyRtkStaticArcConfig>()?;
