@@ -466,7 +466,7 @@ impl PyOrbitSourceState {
 /// Statistics of a signed error series.
 #[pyclass(module = "sidereon._sidereon", name = "ErrorStats", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PyErrorStats(scoring::ErrorStats);
+pub struct PyErrorStats(pub(crate) scoring::ErrorStats);
 
 #[pymethods]
 impl PyErrorStats {
@@ -852,7 +852,7 @@ impl PyFrameAgreement {
 /// Radial and transverse-normal weights for signal-in-space range error.
 #[pyclass(module = "sidereon._sidereon", name = "SisreWeights", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PySisreWeights(scoring::SisreWeights);
+pub struct PySisreWeights(pub(crate) scoring::SisreWeights);
 
 #[pymethods]
 impl PySisreWeights {
@@ -970,7 +970,7 @@ impl PyScoreEpochs {
     frozen
 )]
 #[derive(Clone, PartialEq)]
-pub struct PySisreWeightSelection(scoring::SisreWeightSelection);
+pub struct PySisreWeightSelection(pub(crate) scoring::SisreWeightSelection);
 
 #[pymethods]
 impl PySisreWeightSelection {
@@ -1422,7 +1422,47 @@ pub(crate) enum PyOrbitSource {
     OrbitTrajectory(Py<PyOrbitTrajectory>),
 }
 
+/// Owned, `Send + Sync` snapshot of a non-broadcast [`PyOrbitSource`] for GIL-released calls.
+pub(crate) enum OwnedOrbitSource {
+    PredictedSp3 {
+        product: Box<sidereon_core::ephemeris::Sp3>,
+        cutoff: Option<Instant>,
+    },
+    OrbitTrajectory(scoring::OrbitTrajectory),
+}
+
+impl OwnedOrbitSource {
+    pub(crate) fn with_source<T>(&self, evaluate: impl FnOnce(&dyn OrbitSource) -> T) -> Option<T> {
+        match self {
+            Self::PredictedSp3 { product, cutoff } => {
+                let source = match cutoff {
+                    Some(cutoff) => scoring::PredictedSp3::with_cutoff(product.as_ref(), *cutoff),
+                    None => scoring::PredictedSp3::from_prediction_flags(product.as_ref()),
+                }
+                .ok()?;
+                Some(evaluate(&source))
+            }
+            Self::OrbitTrajectory(trajectory) => Some(evaluate(trajectory)),
+        }
+    }
+}
+
 impl PyOrbitSource {
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> Option<OwnedOrbitSource> {
+        match self {
+            Self::PredictedSp3(source) => {
+                let borrowed = source.borrow(py);
+                let product = Box::new(borrowed.product.borrow(py).inner.clone());
+                let cutoff = borrowed.cutoff;
+                Some(OwnedOrbitSource::PredictedSp3 { product, cutoff })
+            }
+            Self::BroadcastOrbit(_) => None,
+            Self::OrbitTrajectory(source) => Some(OwnedOrbitSource::OrbitTrajectory(
+                source.borrow(py).0.clone(),
+            )),
+        }
+    }
+
     pub(crate) fn with_source<T>(
         &self,
         py: Python<'_>,

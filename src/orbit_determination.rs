@@ -5,20 +5,43 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use sidereon_core::astro::frames::orientation::TdbEarthOrientationProvider;
+use sidereon_core::astro::frames::orientation::{
+    EarthOrientationProvider, TdbEarthOrientationProvider,
+};
 use sidereon_core::astro::math::least_squares::TrustRegionSolve;
 use sidereon_core::orbit_determination::{
     fit_all_sp3_ecef_precise_orbits as core_fit_all_sp3_ecef_precise_orbits,
+    fit_all_sp3_ecef_precise_orbits_with_validity as core_fit_all_sp3_ecef_precise_orbits_with_validity,
+    fit_all_sp3_precise_orbits as core_fit_all_sp3_precise_orbits,
+    fit_all_sp3_precise_orbits_with_validity as core_fit_all_sp3_precise_orbits_with_validity,
     fit_precise_ephemeris_sample_orbit as core_fit_precise_ephemeris_sample_orbit,
+    fit_precise_ephemeris_sample_orbit_with_initial_state as core_fit_precise_ephemeris_sample_orbit_with_initial_state,
+    fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity as core_fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity,
+    fit_precise_ephemeris_sample_orbit_with_validity as core_fit_precise_ephemeris_sample_orbit_with_validity,
+    fit_precise_ephemeris_sample_orbits as core_fit_precise_ephemeris_sample_orbits,
+    fit_precise_ephemeris_sample_orbits_with_validity as core_fit_precise_ephemeris_sample_orbits_with_validity,
+    fit_precise_ephemeris_state_sample_orbit as core_fit_precise_ephemeris_state_sample_orbit,
+    fit_precise_ephemeris_state_sample_orbit_with_validity as core_fit_precise_ephemeris_state_sample_orbit_with_validity,
+    fit_precise_ephemeris_state_sample_orbits as core_fit_precise_ephemeris_state_sample_orbits,
+    fit_precise_ephemeris_state_sample_orbits_with_validity as core_fit_precise_ephemeris_state_sample_orbits_with_validity,
     fit_sp3_ecef_precise_orbit as core_fit_sp3_ecef_precise_orbit,
+    fit_sp3_ecef_precise_orbit_with_validity as core_fit_sp3_ecef_precise_orbit_with_validity,
     fit_sp3_ecef_precise_orbits as core_fit_sp3_ecef_precise_orbits,
-    fit_sp3_precise_orbit as core_fit_sp3_precise_orbit, OrbitArcSpan, OrbitFitCovariance,
-    OrbitFitEstimator, OrbitFitOptions, OrbitFitReport, OrbitFitSolution, OrbitResidualLedger,
-    OrbitResidualStats,
+    fit_sp3_ecef_precise_orbits_with_validity as core_fit_sp3_ecef_precise_orbits_with_validity,
+    fit_sp3_precise_orbit as core_fit_sp3_precise_orbit,
+    fit_sp3_precise_orbit_with_initial_state as core_fit_sp3_precise_orbit_with_initial_state,
+    fit_sp3_precise_orbit_with_initial_state_with_validity as core_fit_sp3_precise_orbit_with_initial_state_with_validity,
+    fit_sp3_precise_orbit_with_validity as core_fit_sp3_precise_orbit_with_validity,
+    fit_sp3_precise_orbits as core_fit_sp3_precise_orbits,
+    fit_sp3_precise_orbits_with_validity as core_fit_sp3_precise_orbits_with_validity,
+    OrbitArcSpan, OrbitFitCovariance, OrbitFitEstimator, OrbitFitOptions, OrbitFitReport,
+    OrbitFitSolution, OrbitResidualLedger, OrbitResidualStats, OrientedPreciseEphemerisStateSample,
+    Ut1ProviderRole,
 };
 use sidereon_core::GnssSatelliteId;
 
-use crate::ephemeris::{PyPreciseEphemerisSample, PySp3};
+use crate::earth_orientation::{PyEarthOrientation, PyIers2010EarthOrientationProvider};
+use crate::ephemeris::{PyPreciseEphemerisSample, PyPreciseEphemerisStateSample, PySp3};
 use crate::forces::PyDragParameters;
 use crate::frames::PyTimeScale;
 use crate::geometry_quality::PyGeometryQuality;
@@ -26,6 +49,7 @@ use crate::marshal::{rows_to_array, PyGnssSystem};
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
+use crate::{degrade_reason_label, PyValidityMode};
 
 fn parse_satellite(token: &str) -> PyResult<GnssSatelliteId> {
     token
@@ -154,8 +178,12 @@ pub struct PyOrbitFitOptions {
 }
 
 impl PyOrbitFitOptions {
-    fn inner(&self) -> OrbitFitOptions {
+    pub(crate) fn inner(&self) -> OrbitFitOptions {
         self.inner.clone()
+    }
+
+    pub(crate) fn from_core(inner: OrbitFitOptions) -> Self {
+        Self { inner }
     }
 }
 
@@ -514,6 +542,110 @@ impl PyOrbitFitReport {
     }
 }
 
+/// Provider whose UT1 policy an orbit fit checks against its own.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "Ut1ProviderRole",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum PyUt1ProviderRole {
+    ORIENTATION,
+    PROPAGATION,
+}
+
+impl From<Ut1ProviderRole> for PyUt1ProviderRole {
+    fn from(role: Ut1ProviderRole) -> Self {
+        match role {
+            Ut1ProviderRole::Orientation => Self::ORIENTATION,
+            Ut1ProviderRole::Propagation => Self::PROPAGATION,
+        }
+    }
+}
+
+#[pymethods]
+impl PyUt1ProviderRole {
+    #[getter]
+    fn label(&self) -> &'static str {
+        match self {
+            Self::ORIENTATION => "orientation",
+            Self::PROPAGATION => "propagation",
+        }
+    }
+
+    fn __repr__(&self) -> &'static str {
+        match self {
+            Self::ORIENTATION => "Ut1ProviderRole.ORIENTATION",
+            Self::PROPAGATION => "Ut1ProviderRole.PROPAGATION",
+        }
+    }
+}
+
+/// One ECEF SP3 state sample paired with the Earth orientation for that epoch.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "OrientedPreciseEphemerisStateSample",
+    frozen
+)]
+#[derive(Clone)]
+pub struct PyOrientedPreciseEphemerisStateSample {
+    inner: OrientedPreciseEphemerisStateSample,
+}
+
+#[pymethods]
+impl PyOrientedPreciseEphemerisStateSample {
+    #[new]
+    #[pyo3(signature = (sample, orientation))]
+    fn new(sample: &PyPreciseEphemerisStateSample, orientation: &PyEarthOrientation) -> Self {
+        Self {
+            inner: OrientedPreciseEphemerisStateSample::new(sample.to_core(), orientation.0),
+        }
+    }
+
+    #[getter]
+    fn sample(&self) -> PyPreciseEphemerisStateSample {
+        self.inner.sample.into()
+    }
+
+    #[getter]
+    fn orientation(&self) -> PyEarthOrientation {
+        PyEarthOrientation(self.inner.orientation)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "OrientedPreciseEphemerisStateSample(satellite={:?})",
+            self.inner.sample.sat.to_string()
+        )
+    }
+}
+
+fn with_orientation_provider<R>(
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    mode: PyValidityMode,
+    f: impl FnOnce(&dyn EarthOrientationProvider) -> PyResult<R>,
+) -> PyResult<R> {
+    match orientation_provider {
+        Some(provider) => f(provider.0.as_ref()),
+        None => {
+            let default_provider = TdbEarthOrientationProvider::new().with_validity(mode.into());
+            f(&default_provider)
+        }
+    }
+}
+
+fn validated_report(
+    validated: sidereon_core::astro::time::Validated<OrbitFitReport>,
+) -> (PyOrbitFitReport, Option<&'static str>) {
+    (
+        validated.value.into(),
+        validated.degraded.map(degrade_reason_label),
+    )
+}
+
 /// Fit one satellite from a parsed SP3 product.
 #[pyfunction]
 #[pyo3(signature = (product, satellite, options=None))]
@@ -529,50 +661,246 @@ fn fit_sp3_precise_orbit(
         .map_err(to_orbit_fit_err)
 }
 
-/// Fit one satellite from a parsed ECEF SP3 product.
+/// Fit one satellite from a parsed SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellite, options=None))]
-fn fit_sp3_ecef_precise_orbit(
+#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::STRICT))]
+fn fit_sp3_precise_orbit_with_validity(
     product: &PySp3,
     satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_sp3_precise_orbit_with_validity(&product.inner, satellite, &options, mode.into())
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from a parsed SP3 product with an arc-start initial-state seed.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, initial_state, options=None))]
+fn fit_sp3_precise_orbit_with_initial_state(
+    product: &PySp3,
+    satellite: &str,
+    initial_state: &PyCartesianState,
     options: Option<&PyOrbitFitOptions>,
 ) -> PyResult<PyOrbitFitReport> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    let orientation_provider = TdbEarthOrientationProvider::new();
-    core_fit_sp3_ecef_precise_orbit(&product.inner, satellite, &orientation_provider, &options)
-        .map(Into::into)
-        .map_err(to_orbit_fit_err)
+    core_fit_sp3_precise_orbit_with_initial_state(
+        &product.inner,
+        satellite,
+        *initial_state.inner(),
+        &options,
+    )
+    .map(Into::into)
+    .map_err(to_orbit_fit_err)
 }
 
-/// Fit selected satellites from a parsed ECEF SP3 product.
+/// Fit one satellite from a parsed SP3 product with an initial-state seed and UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, initial_state, options=None, mode=PyValidityMode::STRICT))]
+fn fit_sp3_precise_orbit_with_initial_state_with_validity(
+    product: &PySp3,
+    satellite: &str,
+    initial_state: &PyCartesianState,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_sp3_precise_orbit_with_initial_state_with_validity(
+        &product.inner,
+        satellite,
+        *initial_state.inner(),
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit selected satellites from a parsed SP3 product.
 #[pyfunction]
 #[pyo3(signature = (product, satellites, options=None))]
-fn fit_sp3_ecef_precise_orbits(
+fn fit_sp3_precise_orbits(
     product: &PySp3,
     satellites: Vec<String>,
     options: Option<&PyOrbitFitOptions>,
 ) -> PyResult<PyOrbitFitReport> {
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    let orientation_provider = TdbEarthOrientationProvider::new();
-    core_fit_sp3_ecef_precise_orbits(&product.inner, &satellites, &orientation_provider, &options)
+    core_fit_sp3_precise_orbits(&product.inner, &satellites, &options)
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
 
-/// Fit every satellite in a parsed ECEF SP3 product.
+/// Fit selected satellites from a parsed SP3 product with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::STRICT))]
+fn fit_sp3_precise_orbits_with_validity(
+    product: &PySp3,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_sp3_precise_orbits_with_validity(&product.inner, &satellites, &options, mode.into())
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit every satellite in a parsed SP3 product.
 #[pyfunction]
 #[pyo3(signature = (product, options=None))]
-fn fit_all_sp3_ecef_precise_orbits(
+fn fit_all_sp3_precise_orbits(
     product: &PySp3,
     options: Option<&PyOrbitFitOptions>,
 ) -> PyResult<PyOrbitFitReport> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    let orientation_provider = TdbEarthOrientationProvider::new();
-    core_fit_all_sp3_ecef_precise_orbits(&product.inner, &orientation_provider, &options)
+    core_fit_all_sp3_precise_orbits(&product.inner, &options)
         .map(Into::into)
         .map_err(to_orbit_fit_err)
+}
+
+/// Fit every satellite in a parsed SP3 product with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, options=None, mode=PyValidityMode::STRICT))]
+fn fit_all_sp3_precise_orbits_with_validity(
+    product: &PySp3,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_all_sp3_precise_orbits_with_validity(&product.inner, &options, mode.into())
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from a parsed ECEF SP3 product.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, options=None, *, orientation_provider=None))]
+fn fit_sp3_ecef_precise_orbit(
+    product: &PySp3,
+    satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<PyOrbitFitReport> {
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
+        core_fit_sp3_ecef_precise_orbit(&product.inner, satellite, provider, &options)
+            .map(Into::into)
+            .map_err(to_orbit_fit_err)
+    })
+}
+
+/// Fit one satellite from a parsed ECEF SP3 product with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+fn fit_sp3_ecef_precise_orbit_with_validity(
+    product: &PySp3,
+    satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, mode, |provider| {
+        core_fit_sp3_ecef_precise_orbit_with_validity(
+            &product.inner,
+            satellite,
+            provider,
+            &options,
+            mode.into(),
+        )
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+    })
+}
+
+/// Fit selected satellites from a parsed ECEF SP3 product.
+#[pyfunction]
+#[pyo3(signature = (product, satellites, options=None, *, orientation_provider=None))]
+fn fit_sp3_ecef_precise_orbits(
+    product: &PySp3,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<PyOrbitFitReport> {
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
+        core_fit_sp3_ecef_precise_orbits(&product.inner, &satellites, provider, &options)
+            .map(Into::into)
+            .map_err(to_orbit_fit_err)
+    })
+}
+
+/// Fit selected satellites from a parsed ECEF SP3 product with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+fn fit_sp3_ecef_precise_orbits_with_validity(
+    product: &PySp3,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, mode, |provider| {
+        core_fit_sp3_ecef_precise_orbits_with_validity(
+            &product.inner,
+            &satellites,
+            provider,
+            &options,
+            mode.into(),
+        )
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+    })
+}
+
+/// Fit every satellite in a parsed ECEF SP3 product.
+#[pyfunction]
+#[pyo3(signature = (product, options=None, *, orientation_provider=None))]
+fn fit_all_sp3_ecef_precise_orbits(
+    product: &PySp3,
+    options: Option<&PyOrbitFitOptions>,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<PyOrbitFitReport> {
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
+        core_fit_all_sp3_ecef_precise_orbits(&product.inner, provider, &options)
+            .map(Into::into)
+            .map_err(to_orbit_fit_err)
+    })
+}
+
+/// Fit every satellite in a parsed ECEF SP3 product with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (product, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+fn fit_all_sp3_ecef_precise_orbits_with_validity(
+    product: &PySp3,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    with_orientation_provider(orientation_provider, mode, |provider| {
+        core_fit_all_sp3_ecef_precise_orbits_with_validity(
+            &product.inner,
+            provider,
+            &options,
+            mode.into(),
+        )
+        .map(validated_report)
+        .map_err(to_orbit_fit_err)
+    })
 }
 
 /// Fit one satellite from precise ephemeris sample handles.
@@ -595,6 +923,224 @@ fn fit_precise_ephemeris_sample_orbit(
         .map_err(to_orbit_fit_err)
 }
 
+/// Fit one satellite from precise ephemeris sample handles with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::STRICT))]
+fn fit_precise_ephemeris_sample_orbit_with_validity(
+    py: Python<'_>,
+    samples: Vec<Py<PyPreciseEphemerisSample>>,
+    satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).to_core())
+        .collect::<Vec<_>>();
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_sample_orbit_with_validity(
+        &samples,
+        satellite,
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from precise ephemeris samples with an arc-start initial-state seed.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, initial_state, options=None))]
+fn fit_precise_ephemeris_sample_orbit_with_initial_state(
+    py: Python<'_>,
+    samples: Vec<Py<PyPreciseEphemerisSample>>,
+    satellite: &str,
+    initial_state: &PyCartesianState,
+    options: Option<&PyOrbitFitOptions>,
+) -> PyResult<PyOrbitFitReport> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).to_core())
+        .collect::<Vec<_>>();
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_sample_orbit_with_initial_state(
+        &samples,
+        satellite,
+        *initial_state.inner(),
+        &options,
+    )
+    .map(Into::into)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from precise ephemeris samples with an initial-state seed and UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, initial_state, options=None, mode=PyValidityMode::STRICT))]
+fn fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
+    py: Python<'_>,
+    samples: Vec<Py<PyPreciseEphemerisSample>>,
+    satellite: &str,
+    initial_state: &PyCartesianState,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).to_core())
+        .collect::<Vec<_>>();
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
+        &samples,
+        satellite,
+        *initial_state.inner(),
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit selected satellites from precise ephemeris sample handles.
+#[pyfunction]
+#[pyo3(signature = (samples, satellites, options=None))]
+fn fit_precise_ephemeris_sample_orbits(
+    py: Python<'_>,
+    samples: Vec<Py<PyPreciseEphemerisSample>>,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+) -> PyResult<PyOrbitFitReport> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).to_core())
+        .collect::<Vec<_>>();
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_sample_orbits(&samples, &satellites, &options)
+        .map(Into::into)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit selected satellites from precise ephemeris samples with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::STRICT))]
+fn fit_precise_ephemeris_sample_orbits_with_validity(
+    py: Python<'_>,
+    samples: Vec<Py<PyPreciseEphemerisSample>>,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).to_core())
+        .collect::<Vec<_>>();
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_sample_orbits_with_validity(
+        &samples,
+        &satellites,
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from ECEF state samples paired with Earth orientation.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, options=None))]
+fn fit_precise_ephemeris_state_sample_orbit(
+    py: Python<'_>,
+    samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,
+    satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+) -> PyResult<PyOrbitFitReport> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).inner)
+        .collect::<Vec<_>>();
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_state_sample_orbit(&samples, satellite, &options)
+        .map(Into::into)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit one satellite from oriented ECEF state samples with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::STRICT))]
+fn fit_precise_ephemeris_state_sample_orbit_with_validity(
+    py: Python<'_>,
+    samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,
+    satellite: &str,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).inner)
+        .collect::<Vec<_>>();
+    let satellite = parse_satellite(satellite)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_state_sample_orbit_with_validity(
+        &samples,
+        satellite,
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
+/// Fit selected satellites from ECEF state samples paired with Earth orientation.
+#[pyfunction]
+#[pyo3(signature = (samples, satellites, options=None))]
+fn fit_precise_ephemeris_state_sample_orbits(
+    py: Python<'_>,
+    samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+) -> PyResult<PyOrbitFitReport> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).inner)
+        .collect::<Vec<_>>();
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_state_sample_orbits(&samples, &satellites, &options)
+        .map(Into::into)
+        .map_err(to_orbit_fit_err)
+}
+
+/// Fit selected satellites from oriented ECEF state samples with an explicit UT1 validity mode.
+#[pyfunction]
+#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::STRICT))]
+fn fit_precise_ephemeris_state_sample_orbits_with_validity(
+    py: Python<'_>,
+    samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,
+    satellites: Vec<String>,
+    options: Option<&PyOrbitFitOptions>,
+    mode: PyValidityMode,
+) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
+    let samples = samples
+        .iter()
+        .map(|sample| sample.borrow(py).inner)
+        .collect::<Vec<_>>();
+    let satellites = parse_satellites(&satellites)?;
+    let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
+    core_fit_precise_ephemeris_state_sample_orbits_with_validity(
+        &samples,
+        &satellites,
+        &options,
+        mode.into(),
+    )
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOrbitFitEstimator>()?;
     m.add_class::<PyTrustRegionSolve>()?;
@@ -605,10 +1151,73 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOrbitResidualStats>()?;
     m.add_class::<PyOrbitResidualLedger>()?;
     m.add_class::<PyOrbitFitReport>()?;
+    m.add_class::<PyUt1ProviderRole>()?;
+    m.add_class::<PyOrientedPreciseEphemerisStateSample>()?;
     m.add_function(wrap_pyfunction!(fit_sp3_precise_orbit, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_sp3_precise_orbit_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_precise_orbit_with_initial_state,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_precise_orbit_with_initial_state_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(fit_sp3_precise_orbits, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_sp3_precise_orbits_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(fit_all_sp3_precise_orbits, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_all_sp3_precise_orbits_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(fit_sp3_ecef_precise_orbit, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_ecef_precise_orbit_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(fit_sp3_ecef_precise_orbits, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_sp3_ecef_precise_orbits_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(fit_all_sp3_ecef_precise_orbits, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_all_sp3_ecef_precise_orbits_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(fit_precise_ephemeris_sample_orbit, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_sample_orbit_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_sample_orbit_with_initial_state,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(fit_precise_ephemeris_sample_orbits, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_sample_orbits_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_state_sample_orbit,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_state_sample_orbit_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_state_sample_orbits,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        fit_precise_ephemeris_state_sample_orbits_with_validity,
+        m
+    )?)?;
     Ok(())
 }

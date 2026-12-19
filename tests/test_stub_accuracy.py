@@ -3,8 +3,12 @@
 import ast
 import datetime as dt
 import enum
+import importlib.util
 import inspect
+import os
 import pathlib
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -282,6 +286,17 @@ def test_selector_declarations_match_runtime_classes():
         "FusionFilterKind",
         "ErrorStateLayout",
         "TimeScale",
+        "ObservabilityTier",
+        "Ut1ProviderRole",
+        "ActiveProvenanceStatus",
+        "Technique",
+        "BroadcastFitMessage",
+        "ComparedSource",
+        "EclipseSeasonLimit",
+        "SatelliteEventKind",
+        "UntestedReason",
+        "FitTarget",
+        "SatelliteSelection",
     )
     classes = {
         node.name: node
@@ -293,12 +308,170 @@ def test_selector_declarations_match_runtime_classes():
         assert classes[name].bases == []
 
 
+def test_selector_variant_annotations_match_runtime():
+    typed_selectors = (
+        "ObservabilityTier",
+        "ActiveProvenanceStatus",
+        "Ut1ProviderRole",
+        "Technique",
+        "BroadcastFitMessage",
+        "ComparedSource",
+        "EclipseSeasonLimit",
+        "SatelliteEventKind",
+        "UntestedReason",
+        "FitTarget",
+        "SatelliteSelection",
+    )
+    classes = {
+        node.name: node
+        for node in _stub_module().body
+        if isinstance(node, ast.ClassDef)
+    }
+    for name in typed_selectors:
+        cls = getattr(sidereon, name)
+        runtime_variants = {
+            attr for attr, value in vars(cls).items() if isinstance(value, cls)
+        }
+        assert runtime_variants, f"{name} has no runtime selector variants"
+
+        node = classes[name]
+        untyped_assigns = [
+            target.id
+            for item in node.body
+            if isinstance(item, ast.Assign)
+            for target in item.targets
+            if isinstance(target, ast.Name)
+        ]
+        assert untyped_assigns == [], (
+            f"{name} stub has untyped class assignments: {untyped_assigns}"
+        )
+
+        annotated = {
+            item.target.id: ast.unparse(item.annotation)
+            for item in node.body
+            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)
+        }
+        assert annotated == {attr: name for attr in runtime_variants}, (
+            f"{name} stub variant annotations do not match runtime variants"
+        )
+
+
+def test_selector_stub_variants_typecheck_with_mypy(tmp_path: pathlib.Path):
+    if importlib.util.find_spec("mypy") is None:
+        pytest.skip("mypy is not installed")
+
+    snippet = tmp_path / "check_selector_stubs.py"
+    snippet.write_text(
+        "\n".join(
+            [
+                "import sidereon",
+                "",
+                "def check_typed_calls(",
+                "    timeline: sidereon.SatelliteTimeline,",
+                "    report: sidereon.SatelliteEventReport,",
+                "    event: sidereon.SatelliteEvent,",
+                "    untested: sidereon.UntestedInterval,",
+                "    record: sidereon.HasCodeBiasIngestionRecord,",
+                "    ecc: sidereon.Eccentricity,",
+                "    quality: sidereon.GeometryQuality,",
+                ") -> None:",
+                "    opts_a = sidereon.BroadcastFitOptions(",
+                "        message=sidereon.BroadcastFitMessage.GPS_CNAV",
+                "    )",
+                "    opts_b = sidereon.BroadcastFitOptions.for_message(",
+                "        sidereon.BroadcastFitMessage.GPS_LNAV",
+                "    )",
+                "    msg_lnav = sidereon.BroadcastFitMessage.GPS_LNAV",
+                "    msg_cnav = sidereon.BroadcastFitMessage.GPS_CNAV",
+                "    _fit_iv: float = msg_lnav.nominal_fit_interval_s()",
+                "    _step_s: float = msg_cnav.reference_time_step_s()",
+                "    _nav: sidereon.NavMessage = msg_lnav.nav_message()",
+                "    _labels: list[str] = [",
+                "        sidereon.BroadcastFitMessage.GPS_LNAV.label,",
+                "        sidereon.Technique.GNSS.label,",
+                "        sidereon.ComparedSource.PREDICTED.label,",
+                "        sidereon.Ut1ProviderRole.ORIENTATION.label,",
+                "        sidereon.SatelliteEventKind.MANEUVER.label,",
+                "        sidereon.UntestedReason.RUN_END.label,",
+                "        sidereon.FitTarget.ORBIT.label,",
+                "        sidereon.ObservabilityTier.NOMINAL.label,",
+                "    ]",
+                "    _events = timeline.events_of(",
+                "        sidereon.SatelliteEventKind.MANEUVER",
+                "    )",
+                "    _arcs_a = timeline.event_free_arcs(sidereon.FitTarget.ORBIT)",
+                "    _arcs_b = report.event_free_arcs(",
+                "        sidereon.FitTarget.ORBIT_AND_CLOCK",
+                "    )",
+                "    _season_opts = sidereon.SeasonOptions(",
+                "        limit=sidereon.EclipseSeasonLimit.PENUMBRA",
+                "    )",
+                "    _orbit_opts = sidereon.Sp3OrbitEventOptions(",
+                "        satellites=sidereon.SatelliteSelection.ALL",
+                "    )",
+                "    _checks: list[bool] = [",
+                "        opts_a.message == sidereon.BroadcastFitMessage.GPS_CNAV,",
+                "        opts_b.message == sidereon.BroadcastFitMessage.GPS_LNAV,",
+                "        event.kind == sidereon.SatelliteEventKind.MANEUVER,",
+                "        untested.reason == sidereon.UntestedReason.GAP_TOO_LONG,",
+                "        record.resulting_status",
+                "        == sidereon.ActiveProvenanceStatus.ACTIVE_HAS_USABLE,",
+                "        ecc.technique == sidereon.Technique.GNSS,",
+                "        quality.tier == sidereon.ObservabilityTier.NOMINAL,",
+                "        sidereon.ComparedSource.PREDICTED",
+                "        != sidereon.ComparedSource.TRUTH,",
+                "        sidereon.Ut1ProviderRole.ORIENTATION",
+                "        != sidereon.Ut1ProviderRole.PROPAGATION,",
+                "        _season_opts.limit == sidereon.EclipseSeasonLimit.PENUMBRA,",
+                "        _orbit_opts.satellites == sidereon.SatelliteSelection.ALL,",
+                "    ]",
+                "    assert _fit_iv > 0.0 and _step_s > 0.0 and _nav is not None",
+                "    assert len(_labels) == 8 and _events is not None",
+                "    assert _arcs_a is not None and _arcs_b is not None",
+                "    assert len(_checks) == 11",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    existing_mypypath = env.get("MYPYPATH")
+    stub_root = str(ROOT / "python")
+    env["MYPYPATH"] = (
+        stub_root
+        if not existing_mypypath
+        else f"{stub_root}{os.pathsep}{existing_mypypath}"
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "--strict-equality",
+            "--no-incremental",
+            "--cache-dir",
+            str(tmp_path / ".mypy_cache"),
+            str(snippet),
+        ],
+        cwd=str(ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_enum_declarations_match_runtime_classes():
     enum_claims = (
         node.name
         for node in _stub_module().body
         if isinstance(node, ast.ClassDef)
-        and any(ast.unparse(base) == "enum.Enum" for base in node.bases)
+        and any(
+            ast.unparse(base) in {"enum.Enum", "enum.IntEnum"} for base in node.bases
+        )
     )
     for name in enum_claims:
         assert issubclass(getattr(sidereon, name), enum.Enum)
@@ -461,6 +634,9 @@ def test_fixed_vector_declarations_match_list_runtime_contract():
             "endpoint_position_correction_ecef_m": "list[float]",
             "endpoint_velocity_correction_ecef_mps": "list[float]",
         },
+        "PositionOptionalClock": {
+            "position_ecef_m": "list[float]",
+        },
     }
     classes = {
         node.name: node
@@ -507,3 +683,140 @@ def test_fixed_vector_declarations_match_list_runtime_contract():
         position.ecef_m,
     ):
         assert type(value) is list
+
+
+def test_error_subclasses_and_detail_match_stub():
+    expected_bases = {
+        "FrameValueError": ValueError,
+        "IntegrityError": ValueError,
+        "BroadcastQuantizeError": ValueError,
+        "SatMetadataError": sidereon.ParseError,
+        "BroadcastFitError": sidereon.SolveError,
+        "SeasonError": sidereon.SolveError,
+        "PredictionQualityError": sidereon.SolveError,
+        "SatelliteEventError": sidereon.SolveError,
+    }
+    classes = {
+        node.name: node
+        for node in _stub_module().body
+        if isinstance(node, ast.ClassDef)
+    }
+    for name, base in expected_bases.items():
+        cls = getattr(sidereon, name)
+        assert issubclass(cls, base)
+        assert name in classes
+        assert hasattr(cls, "detail")
+
+    with pytest.raises(sidereon.SatMetadataError) as meta_err:
+        sidereon.parse_sat_metadata("not a SINEX metadata file\n")
+    assert isinstance(meta_err.value.detail, dict)
+
+    with pytest.raises(sidereon.IntegrityError) as int_err:
+        sidereon.error_ellipse_2x2_unit(
+            np.array([[1.0, 2.0], [2.0, 1.0]], dtype=np.float64)
+        )
+    assert isinstance(int_err.value.detail, dict)
+    assert int_err.value.detail["kind"] == "not_positive_semidefinite"
+
+    with pytest.raises(sidereon.SatelliteEventError) as ev_err:
+        sidereon.sp3_orbit_events([])
+    assert isinstance(ev_err.value.detail, dict)
+    assert ev_err.value.detail["kind"] == "no_products"
+
+
+def test_method_and_constructor_parameter_names_match_stub():
+    classes = {
+        node.name: node
+        for node in _stub_module().body
+        if isinstance(node, ast.ClassDef)
+    }
+
+    def stub_method_params(class_name: str, method_name: str) -> list[str]:
+        for item in classes[class_name].body:
+            if isinstance(item, ast.FunctionDef) and item.name == method_name:
+                return _param_names(item)
+        raise KeyError(f"{class_name}.{method_name}")
+
+    checked_methods = [
+        ("Sp3", "try_position_optional_clock_selected_at_j2000_s"),
+        (
+            "PreciseEphemerisInterpolant",
+            "try_position_optional_clock_selected_at_j2000_s",
+        ),
+        (
+            "PreciseInterpolantArtifact",
+            "try_position_optional_clock_selected_at_j2000_s",
+        ),
+        ("Sp3Selection", "try_position_optional_clock_selected_at_j2000_s"),
+        ("BroadcastEphemeris", "try_position_optional_clock_selected_at_j2000_s"),
+        ("SbasCorrectedEphemeris", "try_position_optional_clock_selected_at_j2000_s"),
+        ("SsrCorrectedEphemeris", "try_position_optional_clock_selected_at_j2000_s"),
+        ("SsrCorrectionStore", "ingest_has_mt1"),
+        ("SsrCorrectionStore", "ingest_has_mt1_with_report"),
+        ("GeometryQuality", "classify"),
+        ("SatelliteMetadata", "parse"),
+        ("SatelliteMetadata", "load"),
+        ("SatelliteMetadata", "prn_at"),
+        ("SatelliteMetadata", "svn_at"),
+        ("SatelliteMetadata", "svn_for_norad_id"),
+        ("SatelliteMetadata", "svn_for_cospar_id"),
+        ("SatelliteMetadata", "identity_at"),
+        ("SatelliteMetadata", "identity_for_prn_at"),
+        ("SatelliteMetadata", "prn_reassignments"),
+        ("SatelliteMetadata", "satellites_at"),
+        ("BroadcastFitOptions", "for_message"),
+        ("PredictionSpan", "instant"),
+        ("ReceiverGrid", "equal_area"),
+        ("ReceiverGrid", "from_ecef_m"),
+        ("HasMt1Message", "decode"),
+        ("HasMt1Message", "decode_with_context"),
+        ("HasMt1Message", "encode"),
+        ("HasMt1Message", "encode_with_context"),
+        ("SatelliteSelection", "all"),
+        ("SatelliteSelection", "system"),
+        ("SatelliteSelection", "satellites"),
+        ("SatelliteEvent", "size"),
+        ("EventFreeArc", "duration_s"),
+        ("SatelliteTimeline", "events_of"),
+        ("SatelliteTimeline", "clean_history_after_s"),
+        ("SatelliteTimeline", "event_free_arcs"),
+        ("SatelliteEventReport", "timeline"),
+        ("SatelliteEventReport", "events"),
+        ("SatelliteEventReport", "event_free_arcs"),
+        ("SatelliteEventReport", "combine"),
+        ("PostEventSeed", "history_s_at"),
+    ]
+    for class_name, method_name in checked_methods:
+        method = getattr(getattr(sidereon, class_name), method_name)
+        runtime = _runtime_param_names(method)
+        assert runtime == stub_method_params(class_name, method_name), (
+            f"{class_name}.{method_name}"
+        )
+
+    checked_constructors = [
+        "SppConfig",
+        "SolutionValidationOptions",
+        "GeometryQualityThresholds",
+        "RtkArcUpdateOptions",
+        "ReceiverAntennaCalibration",
+        "ReceiverAntennaCorrections",
+        "ItrfPositionM",
+        "ItrfVelocityMS",
+        "BroadcastFitOptions",
+        "SeasonOptions",
+        "PredictionSpan",
+        "PredictionQualityOptions",
+        "OrientedPreciseEphemerisStateSample",
+        "HasMt1Header",
+        "HasMt1Message",
+        "SatelliteSelection",
+        "BroadcastIssue",
+        "ClockSample",
+        "GapFitOptions",
+        "Sp3OrbitEventOptions",
+        "ClockJumpOptions",
+        "BroadcastEventOptions",
+    ]
+    for class_name in checked_constructors:
+        runtime = _runtime_param_names(getattr(sidereon, class_name))
+        assert runtime == stub_method_params(class_name, "__init__"), class_name

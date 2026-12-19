@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "7694336d9e25022fcb10df1485304e1762f84f54",
+  "core_revision": "5fcff301b860baa5a94c49ba6056d1e5a1ab9d06",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -58680,6 +58680,1619 @@
           }
         }
       }
+    }
+  },
+  "api_460": {
+    "optional_clock": {
+      "sp3_epoch_j2000_s": "0x41c8c2a58e000000",
+      "sp3_g01": {
+        "position_ecef_m": [
+          "0x416bfc188de93152",
+          "0xc17493b60ddd05f2",
+          "0xc1520bf7873b263d"
+        ],
+        "clock_s": "0x3f32c01096c42cdf"
+      },
+      "sp3_g21_no_clock": {
+        "position_ecef_m": [
+          "0xc179092042d7dd14",
+          "0xc1302c5106ac02c6",
+          "0x414ef515c8d7cad3"
+        ],
+        "clock_s": null
+      },
+      "interpolant_g21_no_clock": {
+        "position_ecef_m": [
+          "0xc179092042d7dd14",
+          "0xc1302c5106ac02c6",
+          "0x414ef515c8d7cad3"
+        ],
+        "clock_s": null
+      },
+      "mmap_g21_no_clock": {
+        "position_ecef_m": [
+          "0xc179092042d7dd14",
+          "0xc1302c5106ac02c6",
+          "0x414ef515c8d7cad3"
+        ],
+        "clock_s": null
+      },
+      "selection_g21_no_clock": {
+        "position_ecef_m": [
+          "0xc179092042d7dd14",
+          "0xc1302c5106ac02c6",
+          "0x414ef515c8d7cad3"
+        ],
+        "clock_s": null
+      },
+      "nav_epoch_j2000_s": "0x41c3430c70000000",
+      "broadcast_g01": {
+        "position_ecef_m": [
+          "0xc16bda4b963cb5a0",
+          "0x417378b750de7ea4",
+          "0x415e2ae98309e0f1"
+        ],
+        "clock_s": "0x3ef0c782642fbe66"
+      },
+      "sbas_g01": {
+        "position_ecef_m": [
+          "0xc16bda4b963cb5a0",
+          "0x417378b750de7ea4",
+          "0x415e2ae98309e0f1"
+        ],
+        "clock_s": "0x3ef0c782642fbe66"
+      },
+      "ssr_g01": {
+        "position_ecef_m": [
+          "0xc16bda4b963cb5a0",
+          "0x417378b750de7ea4",
+          "0x415e2ae98309e0f1"
+        ],
+        "clock_s": "0x3ef0c782642fbe66"
+      }
+    },
+    "tolerances": {
+      "PIVOT_EPSILON": "0x3d719799812dea11",
+      "FREQUENCY_MATCH_EPS_HZ": "0x3eb0c6f7a0b5ed8d",
+      "FREQUENCY_DENOMINATOR_EPS_HZ": "0x3ff0000000000000",
+      "WHOLE_SECOND_EPS_S": "0x3eb0c6f7a0b5ed8d",
+      "ECCENTRICITY_ZERO_EPS": "0x3d719799812dea11",
+      "VECTOR_NORM_ZERO_EPS": "0x3d719799812dea11",
+      "YAW_SINGULARITY_EPS_RAD": "0x3d719799812dea11",
+      "GLONASS_TIME_EPS_S": "0x3e112e0be826d695",
+      "DOPPLER_GRID_EDGE_EPS_HZ": "0x3e112e0be826d695",
+      "SBAS_IGP_COORD_EPS_DEG": "0x3e112e0be826d695",
+      "PPP_FREQUENCY_REL_EPS": "0x3d719799812dea11",
+      "PPP_FREQUENCY_ABS_EPS_HZ": "0x3f50624dd2f1a9fc",
+      "LAMBDA_REDUCTION_EPS": "0x3eb0c6f7a0b5ed8d",
+      "REDUCED_ORBIT_SOLVER_TOL": "0x3d719799812dea11",
+      "REDUCED_ORBIT_KEPLER_STEP_EPS_RAD": "0x3d06849b86a12b9b"
+    },
+    "frame": {
+      "position_ecef_m": [
+        "0x414f1809e6666666",
+        "0x412c6f2e33333333",
+        "0x4152511753333333"
+      ],
+      "up": [
+        "0x3fe47c0b9392edf0",
+        "0x3fc2bb7f8d862968",
+        "0x3fe822502b4560a6"
+      ],
+      "east": [
+        "0xbfcc86e32632ebac",
+        "0x3fef31f682284fbc",
+        "0x0000000000000000"
+      ],
+      "neu_north": [
+        "0xbfe786ec1e9f913a",
+        "0xbfc583c125c9c099",
+        "0x3fe503575141401e"
+      ],
+      "neu_east": [
+        "0xbfcc86e32632ebac",
+        "0x3fef31f682284fbc",
+        "0x0000000000000000"
+      ],
+      "neu_up": [
+        "0x3fe47c0b9392edf0",
+        "0x3fc2bb7f8d862968",
+        "0x3fe822502b4560a6"
+      ],
+      "itrf": [
+        "0x414f66cd54a32224",
+        "0x412c16877193f4c1",
+        "0x41523108782b0ac1"
+      ],
+      "back_geodetic": [
+        "0x3feb33333327b231",
+        "0x3fcc28f5c28f5c20",
+        "0x405edccccccdb8e7"
+      ]
+    },
+    "integrity": {
+      "unit_ellipse": {
+        "confidence": "0x3fd92e9a0720d3ec",
+        "chi_square_scale": "0x3ff0000000000000",
+        "semi_major": "0x400147710dab36ee",
+        "semi_minor": "0x3ff5ac6236d9297b",
+        "orientation_rad": "0x3fe031f57e54adbe"
+      },
+      "metric_sigma": "0x3ff528902b563a38",
+      "metric_cross": "0xbff0ae147ae147ae",
+      "erfc_inv_0_25": "0x3fea07890f6b2ba0",
+      "normal_q_1_96": "0x3f99990c58859312",
+      "normal_q_inv_0_025": "0x3fff5c0331eeff86"
+    },
+    "has": {
+      "encoded_bytes": [
+        0,
+        174,
+        192,
+        69,
+        16,
+        128,
+        0,
+        0,
+        0,
+        0,
+        128,
+        64,
+        0,
+        20,
+        28,
+        62,
+        158,
+        12,
+        46,
+        234,
+        123,
+        81,
+        64,
+        103,
+        233,
+        80,
+        250,
+        240,
+        104
+      ],
+      "reference_j2000_s": "0x41c8e942ed000000",
+      "vi_5_s": "0x404e000000000000",
+      "dcm_3": "0x4010000000000000",
+      "phase_bias_0_m": "0x3fce726dc850c097",
+      "phase_bias_0_freq_hz": "0x41d779c018000000",
+      "report_code_count": 2,
+      "report_phase_count": 2,
+      "report_has_refusals": false,
+      "stored_orbit_radial_m": "0x3ff4000000000000",
+      "stored_clock_c0_m": "0xbfe8000000000000"
+    },
+    "orbit_determination": {
+      "multi_g04_rms_3d_m": "0x40073a8c9cce9010",
+      "multi_g18_rms_3d_m": "0x4000b726a8448782",
+      "multi_val_fit_count": 2,
+      "multi_val_g04_pos_km": [
+        "0xc0d07ec8b551c256",
+        "0x40c0a2f118c0a2e6",
+        "0x40d24a544b9291fa"
+      ],
+      "seeded_g04_rms_3d_m": "0x40073a8c9c553ffa",
+      "ecef_g04_pos_km": [
+        "0xc0d07ec8b551c7cd",
+        "0x40c0a2f118c09061",
+        "0x40d24a544b929070"
+      ],
+      "sample_g04_pos_km": [
+        "0xc0d07ec8b551c256",
+        "0x40c0a2f118c0a2e6",
+        "0x40d24a544b9291fa"
+      ],
+      "state_g04_pos_km": [
+        "0xc0d07ec6a196421e",
+        "0x40c0a2f8c9437a12",
+        "0x40d24a544634e4c6"
+      ],
+      "state_g04_rms_3d_m": "0x3ff2a35dbfe5ab1f"
+    },
+    "sat_metadata": {
+      "header_version": "2.02",
+      "header_file_agency": "DLR",
+      "header_created": "2026:345:52596",
+      "identifier_count": 297,
+      "orbital_slot_count": 262,
+      "prn_assignment_count": 409,
+      "frequency_channel_count": 158,
+      "mass_count": 514,
+      "com_count": 508,
+      "eccentricity_count": 442,
+      "tx_power_count": 232,
+      "other_block_count": 2,
+      "g04_svn_2024": "G074",
+      "g074_prn_2024": "G04",
+      "g074_norad_id": 43873,
+      "g074_cospar_id": "2018-109A",
+      "g074_block": "GPS-IIIA",
+      "g074_launch_date": "2018:357:00000",
+      "g074_decommission_epoch": null,
+      "g074_mass_kg": "0x40a0e20000000000",
+      "g074_tx_power_w": 300,
+      "g074_com_m": [
+        "0x0000000000000000",
+        "0x0000000000000000",
+        "0x0000000000000000"
+      ],
+      "g074_plane": "6",
+      "g074_slot": "F4",
+      "g074_eccentricities": [
+        {
+          "equipment": "BLOCK IIIA",
+          "position_m": [
+            "0x0000000000000000",
+            "0x0000000000000000",
+            "0x0000000000000000"
+          ],
+          "line": 3258
+        }
+      ],
+      "g04_identity_svn": "G074",
+      "r802_channel_2024": -2,
+      "g04_history_len": 13,
+      "reassignments_2019_len": 8,
+      "reassignments_2019_first": {
+        "prn": "G04",
+        "epoch": "2019:009:00000",
+        "from_svn": "G036",
+        "from_end": "2019:005:00000",
+        "to_svn": "G074"
+      },
+      "satellites_2024_count": 152,
+      "gps_dated_count": 32,
+      "gps_dated_without_norad": [],
+      "gps_dated_plain_count": 32,
+      "gps_dated_first_sp3_id": "G01",
+      "gps_dated_first_svn": 63,
+      "glo_dated_count": 26,
+      "glo_dated_fdma_channels": [
+        {
+          "sp3_id": "R01",
+          "fdma_channel": 1,
+          "raw_channel": 1
+        },
+        {
+          "sp3_id": "R02",
+          "fdma_channel": -4,
+          "raw_channel": -4
+        },
+        {
+          "sp3_id": "R03",
+          "fdma_channel": 5,
+          "raw_channel": 5
+        },
+        {
+          "sp3_id": "R04",
+          "fdma_channel": 6,
+          "raw_channel": 6
+        },
+        {
+          "sp3_id": "R05",
+          "fdma_channel": 1,
+          "raw_channel": 1
+        }
+      ],
+      "overlaid_2024_matched": 3,
+      "overlaid_2024_conflicts": 1,
+      "overlaid_2015_matched": 3,
+      "overlaid_2015_conflicts": 1
+    },
+    "broadcast_fit": {
+      "GPS_CNAV_A_REF_M": "0x4179544de0000000",
+      "GPS_CNAV_OMEGA_DOT_REF_SEMICIRCLES_S": "0xbe265575e0ff4a28",
+      "cases": [
+        {
+          "satellite": "G01",
+          "message": "gps_lnav",
+          "toe_week": 2425,
+          "toe_tow_s": "0x40f6da0000000000",
+          "sample_count": 49,
+          "status": 3,
+          "nfev": 4,
+          "njev": 4,
+          "cost": "0x3fd9774803e459b7",
+          "optimality": "0x3ead29beb7519000",
+          "float_accuracy": {
+            "position_max_m": "0x3fd9c1d7049c0327",
+            "position_rms_m": "0x3fc04ff6e190b645",
+            "orbit_ure_max_m": "0x3fd074fec9070d77",
+            "orbit_ure_rms_m": "0x3fb1e42c90c737ad",
+            "clock_max_m": "0x3f9b1f53d32dd98f",
+            "clock_rms_m": "0x3f842ed8648f0377",
+            "ure_max_m": "0x3fd085fe8ab33d1c",
+            "ure_rms_m": "0x3fb1db267e87fa34"
+          },
+          "quantized_accuracy": {
+            "position_max_m": "0x3fdb3403b67e5ada",
+            "position_rms_m": "0x3fc0a7f56fcdb3ce",
+            "orbit_ure_max_m": "0x3fcfafbf03c1bedf",
+            "orbit_ure_rms_m": "0x3fb270a1fa5a9b8b",
+            "clock_max_m": "0x3fbdde96f0e1c9c8",
+            "clock_rms_m": "0x3fac01425332e04b",
+            "ure_max_m": "0x3fc6b4a7af18a623",
+            "ure_rms_m": "0x3fb86660bb1ed241"
+          },
+          "transmitted_accuracy": {
+            "position_max_m": "0x4004828104164f88",
+            "position_rms_m": "0x4003ac5a07d2e39d",
+            "orbit_ure_max_m": "0x40018cc611a69f59",
+            "orbit_ure_rms_m": "0x40002965e245821a",
+            "clock_max_m": "0x3fea122db144c756",
+            "clock_rms_m": "0x3fe5fb41ce139108",
+            "ure_max_m": "0x3ff8f6111c48124c",
+            "ure_rms_m": "0x3ff58d8a44ae59f2"
+          },
+          "quantized_sqrt_a": "0x40b4219b30800000",
+          "quantized_af0": "0x3f2ee65800000000",
+          "quantized_adot_m_s": null
+        },
+        {
+          "satellite": "G01",
+          "message": "gps_cnav",
+          "toe_week": 2425,
+          "toe_tow_s": "0x40f6698000000000",
+          "sample_count": 37,
+          "status": 3,
+          "nfev": 4,
+          "njev": 3,
+          "cost": "0x3f7ccc5e2666ad82",
+          "optimality": "0x3ebdd673d11e2b00",
+          "float_accuracy": {
+            "position_max_m": "0x3fa630b7ceec4339",
+            "position_rms_m": "0x3f93f66e96fe1253",
+            "orbit_ure_max_m": "0x3f8fc2651b6857e3",
+            "orbit_ure_rms_m": "0x3f7591eeff9af36d",
+            "clock_max_m": "0x3f9e50eb7de5d1ac",
+            "clock_rms_m": "0x3f8790cf4d3461ca",
+            "ure_max_m": "0x3fa4f7f78ae81b1b",
+            "ure_rms_m": "0x3f888ee28afc547e"
+          },
+          "quantized_accuracy": {
+            "position_max_m": "0x3fa9074fd85fe03c",
+            "position_rms_m": "0x3f98283e31c335b9",
+            "orbit_ure_max_m": "0x3f8bb5d0132f9d5e",
+            "orbit_ure_rms_m": "0x3f777db74e0ae740",
+            "clock_max_m": "0x3fa0e0dd4d506433",
+            "clock_rms_m": "0x3f885474e27f544f",
+            "ure_max_m": "0x3fa79f77bac48f50",
+            "ure_rms_m": "0x3f895d3f0907f0f9"
+          },
+          "transmitted_accuracy": {
+            "position_max_m": "0x400430ff9c710757",
+            "position_rms_m": "0x4003942ca95fdfcd",
+            "orbit_ure_max_m": "0x4000ca1587c040ab",
+            "orbit_ure_rms_m": "0x400066c2ddafae8e",
+            "clock_max_m": "0x3fe9dc2d69b33cad",
+            "clock_rms_m": "0x3fe78ea826450c86",
+            "ure_max_m": "0x3ff5d441e6f949fc",
+            "ure_rms_m": "0x3ff51c890f8b7c56"
+          },
+          "quantized_sqrt_a": "0x40b4219afc708eac",
+          "quantized_af0": "0x3f2ee6ef80000000",
+          "quantized_adot_m_s": "0x3f63340000000000"
+        },
+        {
+          "satellite": "G03",
+          "message": "gps_lnav",
+          "toe_week": 2425,
+          "toe_tow_s": "0x40f6da0000000000",
+          "sample_count": 49,
+          "status": 3,
+          "nfev": 4,
+          "njev": 4,
+          "cost": "0x3fe547476984c0d3",
+          "optimality": "0x3e9b6d17ebf786c0",
+          "float_accuracy": {
+            "position_max_m": "0x3fe062671f736294",
+            "position_rms_m": "0x3fc5165bcccb402a",
+            "orbit_ure_max_m": "0x3fd9902c0de77c94",
+            "orbit_ure_rms_m": "0x3fbcc79b15204ee3",
+            "clock_max_m": "0x3fa53a8a348c104b",
+            "clock_rms_m": "0x3f9035e508cdd5c6",
+            "ure_max_m": "0x3fd6ed9ff4ce415a",
+            "ure_rms_m": "0x3fbc2fdd24724270"
+          },
+          "quantized_accuracy": {
+            "position_max_m": "0x3fded46b6528b0dd",
+            "position_rms_m": "0x3fc5b0d53bd3b3e7",
+            "orbit_ure_max_m": "0x3fd96f3d5bc2af74",
+            "orbit_ure_rms_m": "0x3fbcfeea84cb8682",
+            "clock_max_m": "0x3fc047e53bce2400",
+            "clock_rms_m": "0x3fb54171ce434eb5",
+            "ure_max_m": "0x3fe061f8722015ae",
+            "ure_rms_m": "0x3fc24c3fe8f0debd"
+          },
+          "transmitted_accuracy": {
+            "position_max_m": "0x4008551bfa53c0a7",
+            "position_rms_m": "0x4005ffb405e7e622",
+            "orbit_ure_max_m": "0x3ffde6ed8502a657",
+            "orbit_ure_rms_m": "0x3ffa891e115bfe83",
+            "clock_max_m": "0x3ff5d57276e5e5e4",
+            "clock_rms_m": "0x3ff524afb634cc5b",
+            "ure_max_m": "0x3fe2377f78248463",
+            "ure_rms_m": "0x3fdd29d214f0292b"
+          },
+          "quantized_sqrt_a": "0x40b42190c1000000",
+          "quantized_af0": "0x3f3a24b000000000",
+          "quantized_adot_m_s": null
+        },
+        {
+          "satellite": "G03",
+          "message": "gps_cnav",
+          "toe_week": 2425,
+          "toe_tow_s": "0x40f6698000000000",
+          "sample_count": 37,
+          "status": 3,
+          "nfev": 4,
+          "njev": 3,
+          "cost": "0x3f7f5a018bdb6ae5",
+          "optimality": "0x3ec3ae24bf73501f",
+          "float_accuracy": {
+            "position_max_m": "0x3fa86463e6d14641",
+            "position_rms_m": "0x3f94d42b1a0aeeb9",
+            "orbit_ure_max_m": "0x3f94c201cb8ad8e8",
+            "orbit_ure_rms_m": "0x3f7d9ee647db95ef",
+            "clock_max_m": "0x3f87f3adaa1297df",
+            "clock_rms_m": "0x3f75356ce5f5f7d4",
+            "ure_max_m": "0x3f9432165674891c",
+            "ure_rms_m": "0x3f805fc0052d1077"
+          },
+          "quantized_accuracy": {
+            "position_max_m": "0x3fa64fcdb12f40d7",
+            "position_rms_m": "0x3f989977df0e349d",
+            "orbit_ure_max_m": "0x3f9568fd3311e87f",
+            "orbit_ure_rms_m": "0x3f7f14c8c47b4dfb",
+            "clock_max_m": "0x3f89e3543112050e",
+            "clock_rms_m": "0x3f75abf9c41b1aff",
+            "ure_max_m": "0x3f8fd3a1083f2125",
+            "ure_rms_m": "0x3f817dc0d6d054ec"
+          },
+          "transmitted_accuracy": {
+            "position_max_m": "0x40027e9014494ed8",
+            "position_rms_m": "0x400187b9fde48661",
+            "orbit_ure_max_m": "0x3ffb4ddc4e806c76",
+            "orbit_ure_rms_m": "0x3ffa85477fcf33e5",
+            "clock_max_m": "0x3ff7197da91c2430",
+            "clock_rms_m": "0x3ff645ca9d22ccaf",
+            "ure_max_m": "0x3fdb885766f40ae6",
+            "ure_rms_m": "0x3fd5536c804c59d1"
+          },
+          "quantized_sqrt_a": "0x40b421906e900ea9",
+          "quantized_af0": "0x3f3a2539c0000000",
+          "quantized_adot_m_s": "0x3f60aa0000000000"
+        }
+      ]
+    },
+    "eclipse_season": {
+      "start_s": "0x41c783a100000000",
+      "end_s": "0x41c8077700000000",
+      "beta_limit_iir_rad": "0x3fa5639f3bffc2d2",
+      "season_count": 1,
+      "first_entry_s": "0x41c7a30ee967ffc2",
+      "first_exit_s": "0x41c7c5a4a90aed4e",
+      "first_min_abs_beta_rad": "0x3dac63e000000000",
+      "first_min_abs_beta_epoch_s": "0x41c7b43a0a24979c",
+      "first_pass_count": 105,
+      "longest_pass_deepest_s": "0x41c7b414ec0baf53",
+      "longest_pass_duration_s": "0x40aa928202240000",
+      "longest_pass_umbra_duration_s": "0x40a9901337c00000",
+      "turns_noon_count": 1,
+      "turns_midnight_count": 1,
+      "turns_noon_0_entry_s": "0x41c7af03d7115f54",
+      "turns_noon_0_exit_s": "0x41c7b97346a3e1d8",
+      "turns_midnight_0_entry_s": "0x41c7a422254e7f56",
+      "constellation_sat1_eclipse_entry_s": "0x41c7daa3b2e5ffd5",
+      "constellation_sat1_noon_entry_s": "0x41c7e296e6643390"
+    },
+    "prediction_quality": {
+      "span_start_j2000_s": "0x41c8cae960000000",
+      "span_end_j2000_s": "0x41c8cafe78000000",
+      "span_epoch_count": 13,
+      "g01_scored": 13,
+      "g01_clocked": 13,
+      "g01_radial_rms_m": "0x3f75756c0df2dffa",
+      "g01_orbit_3d_rms_m": "0x3fab7846c13d6544",
+      "g01_sisre_orbit_rms_m": "0x3f82d4bec3c5e8ef",
+      "g01_clock_rms_m": "0x3fb68bcf5fd22cba",
+      "g01_sisre_rms_m": "0x3fb638f030980c4e",
+      "g01_los_orbit": {
+        "count": 1422,
+        "range_max_abs_m": "0x3f96420600000000",
+        "range_rms_m": "0x3f82bcdb0f9f7cd6",
+        "range_rate_max_abs_m_s": "0x3f00d20c81000000",
+        "range_rate_rms_m_s": "0x3edb6966338fc438",
+        "code_phase_max_abs_chips": "0x3f1371970ed3c01c",
+        "code_phase_rms_chips": "0x3f005e5cb12d9f01",
+        "doppler_max_abs_hz": "0x3f26191c1f26f6fb",
+        "doppler_rms_hz": "0x3f020195d17987f5"
+      },
+      "g01_los": {
+        "count": 1422,
+        "range_max_abs_m": "0x3fc7b21e8fbe7aa0",
+        "range_rms_m": "0x3fb640e936c5bf85",
+        "range_rate_max_abs_m_s": "0x3efa81b34224bc08",
+        "range_rate_rms_m_s": "0x3ee883052c592689",
+        "code_phase_max_abs_chips": "0x3f44b3254359cba2",
+        "code_phase_rms_chips": "0x3f33709e476b9b50",
+        "doppler_max_abs_hz": "0x3f2169630d54c300",
+        "doppler_rms_hz": "0x3f1019ee853120f3"
+      },
+      "g01_epoch0_radial_m": "0x3f77ecdbe785f940",
+      "g01_epoch0_clock_rate_m_s": "0x3efa21ae39fb9b00",
+      "cont_g01_overlap_epochs": 13,
+      "cont_g01_orbit_3d_max_m": "0x3fa9ee3ff56b5b97",
+      "cont_g01_clock_max_abs_m": "0x3f8eb314b02e35a0",
+      "cont_g01_los": {
+        "count": 1422,
+        "range_max_abs_m": "0x3f96ce2718171ad0",
+        "range_rms_m": "0x3f81d1f843f6291f",
+        "range_rate_max_abs_m_s": "0x3ed67e14389762e0",
+        "range_rate_rms_m_s": "0x3ec2b321b1f76b7f",
+        "code_phase_max_abs_chips": "0x3f13ec00837bc0e8",
+        "code_phase_rms_chips": "0x3eff225925a3a927",
+        "doppler_max_abs_hz": "0x3efd8cba32398f03",
+        "doppler_rms_hz": "0x3ee89122f9498ed3"
+      },
+      "day120_span_start_j2000_s": "0x41c8c29df0000000",
+      "day120_span_end_j2000_s": "0x41c8c2ac00000000",
+      "day120_g21_scored": 9,
+      "day120_g21_clocked": 0,
+      "day120_g21_sisre_orbit_rms_m": "0x3ffbc5561cbd7b76",
+      "day120_g21_los_orbit": {
+        "count": 979,
+        "range_max_abs_m": "0x4001123bb4000000",
+        "range_rms_m": "0x3ffbbb91bcd608c8",
+        "range_rate_max_abs_m_s": "0x3f1b469530000000",
+        "range_rate_rms_m_s": "0x3f0b95e3dce24fa3",
+        "code_phase_max_abs_chips": "0x3f7dd35c19c32a43",
+        "code_phase_rms_chips": "0x3f7839ee380456cd",
+        "doppler_max_abs_hz": "0x3f41eab70af061db",
+        "doppler_rms_hz": "0x3f321ecf73dd988b"
+      }
+    },
+    "positioning_options": {
+      "geometry_quality": [
+        {
+          "tier": "RankDeficient",
+          "raim_checkable": false,
+          "covariance_validated": false,
+          "rank": 3,
+          "redundancy": 2
+        },
+        {
+          "tier": "ZeroRedundancy",
+          "raim_checkable": false,
+          "covariance_validated": false,
+          "rank": 4,
+          "redundancy": 0
+        },
+        {
+          "tier": "ZeroRedundancy",
+          "raim_checkable": false,
+          "covariance_validated": true,
+          "rank": 4,
+          "redundancy": 0
+        },
+        {
+          "tier": "Weak",
+          "raim_checkable": true,
+          "covariance_validated": true,
+          "rank": 4,
+          "redundancy": 2
+        },
+        {
+          "tier": "Weak",
+          "raim_checkable": true,
+          "covariance_validated": true,
+          "rank": 4,
+          "redundancy": 2
+        },
+        {
+          "tier": "Nominal",
+          "raim_checkable": true,
+          "covariance_validated": true,
+          "rank": 4,
+          "redundancy": 2
+        }
+      ],
+      "rtk_wtzr_antenna": {
+        "seq_last_baseline_m": [
+          "0xbff07c32fb07d13f",
+          "0xbfe561455410921f",
+          "0x3ff0570e235f1e53"
+        ],
+        "static_fixed_baseline_m": [
+          "0xbff07c32f99fc19e",
+          "0xbfe56145634ef72d",
+          "0x3ff0570e25e4aac3"
+        ]
+      }
+    },
+    "satellite_events": {
+      "sp3_orbit": {
+        "time_scale": "GPST",
+        "G03": {
+          "satellite": "G03",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [
+            {
+              "satellite": "G03",
+              "kind": "maneuver",
+              "start_j2000_s": "0x41c694c238000000",
+              "end_j2000_s": "0x41c6958010000000",
+              "evidence": [
+                {
+                  "kind": "arc_fit_residual",
+                  "rms_3d_m": "0x40a6044a48b73665",
+                  "bound_m": "0x407f400000000000",
+                  "samples": 50
+                }
+              ],
+              "size": {
+                "kind": "position_m",
+                "value": "0x40a6044a48b73665"
+              }
+            }
+          ],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c694dad4000000",
+              "end_j2000_s": "0x41c694ec68000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c69555e0000000",
+              "end_j2000_s": "0x41c6956774000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [
+            "0x40ef338000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694c238000000",
+              "duration_s": "0x40f7bb0000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6958010000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40ef338000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694c238000000",
+              "duration_s": "0x40f7bb0000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6958010000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40ef338000000000"
+            }
+          ]
+        },
+        "G04": {
+          "satellite": "G04",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ]
+        },
+        "G05": {
+          "satellite": "G05",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ]
+        }
+      },
+      "sp3_orbit_declined_gap_g03": {
+        "satellite": "G03",
+        "first_j2000_s": "0x41c6940460000000",
+        "last_j2000_s": "0x41c695fcde000000",
+        "events": [],
+        "untested": [
+          {
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c69415f4000000",
+            "reason": "run_end"
+          },
+          {
+            "start_j2000_s": "0x41c694dad4000000",
+            "end_j2000_s": "0x41c694ec68000000",
+            "reason": "run_end"
+          },
+          {
+            "start_j2000_s": "0x41c694ec68000000",
+            "end_j2000_s": "0x41c69555e0000000",
+            "reason": "gap_too_long"
+          },
+          {
+            "start_j2000_s": "0x41c69555e0000000",
+            "end_j2000_s": "0x41c6956774000000",
+            "reason": "run_end"
+          },
+          {
+            "start_j2000_s": "0x41c695eb4a000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "reason": "run_end"
+          }
+        ],
+        "clean_history_after_s": [],
+        "arcs_orbit": [
+          {
+            "satellite": "G03",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410f87e000000000"
+          }
+        ],
+        "arcs_clock": [
+          {
+            "satellite": "G03",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410f87e000000000"
+          }
+        ],
+        "arcs_orbit_and_clock": [
+          {
+            "satellite": "G03",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410f87e000000000"
+          }
+        ]
+      },
+      "ultra_disagreement": {
+        "event_count": 32,
+        "largest_separation_m": "0x3fb5e0eea097defc"
+      },
+      "sp3_clock": {
+        "time_scale": "GPST",
+        "G03": {
+          "satellite": "G03",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [
+            {
+              "satellite": "G03",
+              "kind": "clock_jump",
+              "start_j2000_s": "0x41c695e280000000",
+              "end_j2000_s": "0x41c695e442000000",
+              "evidence": [
+                {
+                  "kind": "clock_series_step",
+                  "step_s": "0xbdfa869574c8001f",
+                  "noise_s": "0x3dd4c8c58c1c1d15",
+                  "threshold_sigmas": "0x4014000000000000"
+                }
+              ],
+              "size": {
+                "kind": "clock_s",
+                "value": "0xbdfa869574c8001f"
+              }
+            }
+          ],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c694ab5e000000",
+              "end_j2000_s": "0x41c69555e0000000",
+              "reason": "clock_gap"
+            }
+          ],
+          "clean_history_after_s": [
+            "0x40c89c0000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695e280000000",
+              "duration_s": "0x410de20000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695e442000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40c89c0000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695e280000000",
+              "duration_s": "0x410de20000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695e442000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40c89c0000000000"
+            }
+          ]
+        },
+        "G04": {
+          "satellite": "G04",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [
+            {
+              "satellite": "G04",
+              "kind": "clock_jump",
+              "start_j2000_s": "0x41c694715c000000",
+              "end_j2000_s": "0x41c694731e000000",
+              "evidence": [
+                {
+                  "kind": "clock_series_step",
+                  "step_s": "0x3de6d09b13a0000a",
+                  "noise_s": "0x3dc1ee783cd8e603",
+                  "threshold_sigmas": "0x4014000000000000"
+                }
+              ],
+              "size": {
+                "kind": "clock_s",
+                "value": "0x3de6d09b13a0000a"
+              }
+            }
+          ],
+          "untested": [],
+          "clean_history_after_s": [
+            "0x41089c0000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694715c000000",
+              "duration_s": "0x40eb3f0000000000"
+            },
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c694731e000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x41089c0000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694715c000000",
+              "duration_s": "0x40eb3f0000000000"
+            },
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c694731e000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x41089c0000000000"
+            }
+          ]
+        },
+        "G05": {
+          "satellite": "G05",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [],
+          "untested": [],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ]
+        }
+      },
+      "clock_series_g05_step": {
+        "satellite": "G05",
+        "first_j2000_s": "0x41c6940460000000",
+        "last_j2000_s": "0x41c695fcde000000",
+        "events": [
+          {
+            "satellite": "G05",
+            "kind": "clock_jump",
+            "start_j2000_s": "0x41c694d58e000000",
+            "end_j2000_s": "0x41c694d750000000",
+            "evidence": [
+              {
+                "kind": "clock_series_step",
+                "step_s": "0x3e21f1c273e40000",
+                "noise_s": "0x3df51704aff029f9",
+                "threshold_sigmas": "0x4014000000000000"
+              }
+            ],
+            "size": {
+              "kind": "clock_s",
+              "value": "0x3e21f1c273e40000"
+            }
+          }
+        ],
+        "untested": [],
+        "clean_history_after_s": [
+          "0x410258e000000000"
+        ],
+        "arcs_orbit": [
+          {
+            "satellite": "G05",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410f87e000000000"
+          }
+        ],
+        "arcs_clock": [
+          {
+            "satellite": "G05",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c694d58e000000",
+            "duration_s": "0x40fa25c000000000"
+          },
+          {
+            "satellite": "G05",
+            "start_j2000_s": "0x41c694d750000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410258e000000000"
+          }
+        ],
+        "arcs_orbit_and_clock": [
+          {
+            "satellite": "G05",
+            "start_j2000_s": "0x41c6940460000000",
+            "end_j2000_s": "0x41c694d58e000000",
+            "duration_s": "0x40fa25c000000000"
+          },
+          {
+            "satellite": "G05",
+            "start_j2000_s": "0x41c694d750000000",
+            "end_j2000_s": "0x41c695fcde000000",
+            "duration_s": "0x410258e000000000"
+          }
+        ]
+      },
+      "broadcast": {
+        "time_scale": "GPST",
+        "G03": {
+          "satellite": "G03",
+          "first_j2000_s": "0x41c6949f19000000",
+          "last_j2000_s": "0x41c69547d9000000",
+          "events": [
+            {
+              "satellite": "G03",
+              "kind": "maneuver",
+              "start_j2000_s": "0x41c694e410000000",
+              "end_j2000_s": "0x41c695050d000000",
+              "evidence": [
+                {
+                  "kind": "broadcast_health",
+                  "health": 63,
+                  "records": 4
+                },
+                {
+                  "kind": "broadcast_upload",
+                  "toe_offset_s": "0xc030000000000000"
+                },
+                {
+                  "kind": "broadcast_orbit_step",
+                  "separation_m": "0x408ec9966f189ce7",
+                  "bound_m": "0x4072c00000000000",
+                  "semi_major_axis_step_m": "0x40a56ca8eef00000",
+                  "along_track_delta_v_m_s": "0x3fc999ca4ab49ac5"
+                }
+              ],
+              "size": {
+                "kind": "along_track_delta_v_m_s",
+                "value": "0x3fc999ca4ab49ac5"
+              }
+            }
+          ],
+          "untested": [],
+          "clean_history_after_s": [
+            "0x40e0b30000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c694e410000000",
+              "duration_s": "0x40e13dc000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695050d000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40e0b30000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c694e410000000",
+              "duration_s": "0x40e13dc000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695050d000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40e0b30000000000"
+            }
+          ]
+        },
+        "G04": {
+          "satellite": "G04",
+          "first_j2000_s": "0x41c6949f19000000",
+          "last_j2000_s": "0x41c69547d9000000",
+          "events": [],
+          "untested": [],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ]
+        },
+        "G05": {
+          "satellite": "G05",
+          "first_j2000_s": "0x41c6949f19000000",
+          "last_j2000_s": "0x41c69547d9000000",
+          "events": [],
+          "untested": [],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6949f19000000",
+              "end_j2000_s": "0x41c69547d9000000",
+              "duration_s": "0x40f5180000000000"
+            }
+          ]
+        }
+      },
+      "combined": {
+        "time_scale": "GPST",
+        "G03": {
+          "satellite": "G03",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [
+            {
+              "satellite": "G03",
+              "kind": "maneuver",
+              "start_j2000_s": "0x41c694c238000000",
+              "end_j2000_s": "0x41c6958010000000",
+              "evidence": [
+                {
+                  "kind": "arc_fit_residual",
+                  "rms_3d_m": "0x40a6044a48b73665",
+                  "bound_m": "0x407f400000000000",
+                  "samples": 50
+                },
+                {
+                  "kind": "broadcast_health",
+                  "health": 63,
+                  "records": 4
+                },
+                {
+                  "kind": "broadcast_upload",
+                  "toe_offset_s": "0xc030000000000000"
+                },
+                {
+                  "kind": "broadcast_orbit_step",
+                  "separation_m": "0x408ec9966f189ce7",
+                  "bound_m": "0x4072c00000000000",
+                  "semi_major_axis_step_m": "0x40a56ca8eef00000",
+                  "along_track_delta_v_m_s": "0x3fc999ca4ab49ac5"
+                }
+              ],
+              "size": {
+                "kind": "along_track_delta_v_m_s",
+                "value": "0x3fc999ca4ab49ac5"
+              }
+            },
+            {
+              "satellite": "G03",
+              "kind": "clock_jump",
+              "start_j2000_s": "0x41c695e280000000",
+              "end_j2000_s": "0x41c695e442000000",
+              "evidence": [
+                {
+                  "kind": "clock_series_step",
+                  "step_s": "0xbdfa869574c8001f",
+                  "noise_s": "0x3dd4c8c58c1c1d15",
+                  "threshold_sigmas": "0x4014000000000000"
+                }
+              ],
+              "size": {
+                "kind": "clock_s",
+                "value": "0xbdfa869574c8001f"
+              }
+            }
+          ],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c694ab5e000000",
+              "end_j2000_s": "0x41c69555e0000000",
+              "reason": "clock_gap"
+            },
+            {
+              "start_j2000_s": "0x41c694dad4000000",
+              "end_j2000_s": "0x41c694ec68000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c69555e0000000",
+              "end_j2000_s": "0x41c6956774000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [
+            "0x40e89c0000000000",
+            "0x40c89c0000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694c238000000",
+              "duration_s": "0x40f7bb0000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6958010000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40ef338000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695e280000000",
+              "duration_s": "0x410de20000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695e442000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40c89c0000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694c238000000",
+              "duration_s": "0x40f7bb0000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c6958010000000",
+              "end_j2000_s": "0x41c695e280000000",
+              "duration_s": "0x40e89c0000000000"
+            },
+            {
+              "satellite": "G03",
+              "start_j2000_s": "0x41c695e442000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x40c89c0000000000"
+            }
+          ]
+        },
+        "G04": {
+          "satellite": "G04",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [
+            {
+              "satellite": "G04",
+              "kind": "clock_jump",
+              "start_j2000_s": "0x41c694715c000000",
+              "end_j2000_s": "0x41c694731e000000",
+              "evidence": [
+                {
+                  "kind": "clock_series_step",
+                  "step_s": "0x3de6d09b13a0000a",
+                  "noise_s": "0x3dc1ee783cd8e603",
+                  "threshold_sigmas": "0x4014000000000000"
+                }
+              ],
+              "size": {
+                "kind": "clock_s",
+                "value": "0x3de6d09b13a0000a"
+              }
+            }
+          ],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [
+            "0x41089c0000000000"
+          ],
+          "arcs_orbit": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694715c000000",
+              "duration_s": "0x40eb3f0000000000"
+            },
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c694731e000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x41089c0000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c694715c000000",
+              "duration_s": "0x40eb3f0000000000"
+            },
+            {
+              "satellite": "G04",
+              "start_j2000_s": "0x41c694731e000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x41089c0000000000"
+            }
+          ]
+        },
+        "G05": {
+          "satellite": "G05",
+          "first_j2000_s": "0x41c6940460000000",
+          "last_j2000_s": "0x41c695fcde000000",
+          "events": [],
+          "untested": [
+            {
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c69415f4000000",
+              "reason": "run_end"
+            },
+            {
+              "start_j2000_s": "0x41c695eb4a000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "reason": "run_end"
+            }
+          ],
+          "clean_history_after_s": [],
+          "arcs_orbit": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ],
+          "arcs_orbit_and_clock": [
+            {
+              "satellite": "G05",
+              "start_j2000_s": "0x41c6940460000000",
+              "end_j2000_s": "0x41c695fcde000000",
+              "duration_s": "0x410f87e000000000"
+            }
+          ]
+        }
+      },
+      "post_event_seed_cases": [
+        {
+          "satellite": "G03",
+          "epoch_j2000_s": "0x41c6950f88000000",
+          "position_ecef_m": [
+            "0xc16b39f022e881e9",
+            "0xc14c1b7460aaf6d2",
+            "0x4174ee7ba417bda0"
+          ],
+          "velocity_ecef_m_s": [
+            "0x408f226c98b40000",
+            "0xc0a491e921dce000",
+            "0x406af5bd1f900000"
+          ],
+          "clock_s": "0x3f1b99cee630deb5",
+          "clock_drift_s_s": "0x3dbb6f6e0c000000",
+          "toe_j2000_s": "0x41c6950f88000000",
+          "transmitted_j2000_s": "0x41c695050d000000",
+          "post_event_j2000_s": "0x41c695050d000000",
+          "issue_of_data": {
+            "issue": 46,
+            "message": "GpsLnav"
+          },
+          "sv_accuracy_m": "0x4006666666666666",
+          "broadcast_history_s": "0x40e0b30000000000"
+        },
+        {
+          "satellite": "G03",
+          "epoch_j2000_s": "0x41c6950880000000",
+          "position_ecef_m": [
+            "0xc171b0157dab3cc7",
+            "0x415243ae64a9a267",
+            "0x41715d9041c8a489"
+          ],
+          "velocity_ecef_m_s": [
+            "0x4093efd5767e0000",
+            "0xc09eb65913b18000",
+            "0x409c55b1abcc0000"
+          ],
+          "clock_s": "0x3f1b93ce603aaed4",
+          "clock_drift_s_s": "0x3dbb480916000000",
+          "toe_j2000_s": "0x41c6950f88000000",
+          "transmitted_j2000_s": "0x41c695050d000000",
+          "post_event_j2000_s": "0x41c695050d000000",
+          "issue_of_data": {
+            "issue": 46,
+            "message": "GpsLnav"
+          },
+          "sv_accuracy_m": "0x4006666666666666",
+          "broadcast_history_s": "0x40e0b30000000000"
+        },
+        {
+          "satellite": "G03",
+          "epoch_j2000_s": "0x41c6951a14400000",
+          "position_ecef_m": [
+            "0xc165c9ec5455778b",
+            "0xc1708fc7312c229a",
+            "0x416f6594631471f5"
+          ],
+          "velocity_ecef_m_s": [
+            "0x40556a5ae9000000",
+            "0xc0a07c8ec8a80000",
+            "0xc0a0b2b3412c8000"
+          ],
+          "clock_s": "0x3f1ba3008af0bfa7",
+          "clock_drift_s_s": "0x3dbc7a6d9c000000",
+          "toe_j2000_s": "0x41c6950f88000000",
+          "transmitted_j2000_s": "0x41c695050d000000",
+          "post_event_j2000_s": "0x41c695050d000000",
+          "issue_of_data": {
+            "issue": 46,
+            "message": "GpsLnav"
+          },
+          "sv_accuracy_m": "0x4006666666666666",
+          "broadcast_history_s": "0x40e0b30000000000"
+        },
+        {
+          "satellite": "G03",
+          "epoch_j2000_s": "0x41c6950177800000",
+          "position_ecef_m": [
+            "0xc17586524f2d5e47",
+            "0x41631b36329ee9ae",
+            "0x416219d24af3b8f7"
+          ],
+          "velocity_ecef_m_s": [
+            "0x4089de3c25100000",
+            "0xc08cfab372540000",
+            "0x40a6c6692fdc8000"
+          ],
+          "clock_s": "0x3f1b8dc7c77d5863",
+          "clock_drift_s_s": "0x3dbba19102000000",
+          "toe_j2000_s": "0x41c6950f88000000",
+          "transmitted_j2000_s": "0x41c695050d000000",
+          "post_event_j2000_s": "0x41c695050d000000",
+          "issue_of_data": {
+            "issue": 46,
+            "message": "GpsLnav"
+          },
+          "sv_accuracy_m": "0x4006666666666666",
+          "broadcast_history_s": "0x40e0b30000000000"
+        }
+      ]
     }
   }
 }

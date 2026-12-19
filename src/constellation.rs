@@ -15,12 +15,14 @@ use pyo3::IntoPyObjectExt;
 use sidereon_core::astro::omm::parse_json_array;
 use sidereon_core::astro::passes::UtcInstant;
 use sidereon_core::constellation::{
-    self, BoolStyle, CelestrakSource, Diff, FieldChange, NavcenAssessment, NavcenSource,
-    NavcenStatus, NavcenTiming, Record, RecordSource, Validation,
+    self, BoolStyle, CelestrakSource, DatedCatalog, DatedRecord, Diff, FieldChange,
+    NavcenAssessment, NavcenSource, NavcenStatus, NavcenTiming, Record, RecordSource,
+    SatMetadataSource, Validation,
 };
 use sidereon_core::GnssSystem;
 
 use crate::marshal::PyGnssSystem;
+use crate::sat_metadata::{extract_metadata_epoch, PyMetadataEpoch, PySatelliteMetadata, PySvn};
 use crate::{ConstellationError, OmmParseError};
 
 fn to_constellation_err(err: constellation::ConstellationError) -> PyErr {
@@ -1047,6 +1049,201 @@ fn glonass_slot_for_number(number: u16) -> Option<u16> {
     constellation::glonass_slot_for_number(number)
 }
 
+/// Satellite identity provenance from an IGS satellite metadata file at one epoch.
+#[pyclass(module = "sidereon._sidereon", name = "SatMetadataSource", eq, frozen)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PySatMetadataSource {
+    inner: SatMetadataSource,
+}
+
+impl From<SatMetadataSource> for PySatMetadataSource {
+    fn from(inner: SatMetadataSource) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PySatMetadataSource {
+    /// Space Vehicle Number.
+    #[getter]
+    fn svn(&self) -> PySvn {
+        self.inner.svn.into()
+    }
+
+    /// Satellite catalog (NORAD) number, when present.
+    #[getter]
+    fn norad_id(&self) -> Option<u32> {
+        self.inner.norad_id
+    }
+
+    /// COSPAR ID, when present.
+    #[getter]
+    fn cospar_id(&self) -> Option<&str> {
+        self.inner.cospar_id.as_deref()
+    }
+
+    /// Satellite block type, when present.
+    #[getter]
+    fn block(&self) -> Option<&str> {
+        self.inner.block.as_deref()
+    }
+
+    /// GLONASS frequency channel number as stated in the metadata file, when present.
+    #[getter]
+    fn frequency_channel(&self) -> Option<i8> {
+        self.inner.frequency_channel
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SatMetadataSource(svn={:?}, norad_id={:?}, block={:?})",
+            self.inner.svn.to_string(),
+            self.inner.norad_id,
+            self.inner.block
+        )
+    }
+}
+
+/// A catalog record paired with IGS satellite metadata provenance at one epoch.
+#[pyclass(module = "sidereon._sidereon", name = "DatedRecord", eq, frozen)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyDatedRecord {
+    inner: DatedRecord,
+}
+
+impl From<DatedRecord> for PyDatedRecord {
+    fn from(inner: DatedRecord) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyDatedRecord {
+    /// The catalog record.
+    #[getter]
+    fn record(&self) -> PyRecord {
+        PyRecord::from_inner(self.inner.record.clone())
+    }
+
+    /// Compatible satellite metadata overlaid on this record, when present.
+    #[getter]
+    fn metadata(&self) -> Option<PySatMetadataSource> {
+        self.inner.metadata.clone().map(PySatMetadataSource::from)
+    }
+
+    /// Metadata entry whose catalog number conflicted with the record, when present.
+    #[getter]
+    fn metadata_conflict(&self) -> Option<PySatMetadataSource> {
+        self.inner
+            .metadata_conflict
+            .clone()
+            .map(PySatMetadataSource::from)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DatedRecord(sp3_id={:?}, svn={:?}, metadata={}, conflict={})",
+            self.inner.record.sp3_id,
+            self.inner.record.svn,
+            self.inner.metadata.is_some(),
+            self.inner.metadata_conflict.is_some()
+        )
+    }
+}
+
+/// Constellation records at one epoch built from an IGS satellite metadata file.
+#[pyclass(module = "sidereon._sidereon", name = "DatedCatalog", eq, frozen)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PyDatedCatalog {
+    inner: DatedCatalog,
+}
+
+impl From<DatedCatalog> for PyDatedCatalog {
+    fn from(inner: DatedCatalog) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyDatedCatalog {
+    /// Epoch the catalog describes.
+    #[getter]
+    fn epoch(&self) -> PyMetadataEpoch {
+        self.inner.epoch.into()
+    }
+
+    /// Dated records sorted by `(system, prn)`.
+    #[getter]
+    fn records(&self) -> Vec<PyDatedRecord> {
+        self.inner
+            .records
+            .iter()
+            .cloned()
+            .map(PyDatedRecord::from)
+            .collect()
+    }
+
+    /// Satellites holding a PRN at the epoch that have no NORAD catalog number in the file.
+    #[getter]
+    fn without_norad_id(&self) -> Vec<PySvn> {
+        self.inner
+            .without_norad_id
+            .iter()
+            .copied()
+            .map(PySvn::from)
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DatedCatalog(epoch={:?}, records={}, without_norad_id={})",
+            self.inner.epoch.to_string(),
+            self.inner.records.len(),
+            self.inner.without_norad_id.len()
+        )
+    }
+}
+
+/// Extract the plain `Record` objects from dated records, preserving order.
+#[pyfunction]
+#[pyo3(signature = (records))]
+fn dated_records(records: Vec<PyDatedRecord>) -> Vec<PyRecord> {
+    let raw: Vec<DatedRecord> = records.into_iter().map(|r| r.inner).collect();
+    constellation::dated_records(&raw)
+        .into_iter()
+        .map(PyRecord::from_inner)
+        .collect()
+}
+
+/// Build the records of `system` at `epoch` from an IGS satellite metadata file.
+#[pyfunction]
+#[pyo3(signature = (system, metadata, epoch))]
+fn from_sat_metadata_at(
+    system: PyGnssSystem,
+    metadata: &PySatelliteMetadata,
+    epoch: &Bound<'_, PyAny>,
+) -> PyResult<PyDatedCatalog> {
+    let epoch = extract_metadata_epoch(epoch)?;
+    Ok(constellation::from_sat_metadata_at(system.into(), &metadata.inner, epoch).into())
+}
+
+/// Overlay an IGS satellite metadata file onto catalog records at `epoch`.
+#[pyfunction]
+#[pyo3(signature = (records, metadata, epoch))]
+fn merge_sat_metadata_at(
+    records: Vec<PyRecord>,
+    metadata: &PySatelliteMetadata,
+    epoch: &Bound<'_, PyAny>,
+) -> PyResult<Vec<PyDatedRecord>> {
+    let epoch = extract_metadata_epoch(epoch)?;
+    Ok(
+        constellation::merge_sat_metadata_at(&records_inner(&records), &metadata.inner, epoch)
+            .into_iter()
+            .map(PyDatedRecord::from)
+            .collect(),
+    )
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCelestrakSource>()?;
     m.add_class::<PyNavcenSource>()?;
@@ -1059,12 +1256,18 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDiff>()?;
     m.add_class::<PySkippedOmm>()?;
     m.add_class::<PyCatalog>()?;
+    m.add_class::<PySatMetadataSource>()?;
+    m.add_class::<PyDatedRecord>()?;
+    m.add_class::<PyDatedCatalog>()?;
     m.add_function(wrap_pyfunction!(from_celestrak_json, m)?)?;
     m.add_function(wrap_pyfunction!(from_celestrak_omm_lenient, m)?)?;
     m.add_function(wrap_pyfunction!(parse_navcen, m)?)?;
     m.add_function(wrap_pyfunction!(parse_navcen_at, m)?)?;
     m.add_function(wrap_pyfunction!(merge_navcen, m)?)?;
     m.add_function(wrap_pyfunction!(merge_navcen_at, m)?)?;
+    m.add_function(wrap_pyfunction!(dated_records, m)?)?;
+    m.add_function(wrap_pyfunction!(from_sat_metadata_at, m)?)?;
+    m.add_function(wrap_pyfunction!(merge_sat_metadata_at, m)?)?;
     m.add_function(wrap_pyfunction!(to_csv, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(validate_against_sp3_ids, m)?)?;

@@ -553,6 +553,8 @@ impl PySppConfig {
         qzss_clock=PyQzssClock::GPS,
         troposphere_model=PyTroposphereModel::RTKLIB,
         galileo_nequick=None,
+        beidou_klobuchar=None,
+        sbas_iono=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -572,6 +574,8 @@ impl PySppConfig {
         qzss_clock: PyQzssClock,
         troposphere_model: PyTroposphereModel,
         galileo_nequick: Option<PyGalileoNequickCoeffs>,
+        beidou_klobuchar: Option<Py<PySppKlobucharCoeffs>>,
+        sbas_iono: Option<Py<crate::sbas_ssr::PySbasIonoGrid>>,
     ) -> Self {
         let observations = observations
             .iter()
@@ -589,6 +593,8 @@ impl PySppConfig {
             |value| value.inner,
             || PySppKlobucharCoeffs::default().inner,
         );
+        let beidou_klobuchar = beidou_klobuchar.map(|cfg| cfg.borrow(py).inner);
+        let sbas_iono = sbas_iono.map(|grid| grid.borrow(py).inner.clone());
         let met = option_py_or_default(
             py,
             met.as_ref(),
@@ -604,13 +610,13 @@ impl PySppConfig {
             initial_guess,
             corrections,
             klobuchar,
-            beidou_klobuchar: None,
+            beidou_klobuchar,
             galileo_nequick: galileo_nequick.map(|c| GalileoNequickCoeffs {
                 ai0: c.ai0,
                 ai1: c.ai1,
                 ai2: c.ai2,
             }),
-            sbas_iono: None,
+            sbas_iono,
             glonass_channels: glonass_channels.unwrap_or_default(),
             met,
             robust,
@@ -623,6 +629,21 @@ impl PySppConfig {
             receive_epoch: None,
             with_geodetic,
         }
+    }
+
+    #[getter]
+    fn beidou_klobuchar(&self) -> Option<PySppKlobucharCoeffs> {
+        self.inputs
+            .beidou_klobuchar
+            .map(|inner| PySppKlobucharCoeffs { inner })
+    }
+
+    #[getter]
+    fn sbas_iono(&self) -> Option<crate::sbas_ssr::PySbasIonoGrid> {
+        self.inputs
+            .sbas_iono
+            .clone()
+            .map(|inner| crate::sbas_ssr::PySbasIonoGrid { inner })
     }
 
     #[getter]

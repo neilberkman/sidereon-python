@@ -16,7 +16,7 @@ use crate::de::PyDeEphemeris;
 use crate::earth_orientation::PyIers2010EarthOrientationProvider;
 use crate::ephemeris::{parse_sat, PySp3};
 use crate::marshal::{aligned_f64_copy, PyGnssSystem};
-use crate::orbit_scoring::{orbit_score_error, PyOrbitSource};
+use crate::orbit_scoring::{orbit_score_error, OwnedOrbitSource, PyOrbitSource};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::variational::PyDenseOutput;
 use crate::{binding_error, SolveError};
@@ -480,7 +480,7 @@ impl PyCosineTurnParameters {
 /// Parameterized GNSS satellite yaw law.
 #[pyclass(module = "sidereon._sidereon", name = "GnssAttitudeLaw", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PyGnssAttitudeLaw(gnss::GnssAttitudeLaw);
+pub struct PyGnssAttitudeLaw(pub(crate) gnss::GnssAttitudeLaw);
 
 #[pymethods]
 impl PyGnssAttitudeLaw {
@@ -732,7 +732,7 @@ impl PyGnssAttitudeLaw {
 /// Inertial satellite state and Sun position at one epoch.
 #[pyclass(module = "sidereon._sidereon", name = "AttitudeSample", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PyAttitudeSample(gnss::AttitudeSample);
+pub struct PyAttitudeSample(pub(crate) gnss::AttitudeSample);
 
 #[pymethods]
 impl PyAttitudeSample {
@@ -1191,6 +1191,80 @@ pub struct PyOrbitAttitudeTrajectory {
     velocity_half_step_s: f64,
 }
 
+pub(crate) enum OwnedEarthFixedOrbit {
+    Sp3(Box<sidereon_core::ephemeris::Sp3>),
+    Scoring(OwnedOrbitSource),
+}
+
+pub(crate) enum OwnedAttitudeOrbit {
+    EcksteinHechler(Box<sidereon_core::astro::propagator::analytic::EcksteinHechlerPropagator>),
+    BrouwerLyddane(Box<sidereon_core::astro::propagator::analytic::BrouwerLyddanePropagator>),
+    DenseOutput(Arc<sidereon_core::astro::propagator::dense_output::DenseOutput>),
+    EarthFixed {
+        orbit: Box<OwnedEarthFixedOrbit>,
+        satellite: GnssSatelliteId,
+        orientation: Option<Arc<sidereon_core::astro::frames::Iers2010EarthOrientationProvider>>,
+    },
+}
+
+/// Owned, `Send + Sync` snapshot of a non-broadcast [`PyOrbitAttitudeTrajectory`].
+pub(crate) struct OwnedAttitudeTrajectory {
+    orbit: OwnedAttitudeOrbit,
+    ephemeris: Option<Arc<sidereon_core::astro::de::DeEphemeris>>,
+    velocity_half_step_s: f64,
+}
+
+impl AttitudeTrajectory for OwnedAttitudeTrajectory {
+    fn sample(&self, t_s: f64) -> Option<gnss::AttitudeSample> {
+        let apply = |trajectory: OrbitAttitudeTrajectory<'_>| {
+            let trajectory = trajectory
+                .with_velocity_half_step_s(self.velocity_half_step_s)
+                .ok()?;
+            let trajectory = match &self.ephemeris {
+                Some(ephemeris) => trajectory.with_de_ephemeris(ephemeris.as_ref()),
+                None => trajectory,
+            };
+            trajectory.sample(t_s)
+        };
+        match &self.orbit {
+            OwnedAttitudeOrbit::EcksteinHechler(propagator) => {
+                apply(OrbitAttitudeTrajectory::from_eckstein_hechler(propagator))
+            }
+            OwnedAttitudeOrbit::BrouwerLyddane(propagator) => {
+                apply(OrbitAttitudeTrajectory::from_brouwer_lyddane(propagator))
+            }
+            OwnedAttitudeOrbit::DenseOutput(output) => {
+                apply(OrbitAttitudeTrajectory::from_dense_output(output.as_ref()))
+            }
+            OwnedAttitudeOrbit::EarthFixed {
+                orbit,
+                satellite,
+                orientation,
+            } => {
+                let default_orientation = TdbEarthOrientationProvider::new();
+                let provider: &dyn EarthOrientationProvider = match orientation {
+                    Some(provider) => provider.as_ref(),
+                    None => &default_orientation,
+                };
+                match orbit.as_ref() {
+                    OwnedEarthFixedOrbit::Sp3(product) => apply(OrbitAttitudeTrajectory::from_sp3(
+                        product.as_ref(),
+                        *satellite,
+                        provider,
+                    )),
+                    OwnedEarthFixedOrbit::Scoring(source) => source
+                        .with_source(|source| {
+                            apply(OrbitAttitudeTrajectory::from_orbit_source(
+                                source, *satellite, provider,
+                            ))
+                        })
+                        .flatten(),
+                }
+            }
+        }
+    }
+}
+
 impl PyOrbitAttitudeTrajectory {
     fn new(orbit: AttitudeOrbit) -> Self {
         Self {
@@ -1198,6 +1272,48 @@ impl PyOrbitAttitudeTrajectory {
             ephemeris: None,
             velocity_half_step_s: DEFAULT_VELOCITY_HALF_STEP_S,
         }
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<Option<OwnedAttitudeTrajectory>> {
+        // Validate velocity_half_step_s upfront before releasing the GIL.
+        self.with_core(py, |_| Ok(()))?;
+        let orbit = match self.orbit.as_ref() {
+            AttitudeOrbit::EcksteinHechler(propagator) => {
+                OwnedAttitudeOrbit::EcksteinHechler(Box::new(propagator.borrow(py).0.clone()))
+            }
+            AttitudeOrbit::BrouwerLyddane(propagator) => {
+                OwnedAttitudeOrbit::BrouwerLyddane(Box::new(propagator.borrow(py).0.clone()))
+            }
+            AttitudeOrbit::DenseOutput(output) => {
+                OwnedAttitudeOrbit::DenseOutput(Arc::clone(&output.0))
+            }
+            AttitudeOrbit::EarthFixed {
+                orbit,
+                satellite,
+                orientation,
+            } => {
+                let owned_orbit = match orbit {
+                    EarthFixedOrbit::Sp3(product) => {
+                        OwnedEarthFixedOrbit::Sp3(Box::new(product.borrow(py).inner.clone()))
+                    }
+                    EarthFixedOrbit::Broadcast(_) => return Ok(None),
+                    EarthFixedOrbit::Scoring(source) => match source.snapshot(py) {
+                        Some(owned) => OwnedEarthFixedOrbit::Scoring(owned),
+                        None => return Ok(None),
+                    },
+                };
+                OwnedAttitudeOrbit::EarthFixed {
+                    orbit: Box::new(owned_orbit),
+                    satellite: *satellite,
+                    orientation: orientation.as_ref().map(|p| Arc::clone(&p.0)),
+                }
+            }
+        };
+        Ok(Some(OwnedAttitudeTrajectory {
+            orbit,
+            ephemeris: self.ephemeris.as_ref().map(|de| Arc::clone(&de.0)),
+            velocity_half_step_s: self.velocity_half_step_s,
+        }))
     }
 
     fn earth_fixed(
@@ -1212,7 +1328,7 @@ impl PyOrbitAttitudeTrajectory {
         }))
     }
 
-    fn with_core<T>(
+    pub(crate) fn with_core<T>(
         &self,
         py: Python<'_>,
         evaluate: impl FnOnce(OrbitAttitudeTrajectory<'_>) -> PyResult<T>,

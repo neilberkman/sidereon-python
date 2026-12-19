@@ -12,6 +12,7 @@
 //! binding builds against. The program reads `scenario_base.json` from the
 //! binding fixtures and writes `core_goldens.json` next to it.
 
+mod api_460;
 #[path = "../../core_source_identity.rs"]
 mod core_source_identity;
 mod diagnostics;
@@ -933,6 +934,12 @@ fn main() {
             "section {key} written twice"
         );
     }
+    assert!(
+        object
+            .insert("api_460".to_string(), api_460::section(&core, &fixtures))
+            .is_none(),
+        "section api_460 written twice"
+    );
     let out = fixtures.join("core_goldens.json");
     std::fs::write(
         &out,

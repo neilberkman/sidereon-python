@@ -334,6 +334,13 @@ impl PyWgs84Geodetic {
             height_m: value.height_m,
         }
     }
+
+    /// Convert to a core [`Wgs84Geodetic`], preserving [`sidereon_core::FrameValueError`].
+    pub(crate) fn to_core_frame_value(
+        self,
+    ) -> Result<Wgs84Geodetic, sidereon_core::FrameValueError> {
+        Wgs84Geodetic::new(self.lat_rad, self.lon_rad, self.height_m)
+    }
 }
 
 impl TryFrom<&PyWgs84Geodetic> for Wgs84Geodetic {

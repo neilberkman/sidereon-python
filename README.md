@@ -176,7 +176,13 @@ The Python package mirrors the full breadth of the engine.
   elements, anomaly conversions and Kepler propagation, Lambert transfers,
   initial orbit determination (IOD), batch least-squares orbit fitting against
   precise ephemerides (including terrestrial-frame SP3 products through the
-  Earth-orientation chain) with a per-satellite residual ledger, and relative
+  Earth-orientation chain, validity-aware and initial-state fits,
+  multi-satellite batch fits, and state-sample fits via
+  `PreciseEphemerisStateSample`, `OrientedPreciseEphemerisStateSample`,
+  `Ut1ProviderRole`, and the `fit_sp3_*` / `fit_precise_ephemeris_*` helpers)
+  with a per-satellite residual ledger, numerical tolerance constants
+  (`PIVOT_EPSILON`, `FREQUENCY_MATCH_EPS_HZ`, and related engine tolerances),
+  and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.
 - **GNSS positioning:** single-point positioning (SPP) with RTKLIB demo5
   `pntpos` (`estpos`) iteration and `estvel` Doppler velocity,
@@ -187,7 +193,14 @@ The Python package mirrors the full breadth of the engine.
   receive epochs via `ValueError` with
   `detail["kind"] == "undefined_receive_time"`), leave-one-out redundancy
   diagnostics, and
-  robust weighting, RTK (float and fixed), PPP (float and fixed), static PPP
+  robust weighting, RTK (float and fixed, sequential and static arcs with
+  optional receiver antenna PCO/PCV calibration via
+  `ReceiverAntennaCalibration` and `ReceiverAntennaCorrections` on
+  `RtkArcUpdateOptions`, and wide-lane fixed RTK arcs supporting both
+  `RtkArcConfig` and `RtkStaticArcConfig` via
+  `solve_wide_lane_fixed_rtk_arc`), PPP (float and fixed, including automatic
+  initialization across SP3, interpolant, artifact, broadcast, SBAS, and SSR
+  ephemeris sources), static PPP
   temporal-correlation covariance, selectable PPP estimator strategies,
   dual-frequency TEC estimation and cycle-slip-aware epoch preparation,
   snapshot PPP RAIM/FDE and protection levels, and precise range-rate solving
@@ -265,23 +278,46 @@ The Python package mirrors the full breadth of the engine.
   (DO-229), per-observation reliability (minimal detectable bias,
   internal/external), typed RAIM inputs and RAIM over existing SPP solutions,
   broadcast-ephemeris FDE, observability classification of every solution
-  (rank, redundancy, conditioning), and covariance-derived error metrics
-  (CEP, R95, SEP, error ellipse) that report wide or flagged bounds for weak geometry
-  rather than fabricated confidence.
-- **GNSS corrections and products:** SBAS and RTCM SSR corrections applied to
-  broadcast ephemeris, RTCM 3 broadcast ephemeris decode for GPS (1019),
+  (rank, redundancy, conditioning, plus explicit classification via
+  `GeometryQualityThresholds`, `GeometryQuality.classify`, and
+  `classify_geometry_quality`), configurable solution validation
+  (`SolutionValidationOptions` plausible-radius and residual-RMS gates on FDE
+  entry points), and covariance-derived error metrics (CEP, R95, SEP, error
+  ellipse, `ErrorEllipse2`, `error_ellipse_2x2_unit`, `metric_sigma`,
+  `metric_cross`, `erfc_inv`, `normal_q`, and `normal_q_inv`) that report wide
+  or flagged bounds for weak geometry rather than fabricated confidence.
+- **GNSS corrections and products:** SBAS, RTCM SSR, and Galileo HAS MT1
+  corrections (`HasMt1Message`, `HasMt1Context`,
+  `SsrCorrectionStore.ingest_has_mt1`, and
+  `SsrCorrectionStore.ingest_has_mt1_with_report`) applied to broadcast
+  ephemeris, RTCM 3 broadcast ephemeris decode for GPS (1019),
   GLONASS (1020), Galileo (1045/1046), BeiDou (1042), and QZSS (1044), each
   real-data validated. `RtcmGlonassEphemeris.to_broadcast_record` converts a
   1020 message to a `GlonassRecord` using the reception epoch in GPS seconds
   since J2000. Other products include Bias-SINEX code and phase biases
-  (DCB/OSB), Klobuchar and NeQuick-G ionosphere, IONEX maps, troposphere
-  models, top-level SBAS/SSR decode and SSR store helpers, and NTRIP
-  client stream handling.
+  (DCB/OSB), IGS satellite metadata SINEX (`parse_sat_metadata`,
+  `load_sat_metadata`, `SatelliteMetadata`, dated PRN/SVN/COSPAR/NORAD lookups,
+  PRN reassignment histories, and epoch-specific constellation catalogs via
+  `from_sat_metadata_at`, `merge_sat_metadata_at`, `dated_records`, and
+  `DatedCatalog`), Klobuchar (GPS and `beidou_klobuchar` on `SppConfig`),
+  SBAS ionospheric grids (`sbas_iono` on `SppConfig`), NeQuick-G ionosphere,
+  IONEX maps, troposphere models, top-level SBAS/SSR decode and SSR store
+  helpers, and NTRIP client stream handling.
 - **Ephemeris and time:** broadcast ephemeris and precise SP3 products (full
-  header descriptors, clocks kept beside missing orbits, query time-scale
-  inspection via `query_time_scale`, split-epoch velocity queries via
+  header descriptors, clocks kept beside missing orbits, optional-clock
+  position reads via `try_position_optional_clock_selected_at_j2000_s` across
+  all seven ephemeris sources, query time-scale inspection via
+  `query_time_scale`, split-epoch velocity queries via
   `velocity_selected_at_epoch_query` and
-  `BroadcastEphemeris.record_velocity_at_epoch_query`, and a writer that
+  `BroadcastEphemeris.record_velocity_at_epoch_query`, GPS LNAV/CNAV broadcast
+  ephemeris fitting and quantization via `fit_broadcast_ephemeris`,
+  `broadcast_record_fit_accuracy`, and `quantize_broadcast_record`, ephemeris
+  prediction quality and continuity assessment over receiver grids via
+  `assess_prediction` and `prediction_continuity`, satellite maneuver and
+  clock-jump detection, event-free arc splitting, and post-event broadcast
+  seeding via `sp3_orbit_events`, `sp3_clock_events`, `clock_series_jumps`,
+  `broadcast_events`, `post_event_broadcast_seed`, `SatelliteEventReport`,
+  `SatelliteTimeline`, `SatelliteEvent`, and `PostEventSeed`, and a writer that
   raises a typed `Sp3WriteError` rather than round a value; see
   `docs/sp3.md`), JPL SPK (DAF/.bsp) kernels, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
@@ -306,11 +342,17 @@ The Python package mirrors the full breadth of the engine.
   fitting with seasonal terms and offsets, step detection, network motion
   fields with common-mode removal, and repeating-geometry (sidereal)
   filtering.
-- **Geometry and events:** reference frames, geodetic and ECEF conversions,
-  look angles, eclipse, conjunction screening (Skyfield 1.54 range minima for
-  TCA, Orekit 13.1.10 encounter frames, and Foster or `PcMethod.ALFANO_2005`
-  collision probability, defaulting to `PcMethod.FOSTER_EQUAL_AREA`), and
-  angular geometry (separation, position angle, phase angle, beta angle).
+- **Geometry and events:** reference frames, typed terrestrial vectors and
+  geodetic conversions (`ItrfPositionM`, `ItrfVelocityMS`, `geodetic_to_itrf`,
+  `itrf_to_geodetic`, `geocentric_up`, `geocentric_east`,
+  `geocentric_neu_basis`), look angles, eclipse and GNSS yaw-turn season
+  analysis (`season_geometry`, `eclipse_seasons`, `gnss_turn_seasons`,
+  `constellation_seasons_serial`, `constellation_seasons_parallel`,
+  `yaw_rate_beta_limit_rad`, and `gnss_turn_limits`), conjunction screening
+  (Skyfield 1.54 range minima for TCA, Orekit 13.1.10 encounter frames, and
+  Foster or `PcMethod.ALFANO_2005` collision probability, defaulting to
+  `PcMethod.FOSTER_EQUAL_AREA`), and angular geometry (separation, position
+  angle, phase angle, beta angle).
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
   motion), sub-solar and sub-observer points, the terminator, parallactic
