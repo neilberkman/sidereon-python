@@ -118,6 +118,10 @@ All notable changes to the Sidereon Python interface are documented here.
 
 - Use the published engine crates `sidereon` 4.6.0, `sidereon-core` 4.6.0, and
   `trust-region-least-squares` 0.13.1.
+- Two outputs contain the engine version and change with 4.6.0 for identical
+  inputs: the scenario results (the engine version and, through it, the
+  determinism fingerprint), and the default NTRIP `User-Agent`, now
+  `sidereon/4.6.0`.
 
 ### Fixed
 
