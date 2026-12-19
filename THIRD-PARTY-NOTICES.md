@@ -330,8 +330,8 @@ endorsed by the IERS Conventions Center. The Rust source describes the origin,
 the renamed routines, and the differences from the Fortran implementation.
 The complete non-test tide source distributed in the compiled extension is
 included under
-`third_party_source/sidereon-core-4.5.1/tides/` in wheels and source
-distributions. These files match the published [sidereon-core 4.5.1 tide source](https://github.com/neilberkman/sidereon/tree/v4.5.1/crates/sidereon-core/src/tides).
+`third_party_source/sidereon-core-4.6.0/tides/` in wheels and source
+distributions. These files match the published [sidereon-core 4.6.0 tide source](https://github.com/neilberkman/sidereon/tree/v4.6.0/crates/sidereon-core/src/tides).
 The authoritative original is available from:
 
 <https://iers-conventions.obspm.fr/content/chapter7/software/dehanttideinel/DEHANTTIDEINEL.F>

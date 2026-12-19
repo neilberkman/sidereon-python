@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "7694336d9e25022fcb10df1485304e1762f84f54"
+CORE_SOURCE_REVISION = "5fcff301b860baa5a94c49ba6056d1e5a1ab9d06"
 
 
 def registry_version(name, value, package_version):
@@ -310,7 +310,7 @@ def main() -> None:
         ),
         "pole.rs": "244176c6aff5c48c37447ea2a487471cc4e373c0a8697c20ed2f1c2bbc2396ad",
     }
-    tide_root = ROOT / "third_party_source" / "sidereon-core-4.5.1" / "tides"
+    tide_root = ROOT / "third_party_source" / "sidereon-core-4.6.0" / "tides"
     for filename, expected_digest in tide_sources.items():
         source = tide_root / filename
         if not source.is_file():
@@ -319,7 +319,7 @@ def main() -> None:
         if digest != expected_digest:
             raise SystemExit(
                 f"IERS-derived source disclosure {source} has digest {digest}, "
-                f"expected {expected_digest} from sidereon-core 4.5.1 at "
+                f"expected {expected_digest} from sidereon-core 4.6.0 at "
                 f"{CORE_SOURCE_REVISION}"
             )
 

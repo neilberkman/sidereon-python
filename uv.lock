@@ -847,7 +847,7 @@ wheels = [
 
 [[package]]
 name = "sidereon"
-version = "4.5.1"
+version = "4.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
