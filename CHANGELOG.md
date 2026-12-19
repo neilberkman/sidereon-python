@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.6.0] - 2026-12-19
 
 ### Added
 
@@ -75,11 +75,27 @@ All notable changes to the Sidereon Python interface are documented here.
   `PPP_FREQUENCY_ABS_EPS_HZ`, `LAMBDA_REDUCTION_EPS`,
   `REDUCED_ORBIT_SOLVER_TOL`, `REDUCED_ORBIT_KEPLER_STEP_EPS_RAD`);
   `Ut1ProviderRole`, `PreciseEphemerisStateSample`,
-  `OrientedPreciseEphemerisStateSample`, optional `orientation_provider` on
-  terrestrial SP3 fits, and the validity, initial-state, multi-satellite, and
-  state-sample orbit-determination fit helpers (`fit_sp3_precise_orbit_*`,
-  `fit_sp3_ecef_precise_orbit*_with_validity`,
-  `fit_all_sp3_*_precise_orbits*`, and `fit_precise_ephemeris_*sample_orbit*`).
+  `OrientedPreciseEphemerisStateSample`, `Sp3.precise_ephemeris_state_samples`,
+  optional `orientation_provider` on `fit_sp3_ecef_precise_orbit`,
+  `fit_sp3_ecef_precise_orbits`, and `fit_all_sp3_ecef_precise_orbits`, and the
+  validity, initial-state, multi-satellite, and state-sample
+  orbit-determination fit helpers (`fit_sp3_precise_orbit_with_validity`,
+  `fit_sp3_precise_orbit_with_initial_state`,
+  `fit_sp3_precise_orbit_with_initial_state_with_validity`,
+  `fit_sp3_precise_orbits`, `fit_sp3_precise_orbits_with_validity`,
+  `fit_all_sp3_precise_orbits`, `fit_all_sp3_precise_orbits_with_validity`,
+  `fit_sp3_ecef_precise_orbit_with_validity`,
+  `fit_sp3_ecef_precise_orbits_with_validity`,
+  `fit_all_sp3_ecef_precise_orbits_with_validity`,
+  `fit_precise_ephemeris_sample_orbit_with_validity`,
+  `fit_precise_ephemeris_sample_orbit_with_initial_state`,
+  `fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity`,
+  `fit_precise_ephemeris_sample_orbits`,
+  `fit_precise_ephemeris_sample_orbits_with_validity`,
+  `fit_precise_ephemeris_state_sample_orbit`,
+  `fit_precise_ephemeris_state_sample_orbit_with_validity`,
+  `fit_precise_ephemeris_state_sample_orbits`, and
+  `fit_precise_ephemeris_state_sample_orbits_with_validity`).
 - Positioning configuration, quality classification, and RTK arc options:
   optional `beidou_klobuchar` and `sbas_iono` on `SppConfig`;
   `SolutionValidationOptions` plus `min_plausible_radius_m`,
@@ -97,6 +113,17 @@ All notable changes to the Sidereon Python interface are documented here.
   `RtkArcUpdateOptions` for sequential and static RTK arcs; and
   `RtkStaticArcConfig` support returning `RtkWideLaneFixedStaticArcSolution` in
   `solve_wide_lane_fixed_rtk_arc`.
+
+### Changed
+
+- Use the published engine crates `sidereon` 4.6.0, `sidereon-core` 4.6.0, and
+  `trust-region-least-squares` 0.13.1.
+
+### Fixed
+
+- Annotate `ObservabilityTier` variant attributes in
+  `python/sidereon/__init__.pyi` with the enclosing class type so static type
+  checkers resolve them as `ObservabilityTier` instances.
 
 ## [4.5.1] - 2026-12-18
 
