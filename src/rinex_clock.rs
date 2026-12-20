@@ -1518,6 +1518,92 @@ impl PyClockDiagnostic {
     }
 }
 
+fn aware_datetime_to_iso8601(
+    py: Python<'_>,
+    datetime_mod: &Bound<'_, PyModule>,
+    value: &Bound<'_, PyAny>,
+    offset: &Bound<'_, PyAny>,
+) -> PyResult<String> {
+    let timedelta_cls = datetime_mod.getattr("timedelta")?;
+    if !offset.is_instance(&timedelta_cls)? {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "utcoffset() must return None or a datetime.timedelta",
+        ));
+    }
+    let days: i64 = offset.getattr("days")?.extract()?;
+    let seconds: i64 = offset.getattr("seconds")?.extract()?;
+    let microseconds: i64 = offset.getattr("microseconds")?.extract()?;
+    let offset_us = i128::from(days) * 86_400_000_000
+        + i128::from(seconds) * 1_000_000
+        + i128::from(microseconds);
+    if offset_us <= -86_400_000_000 || offset_us >= 86_400_000_000 {
+        return Err(crate::time_formats::iso8601_error(
+            py,
+            sidereon_core::astro::time::Iso8601Error::InvalidOffset {
+                position: 0,
+                reason: "offset must be within -23:59..=+23:59",
+            },
+        ));
+    }
+    if offset_us % 60_000_000 == 0 {
+        return value.call_method0("isoformat")?.extract();
+    }
+
+    let year: i32 = value.getattr("year")?.extract()?;
+    let month: u8 = value.getattr("month")?.extract()?;
+    let day: u8 = value.getattr("day")?.extract()?;
+    let hour: u8 = value.getattr("hour")?.extract()?;
+    let minute: u8 = value.getattr("minute")?.extract()?;
+    let second: u8 = value.getattr("second")?.extract()?;
+    let microsecond: u32 = value.getattr("microsecond")?.extract()?;
+
+    let tod_us = ((i128::from(hour) * 3_600 + i128::from(minute) * 60 + i128::from(second))
+        * 1_000_000)
+        + i128::from(microsecond);
+    let utc_tod_us = tod_us - offset_us;
+    let day_shift = utc_tod_us.div_euclid(86_400_000_000);
+    let rem_us = utc_tod_us.rem_euclid(86_400_000_000) as u64;
+    let utc_total_s = rem_us / 1_000_000;
+    let utc_micro = (rem_us % 1_000_000) as u32;
+    let utc_hour = (utc_total_s / 3_600) as u8;
+    let utc_minute = ((utc_total_s % 3_600) / 60) as u8;
+    let utc_second = (utc_total_s % 60) as u8;
+
+    let (utc_year, utc_month, utc_day): (i32, u8, u8) = match day_shift {
+        0 => (year, month, day),
+        -1 if year == 1 && month == 1 && day == 1 => (0, 12, 31),
+        1 if year == 9999 && month == 12 && day == 31 => {
+            return Err(crate::time_formats::iso8601_error(
+                py,
+                sidereon_core::astro::time::Iso8601Error::InvalidDate {
+                    position: 0,
+                    reason: "date falls outside proleptic Gregorian years 0000..=9999",
+                },
+            ));
+        }
+        shift => {
+            let date_cls = datetime_mod.getattr("date")?;
+            let shifted = date_cls
+                .call1((year, month, day))?
+                .add(timedelta_cls.call1((shift as i64,))?)?;
+            (
+                shifted.getattr("year")?.extract()?,
+                shifted.getattr("month")?.extract()?,
+                shifted.getattr("day")?.extract()?,
+            )
+        }
+    };
+    if utc_micro == 0 {
+        Ok(format!(
+            "{utc_year:04}-{utc_month:02}-{utc_day:02}T{utc_hour:02}:{utc_minute:02}:{utc_second:02}Z"
+        ))
+    } else {
+        Ok(format!(
+            "{utc_year:04}-{utc_month:02}-{utc_day:02}T{utc_hour:02}:{utc_minute:02}:{utc_second:02}.{utc_micro:06}Z"
+        ))
+    }
+}
+
 /// A scale-tagged instant, exactly as the core stores it, also used by RINEX clock epochs.
 ///
 /// Every stored sample carries the core `Instant`: a `TimeScale` plus either a
@@ -1657,8 +1743,17 @@ impl PyClockInstant {
             ));
         }
         let tzinfo = value.getattr("tzinfo")?;
-        let has_offset = !tzinfo.is_none() && !value.call_method0("utcoffset")?.is_none();
-        let iso_text: String = if has_offset {
+        let offset = if tzinfo.is_none() {
+            None
+        } else {
+            let off = value.call_method0("utcoffset")?;
+            if off.is_none() {
+                None
+            } else {
+                Some(off)
+            }
+        };
+        let iso_text: String = if let Some(offset) = offset {
             if scale != PyTimeScale::UTC {
                 return Err(crate::time_formats::iso8601_error(
                     py,
@@ -1668,9 +1763,7 @@ impl PyClockInstant {
                     },
                 ));
             }
-            let utc_tz = datetime_mod.getattr("timezone")?.getattr("utc")?;
-            let utc_dt = value.call_method1("astimezone", (utc_tz,))?;
-            utc_dt.call_method0("isoformat")?.extract()?
+            aware_datetime_to_iso8601(py, &datetime_mod, value, &offset)?
         } else {
             value.call_method0("isoformat")?.extract()?
         };

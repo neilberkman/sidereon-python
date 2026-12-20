@@ -150,21 +150,14 @@ fn pc_options(
     method: PyPcMethod,
     primary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
     secondary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
+    finite_policy: FinitePolicy,
 ) -> PyResult<TcaPcOptions> {
     let primary = match primary_covariance_km2 {
-        Some(matrix) => matrix3_from_array(
-            &matrix,
-            "primary_covariance_km2",
-            FinitePolicy::RequireFinite,
-        )?,
+        Some(matrix) => matrix3_from_array(&matrix, "primary_covariance_km2", finite_policy)?,
         None => DEFAULT_TCA_POSITION_COVARIANCE_KM2,
     };
     let secondary = match secondary_covariance_km2 {
-        Some(matrix) => matrix3_from_array(
-            &matrix,
-            "secondary_covariance_km2",
-            FinitePolicy::RequireFinite,
-        )?,
+        Some(matrix) => matrix3_from_array(&matrix, "secondary_covariance_km2", finite_policy)?,
         None => DEFAULT_TCA_POSITION_COVARIANCE_KM2,
     };
     let mut options = TcaPcOptions::new(hard_body_radius_km, method.into());
@@ -468,6 +461,7 @@ fn find_tca_conjunctions(
         method,
         primary_covariance_km2,
         secondary_covariance_km2,
+        FinitePolicy::RequireFinite,
     )?;
     let conjunctions = core_find_tca_conjunctions_from_tles(
         TcaTle::new(primary_line1, primary_line2),
@@ -673,6 +667,7 @@ fn screen_tca_conjunctions(
         method,
         primary_covariance_km2,
         secondary_covariance_km2,
+        FinitePolicy::RequireFinite,
     )?;
     let secondary_tles: Vec<TcaTle<'_>> = secondaries
         .iter()
@@ -842,6 +837,7 @@ fn tca_collision_probability(
         method,
         primary_covariance_km2,
         secondary_covariance_km2,
+        FinitePolicy::AllowNonFinite,
     )?;
     let inner = core_tca_collision_probability(candidate.inner, options)
         .map_err(|err| tca_solve_error(py, err))?;
