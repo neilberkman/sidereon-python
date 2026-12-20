@@ -14,6 +14,7 @@
 
 mod api_460;
 mod api_470;
+mod api_470_final;
 #[path = "../../core_source_identity.rs"]
 mod core_source_identity;
 mod diagnostics;
@@ -946,6 +947,15 @@ fn main() {
             .insert("api_470".to_string(), api_470::section(&core, &fixtures))
             .is_none(),
         "section api_470 written twice"
+    );
+    assert!(
+        object
+            .insert(
+                "api_470_final".to_string(),
+                api_470_final::section(&core, &fixtures)
+            )
+            .is_none(),
+        "section api_470_final written twice"
     );
     let out = fixtures.join("core_goldens.json");
     std::fs::write(

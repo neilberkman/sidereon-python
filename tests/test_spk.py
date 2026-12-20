@@ -7,13 +7,15 @@ CSPICE reference state. Also covers segment metadata, path vs bytes loading,
 and the malformed-input error path.
 """
 
+import gzip
 import os
 import pathlib
+import struct
 
 import numpy as np
 import pytest
 import sidereon
-from _helpers import FIXTURES
+from _helpers import CORE_FIXTURES, FIXTURES
 
 SPK_FIXTURES = os.path.join(FIXTURES, "spk")
 EROS_TYPE21 = os.path.join(SPK_FIXTURES, "horizons_eros_type21.bsp")
@@ -125,3 +127,96 @@ def test_unknown_body_raises_value_error():
 def test_bad_bytes_raise_parse_error_not_panic():
     with pytest.raises(sidereon.SpkParseError):
         sidereon.load_spk(b"this is not a DAF/SPK kernel")
+
+
+def _f64_from_hex16(word: str) -> float:
+    return struct.unpack(">d", struct.pack(">Q", int(word, 16)))[0]
+
+
+def _f64_bits(value: float) -> int:
+    return struct.unpack(">Q", struct.pack(">d", float(value)))[0]
+
+
+def _assert_spk_table_bit_exact(
+    kernels: list[sidereon.Spk], table_path: pathlib.Path
+) -> set[int]:
+    lines = table_path.read_text(encoding="utf-8").splitlines()[1:]
+    pool = sidereon.SpkKernels(kernels)
+    seen_types: set[int] = set()
+    for row in lines:
+        fields = row.split()
+        kind, target, center, frame = (int(fields[i]) for i in range(4))
+        seen_types.add(kind)
+        et = _f64_from_hex16(fields[4])
+        expected = [int(fields[5 + i], 16) for i in range(6)]
+        for kernel in kernels:
+            state = kernel.state_in_frame(target, center, et, frame)
+            actual = [
+                _f64_bits(state.position_km[0]),
+                _f64_bits(state.position_km[1]),
+                _f64_bits(state.position_km[2]),
+                _f64_bits(state.velocity_km_s[0]),
+                _f64_bits(state.velocity_km_s[1]),
+                _f64_bits(state.velocity_km_s[2]),
+            ]
+            assert actual == expected, (
+                f"type {kind} target {target} center {center} frame {frame} et {et}"
+            )
+        pooled = pool.state_in_frame(target, center, et, frame)
+        actual_pool = [
+            _f64_bits(pooled.position_km[0]),
+            _f64_bits(pooled.position_km[1]),
+            _f64_bits(pooled.position_km[2]),
+            _f64_bits(pooled.velocity_km_s[0]),
+            _f64_bits(pooled.velocity_km_s[1]),
+            _f64_bits(pooled.velocity_km_s[2]),
+        ]
+        assert actual_pool == expected
+    return seen_types
+
+
+def test_spk_segment_types_match_engine_cspice_bit_for_bit():
+    core_spk = pathlib.Path(CORE_FIXTURES) / "spk"
+
+    galileo = sidereon.load_spk(core_spk / "galileo_type1.bsp")
+    seen_galileo = _assert_spk_table_bit_exact(
+        [galileo], core_spk / "galileo_type1.txt"
+    )
+    assert seen_galileo == {1}
+
+    little_bytes = gzip.decompress((core_spk / "segment_types.bsp.gz").read_bytes())
+    big_bytes = gzip.decompress((core_spk / "segment_types_big.bsp.gz").read_bytes())
+    little = sidereon.load_spk(little_bytes)
+    big = sidereon.load_spk(big_bytes)
+
+    seen_types = _assert_spk_table_bit_exact(
+        [little, big], core_spk / "segment_types.txt"
+    )
+    assert seen_types == {1, 5, 8, 9, 12, 13, 14, 15, 17, 18, 19}
+    assert {seg.data_type for seg in little.segments} == {
+        1,
+        5,
+        8,
+        9,
+        12,
+        13,
+        14,
+        15,
+        17,
+        18,
+        19,
+    }
+
+
+def test_spk_unknown_frame_raises_typed_non_inertial_error():
+    core_spk = pathlib.Path(CORE_FIXTURES) / "spk"
+    little_bytes = gzip.decompress((core_spk / "segment_types.bsp.gz").read_bytes())
+    little = sidereon.load_spk(little_bytes)
+    seg = little.segments[0]
+
+    with pytest.raises(sidereon.SolveError) as exc:
+        little.state_in_frame(seg.target, seg.center, seg.start_et, 100_001)
+    assert exc.value.detail["family"] == "spk"
+    assert exc.value.detail["kind"] == "NonInertialFrameRotation"
+    assert exc.value.detail["from"] == seg.frame
+    assert exc.value.detail["to"] == 100_001
