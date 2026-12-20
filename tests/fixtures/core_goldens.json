@@ -60294,5 +60294,368 @@
         }
       ]
     }
+  },
+  "api_470": {
+    "passes_and_epoch_delays": {
+      "tle": {
+        "line1": "1 25544U 98067A   24354.52609954  .00020888  00000-0  37042-3 0  9993",
+        "line2": "2 25544  51.6393 213.2584 0006955  37.7614  87.9783 15.49970085000007"
+      },
+      "station": {
+        "latitude_deg": 51.5074,
+        "longitude_deg": -0.1278,
+        "altitude_m": 11.0
+      },
+      "start_unix_us": 1734602400000000,
+      "end_unix_us": 1734616800000000,
+      "passes": [
+        {
+          "aos": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fb80000000",
+            "fraction": "0x3fee51a4eb000000"
+          },
+          "los": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fb80000000",
+            "fraction": "0x3fee84fdc1400000"
+          },
+          "culmination": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fb80000000",
+            "fraction": "0x3fee6b4044800000"
+          },
+          "max_elevation_deg": "0x402918322a845478"
+        },
+        {
+          "aos": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fc00000000",
+            "fraction": "0x3f8bf824f0000000"
+          },
+          "los": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fc00000000",
+            "fraction": "0x3f95960460000000"
+          },
+          "culmination": {
+            "scale": "TT",
+            "repr": "JulianDate",
+            "jd_whole": "0x4142c5fc00000000",
+            "fraction": "0x3f91c58b30000000"
+          },
+          "max_elevation_deg": "0x404789944bc3c6cd"
+        }
+      ],
+      "single_look": {
+        "azimuth_deg": "0x40614a97104923b1",
+        "elevation_deg": "0x402918322a84551c",
+        "range_km": "0x4094df02d0a29ad1"
+      },
+      "arc_looks": [
+        {
+          "azimuth_deg": "0x406870a4bc815e0b",
+          "elevation_deg": "0x3f718242909304dd",
+          "range_km": "0x40a2397cb772f41b"
+        },
+        {
+          "azimuth_deg": "0x40614a97104923b1",
+          "elevation_deg": "0x402918322a84551c",
+          "range_km": "0x4094df02d0a29ad1"
+        },
+        {
+          "azimuth_deg": "0x40545b1dc1607622",
+          "elevation_deg": "0xbf686f484937ef6a",
+          "range_km": "0x40a25f7878a53982"
+        }
+      ],
+      "culm_epoch": {
+        "whole_j2000_s": 787877261,
+        "fraction_s": "0x3fef56fac8320000"
+      },
+      "tropo_niell": {
+        "dry": "0x4011fe623efede44",
+        "wet": "0x401233beaf22117c"
+      },
+      "tropo_vmf1": {
+        "dry": "0x4011fcc936b73909",
+        "wet": "0x4012372f82ec76fe"
+      },
+      "tropo_slant_m": "0x4025cecc5a9e89ee",
+      "ionex_rtklib": {
+        "epoch_whole_s": 757343730,
+        "epoch_fraction_s": "0x3fbf9add3746f600",
+        "delay_m": "0x4013c2ee33de9338",
+        "hold_epoch_whole_s": 757350000,
+        "hold_epoch_fraction_s": "0x3fd0000000000000",
+        "hold_delay_m": "0x40119b95d3182740"
+      }
+    },
+    "covariance_and_tt_split": {
+      "tca_time": [
+        "0x4142c2cc80000000",
+        "0x3fcd38076f5a5c5d"
+      ],
+      "ts": {
+        "jd_whole": "0x4142c2cc80000000",
+        "tt_fraction": "0x3fcd38076f5a5c5d",
+        "ut1_fraction": "0x3fcd1db32547a557",
+        "tdb_fraction": "0x3fcd380770dc262a",
+        "jd_tt": "0x4142c2cc9d38076f",
+        "jd_ut1": "0x4142c2cc9d1db325",
+        "jd_tdb": "0x4142c2cc9d380771",
+        "jd_tcg": "0x4142c2cc9d386453",
+        "tcg_fraction": "0x3fcd3864531deafa",
+        "jd_tcb": "0x4142c2cc9d401a0c",
+        "tcb_fraction": "0x3fcd401a0bfcaf37"
+      },
+      "cancel_ts": {
+        "jd_whole": "0x4142c2cc80000000",
+        "tt_fraction": "0x3fd0000000000000",
+        "jd_tt": "0x4142c2cca0000000",
+        "jd_ut1": "0x4142c2cc9fe5abb6",
+        "jd_tdb": "0x4142c2cca0000001"
+      },
+      "teme_to_gcrs_matrix": [
+        [
+          "0x3fefffe5eecc6bb0",
+          "0x3f72c77ccd91ae14",
+          "0x3f600d2c7a9fa2b6"
+        ],
+        [
+          "0xbf72c77c2afcec35",
+          "0x3fefffe9f567a820",
+          "0xbed7e773e05a8804"
+        ],
+        [
+          "0xbf600d2f737631c8",
+          "0xbecb8d0903716553",
+          "0x3feffffbf9649043"
+        ]
+      ],
+      "cov_gcrs_km2": [
+        [
+          "0x3f8482c3fbb09530",
+          "0x3f6184a6bc9b82a4",
+          "0xbf5081cf2a2b0eed"
+        ],
+        [
+          "0x3f6184a6bc9b82a3",
+          "0x3fa4786493610e41",
+          "0x3f406740514b9e11"
+        ],
+        [
+          "0xbf5081cf2a2b0eee",
+          "0x3f406740514b9e11",
+          "0x3f747f01821144cd"
+        ]
+      ],
+      "conj_alfano": {
+        "pc": "0x3f73cc7576e9e160",
+        "miss_km": "0x3fa999999999998f",
+        "relative_speed_km_s": "0x401dfffffffffefc",
+        "sigma_x_km": "0x3fd221c7317d62cf",
+        "sigma_z_km": "0x3fc1fb3c0013f434"
+      },
+      "conj_foster": {
+        "pc": "0x3f73cbb5d5f40b51",
+        "sigma_x_km": "0x3fd221c7317d62cf",
+        "sigma_z_km": "0x3fc1fb3c0013f434"
+      }
+    },
+    "time_formats": {
+      "leap_instant": {
+        "scale": "UTC",
+        "repr": "JulianDate",
+        "jd_whole": "0x4142c04d40000001",
+        "fraction": "0x3ed84548a0ce5129"
+      },
+      "leap_iso_fixed3": "2016-12-31T23:59:60.500Z",
+      "leap_iso_full": "2016-12-31T23:59:60.5Z",
+      "leap_cds_wire": [
+        65,
+        84,
+        45,
+        5,
+        38,
+        93,
+        244,
+        0,
+        0
+      ],
+      "agency_cds_wire": [
+        78,
+        0,
+        95,
+        151,
+        5,
+        38,
+        93,
+        244,
+        0,
+        0,
+        0,
+        0
+      ],
+      "gpst_instant": {
+        "scale": "GPST",
+        "repr": "JulianDate",
+        "jd_whole": "0x4142c70c40000000",
+        "fraction": "0x3fefffeab9599ed7"
+      },
+      "gpst_iso_full": "2026-06-17T23:59:59.12345678901",
+      "gpst_coord_seconds": "0x41d5d77ddfc7e6b7",
+      "gpst_coord_seconds_split": {
+        "whole_s": 1465775999,
+        "frac_s": "0x3fbf9add37439400",
+        "to_seconds": "0x41d5d77ddfc7e6b7"
+      },
+      "gpst_coord_days": {
+        "days": 16964,
+        "fraction": "0x3fefffeab9599ed7",
+        "to_days": "0x40d0913fffd572b3"
+      },
+      "gpst_mjd_split": {
+        "mjd_whole": "0x40ede30000000000",
+        "fraction": "0x3fefffeab9599ed7",
+        "to_mjd": "0x40ede31fffeab95a"
+      },
+      "gpst_cuc": {
+        "coarse_seconds": 1465775999,
+        "fine_fraction": "34749996811156",
+        "wire": [
+          175,
+          44,
+          0,
+          87,
+          93,
+          247,
+          127,
+          31,
+          154,
+          221,
+          55,
+          67,
+          148
+        ]
+      },
+      "tai_cuc": {
+        "coarse_seconds": 1861920036,
+        "fine_fraction": "32768",
+        "wire": [
+          30,
+          110,
+          250,
+          165,
+          36,
+          128,
+          0
+        ]
+      }
+    },
+    "batch_observables": {
+      "t0": "0x41c342aa00000000",
+      "t1": "0x41c342abc2000000",
+      "batch": [
+        {
+          "geometric_range_m": "0x41780cff5a2339ca",
+          "range_rate_m_s": "0xc08591d67191f35a",
+          "doppler_hz": "0x40ac565cfad63aab",
+          "elevation_deg": "0x40115444fae12d52",
+          "azimuth_deg": "0x4072f6e85f853598",
+          "transmit_time_j2000_s": "0x41c342a9fff53b80"
+        },
+        {
+          "geometric_range_m": "0x41764aad96464f89",
+          "range_rate_m_s": "0xc08521d9c9bd8a59",
+          "doppler_hz": "0x40abc33d47835494",
+          "elevation_deg": "0x4038db2cf5686d8e",
+          "azimuth_deg": "0x406850d0cc64a4cc",
+          "transmit_time_j2000_s": "0x41c342a9fff6051c"
+        },
+        {
+          "geometric_range_m": "0x4174a029a9831177",
+          "range_rate_m_s": "0x406a167cd8f62628",
+          "doppler_hz": "0xc09122f611ba697d",
+          "elevation_deg": "0x404709ce60fadeb7",
+          "azimuth_deg": "0x40703d5d1aa9e1fc",
+          "transmit_time_j2000_s": "0x41c342abc1f6c40f"
+        }
+      ],
+      "batch_klob": [
+        {
+          "range_m": "0x41780d01a553f2d9",
+          "geometric_range_m": "0x41780cff5a2339ca",
+          "troposphere_m": "0x403b689861108e70",
+          "ionosphere_m": "0x402294e65fbfae33",
+          "total_m": "0x40425985c87832c5"
+        },
+        {
+          "range_m": "0x41764aae85ec2b2c",
+          "geometric_range_m": "0x41764aad96464f89",
+          "troposphere_m": "0x4016d5975ec2f558",
+          "ionosphere_m": "0x402289efc4efe939",
+          "total_m": "0x402df4bb745163e5"
+        },
+        {
+          "range_m": "0x4174a02a3b6cce55",
+          "geometric_range_m": "0x4174a029a9831177",
+          "troposphere_m": "0x400ac53cc38d327a",
+          "ionosphere_m": "0x401717d0d5c72c84",
+          "total_m": "0x40223d379bc6e2e0"
+        }
+      ],
+      "batch_neq": [
+        {
+          "range_m": "0x41780d0166e4fd98",
+          "geometric_range_m": "0x41780cff5a2339ca",
+          "troposphere_m": "0x403b77cd0e7e76e5",
+          "ionosphere_m": "0x4015513cb97694dc",
+          "total_m": "0x4040660e1e6e0e0e"
+        },
+        {
+          "range_m": "0x41764aae2c1cb6a6",
+          "geometric_range_m": "0x41764aad96464f89",
+          "troposphere_m": "0x4016d61cc416f4a6",
+          "ionosphere_m": "0x400d3efa0687d380",
+          "total_m": "0x4022bacce3ad6f33"
+        },
+        {
+          "range_m": "0x4174a02a07aba41e",
+          "geometric_range_m": "0x4174a029a9831177",
+          "troposphere_m": "0x400ac55bee6e4c2e",
+          "ionosphere_m": "0x40044eed6518e355",
+          "total_m": "0x40178a24a9c397c2"
+        }
+      ],
+      "batch_ionex": [
+        {
+          "range_m": "0x41780d01664f1a50",
+          "geometric_range_m": "0x41780cff5a2339ca",
+          "troposphere_m": "0x403b689861108e70",
+          "ionosphere_m": "0x401568969d32e1c0",
+          "total_m": "0x4040615f042ea370"
+        },
+        {
+          "range_m": "0x41764aae2c58d3d4",
+          "geometric_range_m": "0x41764aad96464f89",
+          "troposphere_m": "0x4016d5975ec2f558",
+          "ionosphere_m": "0x400d5e1367f8ee40",
+          "total_m": "0x4022c250895fb63c"
+        },
+        {
+          "range_m": "0x4174a02a081f40a9",
+          "geometric_range_m": "0x4174a029a9831177",
+          "troposphere_m": "0x400ac53cc38d327a",
+          "ionosphere_m": "0x400488dad5612182",
+          "total_m": "0x4017a70bcc7729fe"
+        }
+      ]
+    }
   }
 }
