@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "5fcff301b860baa5a94c49ba6056d1e5a1ab9d06",
+  "core_revision": "92dc295e732180d78f15e8e7bd00233fc646971c",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -4445,19 +4445,19 @@
     },
     "eclipse_srp": {
       "earth_umbra_sph": "0x0000000000000000",
-      "earth_penumbra_wgs84": "0x3feeacee5ae4dc1b",
+      "earth_penumbra_wgs84": "0x3feeacee5adf8f2f",
       "earth_sunlit_sph": "0x3ff0000000000000",
       "moon_partial": "0x0000000000000000",
-      "earth_moon_lighting": "0x3f6462726b300a00",
-      "earth_moon_shadow": "0x3fefeb9d8d94cff6",
+      "earth_moon_lighting": "0x3f646272998a2400",
+      "earth_moon_shadow": "0x3fefeb9d8d6675dc",
       "srp_acc_moon": [
-        "0xbde85d2cf906eff8",
-        "0x3d011a5c40adf89f",
+        "0xbde85d2d306d8076",
+        "0x3d011a5c6791d1e9",
         "0x0000000000000000"
       ],
       "srp_acc_no_moon": [
-        "0xbe7254fa4cd20e80",
-        "0x3d89bcbc10f5e772",
+        "0xbe7254fa4ccee399",
+        "0x3d89bcbc10f174f9",
         "0x0000000000000000"
       ]
     },
