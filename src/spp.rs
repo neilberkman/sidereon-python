@@ -1884,6 +1884,7 @@ fn rtklib_spp_error(error: CoreRtklibSppError) -> PyErr {
         CoreRtklibSppError::Singular => "singular",
         CoreRtklibSppError::IterationLimit => "iteration_limit",
         CoreRtklibSppError::Gdop => "gdop",
+        CoreRtklibSppError::MissingGroupDelay => "missing_group_delay",
         _ => return exception,
     };
     binding_error(exception, kind, |_| Ok(()))

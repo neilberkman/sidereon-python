@@ -39,6 +39,7 @@ fn kind_name(error: &CoreError) -> &'static str {
         CoreError::RtcmEncode(_) => "rtcm_encode",
         CoreError::RtcmConversion(_) => "rtcm_conversion",
         CoreError::Ut1OutsideCoverage(_) => "ut1_outside_coverage",
+        CoreError::MissingBroadcastGroupDelay(_) => "missing_broadcast_group_delay",
         #[allow(unreachable_patterns)]
         _ => "unknown",
     }
@@ -375,6 +376,9 @@ pub(crate) fn core_error_detail(py: Python<'_>, error: &CoreError) -> PyResult<P
         }
         CoreError::Ut1OutsideCoverage(reason) => {
             dict.set_item("reason", degrade_reason(*reason))?;
+        }
+        CoreError::MissingBroadcastGroupDelay(delay_message) => {
+            dict.set_item("delay_message", delay_message)?;
         }
         #[allow(unreachable_patterns)]
         other => {
@@ -713,6 +717,21 @@ mod grouped1071_python_error_detail_contract {
             for (error, expected, display) in &cases {
                 check(py, error, expected, display);
             }
+        });
+    }
+
+    #[test]
+    fn missing_broadcast_group_delay_has_exact_attached_detail() {
+        Python::with_gil(|py| {
+            let error = CoreError::MissingBroadcastGroupDelay(
+                "D1/D2 lacks a clock correction for B1cPilot".into(),
+            );
+            check(
+                py,
+                &error,
+                r#"{"family":"CoreError","kind":"missing_broadcast_group_delay","message":"missing broadcast group delay: D1/D2 lacks a clock correction for B1cPilot","delay_message":"D1/D2 lacks a clock correction for B1cPilot"}"#,
+                "missing broadcast group delay: D1/D2 lacks a clock correction for B1cPilot",
+            );
         });
     }
 }

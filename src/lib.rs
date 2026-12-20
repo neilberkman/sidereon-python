@@ -29,6 +29,7 @@ mod araim;
 mod atmosphere;
 mod bias;
 mod bodies;
+mod body_frames;
 mod body_observe;
 mod broadcast_comparison;
 mod broadcast_fit;
@@ -573,7 +574,7 @@ pub(crate) fn rtcm_encode_error_type(py: Python<'_>) -> PyResult<Bound<'_, PyTyp
 
 static RINEX_NAV_WRITE_ERROR: GILOnceCell<Py<PyType>> = GILOnceCell::new();
 
-const RINEX_NAV_WRITE_ERROR_DOC: &str = "Raised when broadcast navigation records cannot be written as one RINEX navigation file: a set holding both a CNAV-family record, which only RINEX 4 holds, and an unclassified Galileo record, which only RINEX 3 holds. Subclasses RinexNavParseError and ValueError. The core refusal carries its line and reason in the message.";
+const RINEX_NAV_WRITE_ERROR_DOC: &str = "Raised when broadcast navigation records cannot be written as one RINEX navigation file or frame. Subclasses RinexNavParseError and ValueError. `detail` carries the typed NavWriteError payload (`family`, `kind`, `line`, `reason`, `message`) and is None on a hand-built instance.";
 
 /// The `RinexNavWriteError` class, a subclass of [`RinexNavParseError`] and
 /// `ValueError`.
@@ -587,14 +588,36 @@ pub(crate) fn rinex_nav_write_error_type(py: Python<'_>) -> PyResult<Bound<'_, P
             py.get_type::<RinexNavParseError>(),
             py.get_type::<PyValueError>(),
         ],
-        Detail::MessageOnly,
+        Detail::Typed,
     )
 }
 
-/// Map a core RINEX NAV write refusal into `RinexNavWriteError`.
-pub(crate) fn to_rinex_nav_write_err<E: std::fmt::Display>(py: Python<'_>, err: E) -> PyErr {
-    match rinex_nav_write_error_type(py) {
-        Ok(ty) => PyErr::from_type(ty, err.to_string()),
+/// Map a core RINEX NAV write refusal into `RinexNavWriteError` with typed detail.
+pub(crate) fn to_rinex_nav_write_err(
+    py: Python<'_>,
+    err: sidereon_core::rinex::nav::NavWriteError,
+) -> PyErr {
+    let message = err.to_string();
+    let py_err = match rinex_nav_write_error_type(py) {
+        Ok(ty) => PyErr::from_type(ty, message.clone()),
+        Err(e) => return e,
+    };
+    let detail = PyDict::new(py);
+    let attach = (|| -> PyResult<()> {
+        detail.set_item("family", "NavWriteError")?;
+        detail.set_item("message", &message)?;
+        match err {
+            sidereon_core::rinex::nav::NavWriteError::NotRepresentable { line, reason } => {
+                detail.set_item("kind", "not_representable")?;
+                detail.set_item("line", line)?;
+                detail.set_item("reason", reason)?;
+            }
+        }
+        py_err.value(py).setattr("detail", detail)?;
+        Ok(())
+    })();
+    match attach {
+        Ok(()) => py_err,
         Err(e) => e,
     }
 }
@@ -1052,7 +1075,9 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("OmmParseError", py.get_type::<OmmParseError>())?;
     m.add("OemParseError", py.get_type::<OemParseError>())?;
     m.add("OpmParseError", py.get_type::<OpmParseError>())?;
-    m.add("RinexNavParseError", py.get_type::<RinexNavParseError>())?;
+    let rinex_nav_parse_error = py.get_type::<RinexNavParseError>();
+    rinex_nav_parse_error.setattr("detail", py.None())?;
+    m.add("RinexNavParseError", &rinex_nav_parse_error)?;
     m.add("RinexNavWriteError", rinex_nav_write_error_type(py)?)?;
     m.add("RinexObsParseError", py.get_type::<RinexObsParseError>())?;
     let rinex_obs_write_error = py.get_type::<RinexObsWriteError>();
@@ -1145,6 +1170,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     products::register(m)?;
     antex::register(m)?;
     bodies::register(m)?;
+    body_frames::register(m)?;
     geometry_quality::register(m)?;
     spp::register(m)?;
     spk::register(m)?;
