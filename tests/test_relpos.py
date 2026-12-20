@@ -124,7 +124,8 @@ def test_relative_positioning_every_epoch(profile):
     path = Path(CORE_FIXTURES) / "rtk" / "relpos" / f"{profile}.json"
     data = json.loads(path.read_text())
     assert data["epochs"]
-    filt = s.RtklibRelpos(_options(profile, data))
+    options = _options(profile, data)
+    filt = s.RtklibRelpos(options)
     count = 0
     for record in data["epochs"]:
         epoch = _epoch(record)
@@ -142,8 +143,14 @@ def test_relative_positioning_every_epoch(profile):
             (filt.fixed_covariance.ravel(order="F"), "Pa"),
         ):
             np.testing.assert_array_equal(_bits(actual), _bits(_values(record[key])))
-        n = record["nx"]
-        active = record["indices"]
+        fixed_count = len(record["xa"])
+        reference_maxsat = (record["nx"] - fixed_count) // options.frequencies
+        added_slots = s.RTKLIB_MAXSAT - reference_maxsat
+        # Each carrier's ambiguity block includes the additional BeiDou slots.
+        index = np.asarray(record["indices"], dtype=np.intp)
+        carrier = np.maximum(index - fixed_count, 0) // reference_maxsat
+        active = index + carrier * added_slots
+        n = fixed_count + s.RTKLIB_MAXSAT * options.frequencies
         expected_x = np.zeros(n)
         expected_p = np.zeros((n, n))
         expected_x[active] = _values(record["x"])
