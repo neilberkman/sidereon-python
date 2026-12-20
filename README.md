@@ -170,8 +170,9 @@ The Python package mirrors the full breadth of the engine.
   validity latch, batch and constellation arcs (`propagate_batch`,
   `look_angles_batch`, `look_angles_batch_at_instants`, `ground_tracks_batch`
   returning `BatchGroundTracks`, and `Constellation`), pass prediction
-  (microsecond `find_passes` and full-precision `ExactSatellitePass` /
-  `find_exact_passes` / `Tle.find_exact_passes` / `Constellation.exact_passes`,
+  (microsecond `Tle.find_passes` / `Constellation.passes` and full-precision
+  `ExactSatellitePass` / `find_exact_passes` / `Tle.find_exact_passes` /
+  `Constellation.exact_passes`,
   with `pass_instant_to_utc_epoch` bridging to `tropo_mapping_at_rtklib_epoch`,
   `tropo_slant_at_rtklib_epoch`, `ionex_slant_delay_at_rtklib_epoch`, and
   `ionex_slant_delay_with_policy_at_rtklib_epoch`), look angles (including
