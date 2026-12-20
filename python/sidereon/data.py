@@ -852,6 +852,7 @@ def _center_def(code: str) -> dict:
 
 def gps_week(date: _dt.date) -> int:
     """The GPS week number for a calendar date (week 0 began 1980-01-06)."""
+    date = _normalize_date(date)
     try:
         return int(_core_data_gps_week(date.year, date.month, date.day))
     except ValueError as exc:
@@ -860,6 +861,7 @@ def gps_week(date: _dt.date) -> int:
 
 def day_of_year(date: _dt.date) -> int:
     """The day-of-year (1-366) for a calendar date."""
+    date = _normalize_date(date)
     try:
         return int(_core_data_day_of_year(date.year, date.month, date.day))
     except ValueError as exc:
@@ -994,7 +996,7 @@ def predicted_day_offset(center: str) -> int:
 
 def _as_date(target: Union[_dt.date, _dt.datetime]) -> _dt.date:
     if isinstance(target, _dt.datetime):
-        return target.date()
+        return _as_naive_datetime(target).date()
     if isinstance(target, _dt.date):
         return target
     raise UnsupportedProduct(f"target must be a date or datetime, got {target!r}")
@@ -1002,10 +1004,18 @@ def _as_date(target: Union[_dt.date, _dt.datetime]) -> _dt.date:
 
 def _as_naive_datetime(target: Union[_dt.date, _dt.datetime]) -> _dt.datetime:
     if isinstance(target, _dt.datetime):
+        if target.tzinfo is not None and target.utcoffset() is not None:
+            return target.astimezone(_dt.timezone.utc).replace(tzinfo=None)
         return target.replace(tzinfo=None)
     if isinstance(target, _dt.date):
         return _dt.datetime(target.year, target.month, target.day)
     raise UnsupportedProduct(f"target must be a date or datetime, got {target!r}")
+
+
+def _normalize_date(date: _dt.date) -> _dt.date:
+    if isinstance(date, _dt.datetime):
+        return _as_date(date)
+    return date
 
 
 def _validate_sample(sample: str) -> None:
@@ -1035,6 +1045,7 @@ def _default_sample(center: str, content: str) -> str:
 
 def default_sample_for_date(center: str, content: str, date: _dt.date) -> str:
     """Published default sample token for one center/product/date."""
+    date = _normalize_date(date)
     try:
         return _core_data_default_sample_for_date(
             center, content, date.year, date.month, date.day
@@ -1056,6 +1067,7 @@ def supported_samples(
     still requires an explicit issue. Unsupported centers, products, eras, and
     issue values raise :class:`UnsupportedProduct`.
     """
+    date = _normalize_date(date)
     try:
         return list(
             _core_data_supported_samples(
@@ -1100,6 +1112,7 @@ def sp3_content_start_convention(
     ``issue`` is required for ultra-rapid centers, must be one of that center's
     published issues, and must be omitted for product lines without issue times.
     """
+    date = _normalize_date(date)
     try:
         code, offset_s = _core_data_sp3_content_start_convention(
             center, date.year, date.month, date.day, issue
@@ -1147,6 +1160,8 @@ class Product:
     compression: Optional[str] = None
 
     def __post_init__(self) -> None:
+        if isinstance(self.date, _dt.datetime):
+            object.__setattr__(self, "date", _as_date(self.date))
         cdef = _center_def(self.center)
         if self.content not in content_types():
             raise UnsupportedProduct(f"unknown content type: {self.content!r}")
@@ -1240,6 +1255,7 @@ def product(
     issue: Optional[str] = None,
 ) -> Product:
     """Build a :class:`Product` for any center/content/date/sample."""
+    date = _normalize_date(date)
     if sample is None:
         try:
             sample = _core_data_product_sample(
@@ -1281,7 +1297,7 @@ def predicted_ionex(
         raise UnknownCenter(
             f"predicted_ionex center must be cod_prd1 or cod_prd2, got {center!r}"
         )
-    target = date + _dt.timedelta(days=predicted_day_offset(center))
+    target = _normalize_date(date) + _dt.timedelta(days=predicted_day_offset(center))
     return product(center, "ionex", target, sample)
 
 
@@ -1300,6 +1316,7 @@ def predicted_ionex_line_candidates(
     walk is opt-in; :func:`predicted_ionex` keeps its fail-closed single-line
     behavior.
     """
+    map_date = _normalize_date(map_date)
     try:
         rows = _core_data_predicted_ionex_line_candidates(
             map_date.year, map_date.month, map_date.day, sample
@@ -1402,6 +1419,7 @@ def publication_listing_urls(center: str, content: str, around: _dt.date) -> lis
 
     At most two URLs, newest directory first; never a polling loop.
     """
+    around = _normalize_date(around)
     try:
         return _core_data_publication_listing_urls(
             center, content, around.year, around.month, around.day
@@ -1416,16 +1434,18 @@ def published_issue_age(
     """Time from a published issue's nominal epoch to ``now``.
 
     This is the "N hours behind nominal" lag number: the newest published
-    issue's filename epoch against the caller's clock. The verbatim
-    ``observed_at`` text carries the archive's own modification claim where
-    one exists.
+    issue's filename epoch against the caller's clock. A timezone-aware
+    ``now`` is converted to UTC; a naive ``now`` is interpreted as UTC. The
+    verbatim ``observed_at`` text carries the archive's own modification claim
+    where one exists.
     """
+    published_date = _normalize_date(published.date)
     now = _as_naive_datetime(now)
     try:
         minutes = _core_data_published_issue_age_minutes(
-            published.date.year,
-            published.date.month,
-            published.date.day,
+            published_date.year,
+            published_date.month,
+            published_date.day,
             published.issue,
             published.filename,
             now.year,
@@ -1544,17 +1564,19 @@ def ops_ultra_sp3(
     """Build an ultra-rapid OPS SP3 product.
 
     Pass a ``date`` with an explicit ``issue`` (defaults to ``"0000"``), or a
-    ``datetime`` target and the latest issue not after that time is selected. If
-    ``available_issues`` is given, selection falls back to the newest issue
-    present in that list. When ``sample`` is omitted, the core catalog selects
-    the published cadence for that exact issue, including intraday transitions.
+    ``datetime`` target and the latest issue not after that time is selected. A
+    timezone-aware ``datetime`` is converted to UTC; a naive ``datetime`` is
+    interpreted as UTC. If ``available_issues`` is given, selection falls back
+    to the newest issue present in that list. When ``sample`` is omitted, the
+    core catalog selects the published cadence for that exact issue, including
+    intraday transitions.
     """
     cdef = _center_def(center)
     if not cdef["issues"] or "sp3" not in cdef["products"]:
         raise UnsupportedProduct(f"{center} is not an ultra-rapid SP3 center")
     if isinstance(target, _dt.datetime):
         if issue is not None:
-            date = target.date()
+            date = _as_date(target)
         else:
             date, issue = _latest_ultra_issue(
                 center, _as_naive_datetime(target), available_issues
@@ -1614,7 +1636,7 @@ def _latest_ultra_issue(
         if not candidates:
             raise UnsupportedProduct(f"no ultra issue at or before {target}")
         return candidates[0]
-    available_set = {(d, i) for (d, i) in available}
+    available_set = {(_normalize_date(d), i) for (d, i) in available}
     for cand in candidates:
         if cand in available_set:
             return cand

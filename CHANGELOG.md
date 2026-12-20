@@ -97,12 +97,20 @@ All notable changes to the Sidereon Python interface are documented here.
 
 - IONEX batch requests accept the receiver's ellipsoidal height. The default
   remains zero metres.
-- Standalone Niell troposphere evaluations use the GPS-time day of year and
-  accept UTC observations across the Julian day boundary.
+- Standalone Niell troposphere evaluations build exact integer-nanosecond
+  GPST instants for post-1972 UTC stamps (retaining the split-JD fallback
+  before 1972) and accept UTC observations across the Julian day boundary.
 - Split `JulianDate` values returned by `Instant` and `ResolvedTimeScales`
   carry whole days whenever the scale fraction leaves `[-1, 1]`, keeping
   `tt_jd_split`, `ut1_jd_split`, and `tdb_jd_split` valid across the daily
   `11:58:51`–`11:59:22` UTC boundary.
+- Timezone-aware `datetime` inputs to `sidereon.data` catalog helpers
+  (`published_issue_age`, `ops_ultra_sp3`, `fetch_ionex`, SP3 fetch helpers,
+  and date-accepting product builders) convert non-UTC offsets to UTC instead
+  of reading wall-clock fields.
+- `BroadcastGroupDelays.beidou` and `BroadcastGroupDelays.beidou_code_delay_m`
+  refuse non-finite group delays and metre conversions that overflow to
+  infinity with a typed `ValueError`.
 
 ## [4.6.0] - 2026-12-19
 
