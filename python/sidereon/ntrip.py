@@ -468,7 +468,10 @@ def _utc_seconds_of_day() -> float:
 
 
 def _default_week_of(when: _dt.datetime) -> tuple[int, float]:
-    utc = when.astimezone(_dt.timezone.utc)
+    if when.tzinfo is not None and when.utcoffset() is not None:
+        utc = when.astimezone(_dt.timezone.utc)
+    else:
+        utc = when.replace(tzinfo=_dt.timezone.utc)
     seconds = utc.second + utc.microsecond * 1.0e-6
     jd = _sidereon.split_julian_date(
         utc.year,

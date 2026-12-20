@@ -1,5 +1,6 @@
 """Exact results and error payloads for the engine's new public capabilities."""
 
+import datetime as dt
 import json
 import math
 import struct
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 import sidereon
 import sidereon.data
+import sidereon.ntrip
 from _helpers import CORE_FIXTURES, hex_to_f64
 
 FIXTURES = Path(CORE_FIXTURES)
@@ -2041,3 +2043,228 @@ def test_relpos_hydrostatic_troposphere_toggle_in_solve():
         ):
             differs = True
     assert differs
+
+
+def test_troposphere_jan1_matches_exact_gpst_instant_bits():
+    el = math.radians(3.0)
+    # Exact Instant::from_nanos(TimeScale::Gpst, ...) outputs on 2020-01-01.
+    cases = (
+        (
+            sidereon.Instant.from_utc(2020, 1, 1, 2, 46, 23.0).unix_micros,
+            -0.75,
+            424.0,
+            "402d350ab7160a19",
+        ),
+        (
+            sidereon.Instant.from_utc(2020, 1, 1, 8, 20, 14.0).unix_micros,
+            math.radians(-75.0),
+            0.0,
+            "402d5237840785e5",
+        ),
+        (
+            sidereon.Instant.from_utc(2020, 1, 1, 6, 14, 8.0).unix_micros,
+            math.radians(-65.0),
+            0.0,
+            "402d48ff9b6c5437",
+        ),
+    )
+    for utc_us, lat_rad, height_m, expected_dry_hex in cases:
+        dry, wet = sidereon.tropo_mapping_factors(el, lat_rad, height_m, utc_us)
+        assert_bits(dry, expected_dry_hex)
+        assert math.isfinite(wet)
+        met = sidereon.Met.standard(height_m, 0.5)
+        zhd, zwd = sidereon.tropo_zenith_delay(
+            lat_rad,
+            height_m,
+            met.pressure_hpa,
+            met.temperature_k,
+            met.relative_humidity,
+        )
+        slant = sidereon.tropo_slant_delay(
+            el,
+            lat_rad,
+            0.0,
+            height_m,
+            met.pressure_hpa,
+            met.temperature_k,
+            met.relative_humidity,
+            utc_us,
+        )
+        assert bits(slant) == bits(zhd * dry + zwd * wet)
+
+    # Leap-second boundary (2016-12-31 23:59:59.999999 UTC -> 2017-01-01 00:00:00 UTC)
+    # and pre-1972 rubber-second fallback remain finite and well-defined.
+    before_leap = sidereon.Instant.from_utc(2017, 1, 1, 0, 0, 0.0).unix_micros - 1
+    after_leap = sidereon.Instant.from_utc(2017, 1, 1, 0, 0, 0.0).unix_micros
+    dry_before, _ = sidereon.tropo_mapping_factors(el, -0.75, 424.0, before_leap)
+    dry_after, _ = sidereon.tropo_mapping_factors(el, -0.75, 424.0, after_leap)
+    assert math.isfinite(dry_before) and math.isfinite(dry_after)
+    assert bits(dry_before) != bits(dry_after)
+
+    pre_1972 = sidereon.Instant.from_utc(1965, 3, 10, 11, 59, 10.0).unix_micros
+    pre_dry, pre_wet = sidereon.tropo_mapping_factors(el, -0.75, 424.0, pre_1972)
+    assert math.isfinite(pre_dry) and math.isfinite(pre_wet)
+
+
+def test_data_datetime_inputs_convert_non_utc_offsets_to_utc():
+    pacific = dt.timezone(dt.timedelta(hours=-8))
+    # 2026-08-03 20:00-08:00 == 2026-08-04 04:00 UTC (crosses UTC midnight).
+    pacific_dt = dt.datetime(2026, 8, 3, 20, 0, 0, tzinfo=pacific)
+    utc_dt = dt.datetime(2026, 8, 4, 4, 0, 0, tzinfo=dt.timezone.utc)
+    naive_utc_dt = dt.datetime(2026, 8, 4, 4, 0, 0)
+    utc_date = dt.date(2026, 8, 4)
+
+    published = sidereon.data.PublishedProduct(
+        date=dt.date(2026, 8, 4),
+        issue="0000",
+        filename="IGS0OPSULT_20262160000_02D_15M_ORB.SP3",
+    )
+    assert sidereon.data.published_issue_age(published, pacific_dt) == dt.timedelta(
+        hours=4
+    )
+    assert sidereon.data.published_issue_age(
+        published, pacific_dt
+    ) == sidereon.data.published_issue_age(published, utc_dt)
+    assert sidereon.data.published_issue_age(
+        published, naive_utc_dt
+    ) == sidereon.data.published_issue_age(published, utc_dt)
+
+    assert sidereon.data.next_issue_due(
+        "igs_ult", "sp3", pacific_dt
+    ) == sidereon.data.next_issue_due("igs_ult", "sp3", utc_dt)
+
+    ultra_pacific = sidereon.data.ops_ultra_sp3("igs_ult", pacific_dt)
+    ultra_utc = sidereon.data.ops_ultra_sp3("igs_ult", utc_dt)
+    assert ultra_pacific == ultra_utc
+    assert ultra_pacific.date == utc_date
+    assert ultra_pacific.issue == "0000"
+
+    ultra_explicit = sidereon.data.ops_ultra_sp3("igs_ult", pacific_dt, issue="0600")
+    assert ultra_explicit == sidereon.data.ops_ultra_sp3(
+        "igs_ult", utc_date, issue="0600"
+    )
+    assert ultra_explicit.date == utc_date
+
+    assert sidereon.data._gim_date_candidates(
+        "cod_rap", pacific_dt, 2
+    ) == sidereon.data._gim_date_candidates("cod_rap", utc_date, 2)
+    assert sidereon.data._sp3_candidates(
+        "igs", pacific_dt, None
+    ) == sidereon.data._sp3_candidates("igs", utc_date, None)
+    assert sidereon.data._sp3_candidates(
+        "igs_ult", pacific_dt, None
+    ) == sidereon.data._sp3_candidates("igs_ult", utc_dt, None)
+
+    # Saturday 2026-08-01 20:00-08:00 == Sunday 2026-08-02 04:00 UTC (week rollover).
+    sat_pacific = dt.datetime(2026, 8, 1, 20, 0, 0, tzinfo=pacific)
+    sun_utc_date = dt.date(2026, 8, 2)
+    assert sidereon.data.gps_week(sat_pacific) == sidereon.data.gps_week(sun_utc_date)
+    assert (
+        sidereon.data.gps_week(sat_pacific)
+        == sidereon.data.gps_week(dt.date(2026, 8, 1)) + 1
+    )
+    assert sidereon.data.day_of_year(pacific_dt) == sidereon.data.day_of_year(utc_date)
+
+    assert sidereon.data.default_sample_for_date(
+        "igs", "sp3", pacific_dt
+    ) == sidereon.data.default_sample_for_date("igs", "sp3", utc_date)
+    assert sidereon.data.supported_samples(
+        "igs", "sp3", pacific_dt
+    ) == sidereon.data.supported_samples("igs", "sp3", utc_date)
+    assert sidereon.data.sp3_content_start_convention(
+        "igs_ult", pacific_dt, issue="0000"
+    ) == sidereon.data.sp3_content_start_convention("igs_ult", utc_date, issue="0000")
+    assert sidereon.data.Product("igs", "sp3", pacific_dt, "15M").date == utc_date
+    assert sidereon.data.product("igs", "sp3", pacific_dt) == sidereon.data.product(
+        "igs", "sp3", utc_date
+    )
+    assert sidereon.data.mgex_sp3("cod", pacific_dt) == sidereon.data.mgex_sp3(
+        "cod", utc_date
+    )
+    assert sidereon.data.mgex_ionex("cod", pacific_dt) == sidereon.data.mgex_ionex(
+        "cod", utc_date
+    )
+    assert sidereon.data.rapid_ionex(pacific_dt) == sidereon.data.rapid_ionex(utc_date)
+    assert sidereon.data.predicted_ionex(
+        "cod_prd1", pacific_dt
+    ) == sidereon.data.predicted_ionex("cod_prd1", utc_date)
+    assert sidereon.data.predicted_ionex_line_candidates(
+        pacific_dt
+    ) == sidereon.data.predicted_ionex_line_candidates(utc_date)
+    assert sidereon.data.publication_listing_urls(
+        "igs_ult", "sp3", pacific_dt
+    ) == sidereon.data.publication_listing_urls("igs_ult", "sp3", utc_date)
+    assert sidereon.data.canonical_filename(
+        "igs", "sp3", pacific_dt
+    ) == sidereon.data.canonical_filename("igs", "sp3", utc_date)
+    assert sidereon.data.archive_url(
+        "igs", "sp3", pacific_dt
+    ) == sidereon.data.archive_url("igs", "sp3", utc_date)
+    assert sidereon.ntrip._default_week_of(
+        pacific_dt
+    ) == sidereon.ntrip._default_week_of(utc_dt)
+    assert sidereon.ntrip._default_week_of(
+        naive_utc_dt
+    ) == sidereon.ntrip._default_week_of(utc_dt)
+
+
+def test_beidou_group_delays_reject_non_finite_and_meter_overflow():
+    sig = sidereon.BeidouSppSignal
+    for tgd1, tgd2, field in (
+        (float("nan"), 0.0, "tgd1_s"),
+        (float("inf"), 0.0, "tgd1_s"),
+        (0.0, float("nan"), "tgd2_s"),
+        (0.0, float("-inf"), "tgd2_s"),
+    ):
+        with pytest.raises(ValueError) as err:
+            sidereon.BroadcastGroupDelays.beidou(tgd1, tgd2)
+        assert err.value.detail["kind"] == "invalid_input"
+        assert err.value.detail["field"] == field
+
+    overflow = sidereon.BroadcastGroupDelays.beidou(1.0e305, 0.0)
+    with pytest.raises(ValueError) as err:
+        overflow.beidou_code_delay_m(sig.B1I)
+    assert err.value.detail["kind"] == "invalid_input"
+    assert err.value.detail["field"] == "delay_m"
+    assert overflow.beidou_code_delay_m(sig.B2I) == 0.0
+    assert overflow.beidou_code_delay_m(sig.B3I) == 0.0
+    assert overflow.beidou_ionosphere_free_delay_m(sig.B1I, sig.B2I) is None
+
+    extreme = sidereon.BroadcastGroupDelays.beidou(5.0e299, 5.0e299)
+    expected_m = 5.0e299 * 299_792_458.0
+    assert bits(extreme.beidou_code_delay_m(sig.B1I)) == bits(expected_m)
+    assert bits(extreme.beidou_ionosphere_free_delay_m(sig.B1I, sig.B2I)) == bits(
+        expected_m
+    )
+
+
+def test_zero_column_linear_and_qp_reject_row_mismatch():
+    empty_3x0 = np.empty((3, 0), dtype=np.float64)
+    wrong_b = np.zeros(2, dtype=np.float64)
+    for solver in (sidereon.lsq_linear_bvls, sidereon.nnls):
+        with pytest.raises(ValueError) as err:
+            solver(empty_3x0, wrong_b)
+        assert err.value.detail["kind"] == "invalid_argument"
+        assert err.value.detail["argument"] == "b"
+
+    valid_b = np.array([1.0, 2.0, 3.0], dtype=np.float64)
+    bvls_fit = sidereon.lsq_linear_bvls(empty_3x0, valid_b)
+    nnls_fit = sidereon.nnls(empty_3x0, valid_b)
+    assert len(bvls_fit.x) == 0
+    assert len(nnls_fit.x) == 0
+
+    h0 = np.empty((0, 0), dtype=np.float64)
+    c0 = np.empty(0, dtype=np.float64)
+    with pytest.raises(ValueError) as err:
+        sidereon.solve_dense_qp(
+            h0, c0, equalities=(np.empty((2, 0), dtype=np.float64), np.zeros(3))
+        )
+    assert err.value.detail["kind"] == "invalid_argument"
+    assert err.value.detail["argument"] == "eq"
+
+    with pytest.raises(ValueError) as err:
+        sidereon.solve_dense_qp(
+            h0, c0, inequalities=(np.empty((2, 0), dtype=np.float64), np.zeros(3))
+        )
+    assert err.value.detail["kind"] == "invalid_argument"
+    assert err.value.detail["argument"] == "ineq"

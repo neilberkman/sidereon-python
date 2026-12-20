@@ -413,8 +413,30 @@ impl From<BroadcastGroupDelays> for PyBroadcastGroupDelays {
 impl PyBroadcastGroupDelays {
     /// Construct group delays from the two legacy BeiDou D1/D2 terms.
     #[staticmethod]
-    fn beidou(tgd1_s: f64, tgd2_s: f64) -> Self {
-        BroadcastGroupDelays::beidou(tgd1_s, tgd2_s).into()
+    fn beidou(tgd1_s: f64, tgd2_s: f64) -> PyResult<Self> {
+        if !tgd1_s.is_finite() {
+            return Err(crate::binding_error(
+                PyValueError::new_err("invalid BeiDou group delay tgd1_s: must be finite"),
+                "invalid_input",
+                |detail| {
+                    detail.set_item("family", "BroadcastGroupDelaysError")?;
+                    detail.set_item("field", "tgd1_s")?;
+                    detail.set_item("reason", "must be finite")
+                },
+            ));
+        }
+        if !tgd2_s.is_finite() {
+            return Err(crate::binding_error(
+                PyValueError::new_err("invalid BeiDou group delay tgd2_s: must be finite"),
+                "invalid_input",
+                |detail| {
+                    detail.set_item("family", "BroadcastGroupDelaysError")?;
+                    detail.set_item("field", "tgd2_s")?;
+                    detail.set_item("reason", "must be finite")
+                },
+            ));
+        }
+        Ok(BroadcastGroupDelays::beidou(tgd1_s, tgd2_s).into())
     }
 
     #[getter]
@@ -480,8 +502,22 @@ impl PyBroadcastGroupDelays {
         self.inner.cnav_single_frequency_correction_s(signal.into())
     }
 
-    fn beidou_code_delay_m(&self, signal: PyBeidouSppSignal) -> f64 {
-        self.inner.beidou_code_delay_m(signal.into())
+    fn beidou_code_delay_m(&self, signal: PyBeidouSppSignal) -> PyResult<f64> {
+        let delay_m = self.inner.beidou_code_delay_m(signal.into());
+        if !delay_m.is_finite() {
+            return Err(crate::binding_error(
+                PyValueError::new_err(
+                    "invalid BeiDou code delay: group delay is non-finite or overflows metres",
+                ),
+                "invalid_input",
+                |detail| {
+                    detail.set_item("family", "BroadcastGroupDelaysError")?;
+                    detail.set_item("field", "delay_m")?;
+                    detail.set_item("reason", "must be finite")
+                },
+            ));
+        }
+        Ok(delay_m)
     }
 
     fn beidou_ionosphere_free_delay_m(
