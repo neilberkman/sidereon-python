@@ -662,9 +662,10 @@ impl TryFrom<core::AlmanacTimeScale> for PyAlmanacTimeScale {
 }
 
 fn almanac_jd(date: &PyJulianDate) -> JulianDateSplit {
+    let carried = PyJulianDate::from_carried(date.whole, date.fraction);
     JulianDateSplit {
-        jd_whole: date.whole,
-        fraction: date.fraction,
+        jd_whole: carried.whole,
+        fraction: carried.fraction,
     }
 }
 

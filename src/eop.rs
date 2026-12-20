@@ -287,26 +287,17 @@ pub(crate) struct PyResolvedTimeScales {
 impl PyResolvedTimeScales {
     #[getter]
     fn tt_jd_split(&self) -> PyJulianDate {
-        PyJulianDate {
-            whole: self.scales.jd_whole,
-            fraction: self.scales.tt_fraction,
-        }
+        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.tt_fraction)
     }
 
     #[getter]
     fn ut1_jd_split(&self) -> PyJulianDate {
-        PyJulianDate {
-            whole: self.scales.jd_whole,
-            fraction: self.scales.ut1_fraction,
-        }
+        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.ut1_fraction)
     }
 
     #[getter]
     fn tdb_jd_split(&self) -> PyJulianDate {
-        PyJulianDate {
-            whole: self.scales.jd_whole,
-            fraction: self.scales.tdb_fraction,
-        }
+        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.tdb_fraction)
     }
 
     #[getter]
