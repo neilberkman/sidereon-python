@@ -1616,6 +1616,228 @@ impl PyClockInstant {
         })
     }
 
+    /// Parse a complete ISO 8601 / RFC 3339 timestamp string in `scale`.
+    ///
+    /// Non-UTC offsets (`±hh:mm`, `±hhmm`, `Z`) are converted to UTC when
+    /// `scale == TimeScale.UTC` and refused with `Iso8601Error` for all other
+    /// scales.
+    #[staticmethod]
+    #[pyo3(signature = (text, scale, options=None))]
+    fn parse_iso8601(
+        py: Python<'_>,
+        text: &str,
+        scale: PyTimeScale,
+        options: Option<&crate::time_formats::PyIso8601Options>,
+    ) -> PyResult<Self> {
+        let opts = options.map_or_else(sidereon_core::astro::time::Iso8601Options::default, |o| {
+            o.inner
+        });
+        CoreInstant::parse_iso8601(text, scale.into(), opts)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_formats::iso8601_error(py, err))
+    }
+
+    /// Build a clock instant from a Python `datetime.datetime`.
+    ///
+    /// A timezone-aware `datetime` is converted to UTC (and refused with
+    /// `Iso8601Error` if `scale != TimeScale.UTC`); a naive `datetime` is
+    /// interpreted directly in `scale`.
+    #[staticmethod]
+    #[pyo3(signature = (value, scale=PyTimeScale::UTC))]
+    fn from_datetime(
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+        scale: PyTimeScale,
+    ) -> PyResult<Self> {
+        let datetime_mod = py.import("datetime")?;
+        let datetime_cls = datetime_mod.getattr("datetime")?;
+        if !value.is_instance(&datetime_cls)? {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "value must be a datetime.datetime",
+            ));
+        }
+        let tzinfo = value.getattr("tzinfo")?;
+        let has_offset = !tzinfo.is_none() && !value.call_method0("utcoffset")?.is_none();
+        let iso_text: String = if has_offset {
+            if scale != PyTimeScale::UTC {
+                return Err(crate::time_formats::iso8601_error(
+                    py,
+                    sidereon_core::astro::time::Iso8601Error::OffsetRequiresUtc {
+                        position: 0,
+                        scale: scale.into(),
+                    },
+                ));
+            }
+            let utc_tz = datetime_mod.getattr("timezone")?.getattr("utc")?;
+            let utc_dt = value.call_method1("astimezone", (utc_tz,))?;
+            utc_dt.call_method0("isoformat")?.extract()?
+        } else {
+            value.call_method0("isoformat")?.extract()?
+        };
+        CoreInstant::parse_iso8601(
+            &iso_text,
+            scale.into(),
+            sidereon_core::astro::time::Iso8601Options::default(),
+        )
+        .map(Self::from_core)
+        .map_err(|err| crate::time_formats::iso8601_error(py, err))
+    }
+
+    /// Format this instant as calendar ISO 8601 with `fractional_digits` digits (`0..=18`).
+    #[allow(clippy::wrong_self_convention)]
+    fn to_iso8601(&self, py: Python<'_>, fractional_digits: i64) -> PyResult<String> {
+        let digits = u8::try_from(fractional_digits).map_err(|_| {
+            crate::time_formats::iso8601_invalid_precision_i64(py, fractional_digits)
+        })?;
+        self.inner
+            .to_iso8601(digits)
+            .map_err(|err| crate::time_formats::iso8601_error(py, err))
+    }
+
+    /// Format this instant using the shortest decimal representation that
+    /// parses back to the exact same bits.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_iso8601_full_precision(&self, py: Python<'_>) -> PyResult<String> {
+        self.inner
+            .to_iso8601_full_precision()
+            .map_err(|err| crate::time_formats::iso8601_error(py, err))
+    }
+
+    /// Format this instant as ISO 8601 / RFC 3339 with explicit formatting options.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_iso8601_with_options(
+        &self,
+        py: Python<'_>,
+        options: &crate::time_formats::PyIso8601FormatOptions,
+    ) -> PyResult<String> {
+        self.inner
+            .to_iso8601_with_options(options.inner)
+            .map_err(|err| crate::time_formats::iso8601_error(py, err))
+    }
+
+    /// Construct an instant in `scale` from continuous GPS coordinate seconds.
+    #[staticmethod]
+    fn from_gps_coord_seconds(scale: PyTimeScale, seconds: f64) -> PyResult<Self> {
+        CoreInstant::from_gps_coord_seconds(scale.into(), seconds)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Continuous GPS coordinate seconds elapsed since `1980-01-06T00:00:00` in `self.scale`.
+    fn gps_coord_seconds(&self) -> PyResult<f64> {
+        self.inner
+            .gps_coord_seconds()
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Construct an instant from split `GpsCoordSeconds`.
+    #[staticmethod]
+    fn from_gps_coord_seconds_split(
+        coord: &crate::time_formats::PyGpsCoordSeconds,
+    ) -> PyResult<Self> {
+        CoreInstant::from_gps_coord_seconds_split(coord.inner)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Extract split `GpsCoordSeconds` in `self.scale`.
+    fn gps_coord_seconds_split(&self) -> PyResult<crate::time_formats::PyGpsCoordSeconds> {
+        self.inner
+            .gps_coord_seconds_split()
+            .map(|inner| crate::time_formats::PyGpsCoordSeconds { inner })
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Construct an instant from split `GpsCoordDays`.
+    #[staticmethod]
+    fn from_gps_coord_days(gps_days: &crate::time_formats::PyGpsCoordDays) -> PyResult<Self> {
+        CoreInstant::from_gps_coord_days(gps_days.inner)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Extract split `GpsCoordDays` in `self.scale`.
+    fn gps_coord_days(&self) -> PyResult<crate::time_formats::PyGpsCoordDays> {
+        self.inner
+            .gps_coord_days()
+            .map(|inner| crate::time_formats::PyGpsCoordDays { inner })
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Construct an instant from a two-part `ModifiedJulianDateSplit`.
+    #[staticmethod]
+    fn from_mjd_split(mjd: &crate::time_formats::PyModifiedJulianDateSplit) -> PyResult<Self> {
+        CoreInstant::from_mjd_split(mjd.inner)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Extract a two-part `ModifiedJulianDateSplit` in `self.scale`.
+    fn mjd_split(&self) -> PyResult<crate::time_formats::PyModifiedJulianDateSplit> {
+        self.inner
+            .mjd_split()
+            .map(|inner| crate::time_formats::PyModifiedJulianDateSplit { inner })
+            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+    }
+
+    /// Convert a CCSDS Day Segmented (`CcsdsCdsTime`) timestamp into a UTC instant.
+    #[staticmethod]
+    fn from_ccsds_cds(py: Python<'_>, cds: &crate::time_formats::PyCcsdsCdsTime) -> PyResult<Self> {
+        CoreInstant::from_ccsds_cds(cds.inner)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_formats::ccsds_error(py, err))
+    }
+
+    /// Convert this UTC instant into a CCSDS Day Segmented (`CcsdsCdsTime`) timestamp.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_ccsds_cds(
+        &self,
+        py: Python<'_>,
+        epoch: &crate::time_formats::PyCdsEpoch,
+        day_width: crate::time_formats::PyCdsDayWidth,
+        resolution: crate::time_formats::PyCdsSubmillisResolution,
+    ) -> PyResult<crate::time_formats::PyCcsdsCdsTime> {
+        self.inner
+            .to_ccsds_cds(epoch.inner, day_width.into(), resolution.into())
+            .map(|inner| crate::time_formats::PyCcsdsCdsTime { inner })
+            .map_err(|err| crate::time_formats::ccsds_error(py, err))
+    }
+
+    /// Convert a CCSDS Unsegmented (`CcsdsCucTime`) timestamp into a continuous-scale instant.
+    #[staticmethod]
+    fn from_ccsds_cuc(py: Python<'_>, cuc: &crate::time_formats::PyCcsdsCucTime) -> PyResult<Self> {
+        CoreInstant::from_ccsds_cuc(cuc.inner)
+            .map(Self::from_core)
+            .map_err(|err| crate::time_formats::ccsds_error(py, err))
+    }
+
+    /// Convert this continuous-scale instant into a CCSDS Unsegmented (`CcsdsCucTime`) timestamp.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_ccsds_cuc(
+        &self,
+        py: Python<'_>,
+        epoch: &crate::time_formats::PyCucEpoch,
+        coarse_octets: i64,
+        fine_octets: i64,
+    ) -> PyResult<crate::time_formats::PyCcsdsCucTime> {
+        let coarse = crate::time_formats::parse_u8_ccsds_format(
+            py,
+            coarse_octets,
+            "coarse_octets",
+            "must be in 1..=7",
+        )?;
+        let fine = crate::time_formats::parse_u8_ccsds_format(
+            py,
+            fine_octets,
+            "fine_octets",
+            "must be in 0..=10",
+        )?;
+        self.inner
+            .to_ccsds_cuc(epoch.inner, coarse, fine)
+            .map(|inner| crate::time_formats::PyCcsdsCucTime { inner })
+            .map_err(|err| crate::time_formats::ccsds_error(py, err))
+    }
+
     /// The time scale this epoch is expressed in.
     #[getter]
     fn scale(&self) -> PyTimeScale {
@@ -1676,7 +1898,7 @@ impl PyClockInstant {
         clock_instant_gps_seconds(epoch)
     }
 
-    fn __repr__(&self) -> String {
+    pub(crate) fn __repr__(&self) -> String {
         match self.inner.repr {
             InstantRepr::JulianDate(split) => format!(
                 "ClockInstant(scale=TimeScale.{}, jd_whole={}, fraction={})",

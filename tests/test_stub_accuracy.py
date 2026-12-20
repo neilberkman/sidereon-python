@@ -742,6 +742,8 @@ def test_error_subclasses_and_detail_match_stub():
         "SeasonError": sidereon.SolveError,
         "PredictionQualityError": sidereon.SolveError,
         "SatelliteEventError": sidereon.SolveError,
+        "Iso8601Error": ValueError,
+        "CcsdsTimeError": ValueError,
     }
     classes = {
         node.name: node
@@ -753,6 +755,20 @@ def test_error_subclasses_and_detail_match_stub():
         assert issubclass(cls, base)
         assert name in classes
         assert hasattr(cls, "detail")
+    assert hasattr(sidereon.Iso8601Error, "position")
+
+    with pytest.raises(sidereon.Iso8601Error) as iso_err:
+        sidereon.ClockInstant.parse_iso8601(
+            "2024-13-01T00:00:00Z", sidereon.TimeScale.UTC
+        )
+    assert iso_err.value.position == 5
+    assert isinstance(iso_err.value.detail, dict)
+    assert iso_err.value.detail["kind"] == "invalid_date"
+
+    with pytest.raises(sidereon.CcsdsTimeError) as ccsds_err:
+        sidereon.decode_ccsds_cds(b"")
+    assert isinstance(ccsds_err.value.detail, dict)
+    assert ccsds_err.value.detail["kind"] == "empty_input"
 
     with pytest.raises(sidereon.SatMetadataError) as meta_err:
         sidereon.parse_sat_metadata("not a SINEX metadata file\n")
@@ -832,6 +848,73 @@ def test_method_and_constructor_parameter_names_match_stub():
         ("SatelliteEventReport", "event_free_arcs"),
         ("SatelliteEventReport", "combine"),
         ("PostEventSeed", "history_s_at"),
+        ("Tle", "find_exact_passes"),
+        ("Tle", "find_exact_passes_with_validity"),
+        ("Tle", "look_angle_at_instant"),
+        ("Tle", "look_angle_at_instant_with_validity"),
+        ("Tle", "look_angles_at_instants"),
+        ("Tle", "look_angles_at_instants_with_validity"),
+        ("Constellation", "exact_passes"),
+        ("Constellation", "exact_passes_detailed"),
+        ("Constellation", "look_angle_arcs_at_instants"),
+        ("Constellation", "look_angle_arcs_at_instants_detailed"),
+        ("ExactSatellitePass", "to_utc_pass"),
+        ("ExactFleetPass", "to_utc_pass"),
+        ("Ionex", "slant_delay_at_rtklib_epoch"),
+        ("Ionex", "slant_delay_with_policy_at_rtklib_epoch"),
+        ("Instant", "teme_to_gcrs_matrix"),
+        ("ResolvedTimeScales", "from_tt_split"),
+        ("ResolvedTimeScales", "from_tt_split_validated"),
+        ("ResolvedTimeScales", "gmst_radians"),
+        ("ResolvedTimeScales", "teme_to_gcrs_matrix"),
+        ("ClockInstant", "parse_iso8601"),
+        ("ClockInstant", "from_datetime"),
+        ("ClockInstant", "to_iso8601"),
+        ("ClockInstant", "to_iso8601_full_precision"),
+        ("ClockInstant", "to_iso8601_with_options"),
+        ("ClockInstant", "from_gps_coord_seconds"),
+        ("ClockInstant", "gps_coord_seconds"),
+        ("ClockInstant", "from_gps_coord_seconds_split"),
+        ("ClockInstant", "gps_coord_seconds_split"),
+        ("ClockInstant", "from_gps_coord_days"),
+        ("ClockInstant", "gps_coord_days"),
+        ("ClockInstant", "from_mjd_split"),
+        ("ClockInstant", "mjd_split"),
+        ("ClockInstant", "from_ccsds_cds"),
+        ("ClockInstant", "to_ccsds_cds"),
+        ("ClockInstant", "from_ccsds_cuc"),
+        ("ClockInstant", "to_ccsds_cuc"),
+        ("Iso8601Options", "rfc3339"),
+        ("Iso8601Precision", "fixed"),
+        ("Iso8601Precision", "full"),
+        ("Iso8601FormatOptions", "fixed"),
+        ("Iso8601FormatOptions", "full"),
+        ("Iso8601DateTime", "parse"),
+        ("Iso8601DateTime", "to_instant"),
+        ("Iso8601DateTime", "day_of_year"),
+        ("Iso8601DateTime", "to_time_scales"),
+        ("GpsCoordSeconds", "from_seconds"),
+        ("GpsCoordSeconds", "from_instant"),
+        ("GpsCoordDays", "from_instant"),
+        ("ModifiedJulianDateSplit", "from_instant"),
+        ("CdsEpoch", "standard_1958"),
+        ("CdsEpoch", "agency"),
+        ("CdsSubmillis", "none"),
+        ("CdsSubmillis", "microseconds"),
+        ("CdsSubmillis", "picoseconds"),
+        ("CcsdsCdsPField", "from_byte"),
+        ("CcsdsCdsTime", "from_instant"),
+        ("CucEpoch", "standard_1958_tai"),
+        ("CucEpoch", "agency"),
+        ("CcsdsCucPField", "from_bytes"),
+        ("CcsdsCucTime", "from_instant"),
+        ("MappingModel", "niell"),
+        ("MappingModel", "vmf1"),
+        ("ObservableIonosphereCorrection", "klobuchar"),
+        ("ObservableIonosphereCorrection", "galileo_nequick_g"),
+        ("ObservableIonosphereCorrection", "ionex"),
+        ("MmapTerrain", "from_dted_tile_list"),
+        ("MmapTerrain", "from_dted_tree"),
     ]
     for class_name, method_name in checked_methods:
         method = getattr(getattr(sidereon, class_name), method_name)
@@ -863,6 +946,17 @@ def test_method_and_constructor_parameter_names_match_stub():
         "Sp3OrbitEventOptions",
         "ClockJumpOptions",
         "BroadcastEventOptions",
+        "TcaCandidate",
+        "Iso8601Options",
+        "Iso8601FormatOptions",
+        "GpsCoordSeconds",
+        "GpsCoordDays",
+        "ModifiedJulianDateSplit",
+        "CcsdsCdsPField",
+        "CcsdsCdsTime",
+        "CcsdsCucPField",
+        "CcsdsCucTime",
+        "ObservableTroposphereCorrection",
     ]
     for class_name in checked_constructors:
         runtime = _runtime_param_names(getattr(sidereon, class_name))

@@ -6,9 +6,10 @@
 //! packages the results. Every number (the refined TCA, miss distance, relative
 //! state, and Pc) is produced by the core; no orbital logic lives here.
 
-use numpy::{PyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray2};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyAny, PyDict, PyModule};
 use pyo3::Bound;
 
 use sidereon_core::astro::propagator::api::IntegratorOptions;
@@ -23,9 +24,11 @@ use sidereon_core::astro::tca::{
     screen_tca_candidates_from_tle_catalog_serial as core_screen_candidates,
     screen_tca_conjunctions_from_tle_catalog_serial as core_screen_conjunctions,
     screen_tca_conjunctions_with_propagated_covariance_from_tle_catalog_serial as core_screen_conjunctions_with_propagated_covariance,
-    TcaCandidate, TcaCatalogEntry, TcaCatalogHit, TcaCatalogSatelliteError,
-    TcaCatalogScreeningOptions, TcaCatalogScreeningReport, TcaCatalogStageCounts, TcaConjunction,
-    TcaFinderOptions, TcaPcCovariances, TcaPcOptions, TcaPropagatedCovarianceOptions,
+    tca_collision_probability as core_tca_collision_probability,
+    teme_to_gcrs_position_covariance as core_teme_to_gcrs_position_covariance, TcaCandidate,
+    TcaCatalogEntry, TcaCatalogHit, TcaCatalogSatelliteError, TcaCatalogScreeningOptions,
+    TcaCatalogScreeningReport, TcaCatalogStageCounts, TcaConjunction, TcaError, TcaFinderOptions,
+    TcaObject, TcaPcCovariances, TcaPcOptions, TcaPropagatedCovarianceOptions,
     TcaPropagatedCovariancePcOptions, TcaScreeningConjunctionHit, TcaScreeningHit, TcaTle,
     TcaTleWithCovariance, TcaWindow, DEFAULT_CATALOG_GRID_MEMORY_BYTES,
     DEFAULT_TCA_POSITION_COVARIANCE_KM2,
@@ -33,15 +36,81 @@ use sidereon_core::astro::tca::{
 
 use crate::conjunction::PyPcMethod;
 use crate::covariance::PyProcessNoise;
+use crate::frames::PyJulianDate;
 use crate::marshal::{
-    covariance6_from_array, matrix3_from_array, option_py_or_default, FinitePolicy,
+    covariance6_from_array, mat3_to_array, matrix3_from_array, option_py_or_default, FinitePolicy,
 };
 use crate::propagation::{PyForceModel, PyIntegrator, PyOpsMode, PyTle};
 use crate::sgp4_elements::PyElementSet;
-use crate::{np_array, to_solve_err};
+use crate::{np_array, to_solve_err, SolveError};
 
 fn julian_date(jd: (f64, f64)) -> JulianDate {
     JulianDate(jd.0, jd.1)
+}
+
+fn extract_julian_date(obj: &Bound<'_, PyAny>) -> PyResult<JulianDate> {
+    if let Ok(jd) = obj.extract::<PyRef<'_, PyJulianDate>>() {
+        return Ok(JulianDate(jd.whole, jd.fraction));
+    }
+    if let Ok((whole, fraction)) = obj.extract::<(f64, f64)>() {
+        return Ok(JulianDate(whole, fraction));
+    }
+    Err(PyTypeError::new_err(
+        "time_jd must be a (whole, fraction) tuple or JulianDate",
+    ))
+}
+
+fn tca_object_label(object: TcaObject) -> &'static str {
+    match object {
+        TcaObject::Primary => "primary",
+        TcaObject::Secondary => "secondary",
+    }
+}
+
+fn tca_solve_error(py: Python<'_>, error: TcaError) -> PyErr {
+    let message = error.to_string();
+    let py_err = SolveError::new_err(message.clone());
+    let detail = PyDict::new(py);
+    let populated = (|| -> PyResult<()> {
+        detail.set_item("family", "TcaError")?;
+        detail.set_item("message", &message)?;
+        match &error {
+            TcaError::InvalidInput { field, reason } => {
+                detail.set_item("kind", "invalid_input")?;
+                detail.set_item("field", field)?;
+                detail.set_item("reason", reason)?;
+            }
+            TcaError::Init { object, source } => {
+                detail.set_item("kind", "init")?;
+                detail.set_item("object", tca_object_label(*object))?;
+                detail.set_item("source", source.to_string())?;
+            }
+            TcaError::Propagate { object, source } => {
+                detail.set_item("kind", "propagate")?;
+                detail.set_item("object", tca_object_label(*object))?;
+                detail.set_item("source", source.to_string())?;
+            }
+            TcaError::CovariancePropagation { object, reason } => {
+                detail.set_item("kind", "covariance_propagation")?;
+                detail.set_item("object", tca_object_label(*object))?;
+                detail.set_item("reason", reason)?;
+            }
+            TcaError::EventFinder(cause) => {
+                detail.set_item("kind", "event_finder")?;
+                detail.set_item("source", cause.to_string())?;
+            }
+            TcaError::Conjunction(cause) => {
+                detail.set_item("kind", "conjunction")?;
+                detail.set_item("source", cause.to_string())?;
+            }
+        }
+        py_err.value(py).setattr("detail", detail)?;
+        Ok(())
+    })();
+    match populated {
+        Ok(()) => py_err,
+        Err(err) => err,
+    }
 }
 
 fn finder_options(coarse_step_seconds: f64, time_tolerance_seconds: f64) -> TcaFinderOptions {
@@ -118,6 +187,28 @@ pub struct PyTcaCandidate {
 
 #[pymethods]
 impl PyTcaCandidate {
+    /// Construct a TCA candidate from its split TCA Julian date, elapsed window
+    /// seconds, miss distance, and primary-minus-secondary TEME relative state.
+    #[new]
+    fn new(
+        tca_time_jd_whole: f64,
+        tca_time_jd_fraction: f64,
+        tca_seconds_since_window_start: f64,
+        miss_distance_km: f64,
+        relative_position_km: [f64; 3],
+        relative_velocity_km_s: [f64; 3],
+    ) -> Self {
+        Self {
+            inner: TcaCandidate {
+                tca_time: JulianDate(tca_time_jd_whole, tca_time_jd_fraction),
+                tca_seconds_since_window_start,
+                miss_distance_km,
+                relative_position_km,
+                relative_velocity_km_s,
+            },
+        }
+    }
+
     /// Refined absolute TCA, recombined single-`float` Julian date.
     #[getter]
     fn tca_time_jd(&self) -> f64 {
@@ -335,8 +426,10 @@ fn find_tca_candidates(
 /// Find TCA candidates between two TLEs and compute Pc at each TCA.
 ///
 /// `hard_body_radius_km` and `method` drive the conjunction Pc module;
-/// `primary_covariance_km2` / `secondary_covariance_km2` are optional `(3, 3)`
-/// GCRS position covariances (each defaulting to the 1 km^2 identity).
+/// `primary_covariance_km2` / `secondary_covariance_km2` must be `(3, 3)`
+/// **GCRS** position covariances in km^2 (not TEME; each defaults to the 1 km^2
+/// identity). Rotate TEME position covariances into GCRS at the TCA epoch with
+/// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]).
 /// `coarse_step_seconds` and `time_tolerance_seconds` default to `0.0`
 /// (Skyfield 1.54 TEME range minima; positive values select the fixed-step
 /// scan). Raises `SolveError` on TLE/SGP4, finder, or Pc failure.
@@ -539,8 +632,12 @@ fn screen_tca_candidates(
 /// each threshold breach.
 ///
 /// `secondaries` is a list of `(line1, line2)` tuples. `hard_body_radius_km` and
-/// `method` drive the Pc module; the optional `(3, 3)` covariances default to the
-/// 1 km^2 identity. Raises `SolveError` on TLE/SGP4, finder, or Pc failure.
+/// `method` drive the Pc module; `primary_covariance_km2` /
+/// `secondary_covariance_km2` must be `(3, 3)` **GCRS** position covariances in
+/// km^2 (not TEME; each defaults to the 1 km^2 identity). Rotate TEME position
+/// covariances into GCRS at the TCA epoch with
+/// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]). Raises
+/// `SolveError` on TLE/SGP4, finder, or Pc failure.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -689,6 +786,68 @@ fn screen_tca_conjunctions_with_propagated_covariance(
         .collect())
 }
 
+/// Rotate a 3x3 Cartesian TEME position covariance matrix (km^2) into **GCRS**
+/// at `time_jd` (`P_gcrs = R @ P_teme @ R.T`).
+///
+/// `covariance_teme_km2` is a `(3, 3)` numpy array in km^2; `time_jd` is a
+/// `(whole, fraction)` Julian date tuple or [`JulianDate`]. Returns a `(3, 3)`
+/// numpy `float64` GCRS covariance matrix in km^2. Uses the same TEME->GCRS
+/// rotation that [`tca_collision_probability`] applies to the candidate
+/// relative state. Raises `SolveError` with typed `detail` on invalid inputs.
+#[pyfunction]
+fn teme_to_gcrs_position_covariance<'py>(
+    py: Python<'py>,
+    covariance_teme_km2: PyReadonlyArray2<'_, f64>,
+    time_jd: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let cov = matrix3_from_array(
+        &covariance_teme_km2,
+        "covariance_teme_km2",
+        FinitePolicy::AllowNonFinite,
+    )?;
+    let jd = extract_julian_date(time_jd)?;
+    let rotated =
+        core_teme_to_gcrs_position_covariance(cov, jd).map_err(|err| tca_solve_error(py, err))?;
+    Ok(mat3_to_array(py, &rotated))
+}
+
+/// Compute collision probability in **GCRS** for an already-refined TEME
+/// [`TcaCandidate`].
+///
+/// `primary_covariance_km2` and `secondary_covariance_km2` must be `(3, 3)`
+/// **GCRS** position covariances in km^2 (not TEME; each defaults to the 1 km^2
+/// identity). The candidate's TEME relative state is transformed into GCRS
+/// before computing Pc; rotate TEME position covariances into GCRS at
+/// `(candidate.tca_time_jd_whole, candidate.tca_time_jd_fraction)` with
+/// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]). Raises
+/// `SolveError` with typed `detail` on invalid inputs or Pc failure.
+#[pyfunction]
+#[pyo3(signature = (
+    candidate,
+    hard_body_radius_km,
+    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    primary_covariance_km2=None,
+    secondary_covariance_km2=None,
+))]
+fn tca_collision_probability(
+    py: Python<'_>,
+    candidate: &PyTcaCandidate,
+    hard_body_radius_km: f64,
+    method: PyPcMethod,
+    primary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
+    secondary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
+) -> PyResult<PyTcaConjunction> {
+    let options = pc_options(
+        hard_body_radius_km,
+        method,
+        primary_covariance_km2,
+        secondary_covariance_km2,
+    )?;
+    let inner = core_tca_collision_probability(candidate.inner, options)
+        .map_err(|err| tca_solve_error(py, err))?;
+    Ok(PyTcaConjunction { inner })
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTcaCandidate>()?;
     m.add_class::<PyTcaConjunction>()?;
@@ -706,6 +865,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         screen_tca_conjunctions_with_propagated_covariance,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(teme_to_gcrs_position_covariance, m)?)?;
+    m.add_function(wrap_pyfunction!(tca_collision_probability, m)?)?;
     m.add_class::<PyTcaCatalogEntry>()?;
     m.add_class::<PyTcaCatalogHit>()?;
     m.add_class::<PyTcaCatalogSatelliteError>()?;

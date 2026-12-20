@@ -31,7 +31,8 @@ use sidereon_core::astro::frames::precession::compute_skyfield_precession_matrix
 use sidereon_core::astro::frames::transforms::{
     gcrs_to_itrs_compute, geodetic_to_itrs, greenwich_apparent_sidereal_time_radians,
     greenwich_mean_sidereal_time_radians, itrs_to_gcrs_compute, itrs_to_geodetic_compute,
-    teme_to_gcrs_compute, FrameTransformError, TemeStateKm,
+    teme_to_gcrs_compute, teme_to_gcrs_matrix as core_teme_to_gcrs_matrix, FrameTransformError,
+    TemeStateKm,
 };
 use sidereon_core::astro::time::civil::{
     day_of_year as core_day_of_year, j2000_seconds as core_j2000_seconds,
@@ -71,7 +72,7 @@ fn frame_value_error(err: CoreFrameValueError) -> PyErr {
     }
 }
 
-fn frame_transform_value_error(err: FrameTransformError) -> PyErr {
+pub(crate) fn frame_transform_value_error(err: FrameTransformError) -> PyErr {
     let msg = err.to_string();
     match err {
         FrameTransformError::InvalidInput { field, reason } => {
@@ -587,6 +588,13 @@ impl PyInstant {
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         let matrix = build_skyfield_nutation_matrix(mean_ob, mean_ob + deps, dpsi)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(mat3_to_array(py, &matrix))
+    }
+
+    /// 3x3 TEME-to-GCRS rotation matrix at this instant as a numpy `(3, 3)` array.
+    fn teme_to_gcrs_matrix<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let ts = self.time_scales()?;
+        let matrix = core_teme_to_gcrs_matrix(&ts).map_err(frame_transform_value_error)?;
         Ok(mat3_to_array(py, &matrix))
     }
 
@@ -1187,6 +1195,28 @@ fn ecef_to_geodetic<'py>(
     Ok(rows3_to_array(py, &out))
 }
 
+/// 3x3 TEME-to-GCRS rotation matrix for an [`Instant`] or [`ResolvedTimeScales`].
+///
+/// Returns a numpy `(3, 3)` `float64` orthogonal rotation matrix `R` such that
+/// `r_gcrs = R @ r_teme` and `P_gcrs = R @ P_teme @ R.T`.
+#[pyfunction]
+fn teme_to_gcrs_matrix<'py>(
+    py: Python<'py>,
+    epoch: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let ts = if let Ok(instant) = epoch.extract::<PyRef<'_, PyInstant>>() {
+        instant.time_scales()?
+    } else if let Ok(resolved) = epoch.extract::<PyRef<'_, crate::eop::PyResolvedTimeScales>>() {
+        resolved.scales()
+    } else {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "epoch must be an Instant or ResolvedTimeScales",
+        ));
+    };
+    let matrix = core_teme_to_gcrs_matrix(&ts).map_err(frame_transform_value_error)?;
+    Ok(mat3_to_array(py, &matrix))
+}
+
 /// Leap seconds for a batch of UTC dates, as a numpy `(n,)` array. Convenience
 /// over [`leap_seconds`] for many dates; columns of `dates` are
 /// `[year, month, day]`.
@@ -1239,6 +1269,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(timescale_offset, m)?)?;
     m.add_function(wrap_pyfunction!(timescale_offset_at, m)?)?;
     m.add_function(wrap_pyfunction!(teme_to_gcrs, m)?)?;
+    m.add_function(wrap_pyfunction!(teme_to_gcrs_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(gcrs_to_itrs, m)?)?;
     m.add_function(wrap_pyfunction!(itrs_to_gcrs, m)?)?;
     m.add_function(wrap_pyfunction!(geodetic_to_ecef, m)?)?;
