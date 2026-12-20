@@ -30,6 +30,62 @@ All notable changes to the Sidereon Python interface are documented here.
 - Bounded-variable and nonnegative linear least squares with starting points,
   dense quadratic programming, nonlinear trust-region and finite-difference
   options, and standard meteorology through `Met.standard`.
+- Full-precision satellite pass search (`ExactSatellitePass`, `ExactFleetPass`,
+  `Tle.find_exact_passes`, `Tle.find_exact_passes_with_validity`,
+  `VisibilitySeries.exact_passes`, `Constellation.exact_passes`,
+  `Constellation.exact_passes_detailed`, `find_exact_passes`,
+  `find_exact_passes_with_validity`, `find_exact_passes_batch`,
+  `find_exact_passes_batch_with_validity`), instant look angles (`LookAngle`,
+  `Tle.look_angle_at_instant`, `Tle.look_angle_at_instant_with_validity`,
+  `Tle.look_angles_at_instants`, `Tle.look_angles_at_instants_with_validity`,
+  `Constellation.look_angle_arcs_at_instants`,
+  `Constellation.look_angle_arcs_at_instants_detailed`, `look_angle_at_instant`,
+  `look_angle_at_instant_with_validity`, `look_angle_arc_at_instants`,
+  `look_angle_arc_at_instants_with_validity`, `look_angles_batch_at_instants`,
+  `look_angles_batch_at_instants_with_validity`), `pass_instant_to_utc_epoch`,
+  and `RtklibEpoch` atmospheric delays (`MappingModel`,
+  `tropo_mapping_at_rtklib_epoch`, `tropo_slant_at_rtklib_epoch`,
+  `Ionex.slant_delay_at_rtklib_epoch`,
+  `Ionex.slant_delay_with_policy_at_rtklib_epoch`,
+  `ionex_slant_delay_at_rtklib_epoch`,
+  `ionex_slant_delay_with_policy_at_rtklib_epoch`).
+- TEME-to-GCRS rotation and covariance frame helpers (`teme_to_gcrs_matrix`,
+  `Instant.teme_to_gcrs_matrix`, `ResolvedTimeScales.teme_to_gcrs_matrix`,
+  `teme_to_gcrs_position_covariance`, `tca_collision_probability`, and direct
+  `TcaCandidate` construction), with explicit GCRS covariance documentation on
+  `find_tca_conjunctions`, `screen_tca_conjunctions`, and
+  `tca_collision_probability`.
+- Time format codecs and split-TT scale resolution: ISO 8601 / RFC 3339 parsing
+  and formatting (`Iso8601DateTime`, `Iso8601Options`, `Iso8601FormatOptions`,
+  `Iso8601DateFormat`, `Iso8601Separator`, `Iso8601UtcSuffix`,
+  `Iso8601Precision`, `Iso8601Error` with byte `position` and `detail`,
+  `ISO8601_GUARANTEED_FRACTIONAL_DIGITS`,
+  `ISO8601_LEAP_SECOND_GUARANTEED_FRACTIONAL_DIGITS`,
+  `ISO8601_MAX_FIXED_FRACTIONAL_DIGITS`, `ClockInstant.parse_iso8601`,
+  `ClockInstant.from_datetime`, `ClockInstant.to_iso8601`,
+  `ClockInstant.to_iso8601_full_precision`,
+  `ClockInstant.to_iso8601_with_options`), scale-dependent GPS coordinates and
+  split Modified Julian Dates (`GpsCoordSeconds`, `GpsCoordDays`,
+  `ModifiedJulianDateSplit`, `GPS_EPOCH_JD`, `GPS_EPOCH_MJD`, `GPS_EPOCH_JDN`,
+  and corresponding `ClockInstant` methods), CCSDS 301.0-B-4 Day Segmented and
+  Unsegmented codecs (`CdsEpoch`, `CdsDayWidth`, `CdsSubmillisResolution`,
+  `CdsSubmillis`, `CcsdsCdsPField`, `CcsdsCdsTime`, `CucEpoch`,
+  `CcsdsCucPField`, `CcsdsCucTime`, `CcsdsTimeError`, `CCSDS_EPOCH_MJD`,
+  `CCSDS_EPOCH_JD`, `CCSDS_AGENCY_1950_EPOCH_MJD`, `decode_ccsds_cds`,
+  `encode_ccsds_cds`, `decode_ccsds_cuc`, `encode_ccsds_cuc`, and
+  `ClockInstant` conversions), and split Terrestrial Time resolution
+  (`ResolvedTimeScales.from_tt_split`,
+  `ResolvedTimeScales.from_tt_split_validated`, `time_scales_from_tt_split`,
+  `time_scales_from_tt_split_validated`, plus `jd_whole`, `tt_fraction`,
+  `ut1_fraction`, `tdb_fraction`, `jd_tt`, `jd_ut1`, `jd_tdb`, `jd_tcg`,
+  `tcg_fraction`, `jd_tcb`, `tcb_fraction`, `ut1_degraded`, and
+  `gmst_radians` on `ResolvedTimeScales`).
+- Multi-source batch observable prediction and optional media delays
+  (`predict_with_media`, `predict_batch`, `predict_batch_with_media`,
+  `ObservableTroposphereCorrection`, `ObservableIonosphereCorrection`,
+  `AppliedMediaCorrections`, `MediaPredictedObservables`) and direct DTED
+  terrain store builders (`MmapTerrain.from_dted_tile_list`,
+  `MmapTerrain.from_dted_tree`).
 
 ### Changed
 
@@ -92,6 +148,17 @@ All notable changes to the Sidereon Python interface are documented here.
   `GeoidReference` metadata.
 - `sidereon.data.allowed_hosts()` adds `datacenter.iers.org`,
   `hpiers.obspm.fr`, `maia.usno.navy.mil`, and `data.iana.org`.
+- `qc_fde_broadcast` places broadcast satellites and selects broadcast records
+  at `SppConfig.t_rx_j2000_s` instead of shifting placement to
+  `t_rx_second_of_day_s`, and `solve_broadcast`, `solve_with_fallback`,
+  `solve_with_placement_pseudoranges`, and `qc_fde_broadcast` retain
+  `t_rx_second_of_day_s`'s sub-second fraction when the refined epoch rounds
+  back identically to `t_rx_j2000_s`.
+- `dgnss_pseudorange_corrections`, `dgnss_apply_corrections`, and `dgnss_solve`
+  refuse duplicate base observations or correction entries whose tokens parse
+  to the same satellite (including distinct spellings such as `"G05"` and
+  `"G5"`) with `ValueError` carrying `DgnssError` `detail`, regardless of input
+  order, instead of keeping the last entry.
 
 ### Fixed
 
@@ -111,6 +178,39 @@ All notable changes to the Sidereon Python interface are documented here.
 - `BroadcastGroupDelays.beidou` and `BroadcastGroupDelays.beidou_code_delay_m`
   refuse non-finite group delays and metre conversions that overflow to
   infinity with a typed `ValueError`.
+- `Ionex.slant_delay_at_instant`, `Ionex.slant_delay_at_instant_with_policy`,
+  `Ionex.slant_delays_at_instants_batch_results`,
+  `ionex_slant_delay_at_instant`, `ionex_slant_delay_at_instant_with_policy`,
+  and `ionex_slant_delay_results_at_instants` convert fractional-second
+  split-Julian-date `ClockInstant` queries through exact split seconds instead
+  of collapsing through a single binary64 J2000 second.
+- Large opposite-sign split Julian dates no longer trigger unbounded search
+  loops in `Sp3` interpolation, `tropo_mapping_factors`, `tropo_slant_delay`,
+  `ionosphere_delay_klobuchar`, and `Ionex` instant queries.
+- `TimeTables.from_scale` accepts valid labels at the start of year `0000` in
+  `TimeScale.TAI`, `TimeScale.TT`, and `TimeScale.TDB`, and evaluates pre-1972
+  TAI-to-UTC lookups on split dates so TT no longer jumps before the
+  1961-08-01 and 1968-02-01 negative UTC steps.
+- `score_orbit`, `score_orbit_with_earth_orientation`, and
+  `score_orbit_with_hermite_reference` resolve split-Julian-date UTC or
+  GLONASST epochs within half an ULP of `60.0` s before a positive leap second
+  to `23:59:60.0` UTC instead of jumping forward to the following midnight.
+- `smooth_code` evaluates `L - L_prev` in exact rational arithmetic when
+  `phase_meters` overflows binary64, recovering finite Hatch-smoothed code for
+  window `n = 1` and finite phase changes.
+- `closed_form_initial_guess` and `locate_source` scale ToA/TDOA residual sums
+  by a power of two when `sse / count` is not normal and compute overflow-safe
+  scaled travel times for extreme sensor coordinates.
+- `spp_inputs_from_rinex_obs` and `solve_spp_from_rinex_obs` roll receive-time
+  civil labels whose exact second rounds to `60.0` onto the start of the next
+  minute instead of refusing them with `undefined_receive_time`.
+- `spp_inputs_from_rtcm_msm` falls back to the next preferred signal code when
+  a higher-priority cell carries an invalid or missing pseudorange.
+- `dgnss_solve` refuses solutions whose doubled differential covariance or
+  baseline vector overflows binary64 and computes `baseline_m` with overflow-
+  and underflow-safe nested `hypot`.
+- `spp_residual_rms_m` scales subnormal or extreme finite residual sums by a
+  power of two instead of underflowing to `0.0` or overflowing.
 
 ## [4.6.0] - 2026-12-19
 

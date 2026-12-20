@@ -168,10 +168,17 @@ The Python package mirrors the full breadth of the engine.
   and order, Sun/Moon third-body, solar radiation pressure, relativistic
   correction, atmospheric drag) and orbital-decay estimation with a post-decay
   validity latch, batch and constellation arcs (`propagate_batch`,
-  `look_angles_batch`, `ground_tracks_batch` returning `BatchGroundTracks`, and
-  `Constellation`), pass prediction, look angles, ground tracks, and coverage
-  analysis. Pass searches sample by orbital period by default. A positive
-  `time_tolerance_s` selects crossing refinement by bisection.
+  `look_angles_batch`, `look_angles_batch_at_instants`, `ground_tracks_batch`
+  returning `BatchGroundTracks`, and `Constellation`), pass prediction
+  (microsecond `find_passes` and full-precision `ExactSatellitePass` /
+  `find_exact_passes` / `Tle.find_exact_passes` / `Constellation.exact_passes`,
+  with `pass_instant_to_utc_epoch` bridging to `tropo_mapping_at_rtklib_epoch`,
+  `tropo_slant_at_rtklib_epoch`, `ionex_slant_delay_at_rtklib_epoch`, and
+  `ionex_slant_delay_with_policy_at_rtklib_epoch`), look angles (including
+  `look_angle_at_instant`, `look_angle_arc_at_instants`, and
+  `Tle.look_angles_at_instants`), ground tracks, and coverage analysis. Pass
+  searches sample by orbital period by default. A positive `time_tolerance_s`
+  selects crossing refinement by bisection.
 - **Orbital mechanics:** classical, equinoctial, and modified equinoctial
   elements, anomaly conversions and Kepler propagation, Lambert transfers,
   initial orbit determination (IOD), batch least-squares orbit fitting against
@@ -322,12 +329,24 @@ The Python package mirrors the full breadth of the engine.
   `docs/sp3.md`), JPL SPK (DAF/.bsp) kernels, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
   SP3 gap policy (`gap_threshold_factor`) and window-scoped continuity
-  verification (`check_continuity` and `continuity_verdict`), scale-aware
-  time (UTC/TAI/TT/TDB/UT1 and the GNSS
-  system times) with leap-second handling, and Earth orientation parameters
-  (EOP). `try_find_leap_seconds` checks the UTC date before returning TAI
-  minus UTC. `utc_to_tai_jd` and `tai_to_utc_jd` preserve the order of a
-  two-part Julian date across leap seconds.
+  verification (`check_continuity` and `continuity_verdict`), scale-aware time
+  (UTC/TAI/TT/TDB/UT1 and the GNSS system times) with leap-second handling,
+  ISO 8601 / RFC 3339 parsing and formatting (`Iso8601DateTime`,
+  `ClockInstant.parse_iso8601`, `ClockInstant.from_datetime`,
+  `ClockInstant.to_iso8601`, `ClockInstant.to_iso8601_full_precision`,
+  `Iso8601Error`), scale-dependent GPS coordinates and split MJD
+  (`GpsCoordSeconds`, `GpsCoordDays`, `ModifiedJulianDateSplit`), CCSDS
+  301.0-B-4 CDS and CUC binary codecs (`decode_ccsds_cds`, `encode_ccsds_cds`,
+  `decode_ccsds_cuc`, `encode_ccsds_cuc`, `CcsdsCdsTime`, `CcsdsCucTime`,
+  `CcsdsTimeError`), split-TT scale resolution
+  (`ResolvedTimeScales.from_tt_split`, `time_scales_from_tt_split`), and Earth
+  orientation parameters (EOP). Multi-source observable prediction supports
+  batched geometric and media-corrected requests via `predict_with_media`,
+  `predict_batch`, and `predict_batch_with_media` with
+  `ObservableTroposphereCorrection` and `ObservableIonosphereCorrection`.
+  `try_find_leap_seconds` checks the UTC date before returning TAI minus UTC.
+  `utc_to_tai_jd` and `tai_to_utc_jd` preserve the order of a two-part Julian
+  date across leap seconds.
 - **Timing and clocks:** Allan-family stability analysis (ADEV/MDEV/HDEV/TDEV)
   and power-law clock-noise identification with a five-coefficient fit
   (IEEE 1139).
@@ -351,8 +370,12 @@ The Python package mirrors the full breadth of the engine.
   `yaw_rate_beta_limit_rad`, and `gnss_turn_limits`), conjunction screening
   (Skyfield 1.54 range minima for TCA, Orekit 13.1.10 encounter frames, and
   Foster or `PcMethod.ALFANO_2005` collision probability, defaulting to
-  `PcMethod.FOSTER_EQUAL_AREA`), and angular geometry (separation, position
-  angle, phase angle, beta angle).
+  `PcMethod.FOSTER_EQUAL_AREA`; `find_tca_conjunctions`,
+  `screen_tca_conjunctions`, and `tca_collision_probability` read object
+  position covariances in **GCRS**, not TEME—rotate TEME covariances into GCRS
+  at the TCA epoch with `teme_to_gcrs_position_covariance` or
+  `teme_to_gcrs_matrix`), and angular geometry (separation, position angle,
+  phase angle, beta angle).
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
   motion), sub-solar and sub-observer points, the terminator, parallactic
@@ -362,9 +385,11 @@ The Python package mirrors the full breadth of the engine.
   multipath, cycle slips), post-solve RAIM fault detection, ARAIM protection
   levels, carrier-phase combinations, and Hatch smoothing.
 - **Terrain:** DTED elevation lookup with batch probes, a memory-mappable
-  terrain store with tile-list builders and store byte/tile metadata, and
-  geoid height conversion from EGM96 and EGM2008 grids, including PROJ 9.3.0
-  EGM96 GTX interpolation with explicit fused or separately rounded arithmetic.
+  terrain store with tile-list and folder builders
+  (`MmapTerrain.from_dted_tile_list`, `MmapTerrain.from_dted_tree`) and store
+  byte/tile metadata, and geoid height conversion from EGM96 and EGM2008 grids,
+  including PROJ 9.3.0 EGM96 GTX interpolation with explicit fused or
+  separately rounded arithmetic.
 - **RF:** link budget (FSPL, EIRP, C/N0, antenna gain).
 - **GNSS/INS fusion:** strapdown mechanization with an error-state EKF (UKF
   option), loose and tight coupling, IGG-III loose updates with an outlier
