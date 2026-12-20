@@ -218,3 +218,104 @@ def test_dgnss_apply_corrections_round_trip_and_drop():
     assert dropped == [token for token, _pr in rover_obs if token not in prc]
     assert absent in dropped
     assert absent not in corrected_map
+
+
+def test_dgnss_pseudorange_corrections_refuses_duplicate_base_observations():
+    import pytest
+
+    sp3 = _sp3()
+    base = _geodetic_to_ecef(BASE_LAT_DEG, BASE_LON_DEG, BASE_HEIGHT_M)
+    base_obs, t_rx = _synth(sp3, base)
+    expected_detail = {
+        "family": "DgnssError",
+        "kind": "invalid_input",
+        "field": "base_observations",
+        "reason": "duplicate satellite observation",
+        "message": (
+            "invalid DGNSS input base_observations: duplicate satellite observation"
+        ),
+    }
+
+    for dup_pair in (
+        [("G05", 2.1e7), ("G05", 2.100001e7)],
+        [("G05", 2.1e7), ("G5", 2.100001e7)],
+        [("G5", 2.100001e7), ("G05", 2.1e7)],
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            sidereon.dgnss_pseudorange_corrections(
+                sp3, list(base), list(base_obs) + dup_pair, t_rx
+            )
+        error = exc_info.value
+        assert type(error) is ValueError
+        assert str(error) == expected_detail["message"]
+        assert error.detail == expected_detail
+
+
+def test_dgnss_apply_corrections_refuses_duplicate_correction_keys():
+    import pytest
+
+    expected_detail = {
+        "family": "DgnssError",
+        "kind": "invalid_input",
+        "field": "corrections",
+        "reason": "duplicate satellite correction",
+        "message": "invalid DGNSS input corrections: duplicate satellite correction",
+    }
+
+    for corrections in (
+        {"G05": 1.0, "G5": 2.0},
+        {"G5": 2.0, "G05": 1.0},
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            sidereon.dgnss_apply_corrections([("G05", 2.1e7)], corrections)
+        error = exc_info.value
+        assert type(error) is ValueError
+        assert str(error) == expected_detail["message"]
+        assert error.detail == expected_detail
+
+
+def test_dgnss_solve_refuses_duplicate_base_and_rover_observations():
+    import pytest
+
+    sp3 = _sp3()
+    base = _geodetic_to_ecef(BASE_LAT_DEG, BASE_LON_DEG, BASE_HEIGHT_M)
+    base_obs, t_rx = _synth(sp3, base)
+    rover_obs, _ = _synth(sp3, base + ROVER_OFFSET_M)
+
+    expected_base_detail = {
+        "family": "DgnssError",
+        "kind": "invalid_input",
+        "field": "base_observations",
+        "reason": "duplicate satellite observation",
+        "message": (
+            "invalid DGNSS input base_observations: duplicate satellite observation"
+        ),
+    }
+
+    for dup_pair in (
+        [("G05", 2.1e7), ("G05", 2.100001e7)],
+        [("G05", 2.1e7), ("G5", 2.100001e7)],
+        [("G5", 2.100001e7), ("G05", 2.1e7)],
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            sidereon.dgnss_solve(
+                sp3, list(base), list(base_obs) + dup_pair, rover_obs, _config(t_rx)
+            )
+        error = exc_info.value
+        assert type(error) is ValueError
+        assert error.detail == expected_base_detail
+
+    # Duplicate rover observation fails with SppError::DuplicateObservation
+    dup_sat, dup_pr = rover_obs[0]
+    with pytest.raises(sidereon.SolveError) as rover_exc:
+        sidereon.dgnss_solve(
+            sp3,
+            list(base),
+            base_obs,
+            list(rover_obs) + [(dup_sat, dup_pr + 1.0)],
+            _config(t_rx),
+        )
+    assert rover_exc.value.detail["family"] == "DgnssError"
+    assert rover_exc.value.detail["kind"] == "spp"
+    assert rover_exc.value.detail["cause"]["family"] == "SppError"
+    assert rover_exc.value.detail["cause"]["kind"] == "duplicate_observation"
