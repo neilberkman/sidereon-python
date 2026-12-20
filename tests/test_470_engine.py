@@ -850,3 +850,1194 @@ def test_solve_dense_qp_dimension_errors_attach_detail():
     qp_opts = sidereon.QpOptions(tolerance=1e-11, max_steps=128)
     assert qp_opts.tolerance == 1e-11
     assert qp_opts.max_steps == 128
+
+
+def test_ionex_batch_requests_preserve_receiver_height_bits():
+    oracle = load("ionex/rtklib_iontec_oracle.json")
+    product = next(p for p in oracle["products"] if p["file"] == "CODG2920_maps1-3.14I")
+    ionex = sidereon.load_ionex((FIXTURES / "ionex" / product["file"]).read_bytes())
+    freq_l1 = hex_to_f64(oracle["frequencies_hz"][0])
+    deg_to_rad = math.pi / 180.0
+
+    scalar_reqs = []
+    scalar_zero_reqs = []
+    scalar_expected = []
+    instant_reqs = []
+    instant_expected = []
+    low_el_indices = []
+    for case in product["cases"]:
+        if case["iontec"] != 1:
+            continue
+        lat, lon, height, az, el = floats(case["in"])
+        if height != 4808.0:
+            continue
+        dlat, dlon, daz, del_ = map(math.degrees, (lat, lon, az, el))
+        if (
+            dlat * deg_to_rad,
+            dlon * deg_to_rad,
+            daz * deg_to_rad,
+            del_ * deg_to_rad,
+        ) != (lat, lon, az, el):
+            continue
+        utc_s, gpst_s, nanos = case["t"]
+        instant = sidereon.ClockInstant.from_nanos(
+            sidereon.TimeScale.GPST, gpst_s * 1_000_000_000 + nanos
+        )
+        instant_reqs.append(
+            sidereon.IonexInstantSlantRequest(
+                dlat, dlon, daz, del_, instant, freq_l1, height_m=height
+            )
+        )
+        instant_expected.append(case["delay"])
+        if nanos == 0:
+            if del_ < 30.0:
+                low_el_indices.append(len(scalar_reqs))
+            scalar_reqs.append(
+                sidereon.IonexSlantRequest(
+                    dlat, dlon, daz, del_, utc_s, freq_l1, height_m=height
+                )
+            )
+            scalar_zero_reqs.append(
+                sidereon.IonexSlantRequest(dlat, dlon, daz, del_, utc_s, freq_l1)
+            )
+            scalar_expected.append(case["delay"])
+
+    assert len(scalar_reqs) >= 10
+    assert len(instant_reqs) > len(scalar_reqs)
+    assert low_el_indices
+
+    scalar_results = ionex.slant_delays_batch_results(scalar_reqs)
+    zero_results = ionex.slant_delays_batch_results(scalar_zero_reqs)
+    for idx, (res, exp) in enumerate(zip(scalar_results, scalar_expected, strict=True)):
+        assert res.is_ok
+        assert_bits(res.delay_m, exp)
+        if idx in low_el_indices:
+            assert bits(res.delay_m) != bits(zero_results[idx].delay_m)
+
+    instant_results = ionex.slant_delays_at_instants_batch_results(instant_reqs)
+    for res, exp in zip(instant_results, instant_expected, strict=True):
+        assert res.is_ok
+        assert_bits(res.delay_m, exp)
+
+    # Default height=0.0 matches explicit 0.0 and 424 m shifts low-elevation delay.
+    code_ionex = sidereon.load_ionex(
+        (FIXTURES / "ionex/COD0OPSFIN_20240010000_01D_01H_GIM_trim.INX").read_bytes()
+    )
+    epoch_s = 757_342_800
+    clock = sidereon.ClockInstant.from_nanos(
+        sidereon.TimeScale.UTC, epoch_s * 1_000_000_000
+    )
+    default_req = sidereon.IonexSlantRequest(0.0, 8.0, 90.0, 6.5, epoch_s, freq_l1)
+    assert default_req.height_m == 0.0
+    zero_req = sidereon.IonexSlantRequest(
+        0.0, 8.0, 90.0, 6.5, epoch_s, freq_l1, height_m=0.0
+    )
+    high_req = sidereon.IonexSlantRequest(
+        0.0, 8.0, 90.0, 6.5, epoch_s, freq_l1, height_m=424.0
+    )
+    r_def, r_zero, r_high = code_ionex.slant_delays_batch_results(
+        [default_req, zero_req, high_req]
+    )
+    assert bits(r_def.delay_m) == bits(r_zero.delay_m)
+    assert abs(r_high.delay_m - r_zero.delay_m) > 0.005
+    ri_zero, ri_high = code_ionex.slant_delays_at_instants_batch_results(
+        [
+            sidereon.IonexInstantSlantRequest(0.0, 8.0, 90.0, 6.5, clock, freq_l1),
+            sidereon.IonexInstantSlantRequest(
+                0.0, 8.0, 90.0, 6.5, clock, freq_l1, height_m=424.0
+            ),
+        ]
+    )
+    assert bits(ri_zero.delay_m) == bits(r_zero.delay_m)
+    assert bits(ri_high.delay_m) == bits(r_high.delay_m)
+
+
+def test_troposphere_uses_gps_time_throughout_a_utc_day():
+    media = load("rtklib_media.json")
+    # 2000-01-28 00:00:00 GPST is 2000-01-27 23:59:47 UTC (GPST - UTC = 13 s).
+    gpst_doy28_utc_us = sidereon.Instant.from_utc(2000, 1, 27, 23, 59, 47.0).unix_micros
+    checked = 0
+    for case in media["niell"]:
+        if "jd_whole_bits" not in case:
+            continue
+        el = hex_to_f64(case["el_rad_bits"])
+        jd_whole = hex_to_f64(case["jd_whole_bits"])
+        jd_frac = hex_to_f64(case["jd_fraction_bits"])
+        if el < math.radians(3.0) or jd_whole != 2451571.5 or jd_frac != 0.0:
+            continue
+        lat = hex_to_f64(case["lat_rad_bits"])
+        height = hex_to_f64(case["height_m_bits"])
+        if not (-100.0 <= height <= 10_000.0):
+            with pytest.raises(ValueError):
+                sidereon.tropo_mapping_factors(el, lat, height, gpst_doy28_utc_us)
+            continue
+        dry, wet = sidereon.tropo_mapping_factors(el, lat, height, gpst_doy28_utc_us)
+        assert_bits(dry, case["rtklib_dry_bits"])
+        assert_bits(wet, case["rtklib_wet_bits"])
+        checked += 1
+    assert checked >= 10
+
+    # Sweep every second of 2020-06-24 UTC, including 11:58:51..11:59:22 UTC.
+    day_start_us = sidereon.Instant.from_utc(2020, 6, 24, 0, 0, 0.0).unix_micros
+    met = sidereon.Met.standard(424.0, 0.5)
+    el = math.radians(3.0)
+    prev_dry = None
+    for sec in range(86_400):
+        utc_us = day_start_us + sec * 1_000_000
+        dry, wet = sidereon.tropo_mapping_factors(el, 0.75, 424.0, utc_us)
+        slant = sidereon.tropo_slant_delay(
+            el,
+            0.75,
+            0.0,
+            424.0,
+            met.pressure_hpa,
+            met.temperature_k,
+            met.relative_humidity,
+            utc_us,
+        )
+        assert math.isfinite(dry) and math.isfinite(wet) and math.isfinite(slant)
+        if prev_dry is not None:
+            assert abs(dry - prev_dry) < 1e-6
+        prev_dry = dry
+    # At 2020-06-24 23:59:42 UTC (GPST midnight into day 177), GPST leads UTC by 18 s.
+    d_before, _ = sidereon.tropo_mapping_factors(
+        el, 0.75, 424.0, day_start_us + (86_400 - 19) * 1_000_000
+    )
+    d_after, _ = sidereon.tropo_mapping_factors(
+        el, 0.75, 424.0, day_start_us + (86_400 - 18) * 1_000_000
+    )
+    assert bits(d_before) != bits(d_after)
+
+
+def test_almanac_split_dates_match_de421_bits():
+    spk = sidereon.load_spk(FIXTURES / "almanac/almanac_de421.spk")
+    ref = load("skyfield_events.json")["almanac"]
+
+    # Seasons over 2025 in TT match the DE421 Skyfield reference.
+    s_start = sidereon.Instant.from_utc(2025, 1, 1, 0, 0, 0.0).tt_jd_split
+    s_end = sidereon.Instant.from_utc(2026, 1, 1, 0, 0, 0.0).tt_jd_split
+    season_kinds = (
+        sidereon.SeasonKind.MARCH_EQUINOX,
+        sidereon.SeasonKind.JUNE_SOLSTICE,
+        sidereon.SeasonKind.SEPTEMBER_EQUINOX,
+        sidereon.SeasonKind.DECEMBER_SOLSTICE,
+    )
+    seasons_tt = sidereon.seasons_jd(
+        s_start,
+        s_end,
+        scale=sidereon.AlmanacTimeScale.TT,
+        step_seconds=21_600.0,
+        time_tolerance_seconds=0.001,
+        spk=spk,
+    )
+    assert len(seasons_tt) == len(ref["seasons"])
+    for event, (expected_us, expected_kind) in zip(
+        seasons_tt, ref["seasons"], strict=True
+    ):
+        assert season_kinds.index(event.kind) == expected_kind
+        ref_tt = sidereon.Instant.from_unix_micros(expected_us).tt_jd_split
+        dt_days = (event.time.whole - ref_tt.whole) + (
+            event.time.fraction - ref_tt.fraction
+        )
+        assert abs(dt_days) * 86_400.0 < 1e-5
+
+    # Moon phases over Jan 2025 in TT match the DE421 Skyfield reference.
+    p_start = sidereon.Instant.from_utc(2025, 1, 1, 0, 0, 0.0).tt_jd_split
+    p_end = sidereon.Instant.from_utc(2025, 2, 1, 0, 0, 0.0).tt_jd_split
+    phase_kinds = (
+        sidereon.MoonPhaseKind.NEW,
+        sidereon.MoonPhaseKind.FIRST_QUARTER,
+        sidereon.MoonPhaseKind.FULL,
+        sidereon.MoonPhaseKind.LAST_QUARTER,
+    )
+    phases_tt = sidereon.moon_phases_jd(
+        p_start,
+        p_end,
+        scale=sidereon.AlmanacTimeScale.TT,
+        step_seconds=21_600.0,
+        time_tolerance_seconds=0.001,
+        spk=spk,
+    )
+    assert len(phases_tt) == len(ref["phases"])
+    for event, (expected_us, expected_kind) in zip(
+        phases_tt, ref["phases"], strict=True
+    ):
+        assert phase_kinds.index(event.kind) == expected_kind
+        ref_tt = sidereon.Instant.from_unix_micros(expected_us).tt_jd_split
+        dt_days = (event.time.whole - ref_tt.whole) + (
+            event.time.fraction - ref_tt.fraction
+        )
+        assert abs(dt_days) * 86_400.0 < 1e-5
+
+    # Lunar eclipses over 2024-12-02..2026-09-29 match DE421 Skyfield bits.
+    ec_case = ref["lunar_eclipses"][0]
+    ec_start = sidereon.Instant.from_unix_micros(ec_case["window"][0]).tt_jd_split
+    ec_end = sidereon.Instant.from_unix_micros(ec_case["window"][1]).tt_jd_split
+    eclipses_tt = sidereon.lunar_solar_eclipses_jd(
+        ec_start,
+        ec_end,
+        scale=sidereon.AlmanacTimeScale.TT,
+        step_seconds=ec_case["step_seconds"],
+        time_tolerance_seconds=ec_case["tolerance_seconds"],
+        spk=spk,
+    )
+    lunar_kinds = (
+        sidereon.EclipseKind.LUNAR_PENUMBRAL,
+        sidereon.EclipseKind.LUNAR_PARTIAL,
+        sidereon.EclipseKind.LUNAR_TOTAL,
+    )
+    lunar_events = [e for e in eclipses_tt if e.kind in lunar_kinds]
+    assert len(lunar_events) == len(ec_case["eclipses"])
+    for event, (_, jd_hex, kind_code, mag_hex, _pmag_hex, moon_lat_hex) in zip(
+        lunar_events, ec_case["eclipses"], strict=True
+    ):
+        assert lunar_kinds.index(event.kind) == kind_code
+        assert_bits(event.time_maximum.jd, jd_hex)
+        assert_bits(event.magnitude, mag_hex)
+        assert_bits(event.moon_latitude_deg, moon_lat_hex)
+        assert event.gamma == 0.0
+
+    # March 2025 split window in both TT and TDB with DE421 SPK.
+    win_start = sidereon.JulianDate(2_460_740.5, 0.125)
+    win_end = sidereon.JulianDate(2_460_765.5, 0.625)
+    tt_angle = sidereon.moon_phase_deg_jd(
+        win_start, scale=sidereon.AlmanacTimeScale.TT, spk=spk
+    )
+    tdb_angle = sidereon.moon_phase_deg_jd(
+        win_start, scale=sidereon.AlmanacTimeScale.TDB, spk=spk
+    )
+    assert 0.0 <= tt_angle < 360.0 and 0.0 <= tdb_angle < 360.0
+    assert bits(tt_angle) != bits(tdb_angle)
+    for fn, attr in (
+        (sidereon.seasons_jd, "time"),
+        (sidereon.moon_phases_jd, "time"),
+        (sidereon.lunar_solar_eclipses_jd, "time_maximum"),
+    ):
+        tt_ev = fn(
+            win_start,
+            win_end,
+            scale=sidereon.AlmanacTimeScale.TT,
+            step_seconds=21_600.0,
+            time_tolerance_seconds=0.001,
+            spk=spk,
+        )
+        tdb_ev = fn(
+            win_start,
+            win_end,
+            scale=sidereon.AlmanacTimeScale.TDB,
+            step_seconds=21_600.0,
+            time_tolerance_seconds=0.001,
+            spk=spk,
+        )
+        assert tt_ev and len(tt_ev) == len(tdb_ev)
+        for a, b in zip(tt_ev, tdb_ev, strict=True):
+            assert a.kind == b.kind
+            ta = getattr(a, attr)
+            tb = getattr(b, attr)
+            diff_days = (ta.whole - tb.whole) + (ta.fraction - tb.fraction)
+            assert abs(diff_days) * 86_400.0 < 0.005
+
+
+def test_broadcast_selection_policy_and_rinex_nav_frames():
+    def _gps_block(epoch_s, af0, iode, toe, svh, ttr):
+        return [
+            f"G15 {epoch_s} {af0} 7.048583938740e-12 0.000000000000e+00",
+            f"     {iode}-3.968750000000e+01 4.304822170265e-09 6.342094507864e-01",
+            "    -2.177432179451e-06 1.000394229777e-02"
+            " 1.937150955200e-06 5.153707128525e+03",
+            f"     {toe}-1.508742570877e-07 2.572838528869e+00 1.359730958939e-07",
+            "     9.806518601091e-01 3.539687500000e+02"
+            " 7.941703015008e-01-8.384634967987e-09",
+            "    -5.714523747137e-11 1.000000000000e+00"
+            " 2.320000000000e+03 0.000000000000e+00",
+            f"     2.000000000000e+00 {svh} 5.122274160385e-09 {iode}",
+            f"     {ttr} 4.000000000000e+00",
+        ]
+
+    base_lines = _gps_block(
+        "2024 06 24 07 59 44",
+        "1.500000000000e-05",
+        "4.000000000000e+00",
+        "1.151840000000e+05",
+        "0.000000000000e+00",
+        "1.146660000000e+05",
+    )
+    unhealthy_lines = _gps_block(
+        "2024 06 24 08 00 00",
+        "2.500000000000e-05",
+        "1.120000000000e+02",
+        "1.152000000000e+05",
+        "1.000000000000e+00",
+        "1.080180000000e+05",
+    )
+    v3_header = (
+        "     3.05           NAVIGATION DATA     M"
+        "                   RINEX VERSION / TYPE\n"
+        "                                                            END OF HEADER\n"
+    )
+    nav_text = v3_header + "\n".join(base_lines + unhealthy_lines) + "\n"
+    eph = sidereon.parse_rinex_nav(nav_text)
+    assert (
+        eph.selection_policy
+        == sidereon.BroadcastSelectionPolicy.RTKLIB_NEAREST_REFERENCE
+    )
+    t_query = 2320 * 604_800 - 630_763_200 + 116_400.0
+    assert eph.try_position_optional_clock_selected_at_j2000_s("G15", t_query) is None
+
+    eph.set_selection_policy(sidereon.BroadcastSelectionPolicy.LATEST_USABLE)
+    assert eph.selection_policy == sidereon.BroadcastSelectionPolicy.LATEST_USABLE
+    state = eph.try_position_optional_clock_selected_at_j2000_s("G15", t_query)
+    assert state is not None and state.clock_s is not None
+
+    # Real RINEX 3 mixed file with SBAS unknown-time sentinels (.9999E+09).
+    brdm_text = (FIXTURES / "nav/BRDM00DLR_S_20201760000_01D_MN.rnx").read_text()
+    brdm_frames = sidereon.parse_rinex_nav_frames(brdm_text)
+    assert brdm_frames.sbas_records
+    unknown_sbas = [
+        rec
+        for rec in brdm_frames.sbas_records
+        if rec.known_message_frame_time_s is None
+    ]
+    assert unknown_sbas
+    sample_sbas = unknown_sbas[0]
+    assert sample_sbas.message_frame_time_s == 9.999e8
+    assert sample_sbas.position_m.shape == (3,)
+    assert sample_sbas.velocity_m_s.shape == (3,)
+    assert sample_sbas.acceleration_m_s2.shape == (3,)
+    assert math.isfinite(sample_sbas.t0_j2000_s)
+    brdm_eph = sidereon.parse_rinex_nav(brdm_text)
+    assert len(brdm_eph.sbas_records) > 0
+
+    # GLONASS record with unknown .9999E+09 message frame time vs known frame time.
+    glo_text = (
+        v3_header + "R01 2020 06 24 23 15 00 6.355904042721e-05"
+        " 0.000000000000e+00 9.999000000000e+08\n"
+        + "     1.090894238281e+04 1.407806396484e+00"
+        "-1.862645149231e-09 0.000000000000e+00\n"
+        + "    -2.885726074219e+03 2.795855522156e+00"
+        "-0.000000000000e+00 1.000000000000e+00\n"
+        + "     2.288353955078e+04-3.169984817505e-01"
+        "-2.793967723846e-09 0.000000000000e+00\n"
+        + "R02 2020 06 24 23 15 00 6.355904042721e-05"
+        " 0.000000000000e+00 3.420000000000e+05\n"
+        + "     1.090894238281e+04 1.407806396484e+00"
+        "-1.862645149231e-09 0.000000000000e+00\n"
+        + "    -2.885726074219e+03 2.795855522156e+00"
+        "-0.000000000000e+00 1.000000000000e+00\n"
+        + "     2.288353955078e+04-3.169984817505e-01"
+        "-2.793967723846e-09 0.000000000000e+00\n"
+    )
+    glo_eph = sidereon.parse_rinex_nav(glo_text)
+    glo_by_sat = {rec.satellite: rec for rec in glo_eph.glonass_records}
+    assert glo_by_sat["R01"].message_frame_time_s == 9.999e8
+    assert glo_by_sat["R01"].known_message_frame_time_s is None
+    assert glo_by_sat["R02"].known_message_frame_time_s == 342_000.0
+
+    # Real RINEX 4 file and explicit > STO / > EOP frames.
+    kms_frames = sidereon.parse_rinex_nav_frames(
+        (FIXTURES / "nav/KMS300DNK_R_20221591000_01H_MN.rnx").read_text()
+    )
+    assert kms_frames.system_time_offsets
+
+    sto_hdr = f"    2020 06 25 00 00 00 {'GPUT':<18} {'':<18} {'UTC(USNO)':<18}\n"
+    sto_tail = " 9.313225746155e-10 2.664535259100e-15 0.000000000000e+00\n"
+    eop_a = (
+        "    2020 06 25 00 00 00 1.000000000000e-01"
+        " 2.000000000000e-03 0.000000000000e+00\n"
+    )
+    eop_b = (
+        "                        3.000000000000e-01"
+        "-4.000000000000e-03 0.000000000000e+00\n"
+    )
+    eop_tail = "-2.000000000000e-01 5.000000000000e-04 0.000000000000e+00\n"
+    v4_text = (
+        "     4.00           NAVIGATION DATA     M"
+        "                   RINEX VERSION / TYPE\n"
+        "                                                            END OF HEADER\n"
+        "> STO G01 LNAV\n"
+        + sto_hdr
+        + "     3.456000000000e+05"
+        + sto_tail
+        + "> STO G01 LNAV\n"
+        + sto_hdr
+        + "     .999900000000E+09 "
+        + sto_tail
+        + "> EOP G01 CNVX\n"
+        + eop_a
+        + eop_b
+        + "     3.456000000000e+05"
+        + eop_tail
+        + "> EOP G01 CNVX\n"
+        + eop_a
+        + eop_b
+        + "     .999900000000E+09 "
+        + eop_tail
+    )
+    frames = sidereon.parse_rinex_nav_frames(v4_text)
+    assert len(frames.system_time_offsets) == 2
+    sto_known, sto_unknown = frames.system_time_offsets
+    assert sto_known.satellite_id == "G01"
+    assert sto_known.message_token == "LNAV"
+    assert sto_known.offset_code == "GPUT"
+    assert sto_known.sbas_id is None
+    assert sto_known.utc_id == "UTC(USNO)"
+    assert sto_known.transmission_time_sow == 345_600.0
+    assert sto_known.known_transmission_time_sow == 345_600.0
+    assert sto_known.a0_s == 9.313225746155e-10
+    assert sto_known.a1_s_s == 2.664535259100e-15
+    assert sto_known.a2_s_s2 == 0.0
+    assert sto_unknown.transmission_time_sow == 9.999e8
+    assert sto_unknown.known_transmission_time_sow is None
+
+    assert len(frames.earth_orientation) == 2
+    eop_known, eop_unknown = frames.earth_orientation
+    assert eop_known.satellite_id == "G01"
+    assert eop_known.message_token == "CNVX"
+    assert eop_known.transmission_time_sow == 345_600.0
+    assert eop_known.known_transmission_time_sow == 345_600.0
+    assert eop_known.xp == [0.1, 0.002, 0.0]
+    assert eop_known.yp == [0.3, -0.004, 0.0]
+    assert eop_known.dut1 == [-0.2, 0.0005, 0.0]
+    assert eop_unknown.transmission_time_sow == 9.999e8
+    assert eop_unknown.known_transmission_time_sow is None
+
+    with pytest.raises(sidereon.RinexNavParseError):
+        sidereon.parse_rinex_nav_frames("not a rinex navigation file\n")
+
+
+def test_beidou_spp_signals_and_placement_pseudoranges_bits():
+    sig = sidereon.BeidouSppSignal
+    fixture = load("rtk/dual_frequency_positions.json")
+    nav_text = (FIXTURES / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx").read_text()
+    eph = sidereon.parse_rinex_nav(nav_text)
+    eph.set_beidou_spp_signals(sig.B1I, sig.B2I)
+    with pytest.raises(ValueError):
+        eph.set_beidou_spp_signals(sig.B1I, sig.B1I)
+
+    group = sidereon.BroadcastGroupDelays.beidou(1.0e-8, -2.0e-8)
+    assert group.beidou_ionosphere_free_delay_m(sig.B1I, sig.B1I) is None
+    delay_if = group.beidou_ionosphere_free_delay_m(sig.B1I, sig.B2I)
+    assert delay_if is not None and math.isfinite(delay_if)
+
+    obs = sidereon.parse_rinex_obs(
+        (FIXTURES / "obs/ESBC00DNK_R_20201770000_01D_30S_MO_120epoch.rnx").read_text()
+    )
+    first_policy = sidereon.SignalPolicy(
+        [
+            (sidereon.GnssSystem.GPS, ["C1C"]),
+            (sidereon.GnssSystem.GALILEO, ["C1C"]),
+            (sidereon.GnssSystem.BEIDOU, ["C2I"]),
+        ]
+    )
+    options = sidereon.RinexSppOptions(
+        signal_policy=first_policy,
+        corrections=sidereon.SppCorrections(ionosphere=False, troposphere=True),
+    )
+    epochs = sidereon.spp_inputs_from_rinex_obs(eph, obs, options)
+    seed = floats(fixture["seed_m"])
+
+    f_l1 = sidereon.carrier_frequency_hz(
+        sidereon.GnssSystem.GPS, sidereon.CarrierBand.L1
+    )
+    f_l2 = sidereon.carrier_frequency_hz(
+        sidereon.GnssSystem.GPS, sidereon.CarrierBand.L2
+    )
+    f_e5b = sidereon.carrier_frequency_hz(
+        sidereon.GnssSystem.GALILEO, sidereon.CarrierBand.E5B
+    )
+    f_b1i = sig.B1I.frequency_hz
+    f_b2i = sig.B2I.frequency_hz
+    freqs = {"G": (f_l1, f_l2), "E": (f_l1, f_e5b), "C": (f_b1i, f_b2i)}
+
+    beidou_checked = 0
+    for case in fixture["cases"][:12]:
+        epoch_in = epochs[case["epoch"]]
+        t = epoch_in.t_rx_j2000_s
+        whole = int(math.trunc(t))
+        receive_epoch = sidereon.RtklibEpoch(whole, t - whole)
+        placement = {}
+        raw_obs = []
+        corrected_obs = []
+        used = []
+        for row in case["observations"]:
+            sat = row["sat"]
+            p1, p2 = floats(row["raw"])
+            f1, f2 = freqs[sat[0]]
+            gamma = (f1 / f2) ** 2
+            combined = (p2 - gamma * p1) / (1.0 - gamma)
+            code = hex_to_f64(row["code"])
+            if sat.startswith("C"):
+                corrected = eph.beidou_ionosphere_free_code_at(
+                    sat, receive_epoch, p1, p2
+                )
+                if corrected is not None:
+                    assert_bits(corrected, row["code"])
+                    beidou_checked += 1
+                else:
+                    assert not row["used"]
+                    corrected = code
+            else:
+                corrected = combined
+                assert_bits(corrected, row["code"])
+            placement[sat] = p1
+            raw_obs.append(sidereon.SppObservation(sat, combined))
+            corrected_obs.append(sidereon.SppObservation(sat, corrected))
+            if row["used"]:
+                used.append(sat)
+
+        def _cfg(obs_list, ep=epoch_in):
+            return sidereon.SppConfig(
+                obs_list,
+                ep.t_rx_j2000_s,
+                ep.t_rx_second_of_day_s,
+                ep.day_of_year,
+                [seed[0], seed[1], seed[2], 0.0],
+                corrections=sidereon.SppCorrections(ionosphere=False, troposphere=True),
+                with_geodetic=False,
+                pseudorange_code=sidereon.PseudorangeCode.IONOSPHERE_FREE,
+            )
+
+        corrected_opts = sidereon.SppPlacementOptions(
+            placement, beidou_if_bias_corrected=True
+        )
+        assert corrected_opts.beidou_if_bias_corrected
+        assert corrected_opts.pseudoranges_m == placement
+        solved = sidereon.solve_with_placement_pseudoranges(
+            eph, _cfg(corrected_obs), corrected_opts
+        )
+        assert_array_bits(solved.position, case["position_m"])
+        assert solved.used_sats == used
+
+        uncorrected_opts = sidereon.SppPlacementOptions(
+            placement, beidou_if_bias_corrected=False
+        )
+        normal = sidereon.solve_with_placement_pseudoranges(
+            eph, _cfg(raw_obs), uncorrected_opts
+        )
+        assert normal.used_sats == used
+    assert beidou_checked > 0
+
+    with pytest.raises(ValueError):
+        sidereon.SppPlacementOptions({"BAD99": 2e7})
+
+
+def test_plate_motion_catalog_velocities_and_epoch_transforms():
+    model = sidereon.PlateMotionModel
+    plate_cls = sidereon.TectonicPlate
+
+    assert len(sidereon.ITRF2014_PMM_POLES) == 11
+    assert len(sidereon.ITRF2020_PMM_POLES) == 13
+    assert len(sidereon.plate_motion_poles(model.ITRF2014_PMM)) == 11
+    assert len(sidereon.plate_motion_poles(model.ITRF2020_PMM)) == 13
+    assert len(sidereon.plate_motion_poles(model.ITRF2020_PMM_ROTATION_ONLY)) == 13
+    assert sidereon.plate_motion_origin_rate_bias(model.ITRF2014_PMM) is None
+    assert (
+        sidereon.plate_motion_origin_rate_bias(model.ITRF2020_PMM_ROTATION_ONLY) is None
+    )
+    bias = sidereon.plate_motion_origin_rate_bias(model.ITRF2020_PMM)
+    assert bias is not None
+    np.testing.assert_array_equal(
+        bias.translation_mm_per_year.view(np.uint64),
+        sidereon.ITRF2020_PMM_ORIGIN_RATE_BIAS.translation_mm_per_year.view(np.uint64),
+    )
+    assert bias.translation_sigma_mm_per_year.shape == (3,)
+    assert bias.translation_m_per_year.shape == (3,)
+    assert bias.provenance
+
+    assert plate_cls.from_name("ANTA") == plate_cls.ANTARCTICA
+    assert plate_cls.from_name("Australia") == plate_cls.AUSTRALIA
+    assert plate_cls.from_name("NO_SUCH_PLATE") is None
+    assert plate_cls.AUSTRALIA.code == "AUST"
+    assert plate_cls.AUSTRALIA.name == "Australia"
+    assert model.ITRF2014_PMM.reference_frame == sidereon.TerrestrialFrame.ITRF2014
+    assert model.ITRF2020_PMM.reference_frame == sidereon.TerrestrialFrame.ITRF2020
+    assert model.ITRF2020_PMM.provenance
+
+    assert sidereon.plate_rotation_pole(plate_cls.CARIBBEAN, model.ITRF2014_PMM) is None
+    pole = sidereon.plate_rotation_pole(plate_cls.AUSTRALIA, model.ITRF2020_PMM)
+    assert pole is not None
+    assert pole.plate == plate_cls.AUSTRALIA
+    assert pole.model == model.ITRF2020_PMM
+    assert pole.site_count > 0
+    assert pole.angular_rate_deg_per_myr > 0.0
+    assert pole.omega_mas_per_year.shape == (3,)
+    assert pole.omega_rad_per_year.shape == (3,)
+    assert pole.helmert_rates().rotation_mas_per_year.shape == (3,)
+
+    # Same-frame transform_between_epochs matches PROJ fixture bits.
+    cases = load("frame_catalog/plate_motion_proj.json")["cases"]
+    model_map = {
+        "ITRF2014-PMM": (model.ITRF2014_PMM, sidereon.TerrestrialFrame.ITRF2014),
+        "ITRF2020-PMM": (model.ITRF2020_PMM, sidereon.TerrestrialFrame.ITRF2020),
+        "ITRF2020-PMM-rotation-only": (
+            model.ITRF2020_PMM_ROTATION_ONLY,
+            sidereon.TerrestrialFrame.ITRF2020,
+        ),
+    }
+    for case in cases[:6]:
+        m, frame = model_map[case["model"]]
+        plate = plate_cls.from_name(case["plate"])
+        pos = np.array(floats(case["input_bits"]))
+        dt = case["to_epoch_year"] - case["from_epoch_year"]
+        vel = sidereon.plate_velocity(pos, plate, m)
+        enu = sidereon.plate_velocity_enu(pos, plate, m)
+        disp = sidereon.plate_displacement(
+            pos, plate, m, case["from_epoch_year"], case["to_epoch_year"]
+        )
+        np.testing.assert_allclose(np.linalg.norm(enu), np.linalg.norm(vel), rtol=1e-14)
+        np.testing.assert_allclose(disp, vel * dt, rtol=1e-13, atol=1e-15)
+        state = sidereon.transform_between_epochs(
+            pos,
+            frame,
+            case["from_epoch_year"],
+            frame,
+            case["to_epoch_year"],
+            plate,
+            m,
+        )
+        assert_array_bits(state.position_m, case["output_bits"])
+        assert state.velocity_m_per_year is not None
+        vel_target = sidereon.plate_velocity(state.position_m, plate, m)
+        np.testing.assert_array_equal(
+            state.velocity_m_per_year.view(np.uint64), vel_target.view(np.uint64)
+        )
+
+    cross = sidereon.transform_between_epochs(
+        np.array([4_075_580.0, 931_854.0, 4_801_568.0]),
+        sidereon.TerrestrialFrame.ITRF2014,
+        2010.0,
+        sidereon.TerrestrialFrame.ITRF2020,
+        2025.0,
+        plate_cls.EURASIA,
+        model.ITRF2020_PMM,
+    )
+    assert cross.position_m.shape == (3,)
+    assert np.all(np.isfinite(cross.position_m))
+
+    with pytest.raises(ValueError):
+        sidereon.plate_velocity(
+            np.array([4_075_580.0, 931_854.0, 4_801_568.0]),
+            plate_cls.CARIBBEAN,
+            model.ITRF2014_PMM,
+        )
+    with pytest.raises(ValueError):
+        sidereon.plate_displacement(
+            np.array([float("nan"), 0.0, 0.0]),
+            plate_cls.EURASIA,
+            model.ITRF2020_PMM,
+            2010.0,
+            2020.0,
+        )
+
+
+def test_igs_erp_restoration_conversions_and_errors():
+    jpl = sidereon.IgsErpFile.parse_bytes(
+        (FIXTURES / "igs_erp/jpl10007.erp").read_bytes()
+    )
+    assert jpl.has_zonal_tides_removed
+    assert jpl.header.ut1_convention == sidereon.ErpUt1Convention.UT1R_MINUS_UTC
+    assert jpl.header.lod_convention == sidereon.ErpLodConvention.LODR
+    assert jpl.records[0].correlations is not None
+
+    # Default policy refuses regularized UT1R/LODR series with typed detail.
+    for action in (
+        lambda: jpl.evaluate_at_utc_mjd(51245.0),
+        lambda: jpl.to_iers2010_eop_samples(),
+        lambda: jpl.to_iers2010_provider(),
+    ):
+        with pytest.raises(sidereon.ErpError) as err:
+            action()
+        assert err.value.detail["kind"] == "zonal_tides_removed"
+        assert err.value.detail["ut1"] == sidereon.ErpUt1Convention.UT1R_MINUS_UTC
+        assert err.value.detail["lod"] == sidereon.ErpLodConvention.LODR
+
+    restored = jpl.restore_zonal_tides()
+    assert not restored.has_zonal_tides_removed
+    assert restored.header.ut1_convention == sidereon.ErpUt1Convention.UT1_MINUS_UTC
+    assert restored.header.lod_convention == sidereon.ErpLodConvention.LOD
+    val_restored = restored.evaluate_at_utc_mjd(51245.5)
+    val_policy = jpl.evaluate_at_utc_mjd(
+        51245.5,
+        options=sidereon.ErpEvalOptions(
+            zonal_tide_policy=sidereon.ErpZonalTidePolicy.RESTORE_IERS2010
+        ),
+    )
+    assert val_policy.zonal_tides_restored
+    assert bits(val_restored.ut1_minus_utc_s) == bits(val_policy.ut1_minus_utc_s)
+    assert bits(val_restored.lod_s_d) == bits(val_policy.lod_s_d)
+
+    samples = jpl.to_iers2010_eop_samples(sidereon.ErpZonalTidePolicy.RESTORE_IERS2010)
+    assert len(samples) == len(jpl.records) - 1
+    assert samples[0].mjd_utc == 51245
+    provider = jpl.to_iers2010_provider(sidereon.ErpZonalTidePolicy.RESTORE_IERS2010)
+    orient = provider.orientation_at_utc_mjd(51245, 43_200.0)
+    assert orient.gcrf_to_itrf_matrix().shape == (3, 3)
+
+    pm_samples = jpl.to_polar_motion_samples()
+    assert len(pm_samples) == len(jpl.records)
+    pm_provider = sidereon.PolarMotionSeriesEarthOrientationProvider(pm_samples)
+    assert (
+        pm_provider.orientation_at_tdb_seconds(pm_samples[1].epoch_tdb_seconds)
+        is not None
+    )
+
+    igs = sidereon.IgsErpFile.parse(
+        (FIXTURES / "igs_erp/IGS0OPSFIN_20240350000_07D_01D_ERP.ERP").read_text()
+    )
+    assert not igs.has_zonal_tides_removed
+    assert len(igs.to_iers2010_eop_samples()) == len(igs.records) - 1
+    assert (
+        igs.to_iers2010_provider().orientation_at_utc_mjd(60345, 43_200.0) is not None
+    )
+
+    with pytest.raises(sidereon.ErpError) as empty_err:
+        sidereon.IgsErpFile.parse("")
+    assert empty_err.value.detail["kind"] == "empty_input"
+
+    with pytest.raises(sidereon.ErpError) as utf8_err:
+        sidereon.IgsErpFile.parse_bytes(b"\xff\xfe")
+    assert utf8_err.value.detail["kind"] == "invalid_utf8"
+
+    with pytest.raises(sidereon.ErpError) as oob_err:
+        igs.evaluate_at_utc_mjd(
+            50000.0,
+            options=sidereon.ErpEvalOptions(
+                out_of_range_policy=sidereon.ErpOutOfRangePolicy.STRICT
+            ),
+        )
+    assert oob_err.value.detail["kind"] == "out_of_coverage"
+    assert oob_err.value.detail["requested_mjd"] == 50000.0
+
+    with pytest.raises(sidereon.ErpError) as bad_err:
+        sidereon.IgsErpFile.parse(
+            "version 2\n"
+            "  MJD Xpole Ypole UT1-UTC LOD\n"
+            '      10**-6" 10**-6" .1us .1us/d\n'
+            "60344.50 bad 225125 31770 -29\n"
+        )
+    assert bad_err.value.detail["kind"] in ("malformed_line", "malformed_field")
+
+
+def test_gnss_almanac_construction_health_rollover_and_errors():
+    assert sidereon.resolve_week_rollover(0, 2047, 1024) == 2048
+    assert sidereon.resolve_week_rollover(1023, 2048, 1024) == 2047
+    assert sidereon.resolve_week_rollover(402, 2450, 1024) == 2450
+    assert sidereon.resolve_week_rollover(2450, 2000, 1024) == 2450
+
+    gps_ok = sidereon.GpsAlmanacHealth.decode(0x00)
+    assert gps_ok.all_ok and not gps_ok.satellite_absent and gps_ok.raw == 0
+    gps_absent = sidereon.GpsAlmanacHealth.decode(0x3F)
+    assert not gps_absent.all_ok and gps_absent.satellite_absent
+
+    qzss_ok = sidereon.QzssAlmanacHealth.decode(0x00)
+    assert qzss_ok.l1ca_healthy and qzss_ok.l2c_healthy and qzss_ok.l5_healthy
+    qzss_off = sidereon.QzssAlmanacHealth.decode(0x1F)
+    assert not qzss_off.l1ca_healthy and not qzss_off.l5_healthy
+
+    qzss_opts = sidereon.AlmanacParseOptions(
+        default_system=sidereon.GnssSystem.QZSS, auto_detect_qzss_prns=True
+    )
+    qzss_alm = sidereon.GnssAlmanac.parse_yuma(
+        (FIXTURES / "gnss_almanac/qzss_q2024155.alm").read_bytes(),
+        2317,
+        options=qzss_opts,
+    )
+    assert qzss_alm.records
+    q_rec = qzss_alm.records[0]
+    assert q_rec.qzss_health() is not None
+    assert q_rec.gps_health() is None
+    assert q_rec.health_status() in (
+        sidereon.AlmanacHealth.HEALTHY,
+        sidereon.AlmanacHealth.PARTIALLY_HEALTHY,
+        sidereon.AlmanacHealth.UNHEALTHY,
+    )
+
+    combined_alm = sidereon.GnssAlmanac.parse_yuma(
+        (FIXTURES / "gnss_almanac/qzss_qg2024155.alm").read_bytes(), 2317
+    )
+    g_rec = combined_alm.record("G02")
+    assert g_rec is not None and g_rec.gps_health() is not None
+
+    constructed_rec = sidereon.AlmanacRecord(
+        "G01",
+        2450,
+        405_504.0,
+        health=0,
+        svn=63,
+        ura=0,
+        satellite_config=1,
+        eccentricity=0.005,
+        inclination_rad=0.96,
+        omega_dot_rad_s=-8.0e-9,
+        sqrt_a_m_sqrt=5153.6,
+        omega0_rad=1.2,
+        argument_of_perigee_rad=0.4,
+        mean_anomaly_rad=0.8,
+        af0_s=1.0e-5,
+        af1_s_s=1.0e-11,
+    )
+    assert constructed_rec.is_all_signals_healthy()
+    assert constructed_rec.health_status() == sidereon.AlmanacHealth.HEALTHY
+    toa = constructed_rec.toa_instant()
+    state = constructed_rec.satellite_state_at(toa)
+    pos = constructed_rec.position_ecef_at(toa)
+    np.testing.assert_array_equal(
+        pos.view(np.uint64), state.position_ecef_m.view(np.uint64)
+    )
+
+    almanac = sidereon.GnssAlmanac(
+        sidereon.AlmanacFormat.YUMA, [constructed_rec], title="SYNTHETIC.ALM"
+    )
+    assert almanac.format == sidereon.AlmanacFormat.YUMA
+    assert almanac.title == "SYNTHETIC.ALM"
+    yuma_text = almanac.to_yuma(
+        options=sidereon.AlmanacWriteOptions(week_modulo_1024=False)
+    )
+    reparsed = sidereon.GnssAlmanac.parse_yuma(yuma_text, toa)
+    assert reparsed.record("G01").week == 2450
+    sem_text = almanac.to_sem("SYNTHETIC.ALM")
+    assert sidereon.GnssAlmanac.parse_sem(sem_text, 2450).record("G01").week == 2450
+
+    with pytest.raises(sidereon.AlmanacError) as empty_err:
+        sidereon.GnssAlmanac.parse_yuma("", 2450)
+    assert empty_err.value.detail["kind"] == "empty_input"
+
+    with pytest.raises(sidereon.AlmanacError) as utf8_err:
+        sidereon.GnssAlmanac.parse_sem(b"\xff\xfe", 2450)
+    assert utf8_err.value.detail["kind"] == "invalid_utf8"
+
+    with pytest.raises(sidereon.AlmanacError) as orbit_err:
+        sidereon.AlmanacRecord("G01", 2450, float("nan"))
+    assert orbit_err.value.detail["kind"] == "invalid_orbit"
+
+    pre_gps = sidereon.ClockInstant.from_nanos(
+        sidereon.TimeScale.GPST, -900_000_000 * 1_000_000_000
+    )
+    with pytest.raises(sidereon.AlmanacError) as ref_err:
+        sidereon.GnssAlmanac.parse_yuma(yuma_text, pre_gps)
+    assert ref_err.value.detail["kind"] == "invalid_reference_time"
+
+    with pytest.raises(sidereon.AlmanacError) as sem_err:
+        sidereon.GnssAlmanac(sidereon.AlmanacFormat.SEM, []).to_sem("EMPTY.ALM")
+    assert sem_err.value.detail["kind"] == "invalid_sem_write"
+
+
+def test_geodesic_polygon_with_holes_and_ellipsoid_errors():
+    outer = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)]
+    hole = [(2.0, 2.0), (2.0, 8.0), (8.0, 8.0), (8.0, 2.0)]
+    outer_res = sidereon.geodesic_polygon_area_perimeter(outer)
+    hole_res = sidereon.geodesic_polygon_area_perimeter(hole)
+    holed = sidereon.geodesic_polygon_with_holes_area_perimeter(outer, [hole])
+    assert holed.hole_count == 1
+    assert bits(holed.exterior_area_m2) == bits(outer_res.area_m2)
+    assert bits(holed.holes_area_m2) == bits(hole_res.area_m2)
+    assert bits(holed.area_m2) == bits(outer_res.area_m2 - hole_res.area_m2)
+    assert math.isclose(
+        holed.perimeter_m, outer_res.perimeter_m + hole_res.perimeter_m, rel_tol=1e-15
+    )
+
+    grs80 = sidereon.GeodesicEllipsoid.grs80()
+    holed_grs80 = grs80.polygon_with_holes_area_perimeter(
+        outer,
+        [hole],
+        options=sidereon.GeodesicPolygonOptions(reverse=True, signed=False),
+    )
+    assert holed_grs80.hole_count == 1 and holed_grs80.area_m2 > 0.0
+
+    sphere = sidereon.GeodesicEllipsoid.sphere(6_371_000.0)
+    direct = sphere.direct(0.0, 0.0, 90.0, 100_000.0)
+    assert math.isclose(direct.s12_m, 100_000.0, rel_tol=1e-12)
+
+    with pytest.raises(sidereon.GeodesicError):
+        sidereon.GeodesicEllipsoid(0.0, 0.0)
+
+
+def test_eop_time_scales_interpolation_polar_motion_and_errors():
+    root = FIXTURES / "eop"
+    table = sidereon.parse_finals2000a(
+        (root / "finals2000A_all_excerpt.txt").read_bytes()
+    )
+    leaps = sidereon.parse_leap_seconds_list(
+        (root / "iers_leap-seconds.list").read_bytes()
+    )
+    opts = sidereon.FinalsConversionOptions(include_predictions=False)
+    tables = table.to_time_tables(leaps, options=opts)
+
+    inst = sidereon.Instant.from_utc(2016, 12, 30, 6, 0, 0.0)
+    scales_inst = inst.time_scales_with_tables(tables)
+    scales_direct = tables.from_scale(sidereon.TimeScale.UTC, 2016, 12, 30, 6, 0, 0.0)
+    assert scales_inst.tt_jd_split == scales_direct.tt_jd_split
+    assert scales_inst.ut1_jd_split == scales_direct.ut1_jd_split
+    assert bits(scales_inst.gast_radians()) == bits(scales_direct.gast_radians())
+
+    before, after = table.bracket_iers2010_samples(57753, options=opts)
+    ut1_a, pm_a = sidereon.Iau2006Rotation.interpolate_eop_utc(
+        [2457753.5, 0.5], before, after
+    )
+    ut1_b, pm_b = sidereon.Iau2006Rotation.interpolate_eop_utc_with_leap_seconds(
+        [2457753.5, 0.5], before, after, leaps
+    )
+    assert bits(ut1_a) == bits(ut1_b)
+    assert bits(pm_a.xp_rad) == bits(pm_b.xp_rad)
+    assert bits(pm_a.yp_rad) == bits(pm_b.yp_rad)
+
+    pm_provider = table.to_polar_motion_provider(leaps, options=opts)
+    pm_samples = table.to_polar_motion_samples(leaps, options=opts)
+    manual_provider = sidereon.PolarMotionSeriesEarthOrientationProvider(
+        pm_samples
+    ).with_time_tables(tables)
+    tdb_s = pm_samples[1].epoch_tdb_seconds
+    o_a = pm_provider.orientation_at_tdb_seconds(tdb_s)
+    o_b = manual_provider.orientation_at_tdb_seconds(tdb_s)
+    np.testing.assert_array_equal(
+        o_a.gcrf_to_itrf_matrix().view(np.uint64),
+        o_b.gcrf_to_itrf_matrix().view(np.uint64),
+    )
+    ctx = sidereon.PropagationContext().with_polar_motion_provider(pm_provider)
+    assert ctx.ut1_departure() is None
+
+    expired = sidereon.parse_leap_seconds_list(
+        (root / "nist_leap-seconds_expired.list").read_bytes()
+    )
+    assert expired.expires_mjd is not None
+    assert expired.is_expired_at_mjd(expired.expires_mjd + 10)
+    assert expired.expiration_status_at_mjd(expired.expires_mjd + 10).days_expired == 10
+
+    with pytest.raises(sidereon.EopFileError) as empty_err:
+        sidereon.parse_finals2000a(b"")
+    assert empty_err.value.detail["kind"] == "empty"
+
+    with pytest.raises(sidereon.EopFileError) as utf8_err:
+        sidereon.parse_eop_20_c04(b"\xff\xfe")
+    assert utf8_err.value.detail["kind"] == "not_utf8"
+
+    with pytest.raises(sidereon.EopFileError) as csum_err:
+        sidereon.parse_leap_seconds_list(b"2272060800\t10\n")
+    assert csum_err.value.detail["kind"] == "missing_checksum"
+
+    raw_leaps = (root / "iers_leap-seconds.list").read_bytes()
+    tampered = raw_leaps.replace(b"#h\t", b"#h\t00000000 ", 1)
+    if tampered == raw_leaps:
+        tampered = raw_leaps.replace(b"#h ", b"#h 00000000 ", 1)
+    with pytest.raises(sidereon.EopFileError) as mismatch_err:
+        sidereon.parse_leap_seconds_list(tampered)
+    assert mismatch_err.value.detail["kind"] in ("checksum_mismatch", "malformed_line")
+
+
+def test_eckstein_hechler_mean_and_osculating_published_terms():
+    gravity = sidereon.ZonalHarmonics.earth()
+    mean = sidereon.CircularElements(
+        7078.137, 0.0008, 0.0018, math.radians(30.0), 0.5, 0.3
+    )
+    prop = sidereon.EcksteinHechlerPropagator.from_mean_elements(
+        0.0, mean, gravity, terms=sidereon.EcksteinHechlerTerms.PUBLISHED
+    )
+    assert prop.terms == sidereon.EcksteinHechlerTerms.PUBLISHED
+
+    state0 = prop.propagate(0.0)
+    np.testing.assert_allclose(
+        state0.position_km,
+        [5.068_788_815_706_584e3, 4.809_657_260_505_683e3, 1.033_190_567_523_701e3],
+        atol=5e-8,
+        rtol=0.0,
+    )
+    state10 = prop.propagate(864_000.0)
+    np.testing.assert_allclose(
+        state10.position_km,
+        [4.208_315_307_420_728e3, 4.486_463_209_531_304e3, 3.476_206_934_579_042e3],
+        atol=5e-8,
+        rtol=0.0,
+    )
+
+    osc0 = sidereon.eckstein_hechler_osculating_elements_with_terms(
+        mean, gravity, sidereon.EcksteinHechlerTerms.PUBLISHED
+    )
+    osc_pos, osc_vel = osc0.to_cartesian(gravity.mu_km3_s2)
+    osc_state = sidereon.CartesianState(0.0, osc_pos, osc_vel)
+    conv_opts = sidereon.MeanConversionOptions(1.0e-13, 100)
+    recovered = sidereon.eckstein_hechler_mean_elements_with_terms(
+        osc_state, gravity, conv_opts, sidereon.EcksteinHechlerTerms.PUBLISHED
+    )
+    assert abs(recovered.elements.a_km - mean.a_km) < 1e-9
+    d_lat = abs(
+        recovered.elements.mean_latitude_argument_rad - mean.mean_latitude_argument_rad
+    )
+    assert d_lat < 1e-12
+
+    orekit_explicit = sidereon.eckstein_hechler_mean_elements_with_terms(
+        osc_state, gravity, conv_opts, sidereon.EcksteinHechlerTerms.OREKIT
+    )
+    orekit_default = sidereon.eckstein_hechler_mean_elements(
+        osc_state, gravity, conv_opts
+    )
+    assert bits(orekit_explicit.elements.mean_latitude_argument_rad) == bits(
+        orekit_default.elements.mean_latitude_argument_rad
+    )
+    assert bits(recovered.elements.mean_latitude_argument_rad) != bits(
+        orekit_default.elements.mean_latitude_argument_rad
+    )
+
+    from_osc = sidereon.EcksteinHechlerPropagator(
+        osc_state, gravity, conv_opts, terms=sidereon.EcksteinHechlerTerms.PUBLISHED
+    )
+    assert from_osc.terms == sidereon.EcksteinHechlerTerms.PUBLISHED
+    np.testing.assert_allclose(
+        from_osc.propagate(864_000.0).position_km, state10.position_km, atol=1e-7
+    )
+
+
+def test_tca_catalog_screening_options_and_satellite_errors():
+    document = load("skyfield_catalog_tca.json")
+    data = (FIXTURES / document["catalog"]).read_text()
+    valid_entries = [
+        sidereon.TcaCatalogEntry.from_tle(named.name, named.tle)
+        for named in sidereon.parse_tle_file(
+            data, opsmode=sidereon.OpsMode.IMPROVED
+        ).satellites
+    ]
+    start_jd = floats(document["start"])
+    end_jd = floats(document["end"])
+
+    opts = sidereon.TcaCatalogScreeningOptions(
+        coarse_step_seconds=60.0,
+        time_tolerance_seconds=0.01,
+        max_grid_memory_bytes=65_536,
+    )
+    assert opts.coarse_step_seconds == 60.0
+    assert opts.time_tolerance_seconds == 0.01
+    assert opts.max_grid_memory_bytes == 65_536
+    serial = sidereon.screen_tca_catalog_serial(
+        valid_entries, start_jd, end_jd, document["threshold_km"], options=opts
+    )
+    parallel = sidereon.screen_tca_catalog_parallel(
+        valid_entries, start_jd, end_jd, document["threshold_km"], options=opts
+    )
+    assert serial.stats.time_tiles >= 1
+    assert len(serial.hits) == len(parallel.hits)
+    for a, b in zip(serial.hits, parallel.hits, strict=True):
+        assert (a.primary_index, a.secondary_index) == (
+            b.primary_index,
+            b.secondary_index,
+        )
+        assert bits(a.candidate.miss_distance_km) == bits(b.candidate.miss_distance_km)
+
+    # Append a fast-decaying satellite entry; valid hits still succeed.
+    decaying_elements = sidereon.TleElements(
+        "99999",
+        "U",
+        "24001A",
+        20,
+        1.0,
+        0.0,
+        0.0,
+        None,
+        0.5,
+        None,
+        0,
+        1,
+        51.6,
+        0.0,
+        0.001,
+        0.0,
+        0.0,
+        16.4,
+        1,
+    ).to_element_set()
+    bad_entry = sidereon.TcaCatalogEntry("DECAYED_SAT", decaying_elements)
+    with_bad = sidereon.screen_tca_catalog_serial(
+        [*valid_entries, bad_entry],
+        start_jd,
+        end_jd,
+        document["threshold_km"],
+    )
+    assert len(with_bad.errors) == 1
+    err = with_bad.errors[0]
+    assert err.index == len(valid_entries)
+    assert err.name == "DECAYED_SAT"
+    assert err.kind == "sgp4"
+    assert err.code is not None
+    assert err.message
+    assert len(with_bad.hits) == len(document["hits"])
+
+
+def test_relpos_hydrostatic_troposphere_toggle_in_solve():
+    data = load("rtk/relpos/wtzz_static.json")
+
+    def _epoch_time(parts):
+        return sidereon.RtklibEpoch(parts[0] - 946_728_000, hex_to_f64(parts[1]))
+
+    def _obs(row, states, i):
+        system, prn = sidereon.rtklib_satellite_system(row["sat"])
+        receiver = (
+            sidereon.RelposReceiver.ROVER
+            if row["rcv"] == 1
+            else sidereon.RelposReceiver.BASE
+        )
+        pad = [0] * (3 - len(row["code"]))
+        return sidereon.RelposObservation(
+            system,
+            prn,
+            receiver,
+            _epoch_time(row["time"]),
+            codes=row["code"] + pad,
+            lli=row["lli"] + pad,
+            frequency_hz=list(floats(row["freq"])) + pad,
+            carrier_phase_cycles=list(floats(row["L"])) + pad,
+            pseudorange_m=list(floats(row["P"])) + pad,
+            satellite_position_m=list(floats(states["rs"][i][:3])),
+            satellite_clock_s=hex_to_f64(states["dts"][i]),
+            ephemeris_variance_m2=hex_to_f64(states["var"][i]),
+            satellite_health=states["svh"][i],
+        )
+
+    def _make_epoch(record):
+        spp = record["spp"]
+        azel = list(floats(spp["azel"]))
+        fix = sidereon.RelposRoverFix(
+            bool(spp["result"]),
+            _epoch_time(spp["time"]),
+            list(floats(spp["rr"][:3])),
+            status=sidereon.RelposStatus.from_rtklib_code(spp["status"]),
+            satellites=spp["ns"],
+            ratio=struct.unpack(">f", bytes.fromhex(spp["ratio"]))[0],
+            azimuth_elevation_rad=list(zip(azel[::2], azel[1::2], strict=True)),
+        )
+        return sidereon.RelposEpoch(
+            [_obs(r, record["satposs"], i) for i, r in enumerate(record["obs"])],
+            fix,
+        )
+
+    def _make_opts(hydrostatic):
+        return sidereon.RelposOptions(
+            mode=sidereon.RelposMode.STATIC,
+            dynamics=False,
+            frequencies=1,
+            systems=[sidereon.GnssSystem.GPS],
+            beidou_ambiguities=False,
+            glonass_ambiguity_mode=sidereon.RelposGlonassAmbiguityMode.OFF,
+            ambiguity_mode=sidereon.RelposAmbiguityMode.FIX_AND_HOLD,
+            base_ecef_m=[4075580.3566, 931854.0647, 4801568.3343],
+            elevation_mask_rad=math.radians(10.0),
+            solid_earth_tide=False,
+            hydrostatic_troposphere=hydrostatic,
+            antenna_offset_enu_m=[
+                [list(floats(v)) for v in rows[:3]] for rows in data["antenna_offset"]
+            ],
+            antenna_delta_enu_m=[list(floats(v)) for v in data["antenna_delta"]],
+        )
+
+    epochs = [_make_epoch(rec) for rec in data["epochs"][:6]]
+    with_trop = sidereon.RtklibRelpos(_make_opts(True))
+    without_trop = sidereon.RtklibRelpos(_make_opts(False))
+    differs = False
+    for epoch, rec in zip(epochs, data["epochs"][:6], strict=True):
+        assert with_trop.update(epoch) is bool(rec["result"])
+        assert without_trop.update(epoch) is bool(rec["result"])
+        assert_array_bits(with_trop.position_ecef_m, rec["rr"])
+        assert np.all(np.isfinite(without_trop.position_ecef_m))
+        if not np.array_equal(
+            np.asarray(with_trop.position_ecef_m, dtype=np.float64).view(np.uint64),
+            np.asarray(without_trop.position_ecef_m, dtype=np.float64).view(np.uint64),
+        ):
+            differs = True
+    assert differs
