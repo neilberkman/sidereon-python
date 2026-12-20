@@ -8,6 +8,9 @@ use sidereon::passes::UtcInstant;
 use sidereon_core::astro::almanac as core;
 use sidereon_core::astro::frames::transforms::GeodeticStationKm;
 
+use sidereon_core::astro::time::JulianDateSplit;
+
+use crate::frames::PyJulianDate;
 use crate::spk::PySpk;
 use crate::SidereonError;
 
@@ -618,5 +621,297 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(planetary_events, m)?)?;
     m.add_function(wrap_pyfunction!(meridian_transits, m)?)?;
     m.add_function(wrap_pyfunction!(lunar_solar_eclipses, m)?)?;
+    m.add_class::<PyAlmanacTimeScale>()?;
+    m.add_class::<PySeasonEventJd>()?;
+    m.add_class::<PyMoonPhaseEventJd>()?;
+    m.add_class::<PyEclipseEventJd>()?;
+    m.add_function(wrap_pyfunction!(moon_phase_deg_jd, m)?)?;
+    m.add_function(wrap_pyfunction!(seasons_jd, m)?)?;
+    m.add_function(wrap_pyfunction!(moon_phases_jd, m)?)?;
+    m.add_function(wrap_pyfunction!(lunar_solar_eclipses_jd, m)?)?;
     Ok(())
+}
+
+/// Dynamical time scale of a split Julian date.
+#[pyclass(module = "sidereon._sidereon", name = "AlmanacTimeScale", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PyAlmanacTimeScale {
+    TT,
+    TDB,
+}
+
+impl From<PyAlmanacTimeScale> for core::AlmanacTimeScale {
+    fn from(scale: PyAlmanacTimeScale) -> Self {
+        match scale {
+            PyAlmanacTimeScale::TT => Self::Tt,
+            PyAlmanacTimeScale::TDB => Self::Tdb,
+        }
+    }
+}
+
+impl TryFrom<core::AlmanacTimeScale> for PyAlmanacTimeScale {
+    type Error = PyErr;
+
+    fn try_from(scale: core::AlmanacTimeScale) -> PyResult<Self> {
+        match scale {
+            core::AlmanacTimeScale::Tt => Ok(Self::TT),
+            core::AlmanacTimeScale::Tdb => Ok(Self::TDB),
+            _ => Err(non_exhaustive_variant("AlmanacTimeScale")),
+        }
+    }
+}
+
+fn almanac_jd(date: &PyJulianDate) -> JulianDateSplit {
+    JulianDateSplit {
+        jd_whole: date.whole,
+        fraction: date.fraction,
+    }
+}
+
+fn python_jd(date: JulianDateSplit) -> PyJulianDate {
+    PyJulianDate {
+        whole: date.jd_whole,
+        fraction: date.fraction,
+    }
+}
+
+fn almanac_source(spk: Option<&PySpk>) -> core::EphemerisSource<'_> {
+    spk.map_or(core::EphemerisSource::Analytic, |spk| {
+        core::EphemerisSource::Spk(&spk.inner)
+    })
+}
+
+/// Evaluate the geocentric Moon phase angle in degrees at a split Julian date.
+#[pyfunction]
+#[pyo3(signature = (at, *, scale=PyAlmanacTimeScale::TT, spk=None))]
+fn moon_phase_deg_jd(
+    at: &PyJulianDate,
+    scale: PyAlmanacTimeScale,
+    spk: Option<&PySpk>,
+) -> PyResult<f64> {
+    core::moon_phase_deg_jd(almanac_source(spk), scale.into(), almanac_jd(at))
+        .map_err(to_almanac_err)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "SeasonEventJd", frozen)]
+struct PySeasonEventJd(core::SeasonEventJd);
+
+#[pymethods]
+impl PySeasonEventJd {
+    #[getter]
+    fn time(&self) -> PyJulianDate {
+        python_jd(self.0.time)
+    }
+
+    #[getter]
+    fn scale(&self) -> PyResult<PyAlmanacTimeScale> {
+        self.0.scale.try_into()
+    }
+
+    #[getter]
+    fn kind(&self) -> PyResult<PySeasonKind> {
+        self.0.kind.try_into()
+    }
+}
+
+/// Find events within a split Julian date interval in TT or TDB.
+#[pyfunction]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+fn seasons_jd(
+    start: &PyJulianDate,
+    end: &PyJulianDate,
+    scale: PyAlmanacTimeScale,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    spk: Option<&PySpk>,
+) -> PyResult<Vec<PySeasonEventJd>> {
+    core::seasons_jd(
+        almanac_source(spk),
+        scale.into(),
+        almanac_jd(start),
+        almanac_jd(end),
+        step_seconds,
+        time_tolerance_seconds,
+    )
+    .map(|events| events.into_iter().map(PySeasonEventJd).collect())
+    .map_err(to_almanac_err)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "MoonPhaseEventJd", frozen)]
+struct PyMoonPhaseEventJd(core::MoonPhaseEventJd);
+
+#[pymethods]
+impl PyMoonPhaseEventJd {
+    #[getter]
+    fn time(&self) -> PyJulianDate {
+        python_jd(self.0.time)
+    }
+
+    #[getter]
+    fn scale(&self) -> PyResult<PyAlmanacTimeScale> {
+        self.0.scale.try_into()
+    }
+
+    #[getter]
+    fn kind(&self) -> PyResult<PyMoonPhaseKind> {
+        self.0.kind.try_into()
+    }
+}
+
+/// Find events within a split Julian date interval in TT or TDB.
+#[pyfunction]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+fn moon_phases_jd(
+    start: &PyJulianDate,
+    end: &PyJulianDate,
+    scale: PyAlmanacTimeScale,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    spk: Option<&PySpk>,
+) -> PyResult<Vec<PyMoonPhaseEventJd>> {
+    core::moon_phases_jd(
+        almanac_source(spk),
+        scale.into(),
+        almanac_jd(start),
+        almanac_jd(end),
+        step_seconds,
+        time_tolerance_seconds,
+    )
+    .map(|events| events.into_iter().map(PyMoonPhaseEventJd).collect())
+    .map_err(to_almanac_err)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "EclipseEventJd", frozen)]
+struct PyEclipseEventJd(core::EclipseEventJd);
+
+#[pymethods]
+impl PyEclipseEventJd {
+    #[getter]
+    fn time_maximum(&self) -> PyJulianDate {
+        python_jd(self.0.time_maximum)
+    }
+
+    #[getter]
+    fn scale(&self) -> PyResult<PyAlmanacTimeScale> {
+        self.0.scale.try_into()
+    }
+
+    #[getter]
+    fn kind(&self) -> PyResult<PyEclipseKind> {
+        self.0.kind.try_into()
+    }
+
+    #[getter]
+    fn magnitude(&self) -> f64 {
+        self.0.magnitude
+    }
+
+    #[getter]
+    fn moon_latitude_deg(&self) -> f64 {
+        self.0.moon_latitude_deg
+    }
+
+    #[getter]
+    fn gamma(&self) -> f64 {
+        self.0.gamma
+    }
+
+    #[getter]
+    fn uncertain(&self) -> bool {
+        self.0.uncertain
+    }
+}
+
+/// Find events within a split Julian date interval in TT or TDB.
+#[pyfunction]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+fn lunar_solar_eclipses_jd(
+    start: &PyJulianDate,
+    end: &PyJulianDate,
+    scale: PyAlmanacTimeScale,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    spk: Option<&PySpk>,
+) -> PyResult<Vec<PyEclipseEventJd>> {
+    core::lunar_solar_eclipses_jd(
+        almanac_source(spk),
+        scale.into(),
+        almanac_jd(start),
+        almanac_jd(end),
+        step_seconds,
+        time_tolerance_seconds,
+    )
+    .map(|events| events.into_iter().map(PyEclipseEventJd).collect())
+    .map_err(to_almanac_err)
+}
+
+#[cfg(all(test, feature = "test-harness"))]
+mod split_date_tests {
+    use super::*;
+
+    #[test]
+    fn split_date_almanac_matches_de421_bits() {
+        let root = std::env::var_os("SIDEREON_CORE_FIXTURES")
+            .map(std::path::PathBuf::from)
+            .expect("SIDEREON_CORE_FIXTURES must name the engine fixtures");
+        let data = std::fs::read(root.join("almanac/almanac_de421.spk")).unwrap();
+        let spk = PySpk {
+            inner: sidereon_core::astro::spk::Spk::from_bytes(&data).unwrap(),
+        };
+        let source = core::EphemerisSource::Spk(&spk.inner);
+        let start = JulianDateSplit::new(2_460_740.5, 0.125).unwrap();
+        let end = JulianDateSplit::new(2_460_765.5, 0.625).unwrap();
+        let assert_date = |actual: PyJulianDate, expected: JulianDateSplit| {
+            assert_eq!(actual.whole.to_bits(), expected.jd_whole.to_bits());
+            assert_eq!(actual.fraction.to_bits(), expected.fraction.to_bits());
+        };
+        let step = 21_600.0;
+        let tolerance = 1.0;
+
+        for (scale, py_scale) in [
+            (core::AlmanacTimeScale::Tt, PyAlmanacTimeScale::TT),
+            (core::AlmanacTimeScale::Tdb, PyAlmanacTimeScale::TDB),
+        ] {
+            let py_start = python_jd(start);
+            let py_end = python_jd(end);
+            let expected = core::moon_phase_deg_jd(source, scale, start).unwrap();
+            let actual = moon_phase_deg_jd(&py_start, py_scale, Some(&spk)).unwrap();
+            assert_eq!(actual.to_bits(), expected.to_bits());
+
+            let expected = core::seasons_jd(source, scale, start, end, step, tolerance).unwrap();
+            let actual =
+                seasons_jd(&py_start, &py_end, py_scale, step, tolerance, Some(&spk)).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            assert!(!actual.is_empty());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_date(actual.time(), expected.time);
+                assert_eq!(actual.0.kind, expected.kind);
+            }
+
+            let expected =
+                core::moon_phases_jd(source, scale, start, end, step, tolerance).unwrap();
+            let actual =
+                moon_phases_jd(&py_start, &py_end, py_scale, step, tolerance, Some(&spk)).unwrap();
+            assert_eq!(actual.len(), expected.len());
+            assert!(!actual.is_empty());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_date(actual.time(), expected.time);
+                assert_eq!(actual.0.kind, expected.kind);
+            }
+
+            let expected =
+                core::lunar_solar_eclipses_jd(source, scale, start, end, step, tolerance).unwrap();
+            let actual =
+                lunar_solar_eclipses_jd(&py_start, &py_end, py_scale, step, tolerance, Some(&spk))
+                    .unwrap();
+            assert_eq!(actual.len(), expected.len());
+            assert!(!actual.is_empty());
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_date(actual.time_maximum(), expected.time_maximum);
+                assert_eq!(actual.0.kind, expected.kind);
+                assert_eq!(actual.magnitude().to_bits(), expected.magnitude.to_bits());
+                assert_eq!(actual.gamma().to_bits(), expected.gamma.to_bits());
+            }
+        }
+    }
 }

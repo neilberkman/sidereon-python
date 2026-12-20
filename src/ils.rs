@@ -16,10 +16,40 @@ use pyo3::types::PyModule;
 
 use sidereon_core::ils::{
     bounded_ils_search as core_bounded_ils_search, lambda_ils_search as core_lambda_ils_search,
-    IlsError, IlsResult,
+    lambda_ils_search_with_options as core_lambda_ils_search_with_options, IlsError, IlsResult,
+    LambdaSearchError, LambdaSearchOptions, MAX_LAMBDA_SEARCH_ITERATIONS,
 };
 
-use crate::SolveError;
+use crate::{binding_error, SolveError};
+use pyo3::create_exception;
+
+create_exception!(
+    _sidereon,
+    LambdaSearchLimitError,
+    SolveError,
+    "LAMBDA exhausted its iteration budget before certifying both candidates."
+);
+
+#[pyclass(module = "sidereon._sidereon", name = "LambdaSearchOptions", frozen)]
+struct PyLambdaSearchOptions(LambdaSearchOptions);
+
+#[pymethods]
+impl PyLambdaSearchOptions {
+    #[new]
+    #[pyo3(signature = (iteration_limit=None))]
+    fn new(iteration_limit: Option<usize>) -> Self {
+        let mut options = LambdaSearchOptions::default();
+        if let Some(limit) = iteration_limit {
+            options.iteration_limit = limit;
+        }
+        Self(options)
+    }
+
+    #[getter]
+    fn iteration_limit(&self) -> usize {
+        self.0.iteration_limit
+    }
+}
 
 /// Map an [`IlsError`] onto the binding's exception taxonomy: malformed inputs
 /// (shape, non-finite, out-of-domain option) raise `ValueError`; engine
@@ -162,6 +192,35 @@ fn lambda_ils_search(
     Ok(PyIlsResult { inner })
 }
 
+/// Resolve integer ambiguities with an explicit LAMBDA iteration budget.
+#[pyfunction]
+#[pyo3(signature = (float_cycles, covariance, ratio_threshold=3.0, *, options=None))]
+fn lambda_ils_search_with_options(
+    float_cycles: PyReadonlyArray1<'_, f64>,
+    covariance: PyReadonlyArray2<'_, f64>,
+    ratio_threshold: f64,
+    options: Option<&PyLambdaSearchOptions>,
+) -> PyResult<PyIlsResult> {
+    let cycles = float_cycles_slice(&float_cycles)?;
+    let cov = covariance_rows(&covariance)?;
+    let inner = core_lambda_ils_search_with_options(
+        cycles,
+        &cov,
+        ratio_threshold,
+        options.map_or_else(LambdaSearchOptions::default, |options| options.0),
+    )
+    .map_err(|error| match error {
+        LambdaSearchError::IterationLimitExceeded { limit } => binding_error(
+            LambdaSearchLimitError::new_err(error.to_string()),
+            "iteration_limit_exceeded",
+            |detail| detail.set_item("limit", limit),
+        ),
+        LambdaSearchError::Ils(error) => to_ils_err(error),
+        _ => SolveError::new_err(error.to_string()),
+    })?;
+    Ok(PyIlsResult { inner })
+}
+
 /// Resolve integer ambiguities with a bounded lattice search.
 ///
 /// `float_cycles` and `covariance` match [`lambda_ils_search`]. `radius` is the
@@ -191,7 +250,14 @@ fn bounded_ils_search(
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyIlsResult>()?;
+    m.add_class::<PyLambdaSearchOptions>()?;
+    m.add(
+        "LambdaSearchLimitError",
+        m.py().get_type::<LambdaSearchLimitError>(),
+    )?;
+    m.add("MAX_LAMBDA_SEARCH_ITERATIONS", MAX_LAMBDA_SEARCH_ITERATIONS)?;
     m.add_function(wrap_pyfunction!(lambda_ils_search, m)?)?;
+    m.add_function(wrap_pyfunction!(lambda_ils_search_with_options, m)?)?;
     m.add_function(wrap_pyfunction!(bounded_ils_search, m)?)?;
     Ok(())
 }

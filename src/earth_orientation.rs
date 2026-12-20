@@ -36,7 +36,7 @@ pub(crate) fn frame_error(error: FrameTransformError) -> PyErr {
 /// Daily Earth orientation sample for IERS 2010.
 #[pyclass(module = "sidereon._sidereon", name = "Iers2010EopSample", eq, frozen)]
 #[derive(Clone, PartialEq)]
-pub struct PyIers2010EopSample(Iers2010EopSample);
+pub struct PyIers2010EopSample(pub(crate) Iers2010EopSample);
 
 #[pymethods]
 impl PyIers2010EopSample {
@@ -192,6 +192,58 @@ impl PyIau2006Rotation {
             .map_err(frame_error)
     }
 
+    /// Evaluate the rotation using a caller-supplied leap-second table.
+    #[staticmethod]
+    fn from_utc_with_leap_seconds(
+        utc: [f64; 2],
+        before: &PyIers2010EopSample,
+        after: &PyIers2010EopSample,
+        leap_seconds: &crate::eop::PyLeapSecondFile,
+    ) -> PyResult<Self> {
+        Iau2006Rotation::from_utc_with_leap_seconds(
+            utc,
+            before.0,
+            after.0,
+            &leap_seconds.core_entries(),
+        )
+        .map(Self)
+        .map_err(frame_error)
+    }
+
+    /// Interpolate UT1 minus UTC and polar motion between daily rows.
+    #[staticmethod]
+    #[pyo3(signature = (utc, before, after, *, leap_seconds=None))]
+    fn interpolate_eop_utc(
+        utc: [f64; 2],
+        before: &PyIers2010EopSample,
+        after: &PyIers2010EopSample,
+        leap_seconds: Option<&crate::eop::PyLeapSecondFile>,
+    ) -> PyResult<(f64, crate::body_observe::PyPolarMotion)> {
+        let result = match leap_seconds {
+            Some(leaps) => Iau2006Rotation::interpolate_eop_utc_with_leap_seconds(
+                utc,
+                before.0,
+                after.0,
+                &leaps.core_entries(),
+            ),
+            None => Iau2006Rotation::interpolate_eop_utc(utc, before.0, after.0),
+        };
+        result
+            .map(|(ut1, inner)| (ut1, crate::body_observe::PyPolarMotion { inner }))
+            .map_err(frame_error)
+    }
+
+    /// Interpolate EOP using a caller-supplied leap-second table.
+    #[staticmethod]
+    fn interpolate_eop_utc_with_leap_seconds(
+        utc: [f64; 2],
+        before: &PyIers2010EopSample,
+        after: &PyIers2010EopSample,
+        leap_seconds: &crate::eop::PyLeapSecondFile,
+    ) -> PyResult<(f64, crate::body_observe::PyPolarMotion)> {
+        Self::interpolate_eop_utc(utc, before, after, Some(leap_seconds))
+    }
+
     /// GCRS-to-CIRS rotation matrix as a `(3, 3)` numpy array.
     fn gcrs_to_cirs_matrix<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         rows3_to_array(py, self.0.gcrs_to_cirs_matrix())
@@ -238,6 +290,21 @@ impl PyIers2010EarthOrientationProvider {
             .map(Arc::new)
             .map(Self)
             .map_err(frame_error)
+    }
+
+    /// Build a provider using daily EOP rows and a caller-supplied leap-second table.
+    #[staticmethod]
+    fn new_with_leap_seconds(
+        samples: Vec<PyIers2010EopSample>,
+        leap_seconds: &crate::eop::PyLeapSecondFile,
+    ) -> PyResult<Self> {
+        Iers2010EarthOrientationProvider::new_with_leap_seconds(
+            samples.into_iter().map(|sample| sample.0).collect(),
+            leap_seconds.core_entries(),
+        )
+        .map(Arc::new)
+        .map(Self)
+        .map_err(frame_error)
     }
 
     /// Select the policy for epochs outside available samples.
@@ -302,6 +369,17 @@ impl PyPropagationContext {
         &self,
         provider: &PyIers2010EarthOrientationProvider,
     ) -> Self {
+        Self {
+            inner: self
+                .inner
+                .clone()
+                .with_body_fixed_frame_provider(provider.0.clone()),
+            de: self.de.clone(),
+        }
+    }
+
+    /// Use an Earth orientation provider built from a polar-motion time series.
+    fn with_polar_motion_provider(&self, provider: &crate::eop::PyPolarMotionProvider) -> Self {
         Self {
             inner: self
                 .inner

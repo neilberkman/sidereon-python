@@ -294,6 +294,29 @@ def test_velocity_covariance_and_spp_doppler_bits():
     assert combined.velocity_error is None
     assert combined.velocity_error_detail is None
 
+    placed = sidereon.solve_with_placement_pseudoranges(
+        sp3_spp, config, sidereon.SppPlacementOptions({})
+    )
+    np.testing.assert_array_equal(
+        _array_bits(placed.position), _array_bits(receiver.position)
+    )
+    ranged = sidereon.solve_spp_with_doppler_velocity(
+        sp3_spp,
+        config,
+        doppler_observations,
+        options=sidereon.DopplerVelocityOptions(
+            earth_rotation=sidereon.DopplerEarthRotation.RANGE_DERIVATIVE
+        ),
+    )
+    assert ranged.velocity_error is None
+    np.testing.assert_array_equal(
+        _array_bits(ranged.receiver.position), _array_bits(combined.receiver.position)
+    )
+    assert not np.array_equal(
+        _array_bits(ranged.velocity.state_covariance),
+        _array_bits(combined.velocity.state_covariance),
+    )
+
     partial = sidereon.solve_spp_with_doppler_velocity(
         sp3_spp,
         config,

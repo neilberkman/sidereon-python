@@ -411,6 +411,12 @@ impl From<BroadcastGroupDelays> for PyBroadcastGroupDelays {
 
 #[pymethods]
 impl PyBroadcastGroupDelays {
+    /// Construct group delays from the two legacy BeiDou D1/D2 terms.
+    #[staticmethod]
+    fn beidou(tgd1_s: f64, tgd2_s: f64) -> Self {
+        BroadcastGroupDelays::beidou(tgd1_s, tgd2_s).into()
+    }
+
     #[getter]
     fn gps_tgd_s(&self) -> Option<f64> {
         self.inner.gps_tgd_s
@@ -472,6 +478,30 @@ impl PyBroadcastGroupDelays {
 
     fn cnav_single_frequency_correction_s(&self, signal: PyCnavSignal) -> Option<f64> {
         self.inner.cnav_single_frequency_correction_s(signal.into())
+    }
+
+    fn beidou_code_delay_m(&self, signal: PyBeidouSppSignal) -> f64 {
+        self.inner.beidou_code_delay_m(signal.into())
+    }
+
+    fn beidou_ionosphere_free_delay_m(
+        &self,
+        first: PyBeidouSppSignal,
+        second: PyBeidouSppSignal,
+    ) -> Option<f64> {
+        self.inner
+            .beidou_ionosphere_free_delay_m(first.into(), second.into())
+    }
+
+    fn beidou_ionosphere_free_code_m(
+        &self,
+        first: PyBeidouSppSignal,
+        second: PyBeidouSppSignal,
+        first_m: f64,
+        second_m: f64,
+    ) -> Option<f64> {
+        self.inner
+            .beidou_ionosphere_free_code_m(first.into(), second.into(), first_m, second_m)
     }
 
     fn __repr__(&self) -> &'static str {
@@ -3430,6 +3460,12 @@ impl PyGlonassRecord {
         self.inner.message_frame_time_s
     }
 
+    /// Message frame time when known.
+    #[getter]
+    fn known_message_frame_time_s(&self) -> Option<f64> {
+        self.inner.known_message_frame_time_s()
+    }
+
     /// Age of operational information `E_n`, days.
     #[getter]
     fn age_days(&self) -> Option<f64> {
@@ -3745,6 +3781,65 @@ impl PyBroadcastEphemeris {
     /// Set the GPS/QZSS legacy-vs-CNAV selection preference.
     fn set_message_preference(&mut self, preference: PyNavMessagePreference) {
         self.inner.set_message_preference(preference.into());
+    }
+
+    /// Record selection policy used when querying this ephemeris.
+    #[getter]
+    fn selection_policy(&self) -> PyResult<PyBroadcastSelectionPolicy> {
+        use sidereon_core::rinex::nav::BroadcastSelectionPolicy as Policy;
+        match self.inner.selection_policy() {
+            Policy::RtklibNearestReference => {
+                Ok(PyBroadcastSelectionPolicy::RTKLIB_NEAREST_REFERENCE)
+            }
+            Policy::LatestUsable => Ok(PyBroadcastSelectionPolicy::LATEST_USABLE),
+            value => Err(PyValueError::new_err(format!(
+                "unrecognized broadcast selection policy {value:?}"
+            ))),
+        }
+    }
+
+    fn set_selection_policy(&mut self, policy: PyBroadcastSelectionPolicy) {
+        use sidereon_core::rinex::nav::BroadcastSelectionPolicy as Policy;
+        self.inner.set_selection_policy(match policy {
+            PyBroadcastSelectionPolicy::RTKLIB_NEAREST_REFERENCE => Policy::RtklibNearestReference,
+            PyBroadcastSelectionPolicy::LATEST_USABLE => Policy::LatestUsable,
+        });
+    }
+
+    fn set_beidou_spp_signals(
+        &mut self,
+        first: PyBeidouSppSignal,
+        second: PyBeidouSppSignal,
+    ) -> PyResult<()> {
+        self.inner
+            .set_beidou_spp_signals(first.into(), second.into())
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    fn beidou_ionosphere_free_code_at(
+        &self,
+        satellite: &str,
+        receive_epoch: &crate::exact_time::PyRtklibEpoch,
+        first_m: f64,
+        second_m: f64,
+    ) -> PyResult<Option<f64>> {
+        let satellite = crate::ephemeris::parse_sat(satellite)?;
+        Ok(self.inner.beidou_ionosphere_free_code_at(
+            satellite,
+            receive_epoch.inner,
+            first_m,
+            second_m,
+        ))
+    }
+
+    #[getter]
+    fn sbas_records(&self) -> Vec<PySbasRecord> {
+        self.inner
+            .sbas_records()
+            .iter()
+            .copied()
+            .map(PySbasRecord)
+            .collect()
     }
 
     /// GLONASS FDMA channels from retained broadcast records, keyed by slot.
@@ -4828,6 +4923,13 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_crinex_lines, m)?)?;
     m.add_function(wrap_pyfunction!(encode_crinex, m)?)?;
     m.add_function(wrap_pyfunction!(load_crinex, m)?)?;
+    m.add_class::<PySbasRecord>()?;
+    m.add_class::<PySystemTimeOffset>()?;
+    m.add_class::<PyRinexNavEarthOrientation>()?;
+    m.add_class::<PyRinexNavFrames>()?;
+    m.add_class::<PyBeidouSppSignal>()?;
+    m.add_class::<PyBroadcastSelectionPolicy>()?;
+    m.add_function(wrap_pyfunction!(parse_rinex_nav_frames, m)?)?;
     Ok(())
 }
 
@@ -4996,5 +5098,282 @@ mod rinex_error_projection_tests {
 
         assert_change!(CoreObsDowngradeChange::DeprecatedRecordsRemoved { label: "SYS / PHASE SHIFT".into(), epoch_index: None, records: vec!["G L1C  0.25000".into()] }, "DeprecatedRecordsRemoved", None, no_system, {"label" => "SYS / PHASE SHIFT", "epoch_index" => None::<usize>, "records" => vec!["G L1C  0.25000"]});
         assert_change!(CoreObsDowngradeChange::EventRecordsRewritten { epoch_index: 7, from: vec!["G    1 L1C".into()], to: vec!["     1    C1".into()] }, "EventRecordsRewritten", Some(7), no_system, {"epoch_index" => 7usize, "from_records" => vec!["G    1 L1C"], "to_records" => vec!["     1    C1"]});
+    }
+}
+
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "BroadcastSelectionPolicy",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyBroadcastSelectionPolicy {
+    RTKLIB_NEAREST_REFERENCE,
+    LATEST_USABLE,
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "BeidouSppSignal", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PyBeidouSppSignal {
+    B1I,
+    B2I,
+    B3I,
+    B1C,
+}
+
+impl From<PyBeidouSppSignal> for sidereon_core::rinex::nav::BeidouSppSignal {
+    fn from(value: PyBeidouSppSignal) -> Self {
+        match value {
+            PyBeidouSppSignal::B1I => Self::B1i,
+            PyBeidouSppSignal::B2I => Self::B2i,
+            PyBeidouSppSignal::B3I => Self::B3i,
+            PyBeidouSppSignal::B1C => Self::B1c,
+        }
+    }
+}
+
+#[pymethods]
+impl PyBeidouSppSignal {
+    #[getter]
+    fn frequency_hz(&self) -> f64 {
+        sidereon_core::rinex::nav::BeidouSppSignal::from(*self).frequency_hz()
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "RinexNavFrames", frozen)]
+struct PyRinexNavFrames {
+    sbas_records: Vec<sidereon_core::rinex::nav::SbasRecord>,
+    system_time_offsets: Vec<sidereon_core::rinex::nav::SystemTimeOffset>,
+    earth_orientation: Vec<sidereon_core::rinex::nav::EarthOrientation>,
+}
+
+#[pymethods]
+impl PyRinexNavFrames {
+    #[getter]
+    fn sbas_records(&self) -> Vec<PySbasRecord> {
+        self.sbas_records
+            .iter()
+            .copied()
+            .map(PySbasRecord)
+            .collect()
+    }
+
+    #[getter]
+    fn system_time_offsets(&self) -> Vec<PySystemTimeOffset> {
+        self.system_time_offsets
+            .iter()
+            .cloned()
+            .map(PySystemTimeOffset)
+            .collect()
+    }
+
+    #[getter]
+    fn earth_orientation(&self) -> Vec<PyRinexNavEarthOrientation> {
+        self.earth_orientation
+            .iter()
+            .cloned()
+            .map(PyRinexNavEarthOrientation)
+            .collect()
+    }
+}
+
+/// Parse SBAS ephemerides and RINEX 4 system-time and Earth orientation records.
+#[pyfunction]
+fn parse_rinex_nav_frames(text: &str) -> PyResult<PyRinexNavFrames> {
+    use sidereon_core::rinex::nav::{parse_nav_file, NavItem};
+    let file =
+        parse_nav_file(text).map_err(|error| RinexNavParseError::new_err(error.to_string()))?;
+    let mut frames = PyRinexNavFrames {
+        sbas_records: Vec::new(),
+        system_time_offsets: Vec::new(),
+        earth_orientation: Vec::new(),
+    };
+    for entry in file.entries {
+        match entry.item {
+            NavItem::Sbas(record) => frames.sbas_records.push(record),
+            NavItem::SystemTimeOffset(record) => frames.system_time_offsets.push(record),
+            NavItem::EarthOrientation(record) => frames.earth_orientation.push(record),
+            _ => {}
+        }
+    }
+    Ok(frames)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "SbasRecord", frozen)]
+struct PySbasRecord(sidereon_core::rinex::nav::SbasRecord);
+
+#[pymethods]
+impl PySbasRecord {
+    #[getter]
+    fn satellite_id(&self) -> String {
+        self.0.satellite_id.to_string()
+    }
+
+    #[getter]
+    fn t0_j2000_s(&self) -> f64 {
+        self.0.t0_j2000_s()
+    }
+
+    #[getter]
+    fn known_message_frame_time_s(&self) -> Option<f64> {
+        self.0.known_message_frame_time_s()
+    }
+
+    #[getter]
+    fn message_frame_time_s(&self) -> Option<f64> {
+        self.0.message_frame_time_s
+    }
+
+    #[getter]
+    fn af0_s(&self) -> f64 {
+        self.0.af0_s
+    }
+
+    #[getter]
+    fn af1_s_s(&self) -> f64 {
+        self.0.af1_s_s
+    }
+
+    #[getter]
+    fn health(&self) -> f64 {
+        self.0.health
+    }
+
+    #[getter]
+    fn ura_m(&self) -> Option<f64> {
+        self.0.ura_m
+    }
+
+    #[getter]
+    fn iodn(&self) -> Option<f64> {
+        self.0.iodn
+    }
+
+    #[getter]
+    fn position_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.pos_m)
+    }
+
+    #[getter]
+    fn velocity_m_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.vel_m_s)
+    }
+
+    #[getter]
+    fn acceleration_m_s2<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.acc_m_s2)
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "SystemTimeOffset", frozen)]
+struct PySystemTimeOffset(sidereon_core::rinex::nav::SystemTimeOffset);
+
+#[pymethods]
+impl PySystemTimeOffset {
+    #[getter]
+    fn satellite_id(&self) -> String {
+        self.0.satellite_id.to_string()
+    }
+
+    #[getter]
+    fn reference_epoch_j2000_s(&self) -> f64 {
+        self.0.reference_epoch.j2000_s()
+    }
+
+    #[getter]
+    fn message_token(&self) -> &str {
+        &self.0.message_token
+    }
+
+    #[getter]
+    fn offset_code(&self) -> &str {
+        &self.0.offset_code
+    }
+
+    #[getter]
+    fn sbas_id(&self) -> Option<&str> {
+        self.0.sbas_id.as_deref()
+    }
+
+    #[getter]
+    fn utc_id(&self) -> Option<&str> {
+        self.0.utc_id.as_deref()
+    }
+
+    #[getter]
+    fn transmission_time_sow(&self) -> f64 {
+        self.0.transmission_time_sow
+    }
+
+    #[getter]
+    fn known_transmission_time_sow(&self) -> Option<f64> {
+        self.0.known_transmission_time_sow()
+    }
+
+    #[getter]
+    fn a0_s(&self) -> f64 {
+        self.0.a0_s
+    }
+
+    #[getter]
+    fn a1_s_s(&self) -> Option<f64> {
+        self.0.a1_s_s
+    }
+
+    #[getter]
+    fn a2_s_s2(&self) -> Option<f64> {
+        self.0.a2_s_s2
+    }
+}
+
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "RinexNavEarthOrientation",
+    frozen
+)]
+struct PyRinexNavEarthOrientation(sidereon_core::rinex::nav::EarthOrientation);
+
+#[pymethods]
+impl PyRinexNavEarthOrientation {
+    #[getter]
+    fn satellite_id(&self) -> String {
+        self.0.satellite_id.to_string()
+    }
+
+    #[getter]
+    fn reference_epoch_j2000_s(&self) -> f64 {
+        self.0.reference_epoch.j2000_s()
+    }
+
+    #[getter]
+    fn message_token(&self) -> &str {
+        &self.0.message_token
+    }
+
+    #[getter]
+    fn transmission_time_sow(&self) -> f64 {
+        self.0.transmission_time_sow
+    }
+
+    #[getter]
+    fn known_transmission_time_sow(&self) -> Option<f64> {
+        self.0.known_transmission_time_sow()
+    }
+
+    #[getter]
+    fn xp(&self) -> [Option<f64>; 3] {
+        self.0.xp
+    }
+
+    #[getter]
+    fn yp(&self) -> [Option<f64>; 3] {
+        self.0.yp
+    }
+
+    #[getter]
+    fn dut1(&self) -> [Option<f64>; 3] {
+        self.0.dut1
     }
 }

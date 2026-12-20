@@ -28,8 +28,9 @@ use sidereon_core::observables::{
     PredictedObservables, RangePrediction, RangePredictionRequest,
 };
 use sidereon_core::positioning::{
-    solve_with_doppler_velocity as core_solve_with_doppler_velocity, solve_with_exact_epoch,
-    DopplerObservation as CoreDopplerObservation, ReceiverSolution,
+    solve_with_doppler_velocity_with_options as core_solve_with_doppler_velocity,
+    solve_with_exact_epoch, DopplerEarthRotation, DopplerObservation as CoreDopplerObservation,
+    DopplerVelocityOptions, ReceiverSolution,
 };
 use sidereon_core::quality::{
     self, PseudorangeVarianceModel, PseudorangeVarianceOptions, RaimWeights, WeightEntry,
@@ -2116,14 +2117,53 @@ fn solve_velocity_broadcast(
     Ok(PyVelocitySolution { inner })
 }
 
+/// Earth-rotation term used for the Doppler range-rate residual.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "DopplerEarthRotation",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyDopplerEarthRotation {
+    RTKLIB_RESDOP,
+    RANGE_DERIVATIVE,
+}
+
+impl From<PyDopplerEarthRotation> for DopplerEarthRotation {
+    fn from(value: PyDopplerEarthRotation) -> Self {
+        match value {
+            PyDopplerEarthRotation::RTKLIB_RESDOP => Self::RtklibResdop,
+            PyDopplerEarthRotation::RANGE_DERIVATIVE => Self::RangeDerivative,
+        }
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "DopplerVelocityOptions", frozen)]
+struct PyDopplerVelocityOptions {
+    #[pyo3(get)]
+    earth_rotation: PyDopplerEarthRotation,
+}
+
+#[pymethods]
+impl PyDopplerVelocityOptions {
+    #[new]
+    #[pyo3(signature = (*, earth_rotation=PyDopplerEarthRotation::RTKLIB_RESDOP))]
+    fn new(earth_rotation: PyDopplerEarthRotation) -> Self {
+        Self { earth_rotation }
+    }
+}
+
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, doppler_observations))]
+#[pyo3(signature = (sp3, config, doppler_observations, *, options=None))]
 fn solve_spp_with_doppler_velocity(
     py: Python<'_>,
     sp3: &PySp3,
     config: &PySppConfig,
     doppler_observations: Vec<Py<PyVelocityObservation>>,
+    options: Option<&PyDopplerVelocityOptions>,
 ) -> PyResult<PySppDopplerSolution> {
     if doppler_observations.is_empty() {
         if let Some(inputs) = config.exact_inputs() {
@@ -2141,11 +2181,15 @@ fn solve_spp_with_doppler_velocity(
         .iter()
         .map(|obs| obs.borrow(py).to_core_doppler())
         .collect();
+    let options = options.map_or_else(DopplerVelocityOptions::default, |options| {
+        DopplerVelocityOptions::default().with_earth_rotation(options.earth_rotation.into())
+    });
     let result = core_solve_with_doppler_velocity(
         &sp3.inner,
         &config.to_inputs(),
         &observations,
         config.with_geodetic_flag(),
+        options,
     )
     .map_err(|error| spp_solve_error(py, error))?;
     Ok(PySppDopplerSolution {
@@ -2944,6 +2988,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(range_rate_to_doppler, m)?)?;
     m.add_function(wrap_pyfunction!(solve_velocity, m)?)?;
     m.add_function(wrap_pyfunction!(solve_velocity_broadcast, m)?)?;
+    m.add_class::<PyDopplerEarthRotation>()?;
+    m.add_class::<PyDopplerVelocityOptions>()?;
     m.add_function(wrap_pyfunction!(solve_spp_with_doppler_velocity, m)?)?;
     m.add_class::<PyPredictedObservables>()?;
     m.add_function(wrap_pyfunction!(observe, m)?)?;

@@ -8,7 +8,7 @@
 //!
 //! Epochs cross the boundary as unix-microsecond UTC stamps (the binding's epoch
 //! convention). The epoch only feeds the Niell seasonal day-of-year term; its
-//! Julian date is taken from the engine's parity-critical UTC time-scale path.
+//! Julian date is expressed in GPS time.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -20,6 +20,9 @@ use sidereon_core::atmosphere::troposphere::{
     tropo_mapping, tropo_slant, tropo_zenith, MappingModel, Met, TropoModel,
 };
 use sidereon_core::{Error as CoreError, FrameValueError, Wgs84Geodetic};
+
+const SECONDS_PER_DAY: f64 = 86_400.0;
+const TT_MINUS_GPST_S: f64 = 51.184;
 
 fn tropo_error(err: CoreError) -> PyErr {
     crate::core_error_detail::attach_core_error_detail(PyValueError::new_err(err.to_string()), &err)
@@ -84,9 +87,7 @@ fn time_model_error(error: TimeModelError) -> PyErr {
 }
 
 /// Build the core [`Instant`] for the Niell seasonal term from a unix-microsecond
-/// UTC stamp. Only the Julian date is consumed by the troposphere model; the
-/// scale tag is immaterial to the day-of-year, so the engine's resolved JD split
-/// is used directly.
+/// UTC stamp. Niell uses the GPS calendar date and time.
 fn instant_from_unix_micros(epoch_unix_us: i64) -> PyResult<Instant> {
     let scales = UtcInstant::from_unix_microseconds(epoch_unix_us)
         .try_time_scales()
@@ -101,9 +102,48 @@ fn instant_from_unix_micros(epoch_unix_us: i64) -> PyResult<Instant> {
                 Some("invalid UTC instant"),
             )
         })?;
-    let split =
-        JulianDateSplit::new(scales.jd_whole, scales.tt_fraction).map_err(time_model_error)?;
-    Ok(Instant::from_julian_date(TimeScale::Tt, split))
+    let fraction = scales.tt_fraction - TT_MINUS_GPST_S / SECONDS_PER_DAY;
+    let carry = fraction.floor();
+    let split = JulianDateSplit::new(scales.jd_whole + carry, fraction - carry)
+        .map_err(time_model_error)?;
+    Ok(Instant::from_julian_date(TimeScale::Gpst, split))
+}
+
+/// Pressure, temperature and relative humidity for the standard atmosphere.
+#[pyclass(module = "sidereon._sidereon", name = "Met", frozen)]
+struct PyMet(Met);
+
+#[pymethods]
+impl PyMet {
+    #[new]
+    fn new(pressure_hpa: f64, temperature_k: f64, relative_humidity: f64) -> PyResult<Self> {
+        Met::new(pressure_hpa, temperature_k, relative_humidity)
+            .map(Self)
+            .map_err(tropo_error)
+    }
+
+    /// Standard pressure and temperature for the ellipsoidal height.
+    #[staticmethod]
+    fn standard(height_m: f64, relative_humidity: f64) -> PyResult<Self> {
+        Met::standard(height_m, relative_humidity)
+            .map(Self)
+            .map_err(tropo_error)
+    }
+
+    #[getter]
+    fn pressure_hpa(&self) -> f64 {
+        self.0.pressure_hpa
+    }
+
+    #[getter]
+    fn temperature_k(&self) -> f64 {
+        self.0.temperature_k
+    }
+
+    #[getter]
+    fn relative_humidity(&self) -> f64 {
+        self.0.relative_humidity
+    }
 }
 
 fn receiver(lat_rad: f64, lon_rad: f64, height_m: f64) -> PyResult<Wgs84Geodetic> {
@@ -179,8 +219,54 @@ fn tropo_slant_delay(
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyMet>()?;
     m.add_function(wrap_pyfunction!(tropo_zenith_delay, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_mapping_factors, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_slant_delay, m)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapping_and_slant_use_gps_time_throughout_a_utc_day() {
+        let start = UtcInstant::from_utc(2020, 6, 24, 0, 0, 0, 0)
+            .unwrap()
+            .unix_microseconds();
+        let j2000 = UtcInstant::from_utc(2000, 1, 1, 12, 0, 0, 0)
+            .unwrap()
+            .unix_microseconds();
+        let rx = Wgs84Geodetic::new(0.75, 0.0, 424.0).unwrap();
+        let met = Met::standard(rx.height_m, 0.5).unwrap();
+        let elevation = 3.0_f64.to_radians();
+        for second in 0..86_400 {
+            let utc = start + second * 1_000_000;
+            let gps_nanos = i128::from(utc - j2000 + 18_000_000) * 1_000;
+            let expected = Instant::from_nanos(TimeScale::Gpst, gps_nanos);
+            let epoch = instant_from_unix_micros(utc).unwrap();
+            let (dry, wet) =
+                tropo_mapping_factors(elevation, rx.lat_rad, rx.height_m, utc).unwrap();
+            let mapping = tropo_mapping(MappingModel::Niell, elevation, rx, expected).unwrap();
+            assert_eq!(dry.to_bits(), mapping.dry.to_bits(), "{second}");
+            assert_eq!(wet.to_bits(), mapping.wet.to_bits(), "{second}");
+            let slant = tropo_slant_delay(
+                elevation,
+                rx.lat_rad,
+                rx.lon_rad,
+                rx.height_m,
+                met.pressure_hpa,
+                met.temperature_k,
+                met.relative_humidity,
+                utc,
+            )
+            .unwrap();
+            assert_eq!(
+                slant.to_bits(),
+                tropo_slant(elevation, rx, met, expected).unwrap().to_bits(),
+                "{epoch:?}"
+            );
+        }
+    }
 }

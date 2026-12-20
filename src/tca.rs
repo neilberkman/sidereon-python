@@ -23,9 +23,12 @@ use sidereon_core::astro::tca::{
     screen_tca_candidates_from_tle_catalog_serial as core_screen_candidates,
     screen_tca_conjunctions_from_tle_catalog_serial as core_screen_conjunctions,
     screen_tca_conjunctions_with_propagated_covariance_from_tle_catalog_serial as core_screen_conjunctions_with_propagated_covariance,
-    TcaCandidate, TcaConjunction, TcaFinderOptions, TcaPcCovariances, TcaPcOptions,
-    TcaPropagatedCovarianceOptions, TcaPropagatedCovariancePcOptions, TcaScreeningConjunctionHit,
-    TcaScreeningHit, TcaTle, TcaTleWithCovariance, TcaWindow, DEFAULT_TCA_POSITION_COVARIANCE_KM2,
+    TcaCandidate, TcaCatalogEntry, TcaCatalogHit, TcaCatalogSatelliteError,
+    TcaCatalogScreeningOptions, TcaCatalogScreeningReport, TcaCatalogStageCounts, TcaConjunction,
+    TcaFinderOptions, TcaPcCovariances, TcaPcOptions, TcaPropagatedCovarianceOptions,
+    TcaPropagatedCovariancePcOptions, TcaScreeningConjunctionHit, TcaScreeningHit, TcaTle,
+    TcaTleWithCovariance, TcaWindow, DEFAULT_CATALOG_GRID_MEMORY_BYTES,
+    DEFAULT_TCA_POSITION_COVARIANCE_KM2,
 };
 
 use crate::conjunction::PyPcMethod;
@@ -33,7 +36,8 @@ use crate::covariance::PyProcessNoise;
 use crate::marshal::{
     covariance6_from_array, matrix3_from_array, option_py_or_default, FinitePolicy,
 };
-use crate::propagation::{PyForceModel, PyIntegrator};
+use crate::propagation::{PyForceModel, PyIntegrator, PyOpsMode, PyTle};
+use crate::sgp4_elements::PyElementSet;
 use crate::{np_array, to_solve_err};
 
 fn julian_date(jd: (f64, f64)) -> JulianDate {
@@ -702,5 +706,327 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         screen_tca_conjunctions_with_propagated_covariance,
         m
     )?)?;
+    m.add_class::<PyTcaCatalogEntry>()?;
+    m.add_class::<PyTcaCatalogHit>()?;
+    m.add_class::<PyTcaCatalogSatelliteError>()?;
+    m.add_class::<PyTcaCatalogScreeningOptions>()?;
+    m.add_class::<PyTcaCatalogScreeningReport>()?;
+    m.add_class::<PyTcaCatalogStageCounts>()?;
+    m.add_function(wrap_pyfunction!(screen_tca_catalog_serial, m)?)?;
+    m.add_function(wrap_pyfunction!(screen_tca_catalog_parallel, m)?)?;
+    m.add(
+        "DEFAULT_CATALOG_GRID_MEMORY_BYTES",
+        DEFAULT_CATALOG_GRID_MEMORY_BYTES,
+    )?;
     Ok(())
+}
+
+/// One named SGP4 element set in a catalog.
+#[pyclass(module = "sidereon._sidereon", name = "TcaCatalogEntry", frozen)]
+struct PyTcaCatalogEntry(TcaCatalogEntry);
+
+#[pymethods]
+impl PyTcaCatalogEntry {
+    #[new]
+    #[pyo3(signature = (name, elements, *, opsmode=PyOpsMode::IMPROVED))]
+    fn new(name: String, elements: &PyElementSet, opsmode: PyOpsMode) -> Self {
+        Self(TcaCatalogEntry::new(name, elements.inner.clone()).with_opsmode(opsmode.into()))
+    }
+
+    #[staticmethod]
+    fn from_tle(name: String, tle: &PyTle) -> Self {
+        let satellite = tle.satellite();
+        Self(
+            TcaCatalogEntry::new(name, satellite.elements().clone())
+                .with_opsmode(satellite.opsmode()),
+        )
+    }
+
+    #[getter]
+    fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    #[getter]
+    fn elements(&self) -> PyElementSet {
+        PyElementSet {
+            inner: self.0.elements.clone(),
+        }
+    }
+
+    #[getter]
+    fn opsmode(&self) -> PyOpsMode {
+        match self.0.opsmode {
+            sidereon_core::astro::sgp4::OpsMode::Afspc => PyOpsMode::AFSPC,
+            sidereon_core::astro::sgp4::OpsMode::Improved => PyOpsMode::IMPROVED,
+        }
+    }
+}
+
+/// Per-pair search controls and the shared-grid memory budget.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TcaCatalogScreeningOptions",
+    frozen
+)]
+struct PyTcaCatalogScreeningOptions(TcaCatalogScreeningOptions);
+
+#[pymethods]
+impl PyTcaCatalogScreeningOptions {
+    #[new]
+    #[pyo3(signature = (*, coarse_step_seconds=0.0, time_tolerance_seconds=0.0, max_grid_memory_bytes=DEFAULT_CATALOG_GRID_MEMORY_BYTES))]
+    fn new(
+        coarse_step_seconds: f64,
+        time_tolerance_seconds: f64,
+        max_grid_memory_bytes: usize,
+    ) -> Self {
+        Self(
+            TcaCatalogScreeningOptions::new()
+                .with_finder(finder_options(coarse_step_seconds, time_tolerance_seconds))
+                .with_max_grid_memory_bytes(max_grid_memory_bytes),
+        )
+    }
+
+    #[getter]
+    fn coarse_step_seconds(&self) -> f64 {
+        self.0.finder.coarse_step_seconds
+    }
+
+    #[getter]
+    fn time_tolerance_seconds(&self) -> f64 {
+        self.0.finder.time_tolerance_seconds
+    }
+
+    #[getter]
+    fn max_grid_memory_bytes(&self) -> usize {
+        self.0.max_grid_memory_bytes
+    }
+}
+
+/// A screened pair and its refined closest approach.
+#[pyclass(module = "sidereon._sidereon", name = "TcaCatalogHit", frozen)]
+struct PyTcaCatalogHit(TcaCatalogHit);
+
+#[pymethods]
+impl PyTcaCatalogHit {
+    #[getter]
+    fn primary_index(&self) -> usize {
+        self.0.primary_index
+    }
+
+    #[getter]
+    fn primary_name(&self) -> &str {
+        &self.0.primary_name
+    }
+
+    #[getter]
+    fn secondary_index(&self) -> usize {
+        self.0.secondary_index
+    }
+
+    #[getter]
+    fn secondary_name(&self) -> &str {
+        &self.0.secondary_name
+    }
+
+    #[getter]
+    fn candidate(&self) -> PyTcaCandidate {
+        PyTcaCandidate {
+            inner: self.0.candidate,
+        }
+    }
+}
+
+/// An initialization or propagation failure associated with a catalog entry.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TcaCatalogSatelliteError",
+    frozen,
+    get_all
+)]
+struct PyTcaCatalogSatelliteError {
+    index: usize,
+    name: String,
+    kind: &'static str,
+    message: String,
+    field: Option<&'static str>,
+    reason: Option<String>,
+    code: Option<i32>,
+    budget: Option<u64>,
+}
+
+impl From<TcaCatalogSatelliteError> for PyTcaCatalogSatelliteError {
+    fn from(error: TcaCatalogSatelliteError) -> Self {
+        use sidereon_core::astro::sgp4::Error;
+        let mut out = Self {
+            index: error.index,
+            name: error.name,
+            kind: "unknown",
+            message: error.error.to_string(),
+            field: None,
+            reason: None,
+            code: None,
+            budget: None,
+        };
+        out.kind = match error.error {
+            Error::InvalidInput { field, kind } => {
+                out.field = Some(field);
+                out.reason = Some(kind.to_string());
+                "invalid_input"
+            }
+            Error::NonFiniteOutput { field } => {
+                out.field = Some(field);
+                "non_finite_output"
+            }
+            Error::InvalidTle(_) => "invalid_tle",
+            Error::Sgp4 { code } => {
+                out.code = Some(code);
+                "sgp4"
+            }
+            Error::ResonanceStepBudget { budget } => {
+                out.budget = Some(budget);
+                "resonance_step_budget"
+            }
+        };
+        out
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "TcaCatalogStageCounts", frozen)]
+struct PyTcaCatalogStageCounts(TcaCatalogStageCounts);
+
+#[pymethods]
+impl PyTcaCatalogStageCounts {
+    #[getter]
+    fn pairs_total(&self) -> u64 {
+        self.0.pairs_total
+    }
+
+    #[getter]
+    fn discarded_radial(&self) -> u64 {
+        self.0.discarded_radial
+    }
+
+    #[getter]
+    fn discarded_orbit_geometry(&self) -> u64 {
+        self.0.discarded_orbit_geometry
+    }
+
+    #[getter]
+    fn discarded_time_window(&self) -> u64 {
+        self.0.discarded_time_window
+    }
+
+    #[getter]
+    fn discarded_grid(&self) -> u64 {
+        self.0.discarded_grid
+    }
+
+    #[getter]
+    fn searched_pairs(&self) -> u64 {
+        self.0.searched_pairs
+    }
+
+    #[getter]
+    fn unbounded_satellites(&self) -> usize {
+        self.0.unbounded_satellites
+    }
+
+    #[getter]
+    fn time_tiles(&self) -> usize {
+        self.0.time_tiles
+    }
+}
+
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TcaCatalogScreeningReport",
+    frozen
+)]
+struct PyTcaCatalogScreeningReport(TcaCatalogScreeningReport);
+
+#[pymethods]
+impl PyTcaCatalogScreeningReport {
+    #[getter]
+    fn hits(&self) -> Vec<PyTcaCatalogHit> {
+        self.0.hits.iter().cloned().map(PyTcaCatalogHit).collect()
+    }
+
+    #[getter]
+    fn errors(&self) -> Vec<PyTcaCatalogSatelliteError> {
+        self.0.errors.iter().cloned().map(Into::into).collect()
+    }
+
+    #[getter]
+    fn stats(&self) -> PyTcaCatalogStageCounts {
+        PyTcaCatalogStageCounts(self.0.stats)
+    }
+}
+
+type ScreenCatalog = fn(
+    &[TcaCatalogEntry],
+    TcaWindow,
+    f64,
+    TcaCatalogScreeningOptions,
+) -> Result<TcaCatalogScreeningReport, sidereon_core::astro::tca::TcaError>;
+
+fn screen_catalog(
+    py: Python<'_>,
+    screen: ScreenCatalog,
+    catalog: Vec<PyRef<'_, PyTcaCatalogEntry>>,
+    window_start_jd: (f64, f64),
+    window_end_jd: (f64, f64),
+    miss_distance_threshold_km: f64,
+    options: Option<&PyTcaCatalogScreeningOptions>,
+) -> PyResult<PyTcaCatalogScreeningReport> {
+    let entries: Vec<_> = catalog.iter().map(|entry| entry.0.clone()).collect();
+    let window = TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd));
+    let options = options.map_or_else(TcaCatalogScreeningOptions::default, |options| options.0);
+    py.allow_threads(|| screen(&entries, window, miss_distance_threshold_km, options))
+        .map(PyTcaCatalogScreeningReport)
+        .map_err(to_solve_err)
+}
+
+/// Screen every unordered pair for close approaches within the threshold.
+#[pyfunction]
+#[pyo3(signature = (catalog, window_start_jd, window_end_jd, miss_distance_threshold_km, *, options=None))]
+fn screen_tca_catalog_serial(
+    py: Python<'_>,
+    catalog: Vec<PyRef<'_, PyTcaCatalogEntry>>,
+    window_start_jd: (f64, f64),
+    window_end_jd: (f64, f64),
+    miss_distance_threshold_km: f64,
+    options: Option<&PyTcaCatalogScreeningOptions>,
+) -> PyResult<PyTcaCatalogScreeningReport> {
+    screen_catalog(
+        py,
+        sidereon_core::astro::tca::screen_tca_catalog_serial,
+        catalog,
+        window_start_jd,
+        window_end_jd,
+        miss_distance_threshold_km,
+        options,
+    )
+}
+
+/// Screen every unordered pair for close approaches within the threshold.
+#[pyfunction]
+#[pyo3(signature = (catalog, window_start_jd, window_end_jd, miss_distance_threshold_km, *, options=None))]
+fn screen_tca_catalog_parallel(
+    py: Python<'_>,
+    catalog: Vec<PyRef<'_, PyTcaCatalogEntry>>,
+    window_start_jd: (f64, f64),
+    window_end_jd: (f64, f64),
+    miss_distance_threshold_km: f64,
+    options: Option<&PyTcaCatalogScreeningOptions>,
+) -> PyResult<PyTcaCatalogScreeningReport> {
+    screen_catalog(
+        py,
+        sidereon_core::astro::tca::screen_tca_catalog_parallel,
+        catalog,
+        window_start_jd,
+        window_end_jd,
+        miss_distance_threshold_km,
+        options,
+    )
 }

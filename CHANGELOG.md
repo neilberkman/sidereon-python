@@ -2,6 +2,51 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Terrain horizon masks from DTED directories and mapped terrain stores, with
+  explicit unknown coverage, geoid gaps and direction verdicts.
+- Regional GTX, NOAA NGS and ISG geoid grids with interpolation options,
+  no-data results and frame-checked height conversion.
+- Configurable geodesic ellipsoids, polygons with holes and open polylines,
+  including tentative vertices and edges. Published ITRF2014 and ITRF2020
+  plate-motion models provide velocities and epoch transforms.
+- Extended NMEA GNS, HDT, THS and ROT messages, VTG and GST writers, and
+  proprietary sentence passthrough.
+- SEM and YUMA GNSS almanacs and IGS ERP files, including evaluation,
+  convention metadata and zonal-tide restoration.
+- IERS EOP, USNO and leap-second readers with data catalog entries and
+  conversions into time tables and Earth-orientation providers.
+- Split TT and TDB Julian dates for eclipse maxima, Moon phases and seasons.
+- Serial and parallel whole-catalog TCA screening with named satellite
+  errors and per-stage counts.
+- Broadcast record selection policy, known navigation transmission times,
+  BeiDou signal selection and group delays, raw SPP placement codes,
+  Doppler Earth-rotation conventions and SBAS ionosphere variance models.
+- LAMBDA iteration limits, optional hydrostatic troposphere in relative
+  positioning and published Eckstein–Hechler terms.
+- Bounded-variable and nonnegative linear least squares with starting points,
+  dense quadratic programming, nonlinear trust-region and finite-difference
+  options, and standard meteorology through `Met.standard`.
+
+### Changed
+
+- Apparent-disc penumbra and annular occultation use the engine's revised
+  two-disc overlap calculation. Lighting, shadow fractions and solar
+  radiation pressure values can change in these geometries.
+- Relative positioning includes BeiDou PRNs 47–63. `RTKLIB_MAXSAT` increases
+  from 204 to 221, adding 17 ambiguity entries per carrier in the filter
+  state and covariance.
+
+### Fixed
+
+- IONEX batch requests accept the receiver's ellipsoidal height. The default
+  remains zero metres.
+- Standalone Niell troposphere evaluations use the GPS-time day of year and
+  accept UTC observations across the Julian day boundary.
+
 ## [4.6.0] - 2026-12-19
 
 ### Added

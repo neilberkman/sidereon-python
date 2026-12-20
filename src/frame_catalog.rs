@@ -471,5 +471,366 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(frame_catalog_propagate_position, m)?)?;
     m.add_function(wrap_pyfunction!(frame_catalog_transform, m)?)?;
     m.add_function(wrap_pyfunction!(frame_catalog_transform_from_epoch, m)?)?;
+    m.add_class::<PyTectonicPlate>()?;
+    m.add_class::<PyPlateMotionModel>()?;
+    m.add_class::<PyPlateRotationPole>()?;
+    m.add_class::<PyOriginRateBias>()?;
+    m.add_function(wrap_pyfunction!(plate_motion_poles, m)?)?;
+    m.add_function(wrap_pyfunction!(plate_rotation_pole, m)?)?;
+    m.add_function(wrap_pyfunction!(plate_motion_origin_rate_bias, m)?)?;
+    m.add_function(wrap_pyfunction!(plate_velocity, m)?)?;
+    m.add_function(wrap_pyfunction!(plate_velocity_enu, m)?)?;
+    m.add_function(wrap_pyfunction!(plate_displacement, m)?)?;
+    m.add_function(wrap_pyfunction!(propagate_position_on_plate, m)?)?;
+    m.add_function(wrap_pyfunction!(transform_between_epochs, m)?)?;
+    m.add(
+        "ITRF2014_PMM_POLES",
+        pyo3::types::PyTuple::new(m.py(), plate_motion_poles(PyPlateMotionModel::ITRF2014_PMM))?,
+    )?;
+    m.add(
+        "ITRF2020_PMM_POLES",
+        pyo3::types::PyTuple::new(m.py(), plate_motion_poles(PyPlateMotionModel::ITRF2020_PMM))?,
+    )?;
+    m.add(
+        "ITRF2020_PMM_ORIGIN_RATE_BIAS",
+        PyOriginRateBias(core_catalog::ITRF2020_PMM_ORIGIN_RATE_BIAS),
+    )?;
     Ok(())
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "TectonicPlate", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyTectonicPlate {
+    AMURIA,
+    ANTARCTICA,
+    ARABIA,
+    AUSTRALIA,
+    CARIBBEAN,
+    EURASIA,
+    INDIA,
+    NAZCA,
+    NORTH_AMERICA,
+    NUBIA,
+    PACIFIC,
+    SOUTH_AMERICA,
+    SOMALIA,
+}
+
+impl From<PyTectonicPlate> for core_catalog::TectonicPlate {
+    fn from(value: PyTectonicPlate) -> Self {
+        match value {
+            PyTectonicPlate::AMURIA => Self::Amuria,
+            PyTectonicPlate::ANTARCTICA => Self::Antarctica,
+            PyTectonicPlate::ARABIA => Self::Arabia,
+            PyTectonicPlate::AUSTRALIA => Self::Australia,
+            PyTectonicPlate::CARIBBEAN => Self::Caribbean,
+            PyTectonicPlate::EURASIA => Self::Eurasia,
+            PyTectonicPlate::INDIA => Self::India,
+            PyTectonicPlate::NAZCA => Self::Nazca,
+            PyTectonicPlate::NORTH_AMERICA => Self::NorthAmerica,
+            PyTectonicPlate::NUBIA => Self::Nubia,
+            PyTectonicPlate::PACIFIC => Self::Pacific,
+            PyTectonicPlate::SOUTH_AMERICA => Self::SouthAmerica,
+            PyTectonicPlate::SOMALIA => Self::Somalia,
+        }
+    }
+}
+
+impl TryFrom<core_catalog::TectonicPlate> for PyTectonicPlate {
+    type Error = PyErr;
+
+    fn try_from(value: core_catalog::TectonicPlate) -> PyResult<Self> {
+        match value {
+            core_catalog::TectonicPlate::Amuria => Ok(Self::AMURIA),
+            core_catalog::TectonicPlate::Antarctica => Ok(Self::ANTARCTICA),
+            core_catalog::TectonicPlate::Arabia => Ok(Self::ARABIA),
+            core_catalog::TectonicPlate::Australia => Ok(Self::AUSTRALIA),
+            core_catalog::TectonicPlate::Caribbean => Ok(Self::CARIBBEAN),
+            core_catalog::TectonicPlate::Eurasia => Ok(Self::EURASIA),
+            core_catalog::TectonicPlate::India => Ok(Self::INDIA),
+            core_catalog::TectonicPlate::Nazca => Ok(Self::NAZCA),
+            core_catalog::TectonicPlate::NorthAmerica => Ok(Self::NORTH_AMERICA),
+            core_catalog::TectonicPlate::Nubia => Ok(Self::NUBIA),
+            core_catalog::TectonicPlate::Pacific => Ok(Self::PACIFIC),
+            core_catalog::TectonicPlate::SouthAmerica => Ok(Self::SOUTH_AMERICA),
+            core_catalog::TectonicPlate::Somalia => Ok(Self::SOMALIA),
+            _ => Err(PyValueError::new_err(format!(
+                "unsupported TectonicPlate {value:?}"
+            ))),
+        }
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "PlateMotionModel", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyPlateMotionModel {
+    ITRF2014_PMM,
+    ITRF2020_PMM,
+    ITRF2020_PMM_ROTATION_ONLY,
+}
+
+impl From<PyPlateMotionModel> for core_catalog::PlateMotionModel {
+    fn from(value: PyPlateMotionModel) -> Self {
+        match value {
+            PyPlateMotionModel::ITRF2014_PMM => Self::Itrf2014Pmm,
+            PyPlateMotionModel::ITRF2020_PMM => Self::Itrf2020Pmm,
+            PyPlateMotionModel::ITRF2020_PMM_ROTATION_ONLY => Self::Itrf2020PmmRotationOnly,
+        }
+    }
+}
+
+impl TryFrom<core_catalog::PlateMotionModel> for PyPlateMotionModel {
+    type Error = PyErr;
+
+    fn try_from(value: core_catalog::PlateMotionModel) -> PyResult<Self> {
+        match value {
+            core_catalog::PlateMotionModel::Itrf2014Pmm => Ok(Self::ITRF2014_PMM),
+            core_catalog::PlateMotionModel::Itrf2020Pmm => Ok(Self::ITRF2020_PMM),
+            core_catalog::PlateMotionModel::Itrf2020PmmRotationOnly => {
+                Ok(Self::ITRF2020_PMM_ROTATION_ONLY)
+            }
+            _ => Err(PyValueError::new_err(format!(
+                "unsupported PlateMotionModel {value:?}"
+            ))),
+        }
+    }
+}
+
+#[pymethods]
+impl PyTectonicPlate {
+    #[staticmethod]
+    fn from_name(name: &str) -> PyResult<Option<Self>> {
+        core_catalog::TectonicPlate::from_name(name)
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    #[getter]
+    fn code(&self) -> &'static str {
+        core_catalog::TectonicPlate::from(*self).code()
+    }
+
+    #[getter]
+    fn name(&self) -> &'static str {
+        core_catalog::TectonicPlate::from(*self).name()
+    }
+}
+
+#[pymethods]
+impl PyPlateMotionModel {
+    #[getter]
+    fn reference_frame(&self) -> PyTerrestrialFrame {
+        core_catalog::PlateMotionModel::from(*self)
+            .reference_frame()
+            .into()
+    }
+
+    #[getter]
+    fn provenance(&self) -> &'static str {
+        core_catalog::PlateMotionModel::from(*self).provenance()
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "PlateRotationPole", frozen)]
+#[derive(Clone)]
+struct PyPlateRotationPole(core_catalog::PlateRotationPole);
+
+#[pymethods]
+impl PyPlateRotationPole {
+    #[getter]
+    fn plate(&self) -> PyResult<PyTectonicPlate> {
+        self.0.plate.try_into()
+    }
+
+    #[getter]
+    fn model(&self) -> PyResult<PyPlateMotionModel> {
+        self.0.model.try_into()
+    }
+
+    #[getter]
+    fn site_count(&self) -> usize {
+        self.0.site_count
+    }
+
+    #[getter]
+    fn angular_rate_deg_per_myr(&self) -> f64 {
+        self.0.angular_rate_deg_per_myr
+    }
+
+    #[getter]
+    fn angular_rate_sigma_deg_per_myr(&self) -> f64 {
+        self.0.angular_rate_sigma_deg_per_myr
+    }
+
+    #[getter]
+    fn provenance(&self) -> &'static str {
+        self.0.provenance
+    }
+
+    fn helmert_rates(&self) -> PyHelmertRates {
+        self.0.helmert_rates().into()
+    }
+
+    #[getter]
+    fn omega_mas_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.omega_mas_per_year)
+    }
+
+    #[getter]
+    fn omega_sigma_mas_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.omega_sigma_mas_per_year)
+    }
+
+    #[getter]
+    fn residual_wrms_en_mm_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.residual_wrms_en_mm_per_year)
+    }
+
+    #[getter]
+    fn omega_rad_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.omega_rad_per_year())
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "OriginRateBias", frozen)]
+struct PyOriginRateBias(core_catalog::OriginRateBias);
+
+#[pymethods]
+impl PyOriginRateBias {
+    #[getter]
+    fn provenance(&self) -> &'static str {
+        self.0.provenance
+    }
+
+    #[getter]
+    fn translation_mm_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.translation_mm_per_year)
+    }
+
+    #[getter]
+    fn translation_sigma_mm_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.translation_sigma_mm_per_year)
+    }
+
+    #[getter]
+    fn translation_m_per_year<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.0.translation_m_per_year())
+    }
+}
+
+#[pyfunction]
+fn plate_motion_poles(model: PyPlateMotionModel) -> Vec<PyPlateRotationPole> {
+    core_catalog::plate_motion_poles(model.into())
+        .iter()
+        .copied()
+        .map(PyPlateRotationPole)
+        .collect()
+}
+
+#[pyfunction]
+fn plate_rotation_pole(
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+) -> Option<PyPlateRotationPole> {
+    core_catalog::plate_rotation_pole(plate.into(), model.into())
+        .copied()
+        .map(PyPlateRotationPole)
+}
+
+#[pyfunction]
+fn plate_motion_origin_rate_bias(model: PyPlateMotionModel) -> Option<PyOriginRateBias> {
+    core_catalog::plate_motion_origin_rate_bias(model.into()).map(PyOriginRateBias)
+}
+
+#[pyfunction]
+fn plate_velocity<'py>(
+    py: Python<'py>,
+    position_m: PyReadonlyArray1<'_, f64>,
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let position = position_from_array("position_m", &position_m)?;
+    let velocity = core_catalog::plate_velocity(position, plate.into(), model.into())
+        .map_err(to_frame_catalog_err)?;
+    Ok(np_array(py, &velocity.as_array()))
+}
+
+#[pyfunction]
+fn plate_velocity_enu<'py>(
+    py: Python<'py>,
+    position_m: PyReadonlyArray1<'_, f64>,
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let position = position_from_array("position_m", &position_m)?;
+    let velocity = core_catalog::plate_velocity_enu(position, plate.into(), model.into())
+        .map_err(to_frame_catalog_err)?;
+    Ok(np_array(py, &velocity.as_array()))
+}
+
+#[pyfunction]
+fn plate_displacement<'py>(
+    py: Python<'py>,
+    position_m: PyReadonlyArray1<'_, f64>,
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+    from_epoch_year: f64,
+    to_epoch_year: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let position = position_from_array("position_m", &position_m)?;
+    let value = core_catalog::plate_displacement(
+        position,
+        plate.into(),
+        model.into(),
+        from_epoch_year,
+        to_epoch_year,
+    )
+    .map_err(to_frame_catalog_err)?;
+    Ok(np_array(py, &value.as_array()))
+}
+
+#[pyfunction]
+fn propagate_position_on_plate<'py>(
+    py: Python<'py>,
+    position_m: PyReadonlyArray1<'_, f64>,
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+    from_epoch_year: f64,
+    to_epoch_year: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let position = position_from_array("position_m", &position_m)?;
+    let value = core_catalog::propagate_position_on_plate(
+        position,
+        plate.into(),
+        model.into(),
+        from_epoch_year,
+        to_epoch_year,
+    )
+    .map_err(to_frame_catalog_err)?;
+    Ok(np_array(py, &value.as_array()))
+}
+
+#[pyfunction]
+fn transform_between_epochs(
+    position_m: PyReadonlyArray1<'_, f64>,
+    from_frame: PyTerrestrialFrame,
+    source_epoch_year: f64,
+    to_frame: PyTerrestrialFrame,
+    target_epoch_year: f64,
+    plate: PyTectonicPlate,
+    model: PyPlateMotionModel,
+) -> PyResult<PyTerrestrialState> {
+    core_catalog::transform_between_epochs(
+        position_from_array("position_m", &position_m)?,
+        from_frame.into(),
+        source_epoch_year,
+        to_frame.into(),
+        target_epoch_year,
+        plate.into(),
+        model.into(),
+    )
+    .map(Into::into)
+    .map_err(to_frame_catalog_err)
 }

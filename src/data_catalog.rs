@@ -1381,6 +1381,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(data_published_issue_age_minutes, m)?)?;
     m.add_function(wrap_pyfunction!(data_next_issue_due, m)?)?;
     m.add_function(wrap_pyfunction!(data_resolve_first_published, m)?)?;
+    m.add_function(wrap_pyfunction!(data_earth_orientation_filename, m)?)?;
+    m.add_function(wrap_pyfunction!(data_earth_orientation_archive_url, m)?)?;
+    m.add_function(wrap_pyfunction!(data_earth_orientation_cache_relpath, m)?)?;
     Ok(())
 }
 
@@ -1676,4 +1679,28 @@ mod data_catalog_error_detail_tests {
             }
         });
     }
+}
+
+#[pyfunction]
+fn data_earth_orientation_filename(product: &str) -> PyResult<&'static str> {
+    let product = product
+        .parse()
+        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
+    Ok(core::earth_orientation_filename(product))
+}
+
+#[pyfunction]
+fn data_earth_orientation_archive_url(product: &str) -> PyResult<&'static str> {
+    let product = product
+        .parse()
+        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
+    Ok(core::earth_orientation_archive_url(product))
+}
+
+#[pyfunction]
+fn data_earth_orientation_cache_relpath(product: &str) -> PyResult<String> {
+    let product = product
+        .parse()
+        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
+    Ok(core::earth_orientation_cache_relpath(product))
 }

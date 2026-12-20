@@ -313,12 +313,19 @@ impl PyTimeScale {
 #[pyclass(module = "sidereon._sidereon", name = "JulianDate")]
 #[derive(Clone, Copy)]
 pub struct PyJulianDate {
-    whole: f64,
-    fraction: f64,
+    pub(crate) whole: f64,
+    pub(crate) fraction: f64,
 }
 
 #[pymethods]
 impl PyJulianDate {
+    #[new]
+    fn new(whole: f64, fraction: f64) -> PyResult<Self> {
+        sidereon_core::astro::time::JulianDateSplit::new(whole, fraction)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(Self { whole, fraction })
+    }
+
     /// Integer day boundary (typically `*.0` or `*.5`).
     #[getter]
     fn whole(&self) -> f64 {
@@ -418,6 +425,36 @@ impl PyInstant {
         Ok(Self {
             unix_micros: instant.unix_microseconds(),
         })
+    }
+
+    /// Resolve the UTC instant using caller-supplied time tables.
+    #[pyo3(signature = (tables, *, validity=crate::PyValidityMode::STRICT))]
+    fn time_scales_with_tables(
+        &self,
+        tables: &crate::eop::PyTimeTables,
+        validity: crate::PyValidityMode,
+    ) -> PyResult<crate::eop::PyResolvedTimeScales> {
+        let seconds = self.unix_micros.div_euclid(1_000_000);
+        let micros = self.unix_micros.rem_euclid(1_000_000);
+        let (year, month, day) = sidereon_core::astro::time::civil::civil_from_julian_day_number(
+            2_440_588 + seconds.div_euclid(86_400),
+        );
+        if !(0..=9999).contains(&year) {
+            return Err(PyValueError::new_err(
+                "UTC calendar year is outside 0 through 9999",
+            ));
+        }
+        let second_of_day = seconds.rem_euclid(86_400);
+        tables.resolve(
+            PyTimeScale::UTC,
+            year as i32,
+            month as i32,
+            day as i32,
+            (second_of_day / 3600) as i32,
+            (second_of_day % 3600 / 60) as i32,
+            (second_of_day % 60) as f64 + micros as f64 / 1e6,
+            validity,
+        )
     }
 
     /// The unix-microsecond UTC stamp backing this instant.
@@ -641,6 +678,17 @@ pub struct PyLeapSecondTable {
     first_mjd: i32,
     last_mjd: i32,
     entries: usize,
+}
+
+impl From<sidereon_core::astro::time::eop::LeapSecondTable> for PyLeapSecondTable {
+    fn from(table: sidereon_core::astro::time::eop::LeapSecondTable) -> Self {
+        Self {
+            source: table.source,
+            first_mjd: table.first_mjd,
+            last_mjd: table.last_mjd,
+            entries: table.entries,
+        }
+    }
 }
 
 #[pymethods]

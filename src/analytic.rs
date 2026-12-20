@@ -438,6 +438,28 @@ enum MeanElementsValue {
     Keplerian(analytic::MeanElements<analytic::KeplerianElements>),
 }
 
+/// Coefficients used for Eckstein-Hechler propagation and element conversion.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "EcksteinHechlerTerms",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PyEcksteinHechlerTerms {
+    OREKIT,
+    PUBLISHED,
+}
+
+impl From<PyEcksteinHechlerTerms> for analytic::EcksteinHechlerTerms {
+    fn from(value: PyEcksteinHechlerTerms) -> Self {
+        match value {
+            PyEcksteinHechlerTerms::OREKIT => Self::Orekit,
+            PyEcksteinHechlerTerms::PUBLISHED => Self::Published,
+        }
+    }
+}
+
 /// Eckstein-Hechler analytic orbit propagator.
 #[pyclass(module = "sidereon._sidereon", name = "EcksteinHechlerPropagator")]
 pub struct PyEcksteinHechlerPropagator(pub(crate) analytic::EcksteinHechlerPropagator);
@@ -446,30 +468,52 @@ pub struct PyEcksteinHechlerPropagator(pub(crate) analytic::EcksteinHechlerPropa
 impl PyEcksteinHechlerPropagator {
     /// Build from an osculating Cartesian state and convert to mean elements.
     #[new]
+    #[pyo3(signature = (initial, gravity, options, *, terms=PyEcksteinHechlerTerms::OREKIT))]
     fn new(
         initial: &PyCartesianState,
         gravity: &PyZonalHarmonics,
         options: &PyMeanConversionOptions,
+        terms: PyEcksteinHechlerTerms,
     ) -> PyResult<Self> {
-        analytic::EcksteinHechlerPropagator::new(initial.inner(), &gravity.0, options.0)
-            .map(Self)
-            .map_err(analytic_error)
+        analytic::EcksteinHechlerPropagator::new_with_terms(
+            initial.inner(),
+            &gravity.0,
+            options.0,
+            terms.into(),
+        )
+        .map(Self)
+        .map_err(analytic_error)
     }
 
     /// Build from mean orbital elements at a TDB epoch.
     #[staticmethod]
+    #[pyo3(signature = (epoch_tdb_seconds, mean, gravity, *, terms=PyEcksteinHechlerTerms::OREKIT))]
     fn from_mean_elements(
         epoch_tdb_seconds: f64,
         mean: &PyCircularElements,
         gravity: &PyZonalHarmonics,
+        terms: PyEcksteinHechlerTerms,
     ) -> PyResult<Self> {
-        analytic::EcksteinHechlerPropagator::from_mean_elements(
+        analytic::EcksteinHechlerPropagator::from_mean_elements_with_terms(
             epoch_tdb_seconds,
             mean.0,
             &gravity.0,
+            terms.into(),
         )
         .map(Self)
         .map_err(analytic_error)
+    }
+
+    /// Coefficients used by this propagator.
+    #[getter]
+    fn terms(&self) -> PyResult<PyEcksteinHechlerTerms> {
+        match self.0.terms() {
+            analytic::EcksteinHechlerTerms::Orekit => Ok(PyEcksteinHechlerTerms::OREKIT),
+            analytic::EcksteinHechlerTerms::Published => Ok(PyEcksteinHechlerTerms::PUBLISHED),
+            value => Err(SolveError::new_err(format!(
+                "unsupported Eckstein-Hechler terms {value:?}"
+            ))),
+        }
     }
 
     /// Epoch of the mean orbital elements in TDB seconds from J2000.
@@ -536,6 +580,36 @@ fn eckstein_hechler_osculating_elements(
     gravity: &PyZonalHarmonics,
 ) -> PyResult<PyCircularElements> {
     analytic::eckstein_hechler_osculating_elements(&mean.0, &gravity.0)
+        .map(PyCircularElements)
+        .map_err(analytic_error)
+}
+
+/// Convert to mean elements with the selected Eckstein-Hechler coefficients.
+#[pyfunction]
+fn eckstein_hechler_mean_elements_with_terms(
+    osculating: &PyCartesianState,
+    gravity: &PyZonalHarmonics,
+    options: &PyMeanConversionOptions,
+    terms: PyEcksteinHechlerTerms,
+) -> PyResult<PyMeanElements> {
+    analytic::eckstein_hechler_mean_elements_with_terms(
+        osculating.inner(),
+        &gravity.0,
+        options.0,
+        terms.into(),
+    )
+    .map(|result| PyMeanElements(MeanElementsValue::Circular(result)))
+    .map_err(analytic_error)
+}
+
+/// Convert to osculating elements with the selected Eckstein-Hechler coefficients.
+#[pyfunction]
+fn eckstein_hechler_osculating_elements_with_terms(
+    mean: &PyCircularElements,
+    gravity: &PyZonalHarmonics,
+    terms: PyEcksteinHechlerTerms,
+) -> PyResult<PyCircularElements> {
+    analytic::eckstein_hechler_osculating_elements_with_terms(&mean.0, &gravity.0, terms.into())
         .map(PyCircularElements)
         .map_err(analytic_error)
 }
@@ -725,6 +799,15 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMeanConversionOptions>()?;
     m.add_class::<PyMeanElements>()?;
     m.add_class::<PyEcksteinHechlerPropagator>()?;
+    m.add_class::<PyEcksteinHechlerTerms>()?;
+    m.add_function(wrap_pyfunction!(
+        eckstein_hechler_mean_elements_with_terms,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        eckstein_hechler_osculating_elements_with_terms,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(eckstein_hechler_mean_elements, m)?)?;
     m.add_function(wrap_pyfunction!(eckstein_hechler_osculating_elements, m)?)?;
     m.add_class::<PyBrouwerLyddanePropagator>()?;

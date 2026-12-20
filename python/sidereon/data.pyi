@@ -687,3 +687,18 @@ def write_sp3_with_accuracy_rounding(
     policy: sidereon.Sp3AccuracyRoundingPolicy,
     gzip: bool = ...,
 ) -> tuple[str, sidereon.Sp3DetailedRoundingReport]: ...
+
+class EarthOrientationProduct(str, Enum):
+    FINALS2000A_ALL = "finals2000a_all"
+    FINALS2000A_DAILY = "finals2000a_daily"
+    FINALS_ALL = "finals_all"
+    EOP_20_C04 = "eop_20_c04"
+    EOP_14_C04 = "eop_14_c04"
+    IERS_LEAP_SECONDS_LIST = "iers_leap_seconds_list"
+    IANA_LEAP_SECONDS_LIST = "iana_leap_seconds_list"
+    IERS_LEAP_SECOND_DAT = "iers_leap_second_dat"
+    USNO_TAI_UTC_DAT = "usno_tai_utc_dat"
+
+def earth_orientation_filename(product: EarthOrientationProduct | str) -> str: ...
+def earth_orientation_archive_url(product: EarthOrientationProduct | str) -> str: ...
+def earth_orientation_cache_relpath(product: EarthOrientationProduct | str) -> str: ...
