@@ -317,6 +317,19 @@ pub struct PyJulianDate {
     pub(crate) fraction: f64,
 }
 
+impl PyJulianDate {
+    pub(crate) fn from_carried(whole: f64, fraction: f64) -> Self {
+        if !whole.is_finite() || !fraction.is_finite() || (-1.0..=1.0).contains(&fraction) {
+            return Self { whole, fraction };
+        }
+        let carry = fraction.trunc();
+        Self {
+            whole: whole + carry,
+            fraction: fraction - carry,
+        }
+    }
+}
+
 #[pymethods]
 impl PyJulianDate {
     #[new]
@@ -505,34 +518,25 @@ impl PyInstant {
         Ok(self.time_scales()?.tdb_fraction)
     }
 
-    /// The two-part TT Julian date (`jd_whole`, `tt_fraction`).
+    /// The two-part TT Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
     #[getter]
     fn tt_jd_split(&self) -> PyResult<PyJulianDate> {
         let ts = self.time_scales()?;
-        Ok(PyJulianDate {
-            whole: ts.jd_whole,
-            fraction: ts.tt_fraction,
-        })
+        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.tt_fraction))
     }
 
-    /// The two-part UT1 Julian date (`jd_whole`, `ut1_fraction`).
+    /// The two-part UT1 Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
     #[getter]
     fn ut1_jd_split(&self) -> PyResult<PyJulianDate> {
         let ts = self.time_scales()?;
-        Ok(PyJulianDate {
-            whole: ts.jd_whole,
-            fraction: ts.ut1_fraction,
-        })
+        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.ut1_fraction))
     }
 
-    /// The two-part TDB Julian date (`jd_whole`, `tdb_fraction`).
+    /// The two-part TDB Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
     #[getter]
     fn tdb_jd_split(&self) -> PyResult<PyJulianDate> {
         let ts = self.time_scales()?;
-        Ok(PyJulianDate {
-            whole: ts.jd_whole,
-            fraction: ts.tdb_fraction,
-        })
+        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.tdb_fraction))
     }
 
     /// Delta-T (TT minus UT1) in seconds at this instant.
@@ -805,7 +809,7 @@ fn split_julian_date(
     second: f64,
 ) -> PyJulianDate {
     let (whole, fraction) = core_split_julian_date(year, month, day, hour, minute, second);
-    PyJulianDate { whole, fraction }
+    PyJulianDate::from_carried(whole, fraction)
 }
 
 #[pyfunction]

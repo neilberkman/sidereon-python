@@ -397,6 +397,10 @@ fn space_weather_product(code: &str) -> PyResult<SpaceWeatherProduct> {
     code.parse().map_err(data_catalog_err)
 }
 
+fn earth_orientation_product(code: &str) -> PyResult<core::EarthOrientationProduct> {
+    code.parse().map_err(data_catalog_err)
+}
+
 fn date(year: i32, month: u8, day: u8) -> PyResult<ProductDate> {
     ProductDate::new(year, month, day).map_err(data_catalog_err)
 }
@@ -1683,24 +1687,21 @@ mod data_catalog_error_detail_tests {
 
 #[pyfunction]
 fn data_earth_orientation_filename(product: &str) -> PyResult<&'static str> {
-    let product = product
-        .parse()
-        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
-    Ok(core::earth_orientation_filename(product))
+    Ok(core::earth_orientation_filename(earth_orientation_product(
+        product,
+    )?))
 }
 
 #[pyfunction]
 fn data_earth_orientation_archive_url(product: &str) -> PyResult<&'static str> {
-    let product = product
-        .parse()
-        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
-    Ok(core::earth_orientation_archive_url(product))
+    Ok(core::earth_orientation_archive_url(
+        earth_orientation_product(product)?,
+    ))
 }
 
 #[pyfunction]
 fn data_earth_orientation_cache_relpath(product: &str) -> PyResult<String> {
-    let product = product
-        .parse()
-        .map_err(|error: core::DataCatalogError| PyValueError::new_err(error.to_string()))?;
-    Ok(core::earth_orientation_cache_relpath(product))
+    Ok(core::earth_orientation_cache_relpath(
+        earth_orientation_product(product)?,
+    ))
 }

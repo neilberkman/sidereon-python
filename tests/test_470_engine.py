@@ -677,3 +677,176 @@ def test_almanac_split_dates_retain_scale_and_precision():
                 event.scale == scale and 0 <= getattr(event, attr).fraction < 1
                 for event in events
             )
+
+
+def test_split_julian_dates_carry_across_daily_tt_boundary():
+    root = FIXTURES / "eop"
+    table = sidereon.parse_finals2000a(
+        (root / "finals2000A_all_excerpt.txt").read_bytes()
+    )
+    leaps = sidereon.parse_leap_seconds_list(
+        (root / "iers_leap-seconds.list").read_bytes()
+    )
+    loaded_tables = table.to_time_tables(leaps)
+    spk = sidereon.load_spk(FIXTURES / "almanac/almanac_de421.spk")
+
+    carried_count = 0
+    for offset in range(38):
+        second_of_hour = 58 * 60 + 48 + offset
+        minute, second = divmod(second_of_hour, 60)
+        inst = sidereon.Instant.from_utc(2020, 6, 24, 11, minute, float(second))
+        for jd, raw_frac, expected_jd in (
+            (inst.tt_jd_split, inst.tt_fraction, inst.tt_jd),
+            (inst.ut1_jd_split, inst.ut1_fraction, inst.ut1_jd),
+            (inst.tdb_jd_split, inst.tdb_fraction, inst.tdb_jd),
+        ):
+            assert -1.0 <= jd.fraction <= 1.0
+            assert sidereon.JulianDate(jd.whole, jd.fraction) == jd
+            assert bits(jd.jd) == bits(expected_jd)
+            if raw_frac > 1.0:
+                assert jd.whole == inst.jd_whole + 1.0
+                assert bits(jd.fraction) == bits(raw_frac - 1.0)
+        if inst.tt_fraction > 1.0:
+            carried_count += 1
+    assert carried_count == 32
+
+    inst_boundary = sidereon.Instant.from_utc(2025, 3, 10, 11, 59, 0.0)
+    inst_end = sidereon.Instant.from_utc(2025, 3, 31, 11, 59, 0.0)
+    assert inst_boundary.tt_fraction > 1.0
+    assert inst_boundary.tdb_fraction > 1.0
+    assert inst_end.tt_fraction > 1.0
+    assert inst_end.tdb_fraction > 1.0
+    for scale, start_jd, end_jd in (
+        (
+            sidereon.AlmanacTimeScale.TT,
+            inst_boundary.tt_jd_split,
+            inst_end.tt_jd_split,
+        ),
+        (
+            sidereon.AlmanacTimeScale.TDB,
+            inst_boundary.tdb_jd_split,
+            inst_end.tdb_jd_split,
+        ),
+    ):
+        reconstructed = sidereon.JulianDate(start_jd.whole, start_jd.fraction)
+        assert bits(sidereon.moon_phase_deg_jd(start_jd, scale=scale)) == bits(
+            sidereon.moon_phase_deg_jd(reconstructed, scale=scale)
+        )
+        assert bits(sidereon.moon_phase_deg_jd(start_jd, scale=scale, spk=spk)) == bits(
+            sidereon.moon_phase_deg_jd(reconstructed, scale=scale, spk=spk)
+        )
+        assert len(sidereon.seasons_jd(start_jd, end_jd, scale=scale, spk=spk)) == 1
+        assert sidereon.moon_phases_jd(start_jd, end_jd, scale=scale, spk=spk)
+        assert sidereon.lunar_solar_eclipses_jd(start_jd, end_jd, scale=scale, spk=spk)
+
+    resolved_boundary = loaded_tables.from_scale(
+        sidereon.TimeScale.UTC, 2016, 12, 30, 11, 59, 0.0
+    )
+    inst_2016 = sidereon.Instant.from_utc(2016, 12, 30, 11, 59, 0.0)
+    via_instant = inst_2016.time_scales_with_tables(loaded_tables)
+    for jd_a, jd_b in (
+        (resolved_boundary.tt_jd_split, via_instant.tt_jd_split),
+        (resolved_boundary.ut1_jd_split, via_instant.ut1_jd_split),
+        (resolved_boundary.tdb_jd_split, via_instant.tdb_jd_split),
+    ):
+        assert -1.0 <= jd_a.fraction <= 1.0
+        assert sidereon.JulianDate(jd_a.whole, jd_a.fraction) == jd_a
+        assert jd_a == jd_b
+    assert (
+        0.0
+        <= sidereon.moon_phase_deg_jd(
+            resolved_boundary.tt_jd_split, scale=sidereon.AlmanacTimeScale.TT
+        )
+        < 360.0
+    )
+    assert (
+        0.0
+        <= sidereon.moon_phase_deg_jd(
+            resolved_boundary.tdb_jd_split, scale=sidereon.AlmanacTimeScale.TDB
+        )
+        < 360.0
+    )
+
+    de421_boundary = sidereon.Instant.from_utc(2025, 3, 14, 11, 59, 0.0)
+    assert de421_boundary.tt_fraction > 1.0
+    for scale, jd in (
+        (sidereon.AlmanacTimeScale.TT, de421_boundary.tt_jd_split),
+        (sidereon.AlmanacTimeScale.TDB, de421_boundary.tdb_jd_split),
+    ):
+        angle = sidereon.moon_phase_deg_jd(jd, scale=scale, spk=spk)
+        assert 0.0 <= angle < 360.0
+
+
+def test_earth_orientation_catalog_errors_match_data_catalog_shape():
+    expected_detail = {
+        "value": "bad",
+        "family": "DataCatalogError",
+        "kind": "unknown_product_type",
+        "message": 'unknown product type "bad"',
+    }
+    with pytest.raises(sidereon.data.UnsupportedProduct) as sw_err:
+        sidereon.data.space_weather_filename("bad")
+    assert sw_err.value.detail == expected_detail
+
+    assert sidereon.data.earth_orientation_archive_url(
+        sidereon.data.EarthOrientationProduct.USNO_TAI_UTC_DAT
+    ).startswith("https://maia.usno.navy.mil/")
+    for fn in (
+        sidereon.data.earth_orientation_filename,
+        sidereon.data.earth_orientation_archive_url,
+        sidereon.data.earth_orientation_cache_relpath,
+    ):
+        with pytest.raises(sidereon.data.UnsupportedProduct) as err:
+            fn("bad")
+        assert isinstance(err.value, sidereon.data.DataError)
+        assert err.value.detail == expected_detail
+
+
+def test_solve_dense_qp_dimension_errors_attach_detail():
+    cases = (
+        ("h", (np.eye(3), np.zeros(2)), {}),
+        ("h", (np.zeros((4, 1)), np.zeros(2)), {}),
+        (
+            "eq",
+            (np.eye(2), np.zeros(2)),
+            {"equalities": (np.eye(3), np.zeros(3))},
+        ),
+        (
+            "eq",
+            (np.eye(2), np.zeros(2)),
+            {"equalities": (np.zeros((1, 4)), np.zeros(2))},
+        ),
+        (
+            "ineq",
+            (np.eye(2), np.zeros(2)),
+            {"inequalities": (np.eye(3), np.zeros(3))},
+        ),
+        (
+            "lb",
+            (np.eye(2), np.zeros(2)),
+            {"lower": np.zeros(3)},
+        ),
+    )
+    for argument, args, kwargs in cases:
+        with pytest.raises(ValueError) as err:
+            sidereon.solve_dense_qp(*args, **kwargs)
+        assert err.value.detail["kind"] == "invalid_argument"
+        assert err.value.detail["argument"] == argument
+        assert err.value.detail["reason"]
+
+    with pytest.raises(sidereon.SolveError) as non_convex:
+        sidereon.solve_dense_qp(np.diag([1.0, -1.0]), np.zeros(2))
+    assert non_convex.value.detail["kind"] == "non_convex"
+
+    with pytest.raises(sidereon.SolveError) as infeasible:
+        sidereon.solve_dense_qp(
+            np.eye(2),
+            np.zeros(2),
+            equalities=(np.array([[1.0, 0.0]]), np.array([2.0])),
+            upper=np.array([1.0, 1.0]),
+        )
+    assert infeasible.value.detail["kind"] == "infeasible"
+
+    qp_opts = sidereon.QpOptions(tolerance=1e-11, max_steps=128)
+    assert qp_opts.tolerance == 1e-11
+    assert qp_opts.max_steps == 128

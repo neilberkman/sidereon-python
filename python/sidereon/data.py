@@ -6523,16 +6523,29 @@ class EarthOrientationProduct(str, Enum):
     USNO_TAI_UTC_DAT = "usno_tai_utc_dat"
 
 
+def _earth_orientation_catalog_error(exc: ValueError) -> DataError:
+    return _copy_catalog_detail(UnsupportedProduct(str(exc)), exc)
+
+
 def earth_orientation_filename(product: EarthOrientationProduct | str) -> str:
     """Return the catalog filename for an Earth-orientation product."""
-    return _earth_orientation_filename(product)
+    try:
+        return _earth_orientation_filename(product)
+    except ValueError as exc:
+        raise _earth_orientation_catalog_error(exc) from None
 
 
 def earth_orientation_archive_url(product: EarthOrientationProduct | str) -> str:
     """Return the catalog archive url for an Earth-orientation product."""
-    return _earth_orientation_archive_url(product)
+    try:
+        return _earth_orientation_archive_url(product)
+    except ValueError as exc:
+        raise _earth_orientation_catalog_error(exc) from None
 
 
 def earth_orientation_cache_relpath(product: EarthOrientationProduct | str) -> str:
     """Return the catalog cache relpath for an Earth-orientation product."""
-    return _earth_orientation_cache_relpath(product)
+    try:
+        return _earth_orientation_cache_relpath(product)
+    except ValueError as exc:
+        raise _earth_orientation_catalog_error(exc) from None

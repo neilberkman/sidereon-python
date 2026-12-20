@@ -834,12 +834,17 @@ impl TryFrom<QpConstraint> for PyQpConstraint {
 
 type ConstraintBlock<'py> = (PyReadonlyArray2<'py, f64>, PyReadonlyArray1<'py, f64>);
 
-fn constraint_rows(block: ConstraintBlock<'_>, n: usize) -> PyResult<(Vec<f64>, Vec<f64>)> {
+fn constraint_rows(
+    block: ConstraintBlock<'_>,
+    n: usize,
+    argument: &'static str,
+) -> PyResult<(Vec<f64>, Vec<f64>)> {
     let (matrix, rhs) = block;
     if matrix.as_array().dim() != (rhs.as_array().len(), n) {
-        return Err(PyValueError::new_err(
-            "constraint matrix dimensions must agree with c and the right-hand side",
-        ));
+        return Err(qp_error(QpError::InvalidArgument {
+            argument,
+            reason: "expected one row of n finite entries per finite right-hand side",
+        }));
     }
     Ok((dense_rows(&matrix), rhs.as_array().to_vec()))
 }
@@ -890,16 +895,17 @@ fn solve_dense_qp(
     let c = c.as_array().to_vec();
     let n = c.len();
     if h.as_array().dim() != (n, n) {
-        return Err(PyValueError::new_err(
-            "h must be square with one row and column per element of c",
-        ));
+        return Err(qp_error(QpError::InvalidArgument {
+            argument: "h",
+            reason: "expected n times n finite entries",
+        }));
     }
     let h = dense_rows(&h);
     let equalities = equalities
-        .map(|block| constraint_rows(block, n))
+        .map(|block| constraint_rows(block, n, "eq"))
         .transpose()?;
     let inequalities = inequalities
-        .map(|block| constraint_rows(block, n))
+        .map(|block| constraint_rows(block, n, "ineq"))
         .transpose()?;
     let lower = lower.map_or_else(
         || vec![f64::NEG_INFINITY; n],
