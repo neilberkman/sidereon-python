@@ -39,6 +39,59 @@ All notable changes to the Sidereon Python interface are documented here.
 - Relative positioning includes BeiDou PRNs 47–63. `RTKLIB_MAXSAT` increases
   from 204 to 221, adding 17 ambiguity entries per carrier in the filter
   state and covariance.
+- TLE assumed-decimal decoding of `B*` and the second mean-motion derivative
+  scales with `libm::pow`, shifting exponent `-5` by 1 ULP and changing
+  decoded values and dependent SGP4 propagations across `Tle`,
+  `parse_tle_file`, `TleElements.to_element_set`, `Omm.from_tle`, and
+  `Omm.to_satellite`.
+- SGP4 element-set bridges and propagators (`Tle`, `parse_tle_file`,
+  `propagate_batch`, `TleElements.to_element_set`, `Omm.from_tle`,
+  `Omm.to_satellite`, and TCA screening) refuse non-SGP4 `ephemeris_type`
+  values outside blank, `0`, or `2` (including `4` for SGP4-XP) with a typed
+  error instead of silently propagating them.
+- Post-decay rebound states are refused in `Tle.propagate_with_decay_latch`,
+  `Tle.find_passes`, `Tle.visibility_series`, `Tle.look_angles`, coverage
+  functions, `find_tca_candidates`, `find_tca_conjunctions`, and catalog TCA
+  screening, while `Tle.propagate` keeps the reference SGP4 output unchanged.
+- BeiDou ionosphere-free broadcast SPP (positions, clocks, residuals,
+  covariances, static solutions, PPP initialization, DGNSS/SBAS/SSR
+  differential code corrections, and scenario transcripts) accounts for the
+  B3I broadcast clock datum and configured BeiDou carrier. Precise SP3 clocks
+  with broadcast context retain their product clock datum, and exact-epoch
+  BeiDou broadcast selection in `BroadcastEphemeris` applies the 14 s
+  GPST/BDT offset.
+- LAMBDA's default search budget increases from 10,000 to 1,000,000
+  iterations in `lambda_ils_search` and `RtklibRelpos`, allowing larger
+  ambiguity sets to fix where they previously failed or remained float.
+- `RtklibRelpos` masks caller-supplied `RelposObservation.lli` values to the
+  two standard loss-of-lock bits (`0x03`).
+- Gravitational light deflection inside a deflecting body's apparent disk
+  follows ERFA 2.0.1's limiter in `observe_body` and almanac apparent-place
+  reductions (`seasons`, `moon_phases`, `lunar_solar_eclipses`,
+  `planetary_events`, `meridian_transits`, and the split-date `*_jd`
+  functions).
+- Pre-1972 UTC time-scale conversions in `Instant.from_utc` and `TimeTables`
+  keep rubber-second offsets and subseconds separate (evaluating `:60` at day
+  fraction `1.0`), and `TimeTables` extends UT1 coverage into 1960–1971 when
+  paired with a standard post-1972 leap-second table starting at MJD 41317.
+- RINEX `.9999E+09` unknown transmission-time sentinels are treated as
+  unknown on `BroadcastRecord` and `BroadcastEphemeris` rather than adding
+  `9.999e8` s to the week start (retaining the stated value for writing), and
+  GLONASS and SBAS selectors in `BroadcastEphemeris` refuse non-finite query
+  epochs.
+- `qc_raim_fde_design` computes its global chi-square threshold via
+  `chi2_isf` (shifting default thresholds by up to 1 ULP and accepting
+  `p_fa <= 5e-17`), and `qc_fde` and `qc_fde_broadcast` admit
+  `DegenerateGeometryGdop` to leave-one-out exclusion search.
+- Multi-satellite orbit determination (`fit_sp3_precise_orbits`,
+  `fit_sp3_ecef_precise_orbits`, `fit_precise_ephemeris_sample_orbits`,
+  `fit_precise_ephemeris_state_sample_orbits`, and their `_with_validity`
+  variants) deduplicates and orders requested satellite IDs before fitting.
+- Existing `GeoidGrid` constructors (`from_egm96_dac`, `from_proj_egm96_gtx`,
+  `from_egm2008_raster`, `from_egm2008_raster_window`) attach their published
+  `GeoidReference` metadata.
+- `sidereon.data.allowed_hosts()` adds `datacenter.iers.org`,
+  `hpiers.obspm.fr`, `maia.usno.navy.mil`, and `data.iana.org`.
 
 ### Fixed
 
@@ -46,6 +99,10 @@ All notable changes to the Sidereon Python interface are documented here.
   remains zero metres.
 - Standalone Niell troposphere evaluations use the GPS-time day of year and
   accept UTC observations across the Julian day boundary.
+- Split `JulianDate` values returned by `Instant` and `ResolvedTimeScales`
+  carry whole days whenever the scale fraction leaves `[-1, 1]`, keeping
+  `tt_jd_split`, `ut1_jd_split`, and `tdb_jd_split` valid across the daily
+  `11:58:51`–`11:59:22` UTC boundary.
 
 ## [4.6.0] - 2026-12-19
 
