@@ -327,7 +327,13 @@ The Python package mirrors the full breadth of the engine.
   `broadcast_events`, `post_event_broadcast_seed`, `SatelliteEventReport`,
   `SatelliteTimeline`, `SatelliteEvent`, and `PostEventSeed`, and a writer that
   raises a typed `Sp3WriteError` rather than round a value; see
-  `docs/sp3.md`), JPL SPK (DAF/.bsp) kernels, uniform satellite-state sampling across broadcast and
+  `docs/sp3.md`), RINEX 4 BeiDou-3 CNAV-1/2/3 and NavIC L1 records
+  (`ModernBroadcastRecord`, `BeidouCnavFields`, `NavicL1Fields`,
+  `parse_rinex_nav_modern`, `encode_rinex_nav_modern`, and code-specific
+  BeiDou/NavIC group delays in `BroadcastEphemeris`, `solve_broadcast`,
+  `solve_rtklib`, and `solve_with_placement_pseudoranges`), JPL SPK (DAF/.bsp)
+  kernels covering segment types 1, 2, 3, 5, 8, 9, 12, 13, 14, 15, 17, 18, 19,
+  and 21 in little- and big-endian files, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
   SP3 gap policy (`gap_threshold_factor`) and window-scoped continuity
   verification (`check_continuity` and `continuity_verdict`), scale-aware time
@@ -377,6 +383,25 @@ The Python package mirrors the full breadth of the engine.
   at the TCA epoch with `teme_to_gcrs_position_covariance` or
   `teme_to_gcrs_matrix`), and angular geometry (separation, position angle,
   phase angle, beta angle).
+- **Body-fixed planetary and lunar frames:** frame-tagged body-fixed
+  positions, states, and orientations (`BodyFixedFrame`, `BodyFixedPositionKm`,
+  `BodyFixedStateKm`, `BodyInertialPositionKm`, `BodyInertialStateKm`,
+  `BodyOrientation`, `BodyFrameError`), IAU WGCCRE 2015 orientation models and
+  rates across 61 solar-system bodies (`IauBody`, `IauOrientationAngles`,
+  `iau_orientation_angles`, `iau_orientation`, `iau_orientation_by_naif_id`),
+  NAIF binary PCK readers for types 2, 3, and 20 (`BinaryPck`,
+  `BinaryPckKernels`, `PckTransform`, `parse_daf_pck`, `PckError`), lunar
+  Principal-Axis and Mean-Earth/Polar-Axis frames for DE421 and DE440
+  (`MoonFrameSeries`, `moon_pa_to_me_*`, `moon_me_to_pa_*`,
+  `moon_pa_orientation_from_*`, `moon_me_orientation_from_*`), spherical and
+  triaxial ellipsoids (`BodyEllipsoid`), planetocentric and planetographic
+  coordinates (`PlanetocentricPosition`, `PlanetographicPosition`,
+  `PositiveLongitudeSense`), sub-observer points (`sub_observer_point_on_body`,
+  `SubPointMethod`), surface illumination angles
+  (`surface_illumination_angles`, `IlluminationAngles`), and planetary/lunar
+  surface observers with light time, solar deflection, and stellar aberration
+  (`BodySurfaceObserver`, `BodyObserveOptions`, `BodyTarget`,
+  `BodySurfaceObservation`, `BodyObserveError`, `observe_from_body_surface`).
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
   motion), sub-solar and sub-observer points, the terminator, parallactic

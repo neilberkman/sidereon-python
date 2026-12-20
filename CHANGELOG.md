@@ -86,6 +86,56 @@ All notable changes to the Sidereon Python interface are documented here.
   `AppliedMediaCorrections`, `MediaPredictedObservables`) and direct DTED
   terrain store builders (`MmapTerrain.from_dted_tile_list`,
   `MmapTerrain.from_dted_tree`).
+- Non-Earth body-fixed frames, IAU WGCCRE 2015 rotational models, NAIF binary
+  PCK readers (types 2, 3, and 20), lunar Principal-Axis / Mean-Earth frames
+  (DE421 and DE440), triaxial ellipsoid geometry, planetocentric and
+  planetographic coordinates, sub-observer points, surface illumination
+  angles, and planetary/lunar surface observers: `BodyFixedFrame`,
+  `BodyFixedPositionKm`, `BodyFixedStateKm`, `BodyInertialPositionKm`,
+  `BodyInertialStateKm`, `BodyOrientation`, `BodyFrameError`, `IauBody`,
+  `IauOrientationAngles`, `iau_orientation_angles`, `iau_orientation`,
+  `iau_orientation_by_naif_id`, `DafByteOrder`, `DafFileRecord`,
+  `PckSegmentDescriptor`, `DafPck`, `PckTransform`, `BinaryPck`,
+  `BinaryPckKernels`, `PckError`, `parse_daf_pck`, `MoonFrameSeries`,
+  `NAIF_MOON_ID`, `MOON_MEAN_RADIUS_KM`, `MOON_PA_DE421_FRAME_ID`,
+  `MOON_ME_DE421_FRAME_ID`, `MOON_PA_DE440_FRAME_ID`,
+  `MOON_ME_DE440_ME421_FRAME_ID`, `moon_pa_to_me_matrix`,
+  `moon_me_to_pa_matrix`, `moon_pa_to_me_position`, `moon_me_to_pa_position`,
+  `moon_pa_to_me_state`, `moon_me_to_pa_state`, `moon_pa_to_me_orientation`,
+  `moon_me_to_pa_orientation`, `moon_pa_orientation_from_pck`,
+  `moon_me_orientation_from_pck`, `moon_pa_orientation_from_kernels`,
+  `moon_me_orientation_from_kernels`, `BodyEllipsoid`,
+  `PositiveLongitudeSense`, `PlanetocentricPosition`,
+  `PlanetographicPosition`, `SubPointMethod`, `SubPointResult`,
+  `IlluminationAngles`, `LocalEnuBasis`, `BodySurfaceLookAngle`,
+  `BodySurfaceObserver`, `BodyObserveOptions`, `BodyTarget`,
+  `BodySurfaceObservation`, `BodyObserveError`,
+  `planetocentric_to_body_fixed`, `body_fixed_to_planetocentric`,
+  `planetocentric_surface_to_body_fixed`, `planetographic_to_body_fixed`,
+  `body_fixed_to_planetographic`, `sub_observer_point_on_body`,
+  `surface_illumination_angles`, and `observe_from_body_surface`.
+- RINEX 4 BeiDou-3 CNAV-1/2/3 and NavIC L1 navigation records (`NavEpoch`,
+  `ModernNavMessage`, `BeidouSatelliteType`, `BeidouCnavFields`,
+  `NavicL1Fields`, `ModernNavParameters`, `ModernBroadcastEvaluation`,
+  `ModernBroadcastRecord`, `parse_rinex_nav_modern`, `encode_rinex_nav_modern`,
+  and direct constructors on `KeplerianElements` and `ClockPolynomial`),
+  modern record access and construction on `BroadcastEphemeris`
+  (`from_records`, `modern_records`, `modern_record_count`,
+  `extend_modern_records`, `select_modern_record_at`,
+  `select_modern_by_issue_at`, `single_frequency_group_delay_s`, `skipped`,
+  and `departures`), modern BeiDou code variants on `BeidouSppSignal`
+  (`B1C_DATA`, `B1C_PILOT`, `B2A_DATA`, `B2A_PILOT`, `B2B_I`), checked legacy
+  group-delay lookup (`BroadcastGroupDelays.try_beidou_code_delay_m`), and
+  code-specific modern group delays in positioning with typed missing-delay
+  errors (`missing_broadcast_group_delay`, `SppError` `invalid_input` with
+  reason `missing`, and `RtklibSppError` `missing_group_delay`).
+- SPK evaluation through `Spk` and `SpkKernels` (`load_spk`, `state`, and
+  `state_in_frame`) supports segment types 1, 5, 8, 9, 12, 13, 14, 15, 17, 18
+  (subtypes 0 and 1), and 19 (subtypes 0, 1, and 2) in both little- and
+  big-endian DAF kernels.
+- `RinexNavParseError` and `RinexNavWriteError` attach structured `detail`
+  dictionaries matching the engine's `NavParseError` and `NavWriteError`
+  variants (with `detail = None` on hand-built instances).
 
 ### Changed
 
@@ -159,6 +209,16 @@ All notable changes to the Sidereon Python interface are documented here.
   to the same satellite (including distinct spellings such as `"G05"` and
   `"G5"`) with `ValueError` carrying `DgnssError` `detail`, regardless of input
   order, instead of keeping the last entry.
+- `BroadcastEphemeris` (`parse_rinex_nav`, `load_rinex_nav`) retains RINEX 4
+  BeiDou-3 CNAV-1/2/3 and NavIC L1 records alongside legacy records; legacy
+  records remain the default unless `NavMessagePreference.PREFER_MODERN` or a
+  modern BeiDou code (`B1C_DATA`, `B1C_PILOT`, `B2A_DATA`, `B2A_PILOT`,
+  `B2B_I`) is configured.
+- `BroadcastGroupDelays.beidou_code_delay_m` refuses modern BeiDou CNAV-only
+  signals (`B1C_DATA`, `B1C_PILOT`, `B2A_DATA`, `B2A_PILOT`, `B2B_I`) with a
+  typed `ValueError`; use `ModernBroadcastRecord.beidou_code_delay_s` for
+  modern records or `BroadcastGroupDelays.try_beidou_code_delay_m` for checked
+  legacy lookups.
 
 ### Fixed
 
@@ -211,6 +271,10 @@ All notable changes to the Sidereon Python interface are documented here.
   and underflow-safe nested `hypot`.
 - `spp_residual_rms_m` scales subnormal or extreme finite residual sums by a
   power of two instead of underflowing to `0.0` or overflowing.
+- SPK Type 21 evaluation (`Spk.state`, `Spk.state_in_frame`,
+  `SpkKernels.state`, and `SpkKernels.state_in_frame`) recovers exact finite
+  states in rational arithmetic when binary64 intermediates overflow, leaving
+  previously finite results unchanged.
 
 ## [4.6.0] - 2026-12-19
 
