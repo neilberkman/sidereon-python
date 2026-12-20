@@ -1098,11 +1098,14 @@ pub struct PyIonexSlantRequest {
     pub epoch_j2000_s: i64,
     #[pyo3(get, set)]
     pub frequency_hz: f64,
+    #[pyo3(get, set)]
+    pub height_m: f64,
 }
 
 #[pymethods]
 impl PyIonexSlantRequest {
     #[new]
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, *, height_m=0.0))]
     fn new(
         lat_deg: f64,
         lon_deg: f64,
@@ -1110,6 +1113,7 @@ impl PyIonexSlantRequest {
         elevation_deg: f64,
         epoch_j2000_s: i64,
         frequency_hz: f64,
+        height_m: f64,
     ) -> Self {
         Self {
             lat_deg,
@@ -1118,13 +1122,14 @@ impl PyIonexSlantRequest {
             elevation_deg,
             epoch_j2000_s,
             frequency_hz,
+            height_m,
         }
     }
 
     fn __repr__(&self) -> String {
         format!(
-            "IonexSlantRequest(lat_deg={}, lon_deg={}, azimuth_deg={}, elevation_deg={}, epoch_j2000_s={}, frequency_hz={})",
-            self.lat_deg, self.lon_deg, self.azimuth_deg, self.elevation_deg, self.epoch_j2000_s, self.frequency_hz
+            "IonexSlantRequest(lat_deg={}, lon_deg={}, azimuth_deg={}, elevation_deg={}, epoch_j2000_s={}, frequency_hz={}, height_m={})",
+            self.lat_deg, self.lon_deg, self.azimuth_deg, self.elevation_deg, self.epoch_j2000_s, self.frequency_hz, self.height_m
         )
     }
 
@@ -1135,6 +1140,7 @@ impl PyIonexSlantRequest {
             && self.elevation_deg == other.elevation_deg
             && self.epoch_j2000_s == other.epoch_j2000_s
             && self.frequency_hz == other.frequency_hz
+            && self.height_m == other.height_m
     }
 }
 
@@ -1148,11 +1154,14 @@ pub struct PyIonexInstantSlantRequest {
     pub(crate) elevation_deg: f64,
     pub(crate) epoch: Instant,
     pub(crate) frequency_hz: f64,
+    #[pyo3(get)]
+    pub(crate) height_m: f64,
 }
 
 #[pymethods]
 impl PyIonexInstantSlantRequest {
     #[new]
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, *, height_m=0.0))]
     fn new(
         lat_deg: f64,
         lon_deg: f64,
@@ -1160,6 +1169,7 @@ impl PyIonexInstantSlantRequest {
         elevation_deg: f64,
         epoch: &PyClockInstant,
         frequency_hz: f64,
+        height_m: f64,
     ) -> Self {
         Self {
             lat_deg,
@@ -1168,6 +1178,7 @@ impl PyIonexInstantSlantRequest {
             elevation_deg,
             epoch: epoch.to_core(),
             frequency_hz,
+            height_m,
         }
     }
 
@@ -1203,13 +1214,14 @@ impl PyIonexInstantSlantRequest {
 
     fn __repr__(&self) -> String {
         format!(
-            "IonexInstantSlantRequest(lat_deg={}, lon_deg={}, azimuth_deg={}, elevation_deg={}, epoch={:?}, frequency_hz={})",
+            "IonexInstantSlantRequest(lat_deg={}, lon_deg={}, azimuth_deg={}, elevation_deg={}, epoch={:?}, frequency_hz={}, height_m={})",
             self.lat_deg,
             self.lon_deg,
             self.azimuth_deg,
             self.elevation_deg,
             self.epoch,
             self.frequency_hz,
+            self.height_m,
         )
     }
 
@@ -1220,6 +1232,7 @@ impl PyIonexInstantSlantRequest {
             && self.elevation_deg == other.elevation_deg
             && self.epoch == other.epoch
             && self.frequency_hz == other.frequency_hz
+            && self.height_m == other.height_m
     }
 }
 
@@ -2897,7 +2910,7 @@ impl PyIonex {
         for (idx, req) in requests.iter().enumerate() {
             let lat_rad = req.lat_deg * DEG_TO_RAD;
             let lon_rad = req.lon_deg * DEG_TO_RAD;
-            match Wgs84Geodetic::new(lat_rad, lon_rad, 0.0) {
+            match Wgs84Geodetic::new(lat_rad, lon_rad, req.height_m) {
                 Ok(receiver) => {
                     valid_requests.push(IonexSlantRequest::new(
                         receiver,
@@ -2971,7 +2984,7 @@ impl PyIonex {
             let receiver = Wgs84Geodetic::new(
                 request.lat_deg * DEG_TO_RAD,
                 request.lon_deg * DEG_TO_RAD,
-                0.0,
+                request.height_m,
             );
             match receiver {
                 Ok(receiver) => {
@@ -3641,4 +3654,94 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ionosphere_delay_klobuchar, m)?)?;
     m.add_function(wrap_pyfunction!(ionosphere_delay_nequick, m)?)?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "test-harness"))]
+mod receiver_height_tests {
+    use super::*;
+
+    #[test]
+    fn batch_delays_preserve_receiver_height_bits() {
+        let root = std::env::var_os("SIDEREON_CORE_FIXTURES")
+            .map(PathBuf::from)
+            .expect("SIDEREON_CORE_FIXTURES must name the engine fixtures");
+        let data = std::fs::read(root.join("ionex/COD0OPSFIN_20240010000_01D_01H_GIM_trim.INX"))
+            .expect("load the CODE ionosphere maps");
+        let ionex = PyIonex::from_ionex(Ionex::parse(&data).unwrap());
+        let epoch_j2000_s = 757_342_800;
+        let epoch = ionex_epoch_from_j2000_seconds(epoch_j2000_s).unwrap();
+        let frequency = 1_575_420_000.0;
+        let lat = 0.0;
+        let lon = 8.0;
+        let azimuth = 90.0;
+        let elevation = 6.5;
+        let height = 424.0;
+        let requests = [0.0, height].map(|height| {
+            IonexSlantRequest::new(
+                Wgs84Geodetic::new(lat * DEG_TO_RAD, lon * DEG_TO_RAD, height).unwrap(),
+                elevation * DEG_TO_RAD,
+                azimuth * DEG_TO_RAD,
+                epoch,
+                frequency,
+            )
+        });
+        let expected: Vec<_> =
+            core_ionex_slant_delay_results(&ionex.inner, &requests, IonexSlantPolicy::default())
+                .into_iter()
+                .map(|result| result.unwrap().delay_m.to_bits())
+                .collect();
+        assert_ne!(expected[0], expected[1]);
+        Python::with_gil(|py| {
+            let clock = PyClockInstant::from_core(epoch);
+            let scalar = [0.0, height].map(|height| {
+                Py::new(
+                    py,
+                    PyIonexSlantRequest::new(
+                        lat,
+                        lon,
+                        azimuth,
+                        elevation,
+                        epoch_j2000_s,
+                        frequency,
+                        height,
+                    ),
+                )
+                .unwrap()
+            });
+            let instant = [0.0, height].map(|height| {
+                Py::new(
+                    py,
+                    PyIonexInstantSlantRequest::new(
+                        lat, lon, azimuth, elevation, &clock, frequency, height,
+                    ),
+                )
+                .unwrap()
+            });
+            let scalar_results = ionex
+                .slant_delays_batch_results(
+                    scalar
+                        .iter()
+                        .map(|request| request.bind(py).borrow())
+                        .collect(),
+                    None,
+                )
+                .unwrap();
+            let instant_results = ionex
+                .slant_delays_at_instants_batch_results(
+                    instant
+                        .iter()
+                        .map(|request| request.bind(py).borrow())
+                        .collect(),
+                    None,
+                )
+                .unwrap();
+            for results in [scalar_results, instant_results] {
+                let actual: Vec<_> = results
+                    .into_iter()
+                    .map(|result| result.unwrap().unwrap().inner.delay_m.to_bits())
+                    .collect();
+                assert_eq!(actual, expected);
+            }
+        });
+    }
 }

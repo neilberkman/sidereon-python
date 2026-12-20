@@ -761,7 +761,7 @@ impl PyTerrainStoreTileIndex {
 /// Loaded EGM96 15-arcminute geoid grid for explicit terrain datum conversion.
 #[pyclass(module = "sidereon._sidereon", name = "Egm96FifteenMinuteGeoid")]
 pub struct PyEgm96FifteenMinuteGeoid {
-    inner: Egm96FifteenMinuteGeoid,
+    pub(crate) inner: Egm96FifteenMinuteGeoid,
 }
 
 #[pymethods]
@@ -1089,7 +1089,7 @@ impl PyTerrainDatumError {
 /// Memory-mappable terrain reader backed by terrain store bytes.
 #[pyclass(module = "sidereon._sidereon", name = "MmapTerrain")]
 pub struct PyMmapTerrain {
-    inner: MmapTerrain<'static>,
+    pub(crate) inner: MmapTerrain<'static>,
 }
 
 impl PyMmapTerrain {

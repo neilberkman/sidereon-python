@@ -550,7 +550,7 @@ impl PyDtedLookupOptions {
 #[pyclass(module = "sidereon._sidereon", name = "DtedTerrain")]
 /// Lazy DTED terrain reader rooted at a directory of cached tiles.
 pub struct PyDtedTerrain {
-    inner: DtedTerrain,
+    pub(crate) inner: DtedTerrain,
 }
 
 #[pymethods]

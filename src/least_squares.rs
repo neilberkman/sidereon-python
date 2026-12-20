@@ -23,14 +23,27 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use trust_region_least_squares::batch::{
-    solve_data_problem_drop_one, solve_data_problem_drop_one_with,
+    solve_data_problem_drop_one, solve_data_problem_drop_one_with, DropOneReport,
 };
 use trust_region_least_squares::data::{
     solve_data_problem, solve_data_problem_with, BuiltinResidual, DataProblem,
 };
 use trust_region_least_squares::hostlapack::LapackSvd;
 use trust_region_least_squares::loss::Loss;
-use trust_region_least_squares::trf::{TrfError, TrfResult, XScale};
+use trust_region_least_squares::lsq_linear::{
+    lsq_linear_bvls as core_lsq_linear_bvls, BvlsOptions, BvlsResult, LeastSquaresStart,
+    LinearLeastSquaresError,
+};
+use trust_region_least_squares::model::{solve_model_with_host_and_options, ResidualModel};
+use trust_region_least_squares::nnls::{nnls_with_options, NnlsOptions, NnlsResult};
+use trust_region_least_squares::numdiff::{DiffStep, FiniteDiffScaling};
+use trust_region_least_squares::qp::{
+    solve_dense_qp as core_solve_dense_qp, QpConstraint, QpError, QpOptions, QpResult,
+};
+use trust_region_least_squares::trf::{
+    BackendError, HostNumerics, TrfError, TrfResult, TrfSolveOptions, TrustRegionSubproblem, XScale,
+};
+use trust_region_least_squares::NetlibNumerics;
 
 use crate::SolveError;
 
@@ -386,6 +399,9 @@ fn build_problem(
     gtol=1e-10,
     max_nfev=None,
     backend="native",
+    subproblem=PyTrustRegionSubproblem::SCIPY,
+    diff_step=None,
+    diff_step_scaling=PyFiniteDiffScaling::UNSCALED,
 ))]
 fn least_squares(
     py: Python<'_>,
@@ -404,6 +420,9 @@ fn least_squares(
     gtol: f64,
     max_nfev: Option<usize>,
     backend: &str,
+    subproblem: PyTrustRegionSubproblem,
+    diff_step: Option<&PyDiffStep>,
+    diff_step_scaling: PyFiniteDiffScaling,
 ) -> PyResult<PyLeastSquaresResult> {
     let unit = 1.0f64.into_pyobject(py)?.into_any();
     let x_scale = x_scale.unwrap_or(&unit);
@@ -413,7 +432,21 @@ fn least_squares(
     // The problem is fully owned (the input arrays were copied into `problem`
     // under the GIL), so the trust-region iteration runs with the GIL released
     // and reacquires it only to package the result.
+    let options = solve_options(&problem, subproblem, diff_step, diff_step_scaling);
+    let extended = !matches!(options.subproblem, TrustRegionSubproblem::SciPy)
+        || !matches!(options.diff_step, DiffStep::Default)
+        || !matches!(options.diff_step_scaling, FiniteDiffScaling::Unscaled);
+    let solve = |host: &dyn HostNumerics| {
+        problem.kind.validate(&problem.x0)?;
+        solve_model_with_host_and_options(&problem.kind, &problem.x0, host, &options)
+    };
     let result = match backend {
+        "native" if extended => py
+            .allow_threads(|| solve(&NetlibNumerics))
+            .map_err(to_trf_err)?,
+        "lapack" if extended => py
+            .allow_threads(|| solve(&LapackSvd::from_env()))
+            .map_err(to_trf_err)?,
         "native" => py
             .allow_threads(|| solve_data_problem(&problem))
             .map_err(to_trf_err)?,
@@ -454,6 +487,9 @@ fn least_squares(
     gtol=1e-10,
     max_nfev=None,
     backend="native",
+    subproblem=PyTrustRegionSubproblem::SCIPY,
+    diff_step=None,
+    diff_step_scaling=PyFiniteDiffScaling::UNSCALED,
 ))]
 fn least_squares_drop_one(
     py: Python<'_>,
@@ -472,6 +508,9 @@ fn least_squares_drop_one(
     gtol: f64,
     max_nfev: Option<usize>,
     backend: &str,
+    subproblem: PyTrustRegionSubproblem,
+    diff_step: Option<&PyDiffStep>,
+    diff_step_scaling: PyFiniteDiffScaling,
 ) -> PyResult<PyLeastSquaresDropOneReport> {
     let unit = 1.0f64.into_pyobject(py)?.into_any();
     let x_scale = x_scale.unwrap_or(&unit);
@@ -481,7 +520,17 @@ fn least_squares_drop_one(
     // The problem is fully owned, so the drop-one sweep (a base solve plus one
     // re-solve per masked row) runs with the GIL released and reacquires it only
     // to package the report.
+    let options = solve_options(&problem, subproblem, diff_step, diff_step_scaling);
+    let extended = !matches!(options.subproblem, TrustRegionSubproblem::SciPy)
+        || !matches!(options.diff_step, DiffStep::Default)
+        || !matches!(options.diff_step_scaling, FiniteDiffScaling::Unscaled);
     let report = match backend {
+        "native" if extended => py
+            .allow_threads(|| drop_one_with_options(&problem, &NetlibNumerics, &options))
+            .map_err(to_trf_err)?,
+        "lapack" if extended => py
+            .allow_threads(|| drop_one_with_options(&problem, &LapackSvd::from_env(), &options))
+            .map_err(to_trf_err)?,
         "native" => py
             .allow_threads(|| solve_data_problem_drop_one(&problem))
             .map_err(to_trf_err)?,
@@ -510,5 +559,509 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLeastSquaresDropOneReport>()?;
     m.add_function(wrap_pyfunction!(least_squares, m)?)?;
     m.add_function(wrap_pyfunction!(least_squares_drop_one, m)?)?;
+    m.add_class::<PyBvlsResult>()?;
+    m.add_class::<PyNnlsResult>()?;
+    m.add_class::<PyQpResult>()?;
+    m.add_class::<PyLeastSquaresStart>()?;
+    m.add_class::<PyQpOptions>()?;
+    m.add_class::<PyQpConstraint>()?;
+    m.add_class::<PyTrustRegionSubproblem>()?;
+    m.add_class::<PyFiniteDiffScaling>()?;
+    m.add_class::<PyDiffStep>()?;
+    m.add_function(wrap_pyfunction!(lsq_linear_bvls, m)?)?;
+    m.add_function(wrap_pyfunction!(nnls, m)?)?;
+    m.add_function(wrap_pyfunction!(solve_dense_qp, m)?)?;
     Ok(())
+}
+
+/// Trust-region subproblem solver used by the nonlinear least-squares fit.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TrustRegionSubproblem",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyTrustRegionSubproblem {
+    SCIPY,
+    MINPACK_LMPAR,
+}
+
+/// Finite-difference step scaling used by the nonlinear fit.
+#[pyclass(module = "sidereon._sidereon", name = "FiniteDiffScaling", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PyFiniteDiffScaling {
+    UNSCALED,
+    FROM_X_SCALE,
+}
+
+/// Relative finite-difference step for the nonlinear fit.
+#[pyclass(module = "sidereon._sidereon", name = "DiffStep", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyDiffStep(DiffStep);
+
+#[pymethods]
+impl PyDiffStep {
+    #[staticmethod]
+    fn default() -> Self {
+        Self(DiffStep::Default)
+    }
+
+    #[staticmethod]
+    fn scalar(step: f64) -> Self {
+        Self(DiffStep::Scalar(step))
+    }
+
+    #[staticmethod]
+    fn per_parameter(steps: Vec<f64>) -> Self {
+        Self(DiffStep::PerParameter(steps))
+    }
+}
+
+fn solve_options(
+    problem: &DataProblem,
+    subproblem: PyTrustRegionSubproblem,
+    diff_step: Option<&PyDiffStep>,
+    diff_step_scaling: PyFiniteDiffScaling,
+) -> TrfSolveOptions {
+    problem
+        .options()
+        .with_subproblem(match subproblem {
+            PyTrustRegionSubproblem::SCIPY => TrustRegionSubproblem::SciPy,
+            PyTrustRegionSubproblem::MINPACK_LMPAR => TrustRegionSubproblem::MinpackLmpar,
+        })
+        .with_diff_step(diff_step.map_or_else(DiffStep::default, |step| step.0.clone()))
+        .with_diff_step_scaling(match diff_step_scaling {
+            PyFiniteDiffScaling::UNSCALED => FiniteDiffScaling::Unscaled,
+            PyFiniteDiffScaling::FROM_X_SCALE => FiniteDiffScaling::FromXScale,
+        })
+}
+
+struct OmitResidual<'a> {
+    model: &'a BuiltinResidual,
+    row: usize,
+}
+
+impl ResidualModel for OmitResidual<'_> {
+    fn residual(&self, x: &[f64], out: &mut Vec<f64>) {
+        self.model.residual(x, out);
+        out.remove(self.row);
+    }
+}
+
+fn drop_one_with_options(
+    problem: &DataProblem,
+    host: &(dyn HostNumerics + Sync),
+    options: &TrfSolveOptions,
+) -> Result<DropOneReport, TrfError> {
+    use rayon::prelude::*;
+    problem.kind.validate(&problem.x0)?;
+    let base = solve_model_with_host_and_options(&problem.kind, &problem.x0, host, options)?;
+    let runs: Vec<_> = (0..base.fun.len())
+        .into_par_iter()
+        .map(|row| {
+            let model = OmitResidual {
+                model: &problem.kind,
+                row,
+            };
+            solve_model_with_host_and_options(&model, &problem.x0, host, options)
+        })
+        .collect();
+    let drops = runs.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let cost_delta = drops
+        .iter()
+        .map(|drop| {
+            let delta = drop.cost - base.cost;
+            if delta.is_nan() {
+                Err(TrfError::Backend(BackendError::Failed(
+                    "undefined cost difference".to_string(),
+                )))
+            } else {
+                Ok(delta)
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(DropOneReport {
+        base,
+        drops,
+        cost_delta,
+    })
+}
+
+/// A prior parameter vector or active bounds from a related linear fit.
+#[pyclass(module = "sidereon._sidereon", name = "LeastSquaresStart", frozen)]
+struct PyLeastSquaresStart(LeastSquaresStart);
+
+#[pymethods]
+impl PyLeastSquaresStart {
+    #[staticmethod]
+    fn parameters(values: PyReadonlyArray1<'_, f64>) -> Self {
+        Self(LeastSquaresStart::Parameters(values.as_array().to_vec()))
+    }
+
+    #[staticmethod]
+    fn active_mask(values: PyReadonlyArray1<'_, i8>) -> Self {
+        Self(LeastSquaresStart::ActiveMask(values.as_array().to_vec()))
+    }
+}
+
+fn dense_rows(matrix: &PyReadonlyArray2<'_, f64>) -> Vec<f64> {
+    matrix.as_array().iter().copied().collect()
+}
+
+fn linear_error(error: LinearLeastSquaresError) -> PyErr {
+    use LinearLeastSquaresError as Error;
+    match error {
+        Error::InvalidArgument { argument, reason } => crate::binding_error(
+            PyValueError::new_err(error.to_string()),
+            "invalid_argument",
+            |detail| {
+                detail.set_item("argument", argument)?;
+                detail.set_item("reason", reason)
+            },
+        ),
+        Error::NumericalFailure { operation } => crate::binding_error(
+            SolveError::new_err(error.to_string()),
+            "numerical_failure",
+            |detail| detail.set_item("operation", operation),
+        ),
+        Error::IterationLimit { limit } => crate::binding_error(
+            SolveError::new_err(error.to_string()),
+            "iteration_limit",
+            |detail| detail.set_item("limit", limit),
+        ),
+        _ => SolveError::new_err(error.to_string()),
+    }
+}
+
+/// Fit a linear model with lower and upper parameter bounds.
+#[pyfunction]
+#[pyo3(signature = (a, b, lower=None, upper=None, *, tol=1e-10, max_iter=None, start=None))]
+#[allow(clippy::too_many_arguments)]
+fn lsq_linear_bvls(
+    py: Python<'_>,
+    a: PyReadonlyArray2<'_, f64>,
+    b: PyReadonlyArray1<'_, f64>,
+    lower: Option<PyReadonlyArray1<'_, f64>>,
+    upper: Option<PyReadonlyArray1<'_, f64>>,
+    tol: f64,
+    max_iter: Option<usize>,
+    start: Option<&PyLeastSquaresStart>,
+) -> PyResult<PyBvlsResult> {
+    let (m, n) = a.as_array().dim();
+    let matrix = dense_rows(&a);
+    let rhs = b.as_array().to_vec();
+    let lower = lower.map_or_else(
+        || vec![f64::NEG_INFINITY; n],
+        |lower| lower.as_array().to_vec(),
+    );
+    let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
+    let mut options = BvlsOptions::new(tol, max_iter);
+    options.start = start.map(|start| start.0.clone());
+    py.allow_threads(|| core_lsq_linear_bvls(&matrix, &rhs, m, n, &lower, &upper, &options))
+        .map(PyBvlsResult)
+        .map_err(linear_error)
+}
+
+/// Fit a linear model subject to nonnegative parameters.
+#[pyfunction]
+#[pyo3(signature = (a, b, *, max_iter=None, start=None))]
+fn nnls(
+    py: Python<'_>,
+    a: PyReadonlyArray2<'_, f64>,
+    b: PyReadonlyArray1<'_, f64>,
+    max_iter: Option<usize>,
+    start: Option<&PyLeastSquaresStart>,
+) -> PyResult<PyNnlsResult> {
+    let (m, n) = a.as_array().dim();
+    let matrix = dense_rows(&a);
+    let rhs = b.as_array().to_vec();
+    let options = NnlsOptions::new(max_iter, start.map(|start| start.0.clone()));
+    py.allow_threads(|| nnls_with_options(&matrix, &rhs, m, n, &options))
+        .map(PyNnlsResult)
+        .map_err(linear_error)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "QpOptions", frozen)]
+struct PyQpOptions(QpOptions);
+
+#[pymethods]
+impl PyQpOptions {
+    #[new]
+    #[pyo3(signature = (*, tolerance=None, max_steps=None))]
+    fn new(tolerance: Option<f64>, max_steps: Option<usize>) -> Self {
+        let defaults = QpOptions::default();
+        Self(QpOptions::new(
+            tolerance.unwrap_or(defaults.tolerance),
+            max_steps.unwrap_or(defaults.max_steps),
+        ))
+    }
+
+    #[getter]
+    fn tolerance(&self) -> f64 {
+        self.0.tolerance
+    }
+
+    #[getter]
+    fn max_steps(&self) -> usize {
+        self.0.max_steps
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "QpConstraint", frozen, get_all)]
+struct PyQpConstraint {
+    kind: &'static str,
+    index: usize,
+}
+
+impl TryFrom<QpConstraint> for PyQpConstraint {
+    type Error = PyErr;
+
+    fn try_from(value: QpConstraint) -> PyResult<Self> {
+        let (kind, index) = match value {
+            QpConstraint::Equality(index) => ("equality", index),
+            QpConstraint::Inequality(index) => ("inequality", index),
+            QpConstraint::LowerBound(index) => ("lower_bound", index),
+            QpConstraint::UpperBound(index) => ("upper_bound", index),
+            QpConstraint::FixedBound(index) => ("fixed_bound", index),
+            _ => return Err(SolveError::new_err("unrecognized quadratic constraint")),
+        };
+        Ok(Self { kind, index })
+    }
+}
+
+type ConstraintBlock<'py> = (PyReadonlyArray2<'py, f64>, PyReadonlyArray1<'py, f64>);
+
+fn constraint_rows(block: ConstraintBlock<'_>, n: usize) -> PyResult<(Vec<f64>, Vec<f64>)> {
+    let (matrix, rhs) = block;
+    if matrix.as_array().dim() != (rhs.as_array().len(), n) {
+        return Err(PyValueError::new_err(
+            "constraint matrix dimensions must agree with c and the right-hand side",
+        ));
+    }
+    Ok((dense_rows(&matrix), rhs.as_array().to_vec()))
+}
+
+fn qp_error(error: QpError) -> PyErr {
+    let exception = match error {
+        QpError::InvalidArgument { .. } => PyValueError::new_err(error.to_string()),
+        _ => SolveError::new_err(error.to_string()),
+    };
+    match error {
+        QpError::InvalidArgument { argument, reason } => {
+            crate::binding_error(exception, "invalid_argument", |detail| {
+                detail.set_item("argument", argument)?;
+                detail.set_item("reason", reason)
+            })
+        }
+        QpError::StepLimit { limit } => crate::binding_error(exception, "step_limit", |detail| {
+            detail.set_item("limit", limit)
+        }),
+        QpError::Infeasible => crate::binding_error(exception, "infeasible", |_| Ok(())),
+        QpError::Unbounded => crate::binding_error(exception, "unbounded", |_| Ok(())),
+        QpError::NonConvex => crate::binding_error(exception, "non_convex", |_| Ok(())),
+        QpError::SemidefiniteHessian => {
+            crate::binding_error(exception, "semidefinite_hessian", |_| Ok(()))
+        }
+        QpError::Cycling => crate::binding_error(exception, "cycling", |_| Ok(())),
+        QpError::NumericalFailure => {
+            crate::binding_error(exception, "numerical_failure", |_| Ok(()))
+        }
+        _ => exception,
+    }
+}
+
+/// Minimize a strictly convex quadratic objective with equalities, inequalities and bounds.
+#[pyfunction]
+#[pyo3(signature = (h, c, *, equalities=None, inequalities=None, lower=None, upper=None, options=None))]
+#[allow(clippy::too_many_arguments)]
+fn solve_dense_qp(
+    py: Python<'_>,
+    h: PyReadonlyArray2<'_, f64>,
+    c: PyReadonlyArray1<'_, f64>,
+    equalities: Option<ConstraintBlock<'_>>,
+    inequalities: Option<ConstraintBlock<'_>>,
+    lower: Option<PyReadonlyArray1<'_, f64>>,
+    upper: Option<PyReadonlyArray1<'_, f64>>,
+    options: Option<&PyQpOptions>,
+) -> PyResult<PyQpResult> {
+    let c = c.as_array().to_vec();
+    let n = c.len();
+    if h.as_array().dim() != (n, n) {
+        return Err(PyValueError::new_err(
+            "h must be square with one row and column per element of c",
+        ));
+    }
+    let h = dense_rows(&h);
+    let equalities = equalities
+        .map(|block| constraint_rows(block, n))
+        .transpose()?;
+    let inequalities = inequalities
+        .map(|block| constraint_rows(block, n))
+        .transpose()?;
+    let lower = lower.map_or_else(
+        || vec![f64::NEG_INFINITY; n],
+        |lower| lower.as_array().to_vec(),
+    );
+    let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
+    let options = options.map_or_else(QpOptions::default, |options| options.0);
+    py.allow_threads(|| {
+        core_solve_dense_qp(
+            &h,
+            &c,
+            equalities
+                .as_ref()
+                .map(|(matrix, rhs)| (matrix.as_slice(), rhs.as_slice())),
+            inequalities
+                .as_ref()
+                .map(|(matrix, rhs)| (matrix.as_slice(), rhs.as_slice())),
+            &lower,
+            &upper,
+            &options,
+        )
+    })
+    .map(PyQpResult)
+    .map_err(qp_error)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "BvlsResult", frozen)]
+struct PyBvlsResult(BvlsResult);
+
+#[pymethods]
+impl PyBvlsResult {
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.x)
+    }
+
+    #[getter]
+    fn fun<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.fun)
+    }
+
+    #[getter]
+    fn active_mask<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<i8>> {
+        PyArray1::from_slice(py, &self.0.active_mask)
+    }
+
+    #[getter]
+    fn cost(&self) -> f64 {
+        self.0.cost
+    }
+
+    #[getter]
+    fn optimality(&self) -> f64 {
+        self.0.optimality
+    }
+
+    #[getter]
+    fn nit(&self) -> usize {
+        self.0.nit
+    }
+
+    #[getter]
+    fn factorizations(&self) -> usize {
+        self.0.factorizations
+    }
+
+    #[getter]
+    fn status(&self) -> u8 {
+        self.0.status as u8
+    }
+
+    #[getter]
+    fn success(&self) -> bool {
+        self.0.success()
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NnlsResult", frozen)]
+struct PyNnlsResult(NnlsResult);
+
+#[pymethods]
+impl PyNnlsResult {
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.x)
+    }
+
+    #[getter]
+    fn active_mask<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<i8>> {
+        PyArray1::from_slice(py, &self.0.active_mask)
+    }
+
+    #[getter]
+    fn residual_norm(&self) -> f64 {
+        self.0.residual_norm
+    }
+
+    #[getter]
+    fn factorizations(&self) -> usize {
+        self.0.factorizations
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "QpResult", frozen)]
+struct PyQpResult(QpResult);
+
+#[pymethods]
+impl PyQpResult {
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.x)
+    }
+
+    #[getter]
+    fn equality_multipliers<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.equality_multipliers)
+    }
+
+    #[getter]
+    fn inequality_multipliers<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.inequality_multipliers)
+    }
+
+    #[getter]
+    fn lower_multipliers<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.lower_multipliers)
+    }
+
+    #[getter]
+    fn upper_multipliers<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.upper_multipliers)
+    }
+
+    #[getter]
+    fn objective(&self) -> f64 {
+        self.0.objective
+    }
+
+    #[getter]
+    fn steps(&self) -> usize {
+        self.0.steps
+    }
+
+    #[getter]
+    fn active_set(&self) -> PyResult<Vec<PyQpConstraint>> {
+        self.0
+            .active_set
+            .iter()
+            .copied()
+            .map(TryInto::try_into)
+            .collect()
+    }
+
+    #[getter]
+    fn status(&self) -> &'static str {
+        if matches!(
+            self.0.status,
+            trust_region_least_squares::qp::QpStatus::Optimal
+        ) {
+            "optimal"
+        } else {
+            "unknown"
+        }
+    }
 }

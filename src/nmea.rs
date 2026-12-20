@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use sidereon_core::nmea::{
-    group_epochs as core_group_epochs, parse_nmea as core_parse_nmea,
+    self as core, group_epochs as core_group_epochs, parse_nmea as core_parse_nmea,
     parse_sentence as core_parse_sentence, write_gga as core_write_gga, Diagnostics, EpochSnapshot,
     Gga, GgaQuality, NmeaAccumulator, NmeaBody, NmeaChunkOutput, NmeaSentence, NmeaTalker,
     NmeaTime,
@@ -433,5 +433,638 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_nmea_sentence, m)?)?;
     m.add_function(wrap_pyfunction!(parse_nmea, m)?)?;
     m.add_function(wrap_pyfunction!(write_gga, m)?)?;
+    m.add_class::<PyNmeaGns>()?;
+    m.add_class::<PyNmeaHdt>()?;
+    m.add_class::<PyNmeaThs>()?;
+    m.add_class::<PyNmeaRot>()?;
+    m.add_class::<PyNmeaVtg>()?;
+    m.add_class::<PyNmeaGst>()?;
+    m.add_class::<PyNmeaParseOptions>()?;
+    m.add_class::<PyNmeaChecksumState>()?;
+    m.add_class::<PyProprietarySentence>()?;
+    m.add_class::<PyNmeaMessage>()?;
+    m.add_class::<PyNmeaMessageLog>()?;
+    m.add_function(wrap_pyfunction!(write_gns, m)?)?;
+    m.add_function(wrap_pyfunction!(write_hdt, m)?)?;
+    m.add_function(wrap_pyfunction!(write_ths, m)?)?;
+    m.add_function(wrap_pyfunction!(write_rot, m)?)?;
+    m.add_function(wrap_pyfunction!(write_vtg, m)?)?;
+    m.add_function(wrap_pyfunction!(write_gst, m)?)?;
+    m.add_function(wrap_pyfunction!(write_proprietary, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_nmea_message, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_nmea_messages, m)?)?;
     Ok(())
+}
+
+type TimeFields = (u8, u8, u8, u32, u8);
+
+fn nmea_time(fields: TimeFields) -> NmeaTime {
+    let (hour, minute, second, nanos, decimals) = fields;
+    NmeaTime {
+        hour,
+        minute,
+        second,
+        nanos,
+        decimals,
+    }
+}
+
+fn time_fields(time: NmeaTime) -> TimeFields {
+    (
+        time.hour,
+        time.minute,
+        time.second,
+        time.nanos,
+        time.decimals,
+    )
+}
+
+/// Options controlling proprietary passthrough and checksum requirements.
+#[pyclass(module = "sidereon._sidereon", name = "NmeaParseOptions", frozen)]
+struct PyNmeaParseOptions(core::NmeaParseOptions);
+
+#[pymethods]
+impl PyNmeaParseOptions {
+    #[new]
+    #[pyo3(signature = (*, allow_proprietary=true, require_checksum=false))]
+    fn new(allow_proprietary: bool, require_checksum: bool) -> Self {
+        Self(
+            core::NmeaParseOptions::new()
+                .with_proprietary(allow_proprietary)
+                .with_require_checksum(require_checksum),
+        )
+    }
+
+    #[getter]
+    fn allow_proprietary(&self) -> bool {
+        self.0.allow_proprietary
+    }
+
+    #[getter]
+    fn require_checksum(&self) -> bool {
+        self.0.require_checksum
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaChecksumState", frozen, eq)]
+#[derive(Clone, PartialEq, Eq)]
+struct PyNmeaChecksumState(core::NmeaChecksumState);
+
+#[pymethods]
+impl PyNmeaChecksumState {
+    #[getter]
+    fn is_present(&self) -> bool {
+        self.0.is_present()
+    }
+
+    #[getter]
+    fn checksum_byte(&self) -> u8 {
+        self.0.checksum_byte()
+    }
+}
+
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ProprietarySentence",
+    frozen,
+    eq
+)]
+#[derive(Clone, PartialEq, Eq)]
+struct PyProprietarySentence(core::ProprietarySentence);
+
+#[pymethods]
+impl PyProprietarySentence {
+    #[new]
+    #[pyo3(signature = (talker, fields, *, checksum=true))]
+    fn new(talker: String, fields: Vec<String>, checksum: bool) -> PyResult<Self> {
+        let value = if checksum {
+            core::ProprietarySentence::new(talker, fields)
+        } else {
+            core::ProprietarySentence::without_checksum(talker, fields)
+        };
+        value.map(Self).map_err(to_nmea_err)
+    }
+
+    #[getter]
+    fn talker(&self) -> &str {
+        &self.0.talker
+    }
+
+    #[getter]
+    fn fields(&self) -> Vec<String> {
+        self.0.fields.clone()
+    }
+
+    #[getter]
+    fn checksum(&self) -> PyNmeaChecksumState {
+        PyNmeaChecksumState(self.0.checksum)
+    }
+
+    #[getter]
+    fn manufacturer_id(&self) -> Option<&str> {
+        self.0.manufacturer_id()
+    }
+
+    #[getter]
+    fn sentence_code(&self) -> &str {
+        self.0.sentence_code()
+    }
+}
+
+#[pyfunction]
+fn write_proprietary(sentence: &PyProprietarySentence) -> PyResult<String> {
+    core::write_proprietary(&sentence.0).map_err(to_nmea_err)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaGns", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaGns(core::Gns);
+
+#[pymethods]
+impl PyNmeaGns {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, time=None, lat_deg=None, lon_deg=None, mode_indicator="", satellites_used=None, hdop=None, altitude_msl_m=None, geoid_separation_m=None, differential_age_s=None, differential_station_id=None, navigational_status=None))]
+    fn new(
+        time: Option<TimeFields>,
+        lat_deg: Option<f64>,
+        lon_deg: Option<f64>,
+        mode_indicator: &str,
+        satellites_used: Option<u8>,
+        hdop: Option<f64>,
+        altitude_msl_m: Option<f64>,
+        geoid_separation_m: Option<f64>,
+        differential_age_s: Option<f64>,
+        differential_station_id: Option<u16>,
+        navigational_status: Option<char>,
+    ) -> PyResult<Self> {
+        let mut record = core::Gns::new();
+        record.time = time.map(nmea_time);
+        record.latitude = lat_deg
+            .map(|value| core::NmeaCoordinate::from_degrees(value, true, 7))
+            .transpose()
+            .map_err(to_nmea_err)?;
+        record.longitude = lon_deg
+            .map(|value| core::NmeaCoordinate::from_degrees(value, false, 7))
+            .transpose()
+            .map_err(to_nmea_err)?;
+        record.mode_indicator = mode_indicator
+            .chars()
+            .map(core::GnsMode::from_char)
+            .collect();
+        record.satellites_used = satellites_used;
+        record.hdop = hdop;
+        record.altitude_msl_m = altitude_msl_m;
+        record.geoid_separation_m = geoid_separation_m;
+        record.differential_age_s = differential_age_s;
+        record.differential_station_id = differential_station_id;
+        record.navigational_status = navigational_status;
+        Ok(Self(record))
+    }
+
+    #[getter]
+    fn time(&self) -> Option<TimeFields> {
+        self.0.time.map(time_fields)
+    }
+
+    #[getter]
+    fn lat_deg(&self) -> Option<f64> {
+        self.0.latitude.map(|position| position.degrees_f64())
+    }
+
+    #[getter]
+    fn lon_deg(&self) -> Option<f64> {
+        self.0.longitude.map(|position| position.degrees_f64())
+    }
+
+    #[getter]
+    fn mode_indicator(&self) -> String {
+        self.0
+            .mode_indicator
+            .iter()
+            .map(|mode| mode.as_char())
+            .collect()
+    }
+
+    fn mode_for_system(&self, system: crate::marshal::PyGnssSystem) -> Option<char> {
+        self.0
+            .mode_for_system(system.into())
+            .map(core::GnsMode::as_char)
+    }
+
+    #[getter]
+    fn satellites_used(&self) -> Option<u8> {
+        self.0.satellites_used
+    }
+
+    #[getter]
+    fn hdop(&self) -> Option<f64> {
+        self.0.hdop
+    }
+
+    #[getter]
+    fn altitude_msl_m(&self) -> Option<f64> {
+        self.0.altitude_msl_m
+    }
+
+    #[getter]
+    fn geoid_separation_m(&self) -> Option<f64> {
+        self.0.geoid_separation_m
+    }
+
+    #[getter]
+    fn differential_age_s(&self) -> Option<f64> {
+        self.0.differential_age_s
+    }
+
+    #[getter]
+    fn differential_station_id(&self) -> Option<u16> {
+        self.0.differential_station_id
+    }
+
+    #[getter]
+    fn navigational_status(&self) -> Option<char> {
+        self.0.navigational_status
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaHdt", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaHdt(core::Hdt);
+
+#[pymethods]
+impl PyNmeaHdt {
+    #[new]
+    #[pyo3(signature = (heading_true_deg=None))]
+    fn new(heading_true_deg: Option<f64>) -> PyResult<Self> {
+        core::Hdt::new(heading_true_deg)
+            .map(Self)
+            .map_err(to_nmea_err)
+    }
+
+    #[getter]
+    fn heading_true_deg(&self) -> Option<f64> {
+        self.0.heading_true_deg
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaThs", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaThs(core::Ths);
+
+#[pymethods]
+impl PyNmeaThs {
+    #[new]
+    #[pyo3(signature = (heading_true_deg=None, mode=None))]
+    fn new(heading_true_deg: Option<f64>, mode: Option<char>) -> PyResult<Self> {
+        core::Ths::new(heading_true_deg, mode.map(core::ThsMode::from_char))
+            .map(Self)
+            .map_err(to_nmea_err)
+    }
+
+    #[getter]
+    fn heading_true_deg(&self) -> Option<f64> {
+        self.0.heading_true_deg
+    }
+
+    #[getter]
+    fn mode(&self) -> Option<char> {
+        self.0.mode.map(core::ThsMode::as_char)
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaRot", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaRot(core::Rot);
+
+#[pymethods]
+impl PyNmeaRot {
+    #[new]
+    #[pyo3(signature = (rate_of_turn_deg_min=None, status=None))]
+    fn new(rate_of_turn_deg_min: Option<f64>, status: Option<char>) -> PyResult<Self> {
+        core::Rot::new(
+            rate_of_turn_deg_min,
+            status.map(|status| match status {
+                'A' => core::RmcStatus::Valid,
+                'V' => core::RmcStatus::Warning,
+                other => core::RmcStatus::Other(other),
+            }),
+        )
+        .map(Self)
+        .map_err(to_nmea_err)
+    }
+
+    #[getter]
+    fn rate_of_turn_deg_min(&self) -> Option<f64> {
+        self.0.rate_of_turn_deg_min
+    }
+
+    #[getter]
+    fn status(&self) -> Option<char> {
+        self.0.status.map(|status| match status {
+            core::RmcStatus::Valid => 'A',
+            core::RmcStatus::Warning => 'V',
+            core::RmcStatus::Other(value) => value,
+        })
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaVtg", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaVtg(core::Vtg);
+
+#[pymethods]
+impl PyNmeaVtg {
+    #[new]
+    #[pyo3(signature = (*, course_true_deg=None, course_magnetic_deg=None, speed_kn=None, speed_kmh=None, faa_mode=None))]
+    fn new(
+        course_true_deg: Option<f64>,
+        course_magnetic_deg: Option<f64>,
+        speed_kn: Option<f64>,
+        speed_kmh: Option<f64>,
+        faa_mode: Option<char>,
+    ) -> Self {
+        Self(core::Vtg {
+            course_true_deg,
+            course_magnetic_deg,
+            speed_kn,
+            speed_kmh,
+            faa_mode,
+        })
+    }
+
+    #[getter]
+    fn course_true_deg(&self) -> Option<f64> {
+        self.0.course_true_deg
+    }
+
+    #[getter]
+    fn course_magnetic_deg(&self) -> Option<f64> {
+        self.0.course_magnetic_deg
+    }
+
+    #[getter]
+    fn speed_kn(&self) -> Option<f64> {
+        self.0.speed_kn
+    }
+
+    #[getter]
+    fn speed_kmh(&self) -> Option<f64> {
+        self.0.speed_kmh
+    }
+
+    #[getter]
+    fn faa_mode(&self) -> Option<char> {
+        self.0.faa_mode
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaGst", frozen, eq)]
+#[derive(Clone, PartialEq)]
+struct PyNmeaGst(core::Gst);
+
+#[pymethods]
+impl PyNmeaGst {
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, time=None, rms_range_residual_m=None, semi_major_error_m=None, semi_minor_error_m=None, orientation_deg=None, latitude_sigma_m=None, longitude_sigma_m=None, altitude_sigma_m=None))]
+    fn new(
+        time: Option<TimeFields>,
+        rms_range_residual_m: Option<f64>,
+        semi_major_error_m: Option<f64>,
+        semi_minor_error_m: Option<f64>,
+        orientation_deg: Option<f64>,
+        latitude_sigma_m: Option<f64>,
+        longitude_sigma_m: Option<f64>,
+        altitude_sigma_m: Option<f64>,
+    ) -> Self {
+        Self(core::Gst {
+            time: time.map(nmea_time),
+            rms_range_residual_m,
+            semi_major_error_m,
+            semi_minor_error_m,
+            orientation_deg,
+            latitude_sigma_m,
+            longitude_sigma_m,
+            altitude_sigma_m,
+        })
+    }
+
+    #[getter]
+    fn time(&self) -> Option<TimeFields> {
+        self.0.time.map(time_fields)
+    }
+
+    #[getter]
+    fn rms_range_residual_m(&self) -> Option<f64> {
+        self.0.rms_range_residual_m
+    }
+
+    #[getter]
+    fn semi_major_error_m(&self) -> Option<f64> {
+        self.0.semi_major_error_m
+    }
+
+    #[getter]
+    fn semi_minor_error_m(&self) -> Option<f64> {
+        self.0.semi_minor_error_m
+    }
+
+    #[getter]
+    fn orientation_deg(&self) -> Option<f64> {
+        self.0.orientation_deg
+    }
+
+    #[getter]
+    fn latitude_sigma_m(&self) -> Option<f64> {
+        self.0.latitude_sigma_m
+    }
+
+    #[getter]
+    fn longitude_sigma_m(&self) -> Option<f64> {
+        self.0.longitude_sigma_m
+    }
+
+    #[getter]
+    fn altitude_sigma_m(&self) -> Option<f64> {
+        self.0.altitude_sigma_m
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GN"))]
+fn write_gns(sentence: &PyNmeaGns, talker: &str) -> PyResult<String> {
+    core::write_gns(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_hdt(sentence: &PyNmeaHdt, talker: &str) -> PyResult<String> {
+    core::write_hdt(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_ths(sentence: &PyNmeaThs, talker: &str) -> PyResult<String> {
+    core::write_ths(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_rot(sentence: &PyNmeaRot, talker: &str) -> PyResult<String> {
+    core::write_rot(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_vtg(sentence: &PyNmeaVtg, talker: &str) -> PyResult<String> {
+    core::write_vtg(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_gst(sentence: &PyNmeaGst, talker: &str) -> PyResult<String> {
+    core::write_gst(NmeaTalker::parse(talker), &sentence.0).map_err(to_nmea_err)
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaMessage", frozen)]
+struct PyNmeaMessage(core::NmeaMessage);
+
+#[pymethods]
+impl PyNmeaMessage {
+    #[getter]
+    fn talker(&self) -> Option<String> {
+        self.0.talker.map(talker_code)
+    }
+
+    #[getter]
+    fn checksum(&self) -> PyNmeaChecksumState {
+        PyNmeaChecksumState(self.0.checksum)
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        use core::NmeaMessageBody::*;
+        match &self.0.body {
+            Gga(_) => "GGA",
+            Rmc(_) => "RMC",
+            Gsa(_) => "GSA",
+            Gsv(_) => "GSV",
+            Gll(_) => "GLL",
+            Zda(_) => "ZDA",
+            Gns(_) => "GNS",
+            Hdt(_) => "HDT",
+            Ths(_) => "THS",
+            Rot(_) => "ROT",
+            Vtg(_) => "VTG",
+            Gst(_) => "GST",
+            Proprietary(_) => "PROPRIETARY",
+            _ => "UNKNOWN",
+        }
+    }
+
+    #[pyo3(name = "into_sentence")]
+    fn to_legacy_sentence(&self) -> Option<PyNmeaSentence> {
+        self.0
+            .clone()
+            .into_sentence()
+            .map(|inner| PyNmeaSentence { inner })
+    }
+
+    #[getter]
+    fn gns(&self) -> Option<PyNmeaGns> {
+        match &self.0.body {
+            core::NmeaMessageBody::Gns(value) => Some(PyNmeaGns(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn hdt(&self) -> Option<PyNmeaHdt> {
+        match &self.0.body {
+            core::NmeaMessageBody::Hdt(value) => Some(PyNmeaHdt(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn ths(&self) -> Option<PyNmeaThs> {
+        match &self.0.body {
+            core::NmeaMessageBody::Ths(value) => Some(PyNmeaThs(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn rot(&self) -> Option<PyNmeaRot> {
+        match &self.0.body {
+            core::NmeaMessageBody::Rot(value) => Some(PyNmeaRot(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn vtg(&self) -> Option<PyNmeaVtg> {
+        match &self.0.body {
+            core::NmeaMessageBody::Vtg(value) => Some(PyNmeaVtg(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn gst(&self) -> Option<PyNmeaGst> {
+        match &self.0.body {
+            core::NmeaMessageBody::Gst(value) => Some(PyNmeaGst(value.clone())),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn proprietary(&self) -> Option<PyProprietarySentence> {
+        match &self.0.body {
+            core::NmeaMessageBody::Proprietary(value) => Some(PyProprietarySentence(value.clone())),
+            _ => None,
+        }
+    }
+}
+
+#[pyclass(module = "sidereon._sidereon", name = "NmeaMessageLog", frozen)]
+struct PyNmeaMessageLog {
+    messages: Vec<core::NmeaMessage>,
+    diagnostics: Diagnostics,
+}
+
+#[pymethods]
+impl PyNmeaMessageLog {
+    #[getter]
+    fn messages(&self) -> Vec<PyNmeaMessage> {
+        self.messages.iter().cloned().map(PyNmeaMessage).collect()
+    }
+
+    #[getter]
+    fn diagnostics(&self) -> crate::format_diagnostics::PyFormatDiagnostics {
+        crate::format_diagnostics::PyFormatDiagnostics::from_inner(self.diagnostics.clone())
+    }
+}
+
+/// Parse standard and extended NMEA messages, including proprietary payloads.
+#[pyfunction]
+#[pyo3(signature = (line, *, options=None))]
+fn parse_nmea_message(line: &str, options: Option<&PyNmeaParseOptions>) -> PyResult<PyNmeaMessage> {
+    let options = options.map_or_else(core::NmeaParseOptions::default, |options| options.0);
+    core::parse_message_with_options(line, options)
+        .map(|parsed| PyNmeaMessage(parsed.value))
+        .map_err(to_nmea_err)
+}
+
+/// Parse extended NMEA messages and collect diagnostics in line order.
+#[pyfunction]
+#[pyo3(signature = (data, *, options=None))]
+fn parse_nmea_messages(data: &[u8], options: Option<&PyNmeaParseOptions>) -> PyNmeaMessageLog {
+    let options = options.map_or_else(core::NmeaParseOptions::default, |options| options.0);
+    let parsed = core::parse_messages_with_options(data, options);
+    PyNmeaMessageLog {
+        messages: parsed.value.messages,
+        diagnostics: parsed.diagnostics,
+    }
 }

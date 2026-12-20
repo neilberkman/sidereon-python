@@ -37,7 +37,7 @@ pyo3::create_exception!(
     "A Julian date is invalid or outside the supported interval."
 );
 
-fn coverage_error(error: sidereon_core::astro::time::CoverageError) -> PyErr {
+pub(crate) fn coverage_error(error: sidereon_core::astro::time::CoverageError) -> PyErr {
     use sidereon_core::astro::time::CoverageError as E;
     let exc = CoverageError::new_err(error.to_string());
     match error {

@@ -27,7 +27,7 @@ fn station(latitude_deg: f64, longitude_deg: f64, altitude_km: f64) -> GeodeticS
 #[derive(Clone, Copy)]
 /// Polar motion offsets for apparent-place reductions.
 pub struct PyPolarMotion {
-    inner: PolarMotion,
+    pub(crate) inner: PolarMotion,
 }
 
 impl PyPolarMotion {

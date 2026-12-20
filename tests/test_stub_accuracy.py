@@ -18,6 +18,12 @@ from _helpers import CORE_FIXTURES, sp3_bytes_for_date
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STUB = ROOT / "python" / "sidereon" / "__init__.pyi"
 INSTANCE_ONLY_STUB_ATTRIBUTES = {
+    "AlmanacError": {"detail"},
+    "EopFileError": {"detail"},
+    "ErpError": {"detail"},
+    "GeoidLookupError": {"detail"},
+    "HorizonMaskError": {"detail"},
+    "LambdaSearchLimitError": {"detail"},
     "AnalyticPropagationError": {"detail"},
     "DeError": {"detail"},
     "CoverageError": {"detail"},
@@ -137,6 +143,41 @@ def test_stubbed_class_attributes_exist_at_runtime():
     assert missing == []
 
 
+def test_engine_option_constructor_parameters_match_stubs():
+    options = {
+        "AlmanacParseOptions",
+        "AlmanacWriteOptions",
+        "C04ConversionOptions",
+        "DopplerVelocityOptions",
+        "ErpEvalOptions",
+        "FinalsConversionOptions",
+        "GeodesicPolygonOptions",
+        "GeoidGridSpec",
+        "HorizonMaskOptions",
+        "IonexInstantSlantRequest",
+        "IonexSlantRequest",
+        "LambdaSearchOptions",
+        "NmeaParseOptions",
+        "QpOptions",
+        "RelposOptions",
+        "SppPlacementOptions",
+        "TcaCatalogScreeningOptions",
+    }
+    checked = set()
+    for node in _stub_module().body:
+        if isinstance(node, ast.ClassDef) and node.name in options:
+            constructor = next(
+                member
+                for member in node.body
+                if isinstance(member, ast.FunctionDef) and member.name == "__init__"
+            )
+            assert _runtime_param_names(getattr(sidereon, node.name)) == _param_names(
+                constructor
+            ), node.name
+            checked.add(node.name)
+    assert checked == options
+
+
 def test_time_scale_stub_members_match_runtime():
     _functions, classes, _variables = _stub_defs()
     declared = classes["TimeScale"] - {"abbrev", "__repr__"}
@@ -150,6 +191,12 @@ def test_time_scale_stub_members_match_runtime():
 
 def test_instance_only_stub_attribute_allowlist_is_exact():
     assert INSTANCE_ONLY_STUB_ATTRIBUTES == {
+        "AlmanacError": {"detail"},
+        "EopFileError": {"detail"},
+        "ErpError": {"detail"},
+        "GeoidLookupError": {"detail"},
+        "HorizonMaskError": {"detail"},
+        "LambdaSearchLimitError": {"detail"},
         "AnalyticPropagationError": {"detail"},
         "DeError": {"detail"},
         "CoverageError": {"detail"},

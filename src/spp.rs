@@ -1417,6 +1417,76 @@ fn solve_spp_config(
     }
 }
 
+/// Raw codes for satellite placement, keyed by satellite identifier.
+#[pyclass(module = "sidereon._sidereon", name = "SppPlacementOptions", frozen)]
+struct PySppPlacementOptions {
+    pseudoranges_m: BTreeMap<GnssSatelliteId, f64>,
+    #[pyo3(get)]
+    beidou_if_bias_corrected: bool,
+}
+
+#[pymethods]
+impl PySppPlacementOptions {
+    #[new]
+    #[pyo3(signature = (pseudoranges_m, *, beidou_if_bias_corrected=false))]
+    fn new(
+        pseudoranges_m: BTreeMap<String, f64>,
+        beidou_if_bias_corrected: bool,
+    ) -> PyResult<Self> {
+        let mut codes = BTreeMap::new();
+        for (satellite, code) in pseudoranges_m {
+            let satellite = crate::ephemeris::parse_sat(&satellite)?;
+            if codes.insert(satellite, code).is_some() {
+                return Err(PyValueError::new_err(format!(
+                    "duplicate satellite {satellite}"
+                )));
+            }
+        }
+        Ok(Self {
+            pseudoranges_m: codes,
+            beidou_if_bias_corrected,
+        })
+    }
+
+    #[getter]
+    fn pseudoranges_m(&self) -> BTreeMap<String, f64> {
+        self.pseudoranges_m
+            .iter()
+            .map(|(satellite, code)| (satellite.to_string(), *code))
+            .collect()
+    }
+}
+
+/// Place satellites using the raw codes while fitting the configured observations.
+#[pyfunction]
+fn solve_with_placement_pseudoranges(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    config: &PySppConfig,
+    placement: &PySppPlacementOptions,
+) -> PyResult<PySppSolution> {
+    let mut options =
+        sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
+    options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
+    crate::ephemeris::with_ephemeris_source(py, source, |ephemeris| {
+        sidereon_core::positioning::solve_with_placement_pseudoranges(
+            ephemeris,
+            &config.to_inputs(),
+            options,
+            config.with_geodetic,
+        )
+        .map(|inner| PySppSolution { inner })
+        .map_err(|error| {
+            crate::spp_error_detail::facade_spp_error(
+                py,
+                sidereon::Error::Spp(sidereon_core::positioning::SolvePolicyError::Solve(error)),
+                "",
+                None,
+            )
+        })
+    })
+}
+
 /// Run single-point positioning.
 ///
 /// `max_gdop` optionally caps RTKLIB single-clock GDOP.
@@ -2047,6 +2117,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRinexSppEpochInputs>()?;
     m.add_class::<PyRinexSppEpochSolution>()?;
     m.add_function(wrap_pyfunction!(spp_residual_rms_m, m)?)?;
+    m.add_class::<PySppPlacementOptions>()?;
+    m.add_function(wrap_pyfunction!(solve_with_placement_pseudoranges, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_exact, m)?)?;
     m.add_function(wrap_pyfunction!(solve_spp_batch, m)?)?;

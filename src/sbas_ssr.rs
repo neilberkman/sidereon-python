@@ -1688,6 +1688,28 @@ impl From<SbasIgp> for PySbasIgp {
     }
 }
 
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "SbasIonoVarianceModel",
+    eq,
+    eq_int
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+enum PySbasIonoVarianceModel {
+    RTKLIB_AGE_SCALED,
+    DO229,
+}
+
+impl From<PySbasIonoVarianceModel> for sidereon_core::sbas::SbasIonoVarianceModel {
+    fn from(model: PySbasIonoVarianceModel) -> Self {
+        match model {
+            PySbasIonoVarianceModel::RTKLIB_AGE_SCALED => Self::RtklibAgeScaled,
+            PySbasIonoVarianceModel::DO229 => Self::Do229,
+        }
+    }
+}
+
 #[pyclass(module = "sidereon._sidereon", name = "SbasIonoGrid")]
 #[derive(Clone)]
 /// SBAS ionospheric grid for one GEO provider.
@@ -1738,6 +1760,75 @@ impl PySbasIonoGrid {
         Ok(self
             .inner
             .slant_delay_m(receiver, elevation_rad, azimuth_rad, frequency_hz))
+    }
+
+    #[getter]
+    fn variance_model(&self) -> PyResult<PySbasIonoVarianceModel> {
+        use sidereon_core::sbas::SbasIonoVarianceModel as Model;
+        match self.inner.variance_model() {
+            Model::RtklibAgeScaled => Ok(PySbasIonoVarianceModel::RTKLIB_AGE_SCALED),
+            Model::Do229 => Ok(PySbasIonoVarianceModel::DO229),
+            value => Err(PyValueError::new_err(format!(
+                "unrecognized SBAS variance model {value:?}"
+            ))),
+        }
+    }
+
+    fn set_variance_model(&mut self, model: PySbasIonoVarianceModel) {
+        self.inner.set_variance_model(model.into());
+    }
+
+    fn with_variance_model(&self, model: PySbasIonoVarianceModel) -> Self {
+        self.inner.clone().with_variance_model(model.into()).into()
+    }
+
+    #[pyo3(signature = (latitude_deg, longitude_deg, height_m, elevation_rad, azimuth_rad, frequency_hz, t_j2000_s, *, model=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn slant_variance_m2(
+        &self,
+        latitude_deg: f64,
+        longitude_deg: f64,
+        height_m: f64,
+        elevation_rad: f64,
+        azimuth_rad: f64,
+        frequency_hz: f64,
+        t_j2000_s: f64,
+        model: Option<PySbasIonoVarianceModel>,
+    ) -> PyResult<Option<f64>> {
+        let receiver = Wgs84Geodetic::new(
+            latitude_deg.to_radians(),
+            longitude_deg.to_radians(),
+            height_m,
+        )
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(self.inner.slant_variance_m2_with_model(
+            receiver,
+            elevation_rad,
+            azimuth_rad,
+            frequency_hz,
+            t_j2000_s,
+            model.map_or_else(|| self.inner.variance_model(), Into::into),
+        ))
+    }
+
+    fn slant_variance_do229_m2(
+        &self,
+        latitude_deg: f64,
+        longitude_deg: f64,
+        height_m: f64,
+        elevation_rad: f64,
+        azimuth_rad: f64,
+        frequency_hz: f64,
+    ) -> PyResult<Option<f64>> {
+        let receiver = Wgs84Geodetic::new(
+            latitude_deg.to_radians(),
+            longitude_deg.to_radians(),
+            height_m,
+        )
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(self
+            .inner
+            .slant_variance_do229_m2(receiver, elevation_rad, azimuth_rad, frequency_hz))
     }
 
     fn __repr__(&self) -> String {
@@ -3730,6 +3821,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySbasLongTermCorrection>()?;
     m.add_class::<PySbasIgp>()?;
     m.add_class::<PySbasIonoGrid>()?;
+    m.add_class::<PySbasIonoVarianceModel>()?;
     m.add_class::<PySbasGeoState>()?;
     m.add_class::<PySbasCorrectionStore>()?;
     m.add_class::<PySbasCorrectedEphemeris>()?;

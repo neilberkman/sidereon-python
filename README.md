@@ -414,6 +414,34 @@ The Python package mirrors the full breadth of the engine.
   cadence, regular epoch grid, exact half-open or inclusive coverage, producer,
   and SP3 header metadata before bytes are accepted; see
   [Public GNSS distribution sources](docs/public-gnss-distribution-sources.md).
+- `horizon_mask` builds local terrain horizons from `DtedTerrain` or
+  `MmapTerrain` with `HorizonStation` and `HorizonMaskOptions`.
+  `GeoidGrid` reads GTX, NOAA NGS and ISG grids and supports frame-checked
+  height conversion. `GeodesicEllipsoid` and `GeodesicPolygon` provide
+  geodesics, closed polygon areas and open polyline lengths.
+- `PlateMotionModel`, `plate_velocity_enu` and `transform_between_epochs`
+  apply the published ITRF plate-motion models.
+- `GnssAlmanac` reads and writes SEM and YUMA. `IgsErpFile`, the IERS
+  EOP readers, and the leap-second readers expose parsed records and time and
+  orientation providers. The source filenames, URLs and cache paths are
+  available from `sidereon.data`.
+- `parse_nmea_message` and `parse_nmea_messages` read the extended set
+  of NMEA records, including proprietary packets. The sentence writers
+  include `write_gns`, `write_hdt`, `write_ths`, `write_rot`,
+  `write_vtg` and `write_gst`.
+- `lunar_solar_eclipses_jd`, `moon_phases_jd`, `moon_phase_deg_jd`
+  and `seasons_jd` work with split `JulianDate` values in TT or TDB.
+  `screen_tca_catalog_serial` and `screen_tca_catalog_parallel` report
+  catalog-wide close approaches and propagation errors.
+- `lsq_linear_bvls`, `nnls` and `solve_dense_qp` return NumPy
+  solution vectors and diagnostics. `least_squares` and
+  `least_squares_drop_one` accept trust-region and finite-difference options.
+- `BroadcastSelectionPolicy`, `SppPlacementOptions` and
+  `DopplerVelocityOptions` configure signal selection, placement and velocity
+  estimation. `SbasIonoVarianceModel` selects the SBAS ionosphere variance.
+  `LambdaSearchOptions` caps ambiguity search, `EcksteinHechlerTerms`
+  selects the propagation coefficients and `Met.standard` supplies
+  troposphere inputs by height.
 
 RAIM residual tests must be weighted with per-satellite residual variances.
 The Python API takes inverse-variance weights, so build them from your range
