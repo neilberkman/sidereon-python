@@ -2154,6 +2154,30 @@ class Ionex:
         frequency_hz: float,
         policy: IonexSlantPolicy | None = ...,
     ) -> IonexSlantDelayEvaluation: ...
+    def slant_delay_at_rtklib_epoch(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        azimuth_deg: float,
+        elevation_deg: float,
+        epoch: RtklibEpoch,
+        frequency_hz: float,
+        hold_out_of_coverage: bool = ...,
+        *,
+        height_m: float = ...,
+    ) -> float: ...
+    def slant_delay_with_policy_at_rtklib_epoch(
+        self,
+        lat_deg: float,
+        lon_deg: float,
+        azimuth_deg: float,
+        elevation_deg: float,
+        epoch: RtklibEpoch,
+        frequency_hz: float,
+        policy: IonexSlantPolicy | None = ...,
+        *,
+        height_m: float = ...,
+    ) -> IonexSlantDelayEvaluation: ...
     def slant_delays_batch_results(
         self,
         requests: Sequence[IonexSlantRequest],
@@ -4590,6 +4614,48 @@ class ClockInstant:
         minute: int,
         second: float,
     ) -> ClockInstant: ...
+    @staticmethod
+    def parse_iso8601(
+        text: str,
+        scale: TimeScale,
+        options: Iso8601Options | None = ...,
+    ) -> ClockInstant: ...
+    @staticmethod
+    def from_datetime(
+        value: dt.datetime,
+        scale: TimeScale = ...,
+    ) -> ClockInstant: ...
+    def to_iso8601(self, fractional_digits: int) -> str: ...
+    def to_iso8601_full_precision(self) -> str: ...
+    def to_iso8601_with_options(self, options: Iso8601FormatOptions) -> str: ...
+    @staticmethod
+    def from_gps_coord_seconds(scale: TimeScale, seconds: float) -> ClockInstant: ...
+    def gps_coord_seconds(self) -> float: ...
+    @staticmethod
+    def from_gps_coord_seconds_split(coord: GpsCoordSeconds) -> ClockInstant: ...
+    def gps_coord_seconds_split(self) -> GpsCoordSeconds: ...
+    @staticmethod
+    def from_gps_coord_days(gps_days: GpsCoordDays) -> ClockInstant: ...
+    def gps_coord_days(self) -> GpsCoordDays: ...
+    @staticmethod
+    def from_mjd_split(mjd: ModifiedJulianDateSplit) -> ClockInstant: ...
+    def mjd_split(self) -> ModifiedJulianDateSplit: ...
+    @staticmethod
+    def from_ccsds_cds(cds: CcsdsCdsTime) -> ClockInstant: ...
+    def to_ccsds_cds(
+        self,
+        epoch: CdsEpoch,
+        day_width: CdsDayWidth,
+        resolution: CdsSubmillisResolution,
+    ) -> CcsdsCdsTime: ...
+    @staticmethod
+    def from_ccsds_cuc(cuc: CcsdsCucTime) -> ClockInstant: ...
+    def to_ccsds_cuc(
+        self,
+        epoch: CucEpoch,
+        coarse_octets: int,
+        fine_octets: int,
+    ) -> CcsdsCucTime: ...
     @property
     def scale(self) -> TimeScale: ...
     @property
@@ -8745,6 +8811,8 @@ class VisibilitySeries:
     @property
     def passes(self) -> list[SatellitePass]: ...
     @property
+    def exact_passes(self) -> list[ExactSatellitePass]: ...
+    @property
     def epoch_count(self) -> int: ...
     @property
     def pass_count(self) -> int: ...
@@ -9022,6 +9090,16 @@ class Constellation:
     def look_angle_arcs_detailed(
         self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
     ) -> list[FleetLookAngleOutcome]: ...
+    def look_angle_arcs_at_instants(
+        self, station: GroundStation, instants: Sequence[ClockInstant]
+    ) -> list[LookAngles]: ...
+    def look_angle_arcs_at_instants_detailed(
+        self,
+        station: GroundStation,
+        instants: Sequence[ClockInstant],
+        *,
+        validity: ValidityMode = ...,
+    ) -> list[dict[str, Any]]: ...
     def ground_tracks(
         self, epochs_unix_us: npt.NDArray[np.int64]
     ) -> list[GroundTrack]: ...
@@ -9048,6 +9126,27 @@ class Constellation:
         step_seconds: float = ...,
         time_tolerance_s: float = ...,
     ) -> list[FleetPassOutcome]: ...
+    def exact_passes(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+    ) -> list[ExactFleetPass]: ...
+    def exact_passes_detailed(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+        validity: ValidityMode = ...,
+    ) -> list[dict[str, Any]]: ...
     def __len__(self) -> int: ...
     def __repr__(self) -> str: ...
 
@@ -9194,6 +9293,26 @@ class Tle:
     def look_angles(
         self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
     ) -> LookAngles: ...
+    def look_angle_at_instant(
+        self, station: GroundStation, instant: ClockInstant
+    ) -> LookAngle: ...
+    def look_angle_at_instant_with_validity(
+        self,
+        station: GroundStation,
+        instant: ClockInstant,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[LookAngle, str | None]: ...
+    def look_angles_at_instants(
+        self, station: GroundStation, instants: Sequence[ClockInstant]
+    ) -> LookAngles: ...
+    def look_angles_at_instants_with_validity(
+        self,
+        station: GroundStation,
+        instants: Sequence[ClockInstant],
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[LookAngles, str | None]: ...
     def visibility_series(
         self,
         station: GroundStation,
@@ -9213,6 +9332,27 @@ class Tle:
         step_seconds: float = ...,
         time_tolerance_s: float = ...,
     ) -> list[SatellitePass]: ...
+    def find_exact_passes(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+    ) -> list[ExactSatellitePass]: ...
+    def find_exact_passes_with_validity(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+        validity: ValidityMode = ...,
+    ) -> tuple[list[ExactSatellitePass], str | None]: ...
     def ground_track(
         self, epochs_unix_us: npt.NDArray[np.int64]
     ) -> list[Wgs84Geodetic]: ...
@@ -9477,6 +9617,7 @@ class Instant:
     def nutation_angles(self) -> tuple[float, float]: ...
     def precession_matrix(self) -> npt.NDArray[np.float64]: ...
     def nutation_matrix(self) -> npt.NDArray[np.float64]: ...
+    def teme_to_gcrs_matrix(self) -> npt.NDArray[np.float64]: ...
     def __repr__(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
@@ -15449,6 +15590,15 @@ def solve_moving_baseline(
 class TcaCandidate:
     """One local time of closest approach candidate (TEME relative state)."""
 
+    def __init__(
+        self,
+        tca_time_jd_whole: float,
+        tca_time_jd_fraction: float,
+        tca_seconds_since_window_start: float,
+        miss_distance_km: float,
+        relative_position_km: Sequence[float],
+        relative_velocity_km_s: Sequence[float],
+    ) -> None: ...
     @property
     def tca_time_jd(self) -> float: ...
     @property
@@ -15523,7 +15673,14 @@ def find_tca_conjunctions(
     secondary_covariance_km2: npt.NDArray[np.float64] | None = ...,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
-) -> list[TcaConjunction]: ...
+) -> list[TcaConjunction]:
+    """Find TCA candidates and compute collision probability in GCRS.
+
+    ``primary_covariance_km2`` and ``secondary_covariance_km2`` must be (3, 3)
+    GCRS position covariances in km^2 (not TEME). Rotate TEME covariances into
+    GCRS at the TCA epoch with :func:`teme_to_gcrs_position_covariance`.
+    """
+
 def screen_tca_candidates(
     primary_line1: str,
     primary_line2: str,
@@ -15547,7 +15704,13 @@ def screen_tca_conjunctions(
     secondary_covariance_km2: npt.NDArray[np.float64] | None = ...,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
-) -> list[TcaScreeningConjunctionHit]: ...
+) -> list[TcaScreeningConjunctionHit]:
+    """Screen a catalog of TLEs and compute collision probability in GCRS.
+
+    ``primary_covariance_km2`` and ``secondary_covariance_km2`` must be (3, 3)
+    GCRS position covariances in km^2 (not TEME). Rotate TEME covariances into
+    GCRS at the TCA epoch with :func:`teme_to_gcrs_position_covariance`.
+    """
 
 # --- RTCM 3.x differential-GNSS stream codec (sidereon_core::rtcm) ------------
 class RtcmStationCoordinates:
@@ -19733,6 +19896,12 @@ class MmapTerrain:
     def from_path_attested(
         path: str | os.PathLike[str], claimed_checksum64: int
     ) -> MmapTerrain: ...
+    @staticmethod
+    def from_dted_tile_list(
+        entries: Sequence[DtedTileListEntry],
+    ) -> MmapTerrain: ...
+    @staticmethod
+    def from_dted_tree(root: str | os.PathLike[str]) -> MmapTerrain: ...
     def height_m(self, longitude_deg: float, latitude_deg: float) -> float: ...
     def height_m_with_options(
         self,
@@ -29618,6 +29787,39 @@ class TimeTables:
     ) -> ResolvedTimeScales: ...
 
 class ResolvedTimeScales:
+    @staticmethod
+    def from_tt_split(jd_whole: float, tt_fraction: float) -> ResolvedTimeScales: ...
+    @staticmethod
+    def from_tt_split_validated(
+        jd_whole: float,
+        tt_fraction: float,
+        *,
+        validity: ValidityMode = ...,
+    ) -> ResolvedTimeScales: ...
+    @property
+    def jd_whole(self) -> float: ...
+    @property
+    def tt_fraction(self) -> float: ...
+    @property
+    def ut1_fraction(self) -> float: ...
+    @property
+    def tdb_fraction(self) -> float: ...
+    @property
+    def jd_tt(self) -> float: ...
+    @property
+    def jd_ut1(self) -> float: ...
+    @property
+    def jd_tdb(self) -> float: ...
+    @property
+    def jd_tcg(self) -> float: ...
+    @property
+    def tcg_fraction(self) -> float: ...
+    @property
+    def jd_tcb(self) -> float: ...
+    @property
+    def tcb_fraction(self) -> float: ...
+    @property
+    def ut1_degraded(self) -> str | None: ...
     @property
     def tt_jd_split(self) -> JulianDate: ...
     @property
@@ -29626,7 +29828,11 @@ class ResolvedTimeScales:
     def tdb_jd_split(self) -> JulianDate: ...
     @property
     def degradation(self) -> str | None: ...
+    def gmst_radians(self) -> float: ...
     def gast_radians(self) -> float: ...
+    def teme_to_gcrs_matrix(self) -> npt.NDArray[np.float64]: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
 
 class LeapSecondExpirationStatus:
     @property
@@ -30163,3 +30369,701 @@ def solve_dense_qp(
     upper: npt.NDArray[np.float64] | None = None,
     options: QpOptions | None = None,
 ) -> QpResult: ...
+
+# --- Exact pass search, instant look angles, and RtklibEpoch delays -----------
+
+class LookAngle:
+    @property
+    def azimuth_deg(self) -> float: ...
+    @property
+    def elevation_deg(self) -> float: ...
+    @property
+    def range_km(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ExactSatellitePass:
+    @property
+    def aos(self) -> ClockInstant: ...
+    @property
+    def los(self) -> ClockInstant: ...
+    @property
+    def culmination(self) -> ClockInstant: ...
+    @property
+    def max_elevation_deg(self) -> float: ...
+    def to_utc_pass(self) -> SatellitePass | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ExactFleetPass:
+    @property
+    def satellite_index(self) -> int: ...
+    @property
+    def aos(self) -> ClockInstant: ...
+    @property
+    def los(self) -> ClockInstant: ...
+    @property
+    def culmination(self) -> ClockInstant: ...
+    @property
+    def max_elevation_deg(self) -> float: ...
+    def to_utc_pass(self) -> FleetPass | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+def pass_instant_to_utc_epoch(instant: ClockInstant) -> RtklibEpoch | None: ...
+def find_exact_passes(
+    elements: ElementSet,
+    station: GroundStation,
+    start_unix_us: int,
+    end_unix_us: int,
+    *,
+    opsmode: OpsMode | str = ...,
+    elevation_mask_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_s: float = ...,
+) -> list[ExactSatellitePass]: ...
+def find_exact_passes_with_validity(
+    elements: ElementSet,
+    station: GroundStation,
+    start_unix_us: int,
+    end_unix_us: int,
+    *,
+    opsmode: OpsMode | str = ...,
+    elevation_mask_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_s: float = ...,
+    validity: ValidityMode = ...,
+) -> tuple[list[ExactSatellitePass], str | None]: ...
+def find_exact_passes_batch(
+    elements: Sequence[ElementSet],
+    station: GroundStation,
+    start_unix_us: int,
+    end_unix_us: int,
+    *,
+    opsmode: OpsMode | str = ...,
+    elevation_mask_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_s: float = ...,
+    parallel: bool = ...,
+) -> list[list[ExactSatellitePass]]: ...
+def find_exact_passes_batch_with_validity(
+    elements: Sequence[ElementSet],
+    station: GroundStation,
+    start_unix_us: int,
+    end_unix_us: int,
+    *,
+    opsmode: OpsMode | str = ...,
+    elevation_mask_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_s: float = ...,
+    parallel: bool = ...,
+    validity: ValidityMode = ...,
+) -> list[tuple[list[ExactSatellitePass], str | None]]: ...
+def look_angle_at_instant(
+    elements: ElementSet,
+    station: GroundStation,
+    instant: ClockInstant,
+) -> LookAngle: ...
+def look_angle_at_instant_with_validity(
+    elements: ElementSet,
+    station: GroundStation,
+    instant: ClockInstant,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[LookAngle, str | None]: ...
+def look_angle_arc_at_instants(
+    tle: Tle,
+    station: GroundStation,
+    instants: Sequence[ClockInstant],
+) -> LookAngles: ...
+def look_angle_arc_at_instants_with_validity(
+    tle: Tle,
+    station: GroundStation,
+    instants: Sequence[ClockInstant],
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[LookAngles, str | None]: ...
+def look_angles_batch_at_instants(
+    tles: Sequence[tuple[str, str]],
+    station: GroundStation,
+    instants: Sequence[ClockInstant],
+    *,
+    opsmode: OpsMode | str = ...,
+    parallel: bool = ...,
+    policy: TlePolicy = ...,
+) -> BatchLookAngles: ...
+def look_angles_batch_at_instants_with_validity(
+    tles: Sequence[tuple[str, str]],
+    station: GroundStation,
+    instants: Sequence[ClockInstant],
+    *,
+    opsmode: OpsMode | str = ...,
+    parallel: bool = ...,
+    policy: TlePolicy = ...,
+    validity: ValidityMode = ...,
+) -> tuple[BatchLookAngles, list[str | None]]: ...
+
+class MappingModel:
+    @staticmethod
+    def niell() -> MappingModel: ...
+    @staticmethod
+    def vmf1(ah: float, aw: float) -> MappingModel: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def ah(self) -> float | None: ...
+    @property
+    def aw(self) -> float | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+def tropo_mapping_at_rtklib_epoch(
+    elevation_rad: float,
+    lat_rad: float,
+    height_m: float,
+    epoch: RtklibEpoch,
+    *,
+    model: MappingModel | None = ...,
+) -> tuple[float, float]: ...
+def tropo_slant_at_rtklib_epoch(
+    elevation_rad: float,
+    lat_rad: float,
+    lon_rad: float,
+    height_m: float,
+    pressure_hpa: float,
+    temperature_k: float,
+    relative_humidity: float,
+    epoch: RtklibEpoch,
+) -> float: ...
+def ionex_slant_delay_at_rtklib_epoch(
+    ionex: Ionex,
+    lat_deg: float,
+    lon_deg: float,
+    azimuth_deg: float,
+    elevation_deg: float,
+    epoch: RtklibEpoch,
+    frequency_hz: float,
+    hold_out_of_coverage: bool = ...,
+    *,
+    height_m: float = ...,
+) -> float: ...
+def ionex_slant_delay_with_policy_at_rtklib_epoch(
+    ionex: Ionex,
+    lat_deg: float,
+    lon_deg: float,
+    azimuth_deg: float,
+    elevation_deg: float,
+    epoch: RtklibEpoch,
+    frequency_hz: float,
+    policy: IonexSlantPolicy | None = ...,
+    *,
+    height_m: float = ...,
+) -> IonexSlantDelayEvaluation: ...
+
+# --- TEME-to-GCRS covariance frame and split TT time scales -------------------
+
+def teme_to_gcrs_matrix(
+    epoch: Instant | ResolvedTimeScales,
+) -> npt.NDArray[np.float64]: ...
+def teme_to_gcrs_position_covariance(
+    covariance_teme_km2: npt.NDArray[np.float64],
+    time_jd: tuple[float, float] | JulianDate,
+) -> npt.NDArray[np.float64]: ...
+def tca_collision_probability(
+    candidate: TcaCandidate,
+    hard_body_radius_km: float,
+    method: PcMethod = ...,
+    primary_covariance_km2: npt.NDArray[np.float64] | None = ...,
+    secondary_covariance_km2: npt.NDArray[np.float64] | None = ...,
+) -> TcaConjunction:
+    """Compute collision probability in GCRS for an already-refined TCA candidate.
+
+    ``primary_covariance_km2`` and ``secondary_covariance_km2`` must be (3, 3)
+    GCRS position covariances in km^2 (not TEME). Rotate TEME covariances into
+    GCRS at ``(candidate.tca_time_jd_whole, candidate.tca_time_jd_fraction)``
+    with :func:`teme_to_gcrs_position_covariance`.
+    """
+
+def time_scales_from_tt_split(
+    jd_whole: float, tt_fraction: float
+) -> ResolvedTimeScales: ...
+def time_scales_from_tt_split_validated(
+    jd_whole: float,
+    tt_fraction: float,
+    *,
+    validity: ValidityMode = ...,
+) -> ResolvedTimeScales: ...
+
+# --- Time formats (ISO 8601 / RFC 3339, GPS coords, MJD split, CCSDS) ---------
+
+class Iso8601Error(ValueError):
+    position: int | None
+    detail: dict[str, Any] | None
+
+class CcsdsTimeError(ValueError):
+    detail: dict[str, Any] | None
+
+ISO8601_GUARANTEED_FRACTIONAL_DIGITS: int
+ISO8601_LEAP_SECOND_GUARANTEED_FRACTIONAL_DIGITS: int
+ISO8601_MAX_FIXED_FRACTIONAL_DIGITS: int
+GPS_EPOCH_JD: float
+GPS_EPOCH_MJD: int
+GPS_EPOCH_JDN: int
+CCSDS_EPOCH_MJD: int
+CCSDS_EPOCH_JD: float
+CCSDS_AGENCY_1950_EPOCH_MJD: int
+
+class Iso8601Options:
+    def __init__(
+        self,
+        *,
+        allow_24_hour: bool = True,
+        require_utc_designator: bool = False,
+        allow_space_separator: bool = True,
+        allow_ordinal_date: bool = True,
+        allow_lowercase: bool = True,
+    ) -> None: ...
+    @staticmethod
+    def rfc3339() -> Iso8601Options: ...
+    def with_allow_24_hour(self, allow: bool) -> Iso8601Options: ...
+    def with_require_utc_designator(self, require: bool) -> Iso8601Options: ...
+    def with_allow_space_separator(self, allow: bool) -> Iso8601Options: ...
+    def with_allow_ordinal_date(self, allow: bool) -> Iso8601Options: ...
+    def with_allow_lowercase(self, allow: bool) -> Iso8601Options: ...
+    @property
+    def allow_24_hour(self) -> bool: ...
+    @property
+    def require_utc_designator(self) -> bool: ...
+    @property
+    def allow_space_separator(self) -> bool: ...
+    @property
+    def allow_ordinal_date(self) -> bool: ...
+    @property
+    def allow_lowercase(self) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class Iso8601DateFormat:
+    CALENDAR: Iso8601DateFormat
+    ORDINAL: Iso8601DateFormat
+
+class Iso8601Separator:
+    T: Iso8601Separator
+    SPACE: Iso8601Separator
+
+class Iso8601UtcSuffix:
+    AUTO: Iso8601UtcSuffix
+    NONE: Iso8601UtcSuffix
+
+class Iso8601Precision:
+    @staticmethod
+    def fixed(digits: int) -> Iso8601Precision: ...
+    @staticmethod
+    def full() -> Iso8601Precision: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def digits(self) -> int | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class Iso8601FormatOptions:
+    def __init__(
+        self,
+        *,
+        date_format: Iso8601DateFormat = ...,
+        separator: Iso8601Separator = ...,
+        precision: Iso8601Precision | None = None,
+        utc_suffix: Iso8601UtcSuffix = ...,
+    ) -> None: ...
+    @staticmethod
+    def fixed(fractional_digits: int) -> Iso8601FormatOptions: ...
+    @staticmethod
+    def full() -> Iso8601FormatOptions: ...
+    def with_date_format(
+        self, date_format: Iso8601DateFormat
+    ) -> Iso8601FormatOptions: ...
+    def with_separator(self, separator: Iso8601Separator) -> Iso8601FormatOptions: ...
+    def with_precision(self, precision: Iso8601Precision) -> Iso8601FormatOptions: ...
+    def with_utc_suffix(self, utc_suffix: Iso8601UtcSuffix) -> Iso8601FormatOptions: ...
+    @property
+    def date_format(self) -> Iso8601DateFormat: ...
+    @property
+    def separator(self) -> Iso8601Separator: ...
+    @property
+    def precision(self) -> Iso8601Precision: ...
+    @property
+    def utc_suffix(self) -> Iso8601UtcSuffix: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class Iso8601DateTime:
+    @staticmethod
+    def parse(
+        text: str,
+        scale: TimeScale,
+        options: Iso8601Options | None = ...,
+    ) -> Iso8601DateTime: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def year(self) -> int: ...
+    @property
+    def month(self) -> int: ...
+    @property
+    def day(self) -> int: ...
+    @property
+    def hour(self) -> int: ...
+    @property
+    def minute(self) -> int: ...
+    @property
+    def second(self) -> int: ...
+    @property
+    def attosecond(self) -> int: ...
+    @property
+    def offset_minutes(self) -> int | None: ...
+    @property
+    def was_ordinal(self) -> bool: ...
+    @property
+    def was_end_of_day(self) -> bool: ...
+    def to_instant(self) -> ClockInstant: ...
+    def day_of_year(self) -> int: ...
+    def to_time_scales(self) -> ResolvedTimeScales: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class GpsCoordSeconds:
+    def __init__(self, scale: TimeScale, whole_s: int, frac_s: float) -> None: ...
+    @staticmethod
+    def from_seconds(scale: TimeScale, seconds: float) -> GpsCoordSeconds: ...
+    @staticmethod
+    def from_instant(instant: ClockInstant) -> GpsCoordSeconds: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def whole_s(self) -> int: ...
+    @property
+    def frac_s(self) -> float: ...
+    def to_seconds(self) -> float: ...
+    def to_instant(self) -> ClockInstant: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class GpsCoordDays:
+    def __init__(self, scale: TimeScale, days: int, fraction: float) -> None: ...
+    @staticmethod
+    def from_instant(instant: ClockInstant) -> GpsCoordDays: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def days(self) -> int: ...
+    @property
+    def fraction(self) -> float: ...
+    def to_days(self) -> float: ...
+    def to_instant(self) -> ClockInstant: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ModifiedJulianDateSplit:
+    def __init__(self, scale: TimeScale, mjd_whole: float, fraction: float) -> None: ...
+    @staticmethod
+    def from_instant(instant: ClockInstant) -> ModifiedJulianDateSplit: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def mjd_whole(self) -> float: ...
+    @property
+    def fraction(self) -> float: ...
+    def to_mjd(self) -> float: ...
+    def to_instant(self) -> ClockInstant: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CdsEpoch:
+    @staticmethod
+    def standard_1958() -> CdsEpoch: ...
+    @staticmethod
+    def agency(mjd: int) -> CdsEpoch: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def mjd(self) -> int: ...
+    @property
+    def is_agency(self) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CdsDayWidth:
+    BITS_16: CdsDayWidth
+    BITS_24: CdsDayWidth
+    @property
+    def max_days(self) -> int: ...
+    @property
+    def octets(self) -> int: ...
+
+class CdsSubmillisResolution:
+    NONE: CdsSubmillisResolution
+    MICROSECONDS: CdsSubmillisResolution
+    PICOSECONDS: CdsSubmillisResolution
+    @property
+    def octets(self) -> int: ...
+
+class CdsSubmillis:
+    @staticmethod
+    def none() -> CdsSubmillis: ...
+    @staticmethod
+    def microseconds(value: int) -> CdsSubmillis: ...
+    @staticmethod
+    def picoseconds(value: int) -> CdsSubmillis: ...
+    @property
+    def resolution(self) -> CdsSubmillisResolution: ...
+    @property
+    def microseconds_value(self) -> int | None: ...
+    @property
+    def picoseconds_value(self) -> int | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CcsdsCdsPField:
+    def __init__(
+        self,
+        agency_epoch: bool,
+        day_width: CdsDayWidth,
+        submillis_resolution: CdsSubmillisResolution,
+    ) -> None: ...
+    @staticmethod
+    def from_byte(byte: int) -> CcsdsCdsPField: ...
+    @property
+    def agency_epoch(self) -> bool: ...
+    @property
+    def day_width(self) -> CdsDayWidth: ...
+    @property
+    def submillis_resolution(self) -> CdsSubmillisResolution: ...
+    def to_byte(self) -> int: ...
+    def t_field_len(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CcsdsCdsTime:
+    def __init__(
+        self,
+        epoch: CdsEpoch,
+        day_width: CdsDayWidth,
+        days: int,
+        millis_of_day: int,
+        sub_millis: CdsSubmillis | None = ...,
+    ) -> None: ...
+    @staticmethod
+    def from_instant(
+        instant: ClockInstant,
+        epoch: CdsEpoch,
+        day_width: CdsDayWidth,
+        resolution: CdsSubmillisResolution,
+    ) -> CcsdsCdsTime: ...
+    @property
+    def epoch(self) -> CdsEpoch: ...
+    @property
+    def day_width(self) -> CdsDayWidth: ...
+    @property
+    def days(self) -> int: ...
+    @property
+    def millis_of_day(self) -> int: ...
+    @property
+    def sub_millis(self) -> CdsSubmillis: ...
+    @property
+    def epoch_mjd(self) -> int: ...
+    def p_field(self) -> CcsdsCdsPField: ...
+    def p_field_byte(self) -> int: ...
+    def to_instant(self) -> ClockInstant: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CucEpoch:
+    @staticmethod
+    def standard_1958_tai() -> CucEpoch: ...
+    @staticmethod
+    def agency(scale: TimeScale, epoch_mjd: int) -> CucEpoch: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def epoch_mjd(self) -> int: ...
+    @property
+    def is_agency(self) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CcsdsCucPField:
+    def __init__(
+        self,
+        agency_epoch: bool,
+        coarse_octets: int,
+        fine_octets: int,
+        *,
+        agency_reserved_bits: int = ...,
+    ) -> None: ...
+    @staticmethod
+    def from_bytes(data: bytes) -> tuple[CcsdsCucPField, int]: ...
+    @property
+    def agency_epoch(self) -> bool: ...
+    @property
+    def coarse_octets(self) -> int: ...
+    @property
+    def fine_octets(self) -> int: ...
+    @property
+    def agency_reserved_bits(self) -> int: ...
+    def to_bytes(self) -> bytes: ...
+    def t_field_len(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class CcsdsCucTime:
+    def __init__(
+        self,
+        epoch: CucEpoch,
+        coarse_octets: int,
+        fine_octets: int,
+        coarse_seconds: int,
+        fine_fraction: int = ...,
+    ) -> None: ...
+    @staticmethod
+    def from_instant(
+        instant: ClockInstant,
+        epoch: CucEpoch,
+        coarse_octets: int,
+        fine_octets: int,
+    ) -> CcsdsCucTime: ...
+    @property
+    def epoch(self) -> CucEpoch: ...
+    @property
+    def coarse_octets(self) -> int: ...
+    @property
+    def fine_octets(self) -> int: ...
+    @property
+    def coarse_seconds(self) -> int: ...
+    @property
+    def fine_fraction(self) -> int: ...
+    def p_field(self) -> CcsdsCucPField: ...
+    def to_instant(self) -> ClockInstant: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+def decode_ccsds_cds(
+    data: bytes,
+    implicit_p_field: int | None = ...,
+    agency_epoch_mjd: int | None = ...,
+) -> CcsdsCdsTime: ...
+def encode_ccsds_cds(time: CcsdsCdsTime, include_p_field: bool = ...) -> bytes: ...
+def decode_ccsds_cuc(
+    data: bytes,
+    implicit_p_field: CcsdsCucPField | None = ...,
+    agency_epoch: tuple[TimeScale, int] | None = ...,
+) -> CcsdsCucTime: ...
+def encode_ccsds_cuc(time: CcsdsCucTime, include_p_field: bool = ...) -> bytes: ...
+
+# --- Batch observable prediction with optional media corrections --------------
+
+class ObservableTroposphereCorrection:
+    def __init__(
+        self,
+        met: Met | None = ...,
+        mapping: MappingModel | None = ...,
+    ) -> None: ...
+    @property
+    def met(self) -> Met: ...
+    @property
+    def mapping(self) -> MappingModel: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ObservableIonosphereCorrection:
+    @staticmethod
+    def klobuchar(
+        alpha: Sequence[float], beta: Sequence[float]
+    ) -> ObservableIonosphereCorrection: ...
+    @staticmethod
+    def galileo_nequick_g(
+        ai0: float, ai1: float, ai2: float
+    ) -> ObservableIonosphereCorrection: ...
+    @staticmethod
+    def ionex(
+        ionex: Ionex, policy: IonexSlantPolicy | None = ...
+    ) -> ObservableIonosphereCorrection: ...
+    @property
+    def kind(self) -> str: ...
+    def __repr__(self) -> str: ...
+
+class AppliedMediaCorrections:
+    @property
+    def troposphere_m(self) -> float: ...
+    @property
+    def ionosphere_m(self) -> float: ...
+    @property
+    def total_m(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class MediaPredictedObservables:
+    @property
+    def prediction(self) -> PredictedObservables: ...
+    @property
+    def range_m(self) -> float: ...
+    @property
+    def media(self) -> AppliedMediaCorrections: ...
+    def __repr__(self) -> str: ...
+
+def predict_with_media(
+    source: Sp3
+    | PreciseEphemerisSamples
+    | PreciseEphemerisInterpolant
+    | PreciseInterpolantArtifact
+    | BroadcastEphemeris
+    | SbasCorrectedEphemeris
+    | SsrCorrectedEphemeris,
+    satellite_id: str,
+    receiver_ecef_m: npt.NDArray[np.float64],
+    t_rx_j2000_s: float,
+    carrier_hz: float,
+    *,
+    light_time: bool = ...,
+    sagnac: bool = ...,
+    troposphere: ObservableTroposphereCorrection | None = ...,
+    ionosphere: ObservableIonosphereCorrection | None = ...,
+) -> MediaPredictedObservables: ...
+def predict_batch(
+    source: Sp3
+    | PreciseEphemerisSamples
+    | PreciseEphemerisInterpolant
+    | PreciseInterpolantArtifact
+    | BroadcastEphemeris
+    | SbasCorrectedEphemeris
+    | SsrCorrectedEphemeris,
+    satellite_ids: Sequence[str],
+    receivers_ecef_m: npt.NDArray[np.float64],
+    t_rx_j2000_s: npt.NDArray[np.float64],
+    carrier_hz: float,
+    *,
+    light_time: bool = ...,
+    sagnac: bool = ...,
+    parallel: bool = ...,
+) -> list[PredictedObservables | None]: ...
+def predict_batch_with_media(
+    source: Sp3
+    | PreciseEphemerisSamples
+    | PreciseEphemerisInterpolant
+    | PreciseInterpolantArtifact
+    | BroadcastEphemeris
+    | SbasCorrectedEphemeris
+    | SsrCorrectedEphemeris,
+    satellite_ids: Sequence[str],
+    receivers_ecef_m: npt.NDArray[np.float64],
+    t_rx_j2000_s: npt.NDArray[np.float64],
+    carrier_hz: float,
+    *,
+    light_time: bool = ...,
+    sagnac: bool = ...,
+    troposphere: ObservableTroposphereCorrection | None = ...,
+    ionosphere: ObservableIonosphereCorrection | None = ...,
+    parallel: bool = ...,
+) -> list[MediaPredictedObservables | None]: ...

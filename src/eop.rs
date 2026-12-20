@@ -1,5 +1,6 @@
 //! Earth-orientation and leap-second files, and caller-supplied time tables.
 
+use numpy::PyArray2;
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -278,13 +279,127 @@ impl PyTimeTables {
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "ResolvedTimeScales", frozen)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct PyResolvedTimeScales {
     scales: TimeScales,
     degradation: Option<&'static str>,
 }
 
+impl PyResolvedTimeScales {
+    pub(crate) fn from_core(scales: TimeScales, degradation: Option<&'static str>) -> Self {
+        Self {
+            scales,
+            degradation,
+        }
+    }
+
+    pub(crate) fn scales(&self) -> TimeScales {
+        self.scales
+    }
+}
+
 #[pymethods]
 impl PyResolvedTimeScales {
+    /// Resolve time scales directly from a split Terrestrial Time Julian date.
+    #[staticmethod]
+    fn from_tt_split(jd_whole: f64, tt_fraction: f64) -> PyResult<Self> {
+        let scales = TimeScales::from_tt_split(jd_whole, tt_fraction)
+            .map_err(crate::leap::coverage_error)?;
+        Ok(Self {
+            scales,
+            degradation: scales.ut1_degraded.map(degrade_reason_label),
+        })
+    }
+
+    /// Resolve time scales from a split Terrestrial Time Julian date under an
+    /// explicit UT1 [`ValidityMode`].
+    #[staticmethod]
+    #[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::STRICT))]
+    fn from_tt_split_validated(
+        jd_whole: f64,
+        tt_fraction: f64,
+        validity: PyValidityMode,
+    ) -> PyResult<Self> {
+        let result = TimeScales::from_tt_split_validated(jd_whole, tt_fraction, validity.into())
+            .map_err(crate::leap::coverage_error)?;
+        Ok(Self {
+            scales: result.value,
+            degradation: result.degraded.map(degrade_reason_label),
+        })
+    }
+
+    /// Shared integer Julian-day boundary (TAI-aligned).
+    #[getter]
+    fn jd_whole(&self) -> f64 {
+        self.scales.jd_whole
+    }
+
+    /// TT day fraction relative to `jd_whole`.
+    #[getter]
+    fn tt_fraction(&self) -> f64 {
+        self.scales.tt_fraction
+    }
+
+    /// UT1 day fraction relative to `jd_whole`.
+    #[getter]
+    fn ut1_fraction(&self) -> f64 {
+        self.scales.ut1_fraction
+    }
+
+    /// TDB day fraction relative to `jd_whole`.
+    #[getter]
+    fn tdb_fraction(&self) -> f64 {
+        self.scales.tdb_fraction
+    }
+
+    /// Full TT Julian date.
+    #[getter]
+    fn jd_tt(&self) -> f64 {
+        self.scales.jd_tt
+    }
+
+    /// Full UT1 Julian date.
+    #[getter]
+    fn jd_ut1(&self) -> f64 {
+        self.scales.jd_ut1
+    }
+
+    /// Full TDB Julian date.
+    #[getter]
+    fn jd_tdb(&self) -> f64 {
+        self.scales.jd_tdb
+    }
+
+    /// Full TCG Julian date.
+    #[getter]
+    fn jd_tcg(&self) -> f64 {
+        self.scales.jd_tcg()
+    }
+
+    /// TCG day fraction relative to `jd_whole`.
+    #[getter]
+    fn tcg_fraction(&self) -> f64 {
+        self.scales.tcg_fraction()
+    }
+
+    /// Full TCB Julian date.
+    #[getter]
+    fn jd_tcb(&self) -> f64 {
+        self.scales.jd_tcb()
+    }
+
+    /// TCB day fraction relative to `jd_whole`.
+    #[getter]
+    fn tcb_fraction(&self) -> f64 {
+        self.scales.tcb_fraction()
+    }
+
+    /// UT1 degradation reason reported on the resolved time scales, or `None`.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.scales.ut1_degraded.map(degrade_reason_label)
+    }
+
     #[getter]
     fn tt_jd_split(&self) -> PyJulianDate {
         PyJulianDate::from_carried(self.scales.jd_whole, self.scales.tt_fraction)
@@ -305,12 +420,54 @@ impl PyResolvedTimeScales {
         self.degradation
     }
 
+    /// Greenwich Mean Sidereal Time, radians in `[0, 2pi)`.
+    fn gmst_radians(&self) -> PyResult<f64> {
+        sidereon_core::astro::frames::transforms::greenwich_mean_sidereal_time_radians(&self.scales)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
     fn gast_radians(&self) -> PyResult<f64> {
         sidereon_core::astro::frames::transforms::greenwich_apparent_sidereal_time_radians(
             &self.scales,
         )
         .map_err(|error| PyValueError::new_err(error.to_string()))
     }
+
+    /// 3x3 TEME-to-GCRS rotation matrix at these time scales as a numpy `(3, 3)` array.
+    fn teme_to_gcrs_matrix<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let matrix = sidereon_core::astro::frames::transforms::teme_to_gcrs_matrix(&self.scales)
+            .map_err(crate::frames::frame_transform_value_error)?;
+        Ok(crate::marshal::mat3_to_array(py, &matrix))
+    }
+
+    fn __eq__(&self, other: &PyResolvedTimeScales) -> bool {
+        self.scales == other.scales && self.degradation == other.degradation
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ResolvedTimeScales(jd_whole={}, tt_fraction={}, degradation={:?})",
+            self.scales.jd_whole, self.scales.tt_fraction, self.degradation
+        )
+    }
+}
+
+/// Resolve time scales directly from a split Terrestrial Time Julian date.
+#[pyfunction]
+fn time_scales_from_tt_split(jd_whole: f64, tt_fraction: f64) -> PyResult<PyResolvedTimeScales> {
+    PyResolvedTimeScales::from_tt_split(jd_whole, tt_fraction)
+}
+
+/// Resolve time scales from a split Terrestrial Time Julian date under an
+/// explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::STRICT))]
+fn time_scales_from_tt_split_validated(
+    jd_whole: f64,
+    tt_fraction: f64,
+    validity: PyValidityMode,
+) -> PyResult<PyResolvedTimeScales> {
+    PyResolvedTimeScales::from_tt_split_validated(jd_whole, tt_fraction, validity)
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "EopFlag", eq, eq_int)]
@@ -1345,5 +1502,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_leap_seconds_list, m)?)?;
     m.add_function(wrap_pyfunction!(parse_iers_leap_second_dat, m)?)?;
     m.add_function(wrap_pyfunction!(parse_tai_utc_dat, m)?)?;
+    m.add_function(wrap_pyfunction!(time_scales_from_tt_split, m)?)?;
+    m.add_function(wrap_pyfunction!(time_scales_from_tt_split_validated, m)?)?;
     Ok(())
 }

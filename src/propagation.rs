@@ -43,12 +43,28 @@ use sidereon::{
     SchwarzschildRelativity, SolarRadiationPressure, SphericalHarmonicGravityConfig,
     ThirdBodyGravity, ZonalDegrees, ZonalGravity,
 };
-use sidereon_core::astro::passes::PassError as CorePassError;
+use sidereon_core::astro::passes::{
+    find_exact_passes_batch_parallel_with_opsmode, find_exact_passes_batch_parallel_with_validity,
+    find_exact_passes_batch_serial_with_opsmode, find_exact_passes_batch_serial_with_validity,
+    find_exact_passes_for_satellite, find_exact_passes_for_satellite_with_validity,
+    find_exact_passes_with_opsmode,
+    find_exact_passes_with_validity as core_find_exact_passes_with_validity,
+    look_angle_arc_at_instants as core_look_angle_arc_at_instants,
+    look_angle_arc_at_instants_with_validity as core_look_angle_arc_at_instants_with_validity,
+    look_angle_at_instant as core_look_angle_at_instant,
+    look_angle_at_instant_with_validity as core_look_angle_at_instant_with_validity,
+    look_angle_batch_at_instants_parallel, look_angle_batch_at_instants_parallel_with_validity,
+    look_angle_batch_at_instants_serial, look_angle_batch_at_instants_serial_with_validity,
+    pass_instant_to_utc_epoch as core_pass_instant_to_utc_epoch,
+    ExactSatellitePass as CoreExactSatellitePass, LookAngle as CoreLookAngle,
+    LookAngleError as CoreLookAngleError, PassError as CorePassError,
+};
 
 use crate::earth_orientation::PyPropagationContext;
 use crate::eclipse::PyShadowFunction;
 use crate::events::PyEarthShadowModel;
 use crate::events::PyWgs84Geodetic;
+use crate::exact_time::PyRtklibEpoch;
 use crate::force_models::{force_object, PyEarthRadiationPressure};
 use crate::force_models::{
     propagation_error, with_context, PyAccelerationPartials, PyForceParameter,
@@ -60,9 +76,13 @@ use crate::marshal::{
 };
 use crate::omm::PyOmm;
 use crate::relative::PyCartesianState;
+use crate::rinex_clock::PyClockInstant;
+use crate::sgp4_elements::PyElementSet;
 use crate::space_weather::PySpaceWeatherTable;
 use crate::variational::IntegrationMethodArgument;
-use crate::{to_solve_err, to_tle_err, SolveError, TleParseError};
+use crate::{
+    degrade_reason_label, to_solve_err, to_tle_err, PyValidityMode, SolveError, TleParseError,
+};
 use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::forces::ForceModel as CoreForceModel;
 
@@ -1156,6 +1176,51 @@ impl PyTlePropagation {
     }
 }
 
+/// Topocentric look angle from a ground station to a satellite at one epoch.
+#[pyclass(module = "sidereon._sidereon", name = "LookAngle", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyLookAngle {
+    inner: CoreLookAngle,
+}
+
+impl From<CoreLookAngle> for PyLookAngle {
+    fn from(inner: CoreLookAngle) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyLookAngle {
+    /// Azimuth in degrees, clockwise from north, in `[0, 360)`.
+    #[getter]
+    fn azimuth_deg(&self) -> f64 {
+        self.inner.azimuth_deg
+    }
+
+    /// Elevation in degrees above the horizon.
+    #[getter]
+    fn elevation_deg(&self) -> f64 {
+        self.inner.elevation_deg
+    }
+
+    /// Slant range in kilometres.
+    #[getter]
+    fn range_km(&self) -> f64 {
+        self.inner.range_km
+    }
+
+    fn __eq__(&self, other: &PyLookAngle) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "LookAngle(azimuth_deg={:.4}, elevation_deg={:.4}, range_km={:.4})",
+            self.inner.azimuth_deg, self.inner.elevation_deg, self.inner.range_km
+        )
+    }
+}
+
 /// Topocentric look angles from a batched arc: `azimuth_deg`, `elevation_deg`
 /// (each numpy `float64` of shape `(n_epochs,)`), and `range_km`.
 #[pyclass(module = "sidereon._sidereon", name = "LookAngles")]
@@ -1215,6 +1280,7 @@ pub struct PyVisibilitySeries {
     range_km: Vec<f64>,
     visible: Vec<bool>,
     passes: Vec<PySatellitePass>,
+    exact_passes: Vec<PyExactSatellitePass>,
 }
 
 #[pymethods]
@@ -1253,6 +1319,12 @@ impl PyVisibilitySeries {
     #[getter]
     fn passes(&self) -> Vec<PySatellitePass> {
         self.passes.clone()
+    }
+
+    /// Full-precision pass-finder results over the epoch-grid window.
+    #[getter]
+    fn exact_passes(&self) -> Vec<PyExactSatellitePass> {
+        self.exact_passes.clone()
     }
 
     /// Number of epochs evaluated.
@@ -1329,6 +1401,71 @@ impl PySatellitePass {
         format!(
             "SatellitePass(aos_unix_us={}, los_unix_us={}, culmination_unix_us={}, max_elevation_deg={:.4})",
             self.aos_unix_us, self.los_unix_us, self.culmination_unix_us, self.max_elevation_deg
+        )
+    }
+}
+
+/// A satellite pass over a ground station with full-precision event instants.
+///
+/// Interior rise, culmination, and set events (`aos`, `culmination`, `los`)
+/// are split-Julian-date [`ClockInstant`] values in `TimeScale.TT`; events
+/// clipped to the window boundaries are exact `TimeScale.UTC` instants.
+#[pyclass(module = "sidereon._sidereon", name = "ExactSatellitePass", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyExactSatellitePass {
+    inner: CoreExactSatellitePass,
+}
+
+impl From<CoreExactSatellitePass> for PyExactSatellitePass {
+    fn from(inner: CoreExactSatellitePass) -> Self {
+        Self { inner }
+    }
+}
+
+#[pymethods]
+impl PyExactSatellitePass {
+    /// Acquisition of signal (rise above the mask) as a full-precision instant.
+    #[getter]
+    fn aos(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.inner.aos)
+    }
+
+    /// Loss of signal (set below the mask) as a full-precision instant.
+    #[getter]
+    fn los(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.inner.los)
+    }
+
+    /// Culmination (maximum elevation) time as a full-precision instant.
+    #[getter]
+    fn culmination(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.inner.culmination)
+    }
+
+    /// Elevation at culmination, degrees.
+    #[getter]
+    fn max_elevation_deg(&self) -> f64 {
+        self.inner.max_elevation_deg
+    }
+
+    /// Project the three event instants onto UTC unix microseconds as a
+    /// [`SatellitePass`], or `None` if any event instant cannot be converted.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_utc_pass(&self) -> Option<PySatellitePass> {
+        self.inner.to_utc_pass().map(|pass| to_py_pass(&pass))
+    }
+
+    fn __eq__(&self, other: &PyExactSatellitePass) -> bool {
+        self.inner == other.inner
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ExactSatellitePass(aos={}, los={}, culmination={}, max_elevation_deg={:.4})",
+            self.aos().__repr__(),
+            self.los().__repr__(),
+            self.culmination().__repr__(),
+            self.inner.max_elevation_deg
         )
     }
 }
@@ -2345,6 +2482,79 @@ impl PyTle {
         })
     }
 
+    /// Topocentric look angle from `station` at one full-precision
+    /// [`ClockInstant`], honoring this TLE's configured `OpsMode`.
+    fn look_angle_at_instant(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        instant: &PyClockInstant,
+    ) -> PyResult<PyLookAngle> {
+        let looks =
+            core_look_angle_arc_at_instants(&self.satellite, station.inner, &[instant.to_core()])
+                .map_err(|err| look_angle_solve_error(py, err))?;
+        Ok(PyLookAngle::from(looks[0]))
+    }
+
+    /// [`Tle.look_angle_at_instant`] under an explicit UT1 [`ValidityMode`].
+    #[pyo3(signature = (station, instant, *, validity=PyValidityMode::STRICT))]
+    fn look_angle_at_instant_with_validity(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        instant: &PyClockInstant,
+        validity: PyValidityMode,
+    ) -> PyResult<(PyLookAngle, Option<&'static str>)> {
+        let validated = core_look_angle_arc_at_instants_with_validity(
+            &self.satellite,
+            station.inner,
+            &[instant.to_core()],
+            validity.into(),
+        )
+        .map_err(|err| look_angle_solve_error(py, err))?;
+        Ok((
+            PyLookAngle::from(validated.value[0]),
+            validated.degraded.map(degrade_reason_label),
+        ))
+    }
+
+    /// Topocentric look angles from `station` over a sequence of full-precision
+    /// [`ClockInstant`] epochs, honoring this TLE's configured `OpsMode`.
+    fn look_angles_at_instants(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        instants: Vec<Py<PyClockInstant>>,
+    ) -> PyResult<PyLookAngles> {
+        let core_instants = extract_clock_instants(py, &instants);
+        let looks = core_look_angle_arc_at_instants(&self.satellite, station.inner, &core_instants)
+            .map_err(|err| look_angle_solve_error(py, err))?;
+        Ok(looks_to_py_arc(&looks))
+    }
+
+    /// [`Tle.look_angles_at_instants`] under an explicit UT1 [`ValidityMode`].
+    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::STRICT))]
+    fn look_angles_at_instants_with_validity(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        instants: Vec<Py<PyClockInstant>>,
+        validity: PyValidityMode,
+    ) -> PyResult<(PyLookAngles, Option<&'static str>)> {
+        let core_instants = extract_clock_instants(py, &instants);
+        let validated = core_look_angle_arc_at_instants_with_validity(
+            &self.satellite,
+            station.inner,
+            &core_instants,
+            validity.into(),
+        )
+        .map_err(|err| look_angle_solve_error(py, err))?;
+        Ok((
+            looks_to_py_arc(&validated.value),
+            validated.degraded.map(degrade_reason_label),
+        ))
+    }
+
     /// Topocentric visibility arrays and pass list over an epoch grid.
     ///
     /// `epochs_unix_us` must be a strictly increasing 1-D numpy `int64` array of
@@ -2406,6 +2616,14 @@ impl PyTle {
             options,
         )
         .map_err(to_solve_err)?;
+        let exact_passes = find_exact_passes_for_satellite(
+            &self.satellite,
+            ground_station,
+            instants[0],
+            *instants.last().expect("non-empty instants checked"),
+            options,
+        )
+        .map_err(to_solve_err)?;
 
         Ok(PyVisibilitySeries {
             epochs_unix_us: instants
@@ -2420,6 +2638,10 @@ impl PyTle {
                 .map(|l| visible_at_elevation_mask(l.elevation_deg, elevation_mask_deg))
                 .collect(),
             passes: passes.iter().map(to_py_pass).collect(),
+            exact_passes: exact_passes
+                .into_iter()
+                .map(PyExactSatellitePass::from)
+                .collect(),
         })
     }
 
@@ -2469,6 +2691,82 @@ impl PyTle {
         )
         .map_err(to_solve_err)?;
         Ok(passes.iter().map(to_py_pass).collect())
+    }
+
+    /// Find passes over `station` keeping full-precision event instants.
+    #[pyo3(signature = (
+        station,
+        start_unix_us,
+        end_unix_us,
+        *,
+        elevation_mask_deg = 0.0,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn find_exact_passes(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        start_unix_us: i64,
+        end_unix_us: i64,
+        elevation_mask_deg: f64,
+        step_seconds: f64,
+        time_tolerance_s: f64,
+    ) -> PyResult<Vec<PyExactSatellitePass>> {
+        let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+        let passes = find_exact_passes_for_satellite(
+            &self.satellite,
+            station.inner,
+            UtcInstant::from_unix_microseconds(start_unix_us),
+            UtcInstant::from_unix_microseconds(end_unix_us),
+            options,
+        )
+        .map_err(|err| pass_solve_error(py, err))?;
+        Ok(passes.into_iter().map(PyExactSatellitePass::from).collect())
+    }
+
+    /// [`Tle.find_exact_passes`] under an explicit UT1 [`ValidityMode`].
+    #[pyo3(signature = (
+        station,
+        start_unix_us,
+        end_unix_us,
+        *,
+        elevation_mask_deg = 0.0,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+        validity = PyValidityMode::STRICT,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn find_exact_passes_with_validity(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        start_unix_us: i64,
+        end_unix_us: i64,
+        elevation_mask_deg: f64,
+        step_seconds: f64,
+        time_tolerance_s: f64,
+        validity: PyValidityMode,
+    ) -> PyResult<(Vec<PyExactSatellitePass>, Option<&'static str>)> {
+        let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+        let validated = find_exact_passes_for_satellite_with_validity(
+            &self.satellite,
+            station.inner,
+            UtcInstant::from_unix_microseconds(start_unix_us),
+            UtcInstant::from_unix_microseconds(end_unix_us),
+            options,
+            validity.into(),
+        )
+        .map_err(|err| pass_solve_error(py, err))?;
+        Ok((
+            validated
+                .value
+                .into_iter()
+                .map(PyExactSatellitePass::from)
+                .collect(),
+            validated.degraded.map(degrade_reason_label),
+        ))
     }
 
     /// Sub-satellite (ground-track) WGS84 geodetic points over a 1-D numpy
@@ -3480,6 +3778,73 @@ impl PyFleetPass {
     }
 }
 
+/// One full-precision pass in a [`Constellation.exact_passes`] result: the
+/// [`ExactSatellitePass`] paired with the fleet-order `satellite_index`.
+#[pyclass(module = "sidereon._sidereon", name = "ExactFleetPass", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PyExactFleetPass {
+    satellite_index: usize,
+    pass: CoreExactSatellitePass,
+}
+
+#[pymethods]
+impl PyExactFleetPass {
+    /// Fleet-order index of the satellite this pass belongs to.
+    #[getter]
+    fn satellite_index(&self) -> usize {
+        self.satellite_index
+    }
+
+    /// Acquisition of signal (rise above the mask) as a full-precision instant.
+    #[getter]
+    fn aos(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.pass.aos)
+    }
+
+    /// Loss of signal (set below the mask) as a full-precision instant.
+    #[getter]
+    fn los(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.pass.los)
+    }
+
+    /// Culmination (maximum elevation) time as a full-precision instant.
+    #[getter]
+    fn culmination(&self) -> PyClockInstant {
+        PyClockInstant::from_core(self.pass.culmination)
+    }
+
+    /// Elevation at culmination, degrees.
+    #[getter]
+    fn max_elevation_deg(&self) -> f64 {
+        self.pass.max_elevation_deg
+    }
+
+    /// Project this pass's event instants onto UTC unix microseconds as a
+    /// [`FleetPass`], or `None` if any instant cannot be converted.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_utc_pass(&self) -> Option<PyFleetPass> {
+        self.pass.to_utc_pass().map(|pass| PyFleetPass {
+            satellite_index: self.satellite_index,
+            pass: to_py_pass(&pass),
+        })
+    }
+
+    fn __eq__(&self, other: &PyExactFleetPass) -> bool {
+        self.satellite_index == other.satellite_index && self.pass == other.pass
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ExactFleetPass(satellite_index={}, aos={}, los={}, culmination={}, max_elevation_deg={:.4})",
+            self.satellite_index,
+            self.aos().__repr__(),
+            self.los().__repr__(),
+            self.culmination().__repr__(),
+            self.pass.max_elevation_deg
+        )
+    }
+}
+
 /// A built-once fleet of already-parsed SGP4 satellites for repeated batch
 /// geometry over a shared ground station and epoch grid.
 ///
@@ -3675,6 +4040,79 @@ impl PyConstellation {
                 Ok(outcome)
             })
             .collect()
+    }
+
+    /// Topocentric look-angle arcs from `station` over full-precision
+    /// [`ClockInstant`] epochs for every satellite, in fleet order.
+    fn look_angle_arcs_at_instants(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        instants: Vec<Py<PyClockInstant>>,
+    ) -> PyResult<Vec<PyLookAngles>> {
+        let core_instants = extract_clock_instants(py, &instants);
+        let ground_station = station.inner;
+        let satellites = &self.satellites;
+        let results = py.allow_threads(|| {
+            look_angle_batch_at_instants_parallel(satellites, ground_station, &core_instants)
+        });
+        Ok(results
+            .into_iter()
+            .map(|arc| match arc {
+                Ok(looks) => looks_to_py_arc(&looks),
+                Err(_) => PyLookAngles {
+                    azimuth_deg: Vec::new(),
+                    elevation_deg: Vec::new(),
+                    range_km: Vec::new(),
+                },
+            })
+            .collect())
+    }
+
+    /// Detailed per-satellite outcomes for `look_angle_arcs_at_instants`.
+    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::STRICT))]
+    fn look_angle_arcs_at_instants_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        station: PyGroundStation,
+        instants: Vec<Py<PyClockInstant>>,
+        validity: PyValidityMode,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let core_instants = extract_clock_instants(py, &instants);
+        let ground_station = station.inner;
+        let satellites = &self.satellites;
+        let mode = validity.into();
+        py.allow_threads(|| {
+            look_angle_batch_at_instants_parallel_with_validity(
+                satellites,
+                ground_station,
+                &core_instants,
+                mode,
+            )
+        })
+        .into_iter()
+        .enumerate()
+        .map(|(satellite_index, result)| {
+            let outcome = PyDict::new(py);
+            outcome.set_item("satellite_index", satellite_index)?;
+            match result {
+                Ok(validated) => {
+                    outcome.set_item("value", looks_to_py_arc(&validated.value))?;
+                    outcome.set_item("degraded", validated.degraded.map(degrade_reason_label))?;
+                    outcome.set_item("error", py.None())?;
+                }
+                Err(error) => {
+                    outcome.set_item("value", py.None())?;
+                    outcome.set_item("degraded", py.None())?;
+                    outcome.set_item(
+                        "error",
+                        crate::coverage::look_angle_error_value(py, &error)?,
+                    )?;
+                }
+            }
+            Ok(outcome)
+        })
+        .collect()
     }
 
     /// Sub-satellite WGS84 ground tracks for every satellite over a shared epoch
@@ -3892,6 +4330,110 @@ impl PyConstellation {
             .collect()
     }
 
+    /// Full-precision passes over `station` within `[start_unix_us, end_unix_us)`
+    /// for every satellite, flattened across the constellation.
+    #[pyo3(signature = (
+        station,
+        start_unix_us,
+        end_unix_us,
+        *,
+        elevation_mask_deg = 0.0,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn exact_passes(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        start_unix_us: i64,
+        end_unix_us: i64,
+        elevation_mask_deg: f64,
+        step_seconds: f64,
+        time_tolerance_s: f64,
+    ) -> PyResult<Vec<PyExactFleetPass>> {
+        let start = UtcInstant::from_unix_microseconds(start_unix_us);
+        let end = UtcInstant::from_unix_microseconds(end_unix_us);
+        let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+
+        let mut out = Vec::new();
+        for (index, satellite) in self.satellites.iter().enumerate() {
+            let passes =
+                find_exact_passes_for_satellite(satellite, station.inner, start, end, options)
+                    .map_err(|err| pass_solve_error(py, err))?;
+            for pass in passes {
+                out.push(PyExactFleetPass {
+                    satellite_index: index,
+                    pass,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Detailed per-satellite full-precision pass-search outcomes.
+    #[pyo3(signature = (
+        station,
+        start_unix_us,
+        end_unix_us,
+        *,
+        elevation_mask_deg = 0.0,
+        step_seconds = PassFinderOptions::default().coarse_step_seconds,
+        time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+        validity = PyValidityMode::STRICT,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn exact_passes_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        station: PyGroundStation,
+        start_unix_us: i64,
+        end_unix_us: i64,
+        elevation_mask_deg: f64,
+        step_seconds: f64,
+        time_tolerance_s: f64,
+        validity: PyValidityMode,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let start = UtcInstant::from_unix_microseconds(start_unix_us);
+        let end = UtcInstant::from_unix_microseconds(end_unix_us);
+        let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+        let mode = validity.into();
+        self.satellites
+            .iter()
+            .enumerate()
+            .map(|(satellite_index, satellite)| {
+                let outcome = PyDict::new(py);
+                outcome.set_item("satellite_index", satellite_index)?;
+                match find_exact_passes_for_satellite_with_validity(
+                    satellite,
+                    station.inner,
+                    start,
+                    end,
+                    options,
+                    mode,
+                ) {
+                    Ok(validated) => {
+                        let values: Vec<PyExactSatellitePass> = validated
+                            .value
+                            .into_iter()
+                            .map(PyExactSatellitePass::from)
+                            .collect();
+                        outcome.set_item("value", values)?;
+                        outcome
+                            .set_item("degraded", validated.degraded.map(degrade_reason_label))?;
+                        outcome.set_item("error", py.None())?;
+                    }
+                    Err(error) => {
+                        outcome.set_item("value", py.None())?;
+                        outcome.set_item("degraded", py.None())?;
+                        outcome.set_item("error", pass_error_detail(py, &error)?)?;
+                    }
+                }
+                Ok(outcome)
+            })
+            .collect()
+    }
+
     fn __len__(&self) -> usize {
         self.satellites.len()
     }
@@ -3899,6 +4441,486 @@ impl PyConstellation {
     fn __repr__(&self) -> String {
         format!("Constellation(satellite_count={})", self.satellites.len())
     }
+}
+
+fn make_pass_finder_options(
+    elevation_mask_deg: f64,
+    step_seconds: f64,
+    time_tolerance_s: f64,
+) -> PassFinderOptions {
+    let mut options = PassFinderOptions::default();
+    options.elevation_mask_deg = elevation_mask_deg;
+    options.coarse_step_seconds = step_seconds;
+    options.time_tolerance_seconds = time_tolerance_s;
+    options
+}
+
+fn extract_clock_instants(
+    py: Python<'_>,
+    instants: &[Py<PyClockInstant>],
+) -> Vec<sidereon_core::astro::time::Instant> {
+    instants
+        .iter()
+        .map(|instant| instant.borrow(py).to_core())
+        .collect()
+}
+
+fn looks_to_py_arc(looks: &[CoreLookAngle]) -> PyLookAngles {
+    PyLookAngles {
+        azimuth_deg: looks.iter().map(|l| l.azimuth_deg).collect(),
+        elevation_deg: looks.iter().map(|l| l.elevation_deg).collect(),
+        range_km: looks.iter().map(|l| l.range_km).collect(),
+    }
+}
+
+fn pass_solve_error(py: Python<'_>, error: CorePassError) -> PyErr {
+    let py_err = SolveError::new_err(error.to_string());
+    if let Ok(detail) = pass_error_detail(py, &error) {
+        let _ = py_err.value(py).setattr("detail", detail);
+    }
+    py_err
+}
+
+fn batch_pass_solve_error(py: Python<'_>, idx: usize, error: CorePassError) -> PyErr {
+    let py_err = SolveError::new_err(format!("satellite {idx}: {error}"));
+    if let Ok(detail) = pass_error_detail(py, &error) {
+        let _ = detail.set_item("satellite_index", idx);
+        let _ = py_err.value(py).setattr("detail", detail);
+    }
+    py_err
+}
+
+fn look_angle_solve_error(py: Python<'_>, error: CoreLookAngleError) -> PyErr {
+    let py_err = SolveError::new_err(error.to_string());
+    if let Ok(detail) = crate::coverage::look_angle_error_value(py, &error) {
+        let _ = py_err.value(py).setattr("detail", detail);
+    }
+    py_err
+}
+
+fn batch_look_angle_solve_error(py: Python<'_>, idx: usize, error: CoreLookAngleError) -> PyErr {
+    let py_err = SolveError::new_err(format!("satellite {idx}: {error}"));
+    if let Ok(detail) = crate::coverage::look_angle_error_value(py, &error) {
+        let _ = detail.set_item("satellite_index", idx);
+        let _ = py_err.value(py).setattr("detail", detail);
+    }
+    py_err
+}
+
+/// Convert a full-precision pass event [`ClockInstant`] to a UTC [`RtklibEpoch`].
+#[pyfunction]
+fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> {
+    core_pass_instant_to_utc_epoch(instant.to_core()).map(|inner| PyRtklibEpoch { inner })
+}
+
+/// Find full-precision satellite passes for a pre-parsed SGP4 [`ElementSet`].
+#[pyfunction]
+#[pyo3(signature = (
+    elements,
+    station,
+    start_unix_us,
+    end_unix_us,
+    *,
+    opsmode = PyOpsMode::IMPROVED,
+    elevation_mask_deg = 0.0,
+    step_seconds = PassFinderOptions::default().coarse_step_seconds,
+    time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+))]
+#[allow(clippy::too_many_arguments)]
+fn find_exact_passes(
+    py: Python<'_>,
+    elements: &PyElementSet,
+    station: PyGroundStation,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    elevation_mask_deg: f64,
+    step_seconds: f64,
+    time_tolerance_s: f64,
+) -> PyResult<Vec<PyExactSatellitePass>> {
+    let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+    let passes = find_exact_passes_with_opsmode(
+        &elements.inner,
+        station.inner,
+        UtcInstant::from_unix_microseconds(start_unix_us),
+        UtcInstant::from_unix_microseconds(end_unix_us),
+        options,
+        opsmode.into(),
+    )
+    .map_err(|err| pass_solve_error(py, err))?;
+    Ok(passes.into_iter().map(PyExactSatellitePass::from).collect())
+}
+
+/// [`find_exact_passes`] under an explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (
+    elements,
+    station,
+    start_unix_us,
+    end_unix_us,
+    *,
+    opsmode = PyOpsMode::IMPROVED,
+    elevation_mask_deg = 0.0,
+    step_seconds = PassFinderOptions::default().coarse_step_seconds,
+    time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+    validity = PyValidityMode::STRICT,
+))]
+#[allow(clippy::too_many_arguments)]
+fn find_exact_passes_with_validity(
+    py: Python<'_>,
+    elements: &PyElementSet,
+    station: PyGroundStation,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    elevation_mask_deg: f64,
+    step_seconds: f64,
+    time_tolerance_s: f64,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PyExactSatellitePass>, Option<&'static str>)> {
+    let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+    let validated = core_find_exact_passes_with_validity(
+        &elements.inner,
+        station.inner,
+        UtcInstant::from_unix_microseconds(start_unix_us),
+        UtcInstant::from_unix_microseconds(end_unix_us),
+        options,
+        opsmode.into(),
+        validity.into(),
+    )
+    .map_err(|err| pass_solve_error(py, err))?;
+    Ok((
+        validated
+            .value
+            .into_iter()
+            .map(PyExactSatellitePass::from)
+            .collect(),
+        validated.degraded.map(degrade_reason_label),
+    ))
+}
+
+/// Find full-precision satellite passes for many [`ElementSet`] entries.
+#[pyfunction]
+#[pyo3(signature = (
+    elements,
+    station,
+    start_unix_us,
+    end_unix_us,
+    *,
+    opsmode = PyOpsMode::IMPROVED,
+    elevation_mask_deg = 0.0,
+    step_seconds = PassFinderOptions::default().coarse_step_seconds,
+    time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+    parallel = true,
+))]
+#[allow(clippy::too_many_arguments)]
+fn find_exact_passes_batch(
+    py: Python<'_>,
+    elements: Vec<Py<PyElementSet>>,
+    station: PyGroundStation,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    elevation_mask_deg: f64,
+    step_seconds: f64,
+    time_tolerance_s: f64,
+    parallel: bool,
+) -> PyResult<Vec<Vec<PyExactSatellitePass>>> {
+    let core_elements: Vec<ElementSet> = elements
+        .iter()
+        .map(|entry| entry.borrow(py).inner.clone())
+        .collect();
+    let ground_station = station.inner;
+    let start = UtcInstant::from_unix_microseconds(start_unix_us);
+    let end = UtcInstant::from_unix_microseconds(end_unix_us);
+    let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+    let mode = opsmode.into();
+
+    let results = py.allow_threads(move || {
+        if parallel {
+            find_exact_passes_batch_parallel_with_opsmode(
+                &core_elements,
+                ground_station,
+                start,
+                end,
+                options,
+                mode,
+            )
+        } else {
+            find_exact_passes_batch_serial_with_opsmode(
+                &core_elements,
+                ground_station,
+                start,
+                end,
+                options,
+                mode,
+            )
+        }
+    });
+
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            row.map(|passes| passes.into_iter().map(PyExactSatellitePass::from).collect())
+                .map_err(|err| batch_pass_solve_error(py, idx, err))
+        })
+        .collect()
+}
+
+/// [`find_exact_passes_batch`] under an explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (
+    elements,
+    station,
+    start_unix_us,
+    end_unix_us,
+    *,
+    opsmode = PyOpsMode::IMPROVED,
+    elevation_mask_deg = 0.0,
+    step_seconds = PassFinderOptions::default().coarse_step_seconds,
+    time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
+    parallel = true,
+    validity = PyValidityMode::STRICT,
+))]
+#[allow(clippy::too_many_arguments)]
+fn find_exact_passes_batch_with_validity(
+    py: Python<'_>,
+    elements: Vec<Py<PyElementSet>>,
+    station: PyGroundStation,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    elevation_mask_deg: f64,
+    step_seconds: f64,
+    time_tolerance_s: f64,
+    parallel: bool,
+    validity: PyValidityMode,
+) -> PyResult<Vec<(Vec<PyExactSatellitePass>, Option<&'static str>)>> {
+    let core_elements: Vec<ElementSet> = elements
+        .iter()
+        .map(|entry| entry.borrow(py).inner.clone())
+        .collect();
+    let ground_station = station.inner;
+    let start = UtcInstant::from_unix_microseconds(start_unix_us);
+    let end = UtcInstant::from_unix_microseconds(end_unix_us);
+    let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
+    let mode = opsmode.into();
+    let validity_mode = validity.into();
+
+    let results = py.allow_threads(move || {
+        if parallel {
+            find_exact_passes_batch_parallel_with_validity(
+                &core_elements,
+                ground_station,
+                start,
+                end,
+                options,
+                mode,
+                validity_mode,
+            )
+        } else {
+            find_exact_passes_batch_serial_with_validity(
+                &core_elements,
+                ground_station,
+                start,
+                end,
+                options,
+                mode,
+                validity_mode,
+            )
+        }
+    });
+
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, row)| {
+            row.map(|validated| {
+                (
+                    validated
+                        .value
+                        .into_iter()
+                        .map(PyExactSatellitePass::from)
+                        .collect(),
+                    validated.degraded.map(degrade_reason_label),
+                )
+            })
+            .map_err(|err| batch_pass_solve_error(py, idx, err))
+        })
+        .collect()
+}
+
+/// Topocentric look angle from `station` to an [`ElementSet`] at one
+/// full-precision [`ClockInstant`].
+#[pyfunction]
+fn look_angle_at_instant(
+    py: Python<'_>,
+    elements: &PyElementSet,
+    station: PyGroundStation,
+    instant: &PyClockInstant,
+) -> PyResult<PyLookAngle> {
+    core_look_angle_at_instant(&elements.inner, station.inner, instant.to_core())
+        .map(PyLookAngle::from)
+        .map_err(|err| look_angle_solve_error(py, err))
+}
+
+/// [`look_angle_at_instant`] under an explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (elements, station, instant, *, validity=PyValidityMode::STRICT))]
+fn look_angle_at_instant_with_validity(
+    py: Python<'_>,
+    elements: &PyElementSet,
+    station: PyGroundStation,
+    instant: &PyClockInstant,
+    validity: PyValidityMode,
+) -> PyResult<(PyLookAngle, Option<&'static str>)> {
+    let validated = core_look_angle_at_instant_with_validity(
+        &elements.inner,
+        station.inner,
+        instant.to_core(),
+        validity.into(),
+    )
+    .map_err(|err| look_angle_solve_error(py, err))?;
+    Ok((
+        PyLookAngle::from(validated.value),
+        validated.degraded.map(degrade_reason_label),
+    ))
+}
+
+/// Topocentric look-angle arc for an initialized [`Tle`] at full-precision
+/// [`ClockInstant`] epochs.
+#[pyfunction]
+fn look_angle_arc_at_instants(
+    py: Python<'_>,
+    tle: &PyTle,
+    station: PyGroundStation,
+    instants: Vec<Py<PyClockInstant>>,
+) -> PyResult<PyLookAngles> {
+    tle.look_angles_at_instants(py, station, instants)
+}
+
+/// [`look_angle_arc_at_instants`] under an explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (tle, station, instants, *, validity=PyValidityMode::STRICT))]
+fn look_angle_arc_at_instants_with_validity(
+    py: Python<'_>,
+    tle: &PyTle,
+    station: PyGroundStation,
+    instants: Vec<Py<PyClockInstant>>,
+    validity: PyValidityMode,
+) -> PyResult<(PyLookAngles, Option<&'static str>)> {
+    tle.look_angles_at_instants_with_validity(py, station, instants, validity)
+}
+
+/// Topocentric look angles for a fleet of TLEs over shared full-precision
+/// [`ClockInstant`] epochs, releasing the GIL for the batch compute.
+#[pyfunction]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT))]
+fn look_angles_batch_at_instants(
+    py: Python<'_>,
+    tles: Vec<(String, String)>,
+    station: PyGroundStation,
+    instants: Vec<Py<PyClockInstant>>,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    parallel: bool,
+    policy: PyTlePolicy,
+) -> PyResult<PyBatchLookAngles> {
+    let mode = CoreOpsMode::from(opsmode);
+    let satellites = build_satellites(&tles, mode, policy)?;
+    let ground_station = station.inner;
+    let core_instants = extract_clock_instants(py, &instants);
+    let epoch_count = core_instants.len();
+
+    let results = py.allow_threads(move || {
+        if parallel {
+            look_angle_batch_at_instants_parallel(&satellites, ground_station, &core_instants)
+        } else {
+            look_angle_batch_at_instants_serial(&satellites, ground_station, &core_instants)
+        }
+    });
+
+    let arcs: Vec<Vec<CoreLookAngle>> = results
+        .into_iter()
+        .enumerate()
+        .map(|(idx, arc)| arc.map_err(|err| batch_look_angle_solve_error(py, idx, err)))
+        .collect::<PyResult<_>>()?;
+    Ok(PyBatchLookAngles {
+        epoch_count,
+        azimuth_deg: arcs
+            .iter()
+            .map(|arc| arc.iter().map(|l| l.azimuth_deg).collect())
+            .collect(),
+        elevation_deg: arcs
+            .iter()
+            .map(|arc| arc.iter().map(|l| l.elevation_deg).collect())
+            .collect(),
+        range_km: arcs
+            .iter()
+            .map(|arc| arc.iter().map(|l| l.range_km).collect())
+            .collect(),
+    })
+}
+
+/// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
+#[pyfunction]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
+#[allow(clippy::too_many_arguments)]
+fn look_angles_batch_at_instants_with_validity(
+    py: Python<'_>,
+    tles: Vec<(String, String)>,
+    station: PyGroundStation,
+    instants: Vec<Py<PyClockInstant>>,
+    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    parallel: bool,
+    policy: PyTlePolicy,
+    validity: PyValidityMode,
+) -> PyResult<(PyBatchLookAngles, Vec<Option<&'static str>>)> {
+    let mode = CoreOpsMode::from(opsmode);
+    let satellites = build_satellites(&tles, mode, policy)?;
+    let ground_station = station.inner;
+    let core_instants = extract_clock_instants(py, &instants);
+    let epoch_count = core_instants.len();
+    let validity_mode = validity.into();
+
+    let results = py.allow_threads(move || {
+        if parallel {
+            look_angle_batch_at_instants_parallel_with_validity(
+                &satellites,
+                ground_station,
+                &core_instants,
+                validity_mode,
+            )
+        } else {
+            look_angle_batch_at_instants_serial_with_validity(
+                &satellites,
+                ground_station,
+                &core_instants,
+                validity_mode,
+            )
+        }
+    });
+
+    let mut azimuth_deg = Vec::with_capacity(results.len());
+    let mut elevation_deg = Vec::with_capacity(results.len());
+    let mut range_km = Vec::with_capacity(results.len());
+    let mut degraded = Vec::with_capacity(results.len());
+    for (idx, row) in results.into_iter().enumerate() {
+        let validated = row.map_err(|err| batch_look_angle_solve_error(py, idx, err))?;
+        azimuth_deg.push(validated.value.iter().map(|l| l.azimuth_deg).collect());
+        elevation_deg.push(validated.value.iter().map(|l| l.elevation_deg).collect());
+        range_km.push(validated.value.iter().map(|l| l.range_km).collect());
+        degraded.push(validated.degraded.map(degrade_reason_label));
+    }
+    Ok((
+        PyBatchLookAngles {
+            epoch_count,
+            azimuth_deg,
+            elevation_deg,
+            range_km,
+        },
+        degraded,
+    ))
 }
 
 fn pass_error_detail<'py>(py: Python<'py>, error: &CorePassError) -> PyResult<Bound<'py, PyDict>> {
@@ -3945,9 +4967,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTleFile>()?;
     m.add_class::<PyTlePolicy>()?;
     m.add_class::<PyTlePropagation>()?;
+    m.add_class::<PyLookAngle>()?;
     m.add_class::<PyLookAngles>()?;
     m.add_class::<PyVisibilitySeries>()?;
     m.add_class::<PySatellitePass>()?;
+    m.add_class::<PyExactSatellitePass>()?;
     m.add_class::<PyEphemeris>()?;
     m.add_class::<PyBatchPropagation>()?;
     m.add_class::<PyBatchLookAngles>()?;
@@ -3955,6 +4979,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVisibleSatellite>()?;
     m.add_class::<PyGroundTrack>()?;
     m.add_class::<PyFleetPass>()?;
+    m.add_class::<PyExactFleetPass>()?;
     m.add_class::<PyConstellation>()?;
     m.add_function(wrap_pyfunction!(parse_tle_file, m)?)?;
     m.add_function(wrap_pyfunction!(fit_tle, m)?)?;
@@ -3963,5 +4988,22 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(look_angles_batch, m)?)?;
     m.add_function(wrap_pyfunction!(ground_tracks_batch, m)?)?;
     m.add_function(wrap_pyfunction!(visible_from_satellites, m)?)?;
+    m.add_function(wrap_pyfunction!(pass_instant_to_utc_epoch, m)?)?;
+    m.add_function(wrap_pyfunction!(find_exact_passes, m)?)?;
+    m.add_function(wrap_pyfunction!(find_exact_passes_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(find_exact_passes_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(find_exact_passes_batch_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(look_angle_at_instant, m)?)?;
+    m.add_function(wrap_pyfunction!(look_angle_at_instant_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(look_angle_arc_at_instants, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        look_angle_arc_at_instants_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(look_angles_batch_at_instants, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        look_angles_batch_at_instants_with_validity,
+        m
+    )?)?;
     Ok(())
 }

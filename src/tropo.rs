@@ -18,9 +18,13 @@ use sidereon::passes::UtcInstant;
 use sidereon_core::astro::time::model::{Instant, JulianDateSplit, TimeModelError, TimeScale};
 use sidereon_core::astro::time::tai_utc_offset_s;
 use sidereon_core::atmosphere::troposphere::{
-    tropo_mapping, tropo_slant, tropo_zenith, MappingModel, Met, TropoModel,
+    tropo_mapping, tropo_mapping_at_rtklib_epoch as core_tropo_mapping_at_rtklib_epoch,
+    tropo_slant, tropo_slant_at_rtklib_epoch as core_tropo_slant_at_rtklib_epoch, tropo_zenith,
+    MappingModel, Met, TropoModel,
 };
 use sidereon_core::{Error as CoreError, FrameValueError, Wgs84Geodetic};
+
+use crate::exact_time::PyRtklibEpoch;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const TT_MINUS_GPST_S: f64 = 51.184;
@@ -136,7 +140,8 @@ fn instant_from_unix_micros(epoch_unix_us: i64) -> PyResult<Instant> {
 
 /// Pressure, temperature and relative humidity for the standard atmosphere.
 #[pyclass(module = "sidereon._sidereon", name = "Met", frozen)]
-struct PyMet(Met);
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyMet(pub(crate) Met);
 
 #[pymethods]
 impl PyMet {
@@ -168,6 +173,75 @@ impl PyMet {
     #[getter]
     fn relative_humidity(&self) -> f64 {
         self.0.relative_humidity
+    }
+
+    fn __eq__(&self, other: &PyMet) -> bool {
+        self == other
+    }
+
+    pub(crate) fn __repr__(&self) -> String {
+        format!(
+            "Met(pressure_hpa={}, temperature_k={}, relative_humidity={})",
+            self.0.pressure_hpa, self.0.temperature_k, self.0.relative_humidity
+        )
+    }
+}
+
+/// Troposphere mapping function model (`Niell` or `Vmf1`).
+#[pyclass(module = "sidereon._sidereon", name = "MappingModel", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyMappingModel(pub(crate) MappingModel);
+
+#[pymethods]
+impl PyMappingModel {
+    /// Niell Mapping Function (NMF).
+    #[staticmethod]
+    fn niell() -> Self {
+        Self(MappingModel::Niell)
+    }
+
+    /// Vienna Mapping Function 1 (VMF1) with hydrostatic and wet coefficients.
+    #[staticmethod]
+    fn vmf1(ah: f64, aw: f64) -> Self {
+        Self(MappingModel::Vmf1 { ah, aw })
+    }
+
+    /// Model selector string: `"niell"` or `"vmf1"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.0 {
+            MappingModel::Niell => "niell",
+            MappingModel::Vmf1 { .. } => "vmf1",
+        }
+    }
+
+    /// Hydrostatic `ah` coefficient for VMF1, or `None` for Niell.
+    #[getter]
+    fn ah(&self) -> Option<f64> {
+        match self.0 {
+            MappingModel::Vmf1 { ah, .. } => Some(ah),
+            MappingModel::Niell => None,
+        }
+    }
+
+    /// Wet `aw` coefficient for VMF1, or `None` for Niell.
+    #[getter]
+    fn aw(&self) -> Option<f64> {
+        match self.0 {
+            MappingModel::Vmf1 { aw, .. } => Some(aw),
+            MappingModel::Niell => None,
+        }
+    }
+
+    fn __eq__(&self, other: &PyMappingModel) -> bool {
+        self == other
+    }
+
+    pub(crate) fn __repr__(&self) -> String {
+        match self.0 {
+            MappingModel::Niell => "MappingModel.niell()".to_string(),
+            MappingModel::Vmf1 { ah, aw } => format!("MappingModel.vmf1(ah={ah}, aw={aw})"),
+        }
     }
 }
 
@@ -243,11 +317,56 @@ fn tropo_slant_delay(
     tropo_slant(elevation_rad, rx, met, epoch).map_err(tropo_error)
 }
 
+/// Troposphere hydrostatic and wet mapping factors at an [`RtklibEpoch`].
+///
+/// Returns `(dry, wet)` using `MappingModel.niell()` by default or an explicit
+/// `model` (such as `MappingModel.vmf1(ah, aw)`). Preserves the whole seconds
+/// and binary64 second fraction of `epoch` directly.
+#[pyfunction]
+#[pyo3(signature = (elevation_rad, lat_rad, height_m, epoch, *, model=None))]
+fn tropo_mapping_at_rtklib_epoch(
+    elevation_rad: f64,
+    lat_rad: f64,
+    height_m: f64,
+    epoch: &PyRtklibEpoch,
+    model: Option<&PyMappingModel>,
+) -> PyResult<(f64, f64)> {
+    let rx = receiver(lat_rad, 0.0, height_m)?;
+    let mapping_model = model.map_or(MappingModel::Niell, |m| m.0);
+    let m = core_tropo_mapping_at_rtklib_epoch(mapping_model, elevation_rad, rx, epoch.inner)
+        .map_err(tropo_error)?;
+    Ok((m.dry, m.wet))
+}
+
+/// Full slant tropospheric delay (positive metres) at an [`RtklibEpoch`].
+///
+/// Matches [`tropo_slant_delay`] while reading the whole seconds and binary64
+/// second fraction of `epoch` directly without truncating to microseconds.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn tropo_slant_at_rtklib_epoch(
+    elevation_rad: f64,
+    lat_rad: f64,
+    lon_rad: f64,
+    height_m: f64,
+    pressure_hpa: f64,
+    temperature_k: f64,
+    relative_humidity: f64,
+    epoch: &PyRtklibEpoch,
+) -> PyResult<f64> {
+    let rx = receiver(lat_rad, lon_rad, height_m)?;
+    let met = Met::new(pressure_hpa, temperature_k, relative_humidity).map_err(tropo_error)?;
+    core_tropo_slant_at_rtklib_epoch(elevation_rad, rx, met, epoch.inner).map_err(tropo_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMet>()?;
+    m.add_class::<PyMappingModel>()?;
     m.add_function(wrap_pyfunction!(tropo_zenith_delay, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_mapping_factors, m)?)?;
+    m.add_function(wrap_pyfunction!(tropo_mapping_at_rtklib_epoch, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_slant_delay, m)?)?;
+    m.add_function(wrap_pyfunction!(tropo_slant_at_rtklib_epoch, m)?)?;
     Ok(())
 }
 

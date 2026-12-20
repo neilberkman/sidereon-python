@@ -1174,6 +1174,26 @@ impl PyMmapTerrain {
             .map_err(|err| to_store_err(py, err))
     }
 
+    /// Build a canonical terrain store from an explicit DTED tile list and open
+    /// it directly with verified provenance.
+    #[staticmethod]
+    fn from_dted_tile_list(py: Python<'_>, entries: Vec<PyDtedTileListEntry>) -> PyResult<Self> {
+        let entries: Vec<DtedTileListEntry> =
+            entries.iter().map(PyDtedTileListEntry::inner).collect();
+        MmapTerrain::from_dted_tile_list(&entries)
+            .map(|inner| Self { inner })
+            .map_err(|err| to_store_err(py, err))
+    }
+
+    /// Build a canonical terrain store from a DTED tile tree folder and open it
+    /// directly with verified provenance.
+    #[staticmethod]
+    fn from_dted_tree(py: Python<'_>, root: PathBuf) -> PyResult<Self> {
+        MmapTerrain::from_dted_tree(root)
+            .map(|inner| Self { inner })
+            .map_err(|err| to_store_err(py, err))
+    }
+
     /// Return the bilinearly interpolated orthometric height `H` in metres.
     ///
     /// The input position is `(longitude_deg, latitude_deg)`.

@@ -39,8 +39,9 @@ use sidereon_core::atmosphere::ionosphere::{
 };
 use sidereon_core::atmosphere::{
     ionex_slant_delay_results as core_ionex_slant_delay_results,
-    ionex_slant_delay_with_policy as core_ionex_slant_delay_with_policy, Ionex,
-    IonexAssumedMapping, IonexCoverageError, IonexCoveragePolicy, IonexHeader,
+    ionex_slant_delay_with_policy as core_ionex_slant_delay_with_policy,
+    ionex_slant_delay_with_policy_at_rtklib_epoch as core_ionex_slant_delay_with_policy_at_rtklib_epoch,
+    Ionex, IonexAssumedMapping, IonexCoverageError, IonexCoveragePolicy, IonexHeader,
     IonexMappingDeclaration, IonexMappingFunction, IonexMappingPolicy, IonexMissingNodePolicy,
     IonexMissingNodes, IonexNodeGap, IonexSlantDelayEvaluation, IonexSlantDelayStatus,
     IonexSlantPolicy, IonexSlantRefusal, IonexSlantRequest, IonexWarning, TecGridSamples,
@@ -48,6 +49,7 @@ use sidereon_core::atmosphere::{
 };
 use sidereon_core::Wgs84Geodetic;
 
+use crate::exact_time::PyRtklibEpoch;
 use crate::frames::PyTimeScale;
 use crate::rinex_clock::PyClockInstant;
 use crate::{np_array, to_solve_err};
@@ -124,6 +126,39 @@ pub(crate) fn to_ionex_epoch_solve_err(
 ) -> PyErr {
     let message = format!("invalid input: {epoch_error}");
     attach_ionex_epoch_detail(py, to_solve_err(message), epoch_error)
+}
+
+fn ionex_rtklib_slant_err(py: Python<'_>, err: sidereon_core::Error) -> PyErr {
+    match &err {
+        sidereon_core::Error::InvalidInput(message) => {
+            crate::core_error_detail::attach_core_error_detail(
+                PyValueError::new_err(format!("invalid IONEX slant input: {message}")),
+                &err,
+            )
+        }
+        sidereon_core::Error::IonexOutOfCoverage(cov) => {
+            crate::core_error_detail::attach_core_error_detail(
+                PyValueError::new_err(format!("IONEX out of coverage: {cov}")),
+                &err,
+            )
+        }
+        sidereon_core::Error::IonexNodesNotAvailable(gap) => {
+            crate::core_error_detail::attach_core_error_detail(
+                to_solve_err(format!("IONEX nodes not available: {gap}")),
+                &err,
+            )
+        }
+        sidereon_core::Error::IonexSlantUnavailable(refusal) => {
+            crate::core_error_detail::attach_core_error_detail(
+                to_solve_err(format!("IONEX slant delay unavailable: {refusal}")),
+                &err,
+            )
+        }
+        sidereon_core::Error::IonexEpoch(epoch_error) => to_ionex_epoch_solve_err(py, *epoch_error),
+        _ => {
+            crate::core_error_detail::attach_core_error_detail(to_solve_err(err.to_string()), &err)
+        }
+    }
 }
 
 /// Map an IONEX parse failure into [`IonexParseError`](crate::IonexParseError),
@@ -2890,6 +2925,71 @@ impl PyIonex {
         })
     }
 
+    /// Query using a UTC [`RtklibEpoch`], preserving the binary64 second fraction.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn slant_delay_at_rtklib_epoch(
+        &self,
+        py: Python<'_>,
+        lat_deg: f64,
+        lon_deg: f64,
+        azimuth_deg: f64,
+        elevation_deg: f64,
+        epoch: &PyRtklibEpoch,
+        frequency_hz: f64,
+        hold_out_of_coverage: bool,
+        height_m: f64,
+    ) -> PyResult<f64> {
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        let policy = if hold_out_of_coverage {
+            IonexSlantPolicy::default().with_coverage(IonexCoveragePolicy::Hold)
+        } else {
+            IonexSlantPolicy::default()
+        };
+        core_ionex_slant_delay_with_policy_at_rtklib_epoch(
+            &self.inner,
+            receiver,
+            elevation_deg * DEG_TO_RAD,
+            azimuth_deg * DEG_TO_RAD,
+            epoch.inner,
+            frequency_hz,
+            policy,
+        )
+        .map(|evaluation| evaluation.delay_m)
+        .map_err(|err| ionex_rtklib_slant_err(py, err))
+    }
+
+    /// Policy-aware query using a UTC [`RtklibEpoch`], preserving the binary64 second fraction.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None, *, height_m=0.0))]
+    #[allow(clippy::too_many_arguments)]
+    fn slant_delay_with_policy_at_rtklib_epoch(
+        &self,
+        py: Python<'_>,
+        lat_deg: f64,
+        lon_deg: f64,
+        azimuth_deg: f64,
+        elevation_deg: f64,
+        epoch: &PyRtklibEpoch,
+        frequency_hz: f64,
+        policy: Option<&PyIonexSlantPolicy>,
+        height_m: f64,
+    ) -> PyResult<PyIonexSlantDelayEvaluation> {
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        core_ionex_slant_delay_with_policy_at_rtklib_epoch(
+            &self.inner,
+            receiver,
+            elevation_deg * DEG_TO_RAD,
+            azimuth_deg * DEG_TO_RAD,
+            epoch.inner,
+            frequency_hz,
+            policy.map_or_else(IonexSlantPolicy::default, |p| p.inner),
+        )
+        .map(Into::into)
+        .map_err(|err| ionex_rtklib_slant_err(py, err))
+    }
+
     /// Evaluate a batch of requests preserving 1-to-1 input order, every success and every refusal.
     #[pyo3(signature = (requests, policy=None))]
     fn slant_delays_batch_results(
@@ -3259,6 +3359,64 @@ fn ionex_slant_delay_at_instant_with_policy(
         epoch,
         frequency_hz,
         policy,
+    )
+}
+
+/// Top-level scalar IONEX query at a UTC [`RtklibEpoch`], preserving the binary64 second fraction.
+#[pyfunction]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ionex_slant_delay_at_rtklib_epoch(
+    py: Python<'_>,
+    ionex: &PyIonex,
+    lat_deg: f64,
+    lon_deg: f64,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+    epoch: &PyRtklibEpoch,
+    frequency_hz: f64,
+    hold_out_of_coverage: bool,
+    height_m: f64,
+) -> PyResult<f64> {
+    ionex.slant_delay_at_rtklib_epoch(
+        py,
+        lat_deg,
+        lon_deg,
+        azimuth_deg,
+        elevation_deg,
+        epoch,
+        frequency_hz,
+        hold_out_of_coverage,
+        height_m,
+    )
+}
+
+/// Top-level policy-aware IONEX query at a UTC [`RtklibEpoch`], preserving the binary64 second fraction.
+#[pyfunction]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None, *, height_m=0.0))]
+#[allow(clippy::too_many_arguments)]
+fn ionex_slant_delay_with_policy_at_rtklib_epoch(
+    py: Python<'_>,
+    ionex: &PyIonex,
+    lat_deg: f64,
+    lon_deg: f64,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+    epoch: &PyRtklibEpoch,
+    frequency_hz: f64,
+    policy: Option<&PyIonexSlantPolicy>,
+    height_m: f64,
+) -> PyResult<PyIonexSlantDelayEvaluation> {
+    ionex.slant_delay_with_policy_at_rtklib_epoch(
+        py,
+        lat_deg,
+        lon_deg,
+        azimuth_deg,
+        elevation_deg,
+        epoch,
+        frequency_hz,
+        policy,
+        height_m,
     )
 }
 
@@ -3644,6 +3802,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ionex_slant_delay_at_instant, m)?)?;
     m.add_function(wrap_pyfunction!(
         ionex_slant_delay_at_instant_with_policy,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(ionex_slant_delay_at_rtklib_epoch, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        ionex_slant_delay_with_policy_at_rtklib_epoch,
         m
     )?)?;
     m.add_function(wrap_pyfunction!(ionex_slant_delay_results_at_instants, m)?)?;
