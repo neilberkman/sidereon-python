@@ -24,7 +24,7 @@ use sidereon_core::astro::spk::{
 
 use crate::{np_array, to_solve_err};
 
-fn spk_detail<'py>(py: Python<'py>, err: &SpkError) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn spk_detail<'py>(py: Python<'py>, err: &SpkError) -> PyResult<Bound<'py, PyDict>> {
     let detail = PyDict::new(py);
     detail.set_item("family", "spk")?;
     let kind = match err {
@@ -412,7 +412,7 @@ impl PySpk {
 /// CSPICE applies them across the files loaded with `FURNSH`.
 #[pyclass(module = "sidereon._sidereon", name = "SpkKernels")]
 pub struct PySpkKernels {
-    inner: SpkKernels,
+    pub(crate) inner: SpkKernels,
 }
 
 #[pymethods]
