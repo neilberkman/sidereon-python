@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import math
 import struct
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -316,54 +317,111 @@ def test_exact_passes_look_angles_and_rtklib_epoch_delays_match_core_bits():
 
 def test_exact_passes_against_skyfield_fixture():
     doc = json.loads((FIXTURES / "skyfield_exact_passes.json").read_text())
-    case = doc["cases"][0]
-    l1, l2 = doc["satellites"][case["satellite"]]
-    st = doc["stations"][case["station"]]
-    station = sidereon.GroundStation(
-        st["latitude_deg"], st["longitude_deg"], st["altitude_m"]
-    )
-    elements = sidereon.Tle(l1, l2).elements.to_element_set()
-    mask_deg = hex_to_f64(case["mask_deg_bits"])
+    total_passes = 0
+    total_events = 0
+    saw_high_elevation = False
+    saw_polar_station = False
 
-    passes = sidereon.find_exact_passes(
-        elements,
-        station,
-        case["start_unix_us"],
-        case["end_unix_us"],
-        elevation_mask_deg=mask_deg,
-    )
-    assert len(passes) == len(case["passes"])
-    for actual, expected in zip(passes, case["passes"]):
-        aos_utc = sidereon.pass_instant_to_utc_epoch(actual.aos)
-        culm_utc = sidereon.pass_instant_to_utc_epoch(actual.culmination)
-        los_utc = sidereon.pass_instant_to_utc_epoch(actual.los)
-        assert aos_utc is not None and culm_utc is not None and los_utc is not None
-        aos_whole, aos_frac = aos_utc.parts()
-        assert (
-            abs(
-                (aos_whole + aos_frac)
-                - (
-                    expected["aos"]["utc_j2000_s"]
-                    + hex_to_f64(expected["aos"]["utc_frac_s_bits"])
-                )
-            )
-            < 5e-3
+    for case in doc["cases"]:
+        l1, l2 = doc["satellites"][case["satellite"]]
+        st = doc["stations"][case["station"]]
+        station = sidereon.GroundStation(
+            st["latitude_deg"], st["longitude_deg"], st["altitude_m"]
         )
-        assert (
-            abs(
-                actual.max_elevation_deg
-                - hex_to_f64(expected["max_elevation_deg_bits"])
-            )
-            < 5e-4
+        if abs(station.latitude_deg) == 90.0:
+            saw_polar_station = True
+        tle = sidereon.Tle(l1, l2)
+        elements = tle.elements.to_element_set()
+        mask_deg = hex_to_f64(case["mask_deg_bits"])
+        start_us = case["start_unix_us"]
+        end_us = case["end_unix_us"]
+
+        passes = sidereon.find_exact_passes(
+            elements,
+            station,
+            start_us,
+            end_us,
+            elevation_mask_deg=mask_deg,
         )
-        look = sidereon.look_angle_at_instant(elements, station, actual.culmination)
-        assert (
-            abs(
-                look.elevation_deg
-                - hex_to_f64(expected["culmination"]["elevation_deg_bits"])
-            )
-            < 5e-4
+        passes_tle = tle.find_exact_passes(
+            station, start_us, end_us, elevation_mask_deg=mask_deg
         )
+        passes_strict, degraded = sidereon.find_exact_passes_with_validity(
+            elements,
+            station,
+            start_us,
+            end_us,
+            elevation_mask_deg=mask_deg,
+            validity=sidereon.ValidityMode.STRICT,
+        )
+        assert degraded is None
+        assert passes == passes_tle == passes_strict
+
+        legacy_passes = tle.find_passes(
+            station, start_us, end_us, elevation_mask_deg=mask_deg
+        )
+        assert len(passes) == len(legacy_passes) == len(case["passes"])
+
+        for actual, legacy, expected in zip(passes, legacy_passes, case["passes"]):
+            total_passes += 1
+            if actual.max_elevation_deg > 88.0:
+                saw_high_elevation = True
+            _assert_bits(actual.max_elevation_deg, expected["max_elevation_deg_bits"])
+
+            converted = actual.to_utc_pass()
+            assert converted is not None
+            assert (
+                converted.aos_unix_us,
+                converted.los_unix_us,
+                converted.culmination_unix_us,
+                _bits(converted.max_elevation_deg),
+            ) == (
+                legacy.aos_unix_us,
+                legacy.los_unix_us,
+                legacy.culmination_unix_us,
+                _bits(legacy.max_elevation_deg),
+            )
+
+            grid = [actual.aos, actual.culmination, actual.los]
+            arc = sidereon.look_angle_arc_at_instants(tle, station, grid)
+            for idx, (kind, inst) in enumerate(
+                zip(("aos", "culmination", "los"), grid)
+            ):
+                total_events += 1
+                ev = expected[kind]
+                if inst.repr_kind == "JulianDate":
+                    assert inst.scale == sidereon.TimeScale.TT
+                    assert inst.jd_whole is not None and inst.fraction is not None
+                    _assert_bits(inst.jd_whole, ev["whole_bits"])
+                    _assert_bits(inst.fraction, ev["tt_fraction_bits"])
+                else:
+                    assert inst.scale == sidereon.TimeScale.UTC
+                    assert inst.repr_kind == "Nanos"
+                    assert inst.nanos is not None and inst.nanos % 1_000 == 0
+                    unix_us = inst.nanos // 1_000 + 946_728_000_000_000
+                    assert unix_us in (start_us, end_us)
+                    edge = sidereon.Instant.from_unix_micros(unix_us)
+                    _assert_bits(edge.jd_whole, ev["whole_bits"])
+                    _assert_bits(edge.tt_fraction, ev["tt_fraction_bits"])
+
+                utc = sidereon.pass_instant_to_utc_epoch(inst)
+                assert utc is not None
+                utc_j2000_s, utc_frac_s = utc.parts()
+                assert utc_j2000_s == ev["utc_j2000_s"]
+                _assert_bits(utc_frac_s, ev["utc_frac_s_bits"])
+
+                look = sidereon.look_angle_at_instant(elements, station, inst)
+                _assert_bits(look.elevation_deg, ev["elevation_deg_bits"])
+                _assert_bits(look.azimuth_deg, ev["azimuth_deg_bits"])
+                _assert_bits(look.range_km, ev["range_km_bits"])
+                _assert_bits(float(arc.elevation_deg[idx]), ev["elevation_deg_bits"])
+                _assert_bits(float(arc.azimuth_deg[idx]), ev["azimuth_deg_bits"])
+                _assert_bits(float(arc.range_km[idx]), ev["range_km_bits"])
+
+    assert saw_high_elevation
+    assert saw_polar_station
+    assert total_passes == 24
+    assert total_events == 72
 
 
 def test_exact_passes_and_rtklib_epoch_error_paths():
@@ -662,6 +720,25 @@ def test_covariance_frame_and_tt_split_errors():
         sidereon.tca_collision_probability(cand, -0.01)
     assert bad_hbr.value.detail["family"] == "TcaError"
 
+    # Non-finite covariance matrices reach core_tca_collision_probability and
+    # raise SolveError with structured TcaError detail (not bare ValueError)
+    for bad_val in (float("nan"), float("inf")):
+        bad_pc_cov = np.eye(3, dtype=np.float64)
+        bad_pc_cov[0, 0] = bad_val
+        with pytest.raises(sidereon.SolveError) as bad_prim:
+            sidereon.tca_collision_probability(
+                cand, 0.02, primary_covariance_km2=bad_pc_cov
+            )
+        assert bad_prim.value.detail["family"] == "TcaError"
+        assert bad_prim.value.detail["kind"] == "conjunction"
+
+        with pytest.raises(sidereon.SolveError) as bad_sec:
+            sidereon.tca_collision_probability(
+                cand, 0.02, secondary_covariance_km2=bad_pc_cov
+            )
+        assert bad_sec.value.detail["family"] == "TcaError"
+        assert bad_sec.value.detail["kind"] == "conjunction"
+
 
 def test_tt_split_matches_erfa_tt_fixture():
     doc = json.loads((FIXTURES / "erfa_tt.json").read_text())
@@ -672,16 +749,23 @@ def test_tt_split_matches_erfa_tt_fixture():
         year = utc_label[0]
         tt1 = hex_to_f64(row[5])
         tt2 = hex_to_f64(row[6])
+        exact_days = Fraction(tt1) + Fraction(tt2)
+        exp_whole_i = math.floor(exact_days)
+        exp_frac = float(exact_days - exp_whole_i)
+        if exp_frac >= 1.0:
+            exp_whole_i += 1
+            exp_frac = 0.0
+        exp_whole = float(exp_whole_i)
         if 1973 <= year <= 2025:
             ts = sidereon.ResolvedTimeScales.from_tt_split(tt1, tt2)
-            assert abs((ts.jd_whole + ts.tt_fraction) - (tt1 + tt2)) < 1e-12
             strict_checked += 1
         else:
             ts = sidereon.ResolvedTimeScales.from_tt_split_validated(
                 tt1, tt2, validity=sidereon.ValidityMode.PERMISSIVE
             )
-            assert abs((ts.jd_whole + ts.tt_fraction) - (tt1 + tt2)) < 1e-12
             permissive_checked += 1
+        assert _bits(ts.jd_whole) == _bits(exp_whole)
+        assert _bits(ts.tt_fraction) == _bits(exp_frac)
     assert strict_checked >= 1
     assert permissive_checked >= 100
 
@@ -862,6 +946,94 @@ def test_clock_instant_from_datetime_and_timezone_offsets():
         ).astimezone(tz)
         parsed = sidereon.ClockInstant.from_datetime(local)
         assert parsed == ref_utc
+
+    # Sub-minute offsets in mid-range years crossing UTC midnight both ways
+    submin_back = dt.datetime(
+        2024,
+        6,
+        15,
+        0,
+        0,
+        10,
+        250000,
+        tzinfo=dt.timezone(dt.timedelta(seconds=30, microseconds=500000)),
+    )
+    assert sidereon.ClockInstant.from_datetime(
+        submin_back
+    ) == sidereon.ClockInstant.parse_iso8601(
+        "2024-06-14T23:59:39.75Z", sidereon.TimeScale.UTC
+    )
+    submin_fwd = dt.datetime(
+        2024, 6, 15, 23, 59, 40, tzinfo=dt.timezone(dt.timedelta(seconds=-30))
+    )
+    assert sidereon.ClockInstant.from_datetime(
+        submin_fwd
+    ) == sidereon.ClockInstant.parse_iso8601(
+        "2024-06-16T00:00:10Z", sidereon.TimeScale.UTC
+    )
+
+    # Year 0001 boundary shifting into valid proleptic Gregorian year 0000
+    y0001_whole = dt.datetime(
+        1, 1, 1, 0, 0, 0, tzinfo=dt.timezone(dt.timedelta(hours=5))
+    )
+    inst_y0000_whole = sidereon.ClockInstant.from_datetime(y0001_whole)
+    assert inst_y0000_whole == sidereon.ClockInstant.parse_iso8601(
+        "0001-01-01T00:00:00+05:00", sidereon.TimeScale.UTC
+    )
+    assert inst_y0000_whole.to_iso8601(0) == "0000-12-31T19:00:00Z"
+
+    y0001_submin = dt.datetime(
+        1,
+        1,
+        1,
+        0,
+        0,
+        10,
+        250000,
+        tzinfo=dt.timezone(dt.timedelta(seconds=30, microseconds=500000)),
+    )
+    inst_y0000_submin = sidereon.ClockInstant.from_datetime(y0001_submin)
+    assert inst_y0000_submin == sidereon.ClockInstant.parse_iso8601(
+        "0000-12-31T23:59:39.75Z", sidereon.TimeScale.UTC
+    )
+
+    # Year 9999 boundary shifting past 9999-12-31 raises Iso8601Error, not OverflowError
+    y9999_whole = dt.datetime(
+        9999, 12, 31, 20, 0, 0, tzinfo=dt.timezone(dt.timedelta(hours=-5))
+    )
+    with pytest.raises(sidereon.Iso8601Error) as y9999_whole_exc:
+        sidereon.ClockInstant.from_datetime(y9999_whole)
+    assert y9999_whole_exc.value.position == 0
+    assert y9999_whole_exc.value.detail["kind"] == "invalid_date"
+
+    y9999_submin = dt.datetime(
+        9999, 12, 31, 23, 59, 40, tzinfo=dt.timezone(dt.timedelta(seconds=-30))
+    )
+    with pytest.raises(sidereon.Iso8601Error) as y9999_submin_exc:
+        sidereon.ClockInstant.from_datetime(y9999_submin)
+    assert y9999_submin_exc.value.position == 0
+    assert y9999_submin_exc.value.detail["kind"] == "invalid_date"
+
+    # Extreme valid sub-minute offsets near +/-24h at both year boundaries
+    max_pos_offset = dt.timezone(
+        dt.timedelta(hours=23, minutes=59, seconds=59, microseconds=999999)
+    )
+    inst_y0000_extreme = sidereon.ClockInstant.from_datetime(
+        dt.datetime(1, 1, 1, 0, 0, 0, tzinfo=max_pos_offset)
+    )
+    assert inst_y0000_extreme == sidereon.ClockInstant.parse_iso8601(
+        "0000-12-31T00:00:00.000001Z", sidereon.TimeScale.UTC
+    )
+
+    max_neg_offset = dt.timezone(
+        -dt.timedelta(hours=23, minutes=59, seconds=59, microseconds=999999)
+    )
+    with pytest.raises(sidereon.Iso8601Error) as y9999_extreme_exc:
+        sidereon.ClockInstant.from_datetime(
+            dt.datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=max_neg_offset)
+        )
+    assert y9999_extreme_exc.value.position == 0
+    assert y9999_extreme_exc.value.detail["kind"] == "invalid_date"
 
     # Aware datetime with non-UTC scale is refused with Iso8601Error
     aware_utc = dt.datetime(2024, 6, 15, 12, 0, 0, tzinfo=dt.timezone.utc)
