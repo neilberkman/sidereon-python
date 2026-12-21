@@ -40,15 +40,18 @@ use sidereon_core::orbit_determination::{
 };
 use sidereon_core::GnssSatelliteId;
 
-use crate::earth_orientation::{PyEarthOrientation, PyIers2010EarthOrientationProvider};
+use crate::earth_orientation::{
+    PyEarthOrientation, PyIers2010EarthOrientationProvider, PyPropagationContext,
+};
 use crate::ephemeris::{PyPreciseEphemerisSample, PyPreciseEphemerisStateSample, PySp3};
 use crate::forces::PyDragParameters;
 use crate::frames::PyTimeScale;
-use crate::geometry_quality::PyGeometryQuality;
+use crate::geometry_quality::{PyGeometryQuality, PyGeometryQualityThresholds};
 use crate::marshal::{rows_to_array, PyGnssSystem};
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
+use crate::variational::{IntegrationMethodArgument, PyIntegrationMethod};
 use crate::{degrade_reason_label, PyValidityMode};
 
 fn parse_satellite(token: &str) -> PyResult<GnssSatelliteId> {
@@ -190,6 +193,14 @@ impl PyOrbitFitOptions {
 #[pymethods]
 impl PyOrbitFitOptions {
     /// Build precise-orbit fit options.
+    ///
+    /// `gtol`, `ftol`, `xtol` and `max_nfev` set the trust-region stopping
+    /// tolerances and evaluation budget (a changed tolerance selects the trust
+    /// region under `OrbitFitEstimator.AUTO`); an explicit `method` runs the
+    /// trust region with the current propagation arithmetic.
+    /// `geometry_thresholds` classifies the final design, and
+    /// `propagation_context` is shared with the force models (tide models
+    /// need its body-fixed frame provider).
     #[new]
     #[pyo3(signature = (
         force_model=None,
@@ -205,6 +216,15 @@ impl PyOrbitFitOptions {
         space_weather_table=None,
         estimator=PyOrbitFitEstimator::AUTO,
         linear_solve=None,
+        *,
+        method=IntegrationMethodArgument::Omitted,
+        dense_output=false,
+        gtol=None,
+        ftol=None,
+        xtol=None,
+        max_nfev=None,
+        geometry_thresholds=None,
+        propagation_context=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -222,6 +242,15 @@ impl PyOrbitFitOptions {
         space_weather_table: Option<Py<PySpaceWeatherTable>>,
         estimator: PyOrbitFitEstimator,
         linear_solve: Option<PyTrustRegionSolve>,
+        #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
+        method: IntegrationMethodArgument,
+        dense_output: bool,
+        gtol: Option<f64>,
+        ftol: Option<f64>,
+        xtol: Option<f64>,
+        max_nfev: Option<usize>,
+        geometry_thresholds: Option<PyGeometryQualityThresholds>,
+        propagation_context: Option<PyRef<'_, PyPropagationContext>>,
     ) -> Self {
         let mut inner = OrbitFitOptions::default();
         inner.estimator = estimator.into();
@@ -238,6 +267,28 @@ impl PyOrbitFitOptions {
         inner.integrator_options.min_step = min_step_s;
         inner.integrator_options.max_step = max_step_s;
         inner.integrator_options.max_steps = max_steps;
+        // An omitted method keeps the core default `Automatic`, which a fit
+        // resolves as it resolves `None`.
+        inner.integrator_options.method = method.resolve(false);
+        inner.integrator_options.dense_output = dense_output;
+        if let Some(gtol) = gtol {
+            inner.solver_options.gtol = gtol;
+        }
+        if let Some(ftol) = ftol {
+            inner.solver_options.ftol = ftol;
+        }
+        if let Some(xtol) = xtol {
+            inner.solver_options.xtol = xtol;
+        }
+        if let Some(max_nfev) = max_nfev {
+            inner.solver_options.max_nfev = max_nfev;
+        }
+        if let Some(thresholds) = geometry_thresholds {
+            inner.geometry_thresholds = thresholds.inner;
+        }
+        if let Some(context) = propagation_context {
+            inner.propagation_context = context.inner.clone();
+        }
         inner.min_ledger_samples = min_ledger_samples;
         inner.drag = drag.map(|value| value.borrow(py).inner());
         inner.space_weather = space_weather_table.map(|value| value.borrow(py).source());
@@ -269,6 +320,48 @@ impl PyOrbitFitOptions {
     #[getter]
     fn min_ledger_samples(&self) -> usize {
         self.inner.min_ledger_samples
+    }
+
+    /// Integration method; `None` and `AUTOMATIC` keep the estimator's default.
+    #[getter]
+    fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
+        self.inner
+            .integrator_options
+            .method
+            .map(TryInto::try_into)
+            .transpose()
+    }
+
+    /// Trust-region first-order optimality tolerance.
+    #[getter]
+    fn gtol(&self) -> f64 {
+        self.inner.solver_options.gtol
+    }
+
+    /// Trust-region relative cost-reduction tolerance.
+    #[getter]
+    fn ftol(&self) -> f64 {
+        self.inner.solver_options.ftol
+    }
+
+    /// Trust-region relative step tolerance.
+    #[getter]
+    fn xtol(&self) -> f64 {
+        self.inner.solver_options.xtol
+    }
+
+    /// Maximum number of residual evaluations.
+    #[getter]
+    fn max_nfev(&self) -> usize {
+        self.inner.solver_options.max_nfev
+    }
+
+    /// Geometry classifier thresholds for the final design matrix.
+    #[getter]
+    fn geometry_thresholds(&self) -> PyGeometryQualityThresholds {
+        PyGeometryQualityThresholds {
+            inner: self.inner.geometry_thresholds,
+        }
     }
 }
 

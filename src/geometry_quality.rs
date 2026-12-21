@@ -66,7 +66,7 @@ impl PyObservabilityTier {
 )]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyGeometryQualityThresholds {
-    inner: CoreGeometryQualityThresholds,
+    pub(crate) inner: CoreGeometryQualityThresholds,
 }
 
 #[pymethods]

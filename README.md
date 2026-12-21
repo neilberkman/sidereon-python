@@ -189,7 +189,9 @@ The Python package mirrors the full breadth of the engine.
   multi-satellite batch fits, and state-sample fits via
   `PreciseEphemerisStateSample`, `OrientedPreciseEphemerisStateSample`,
   `Ut1ProviderRole`, and the `fit_sp3_*` / `fit_precise_ephemeris_*` helpers)
-  with a per-satellite residual ledger, numerical tolerance constants
+  with a per-satellite residual ledger, every fit setting on `OrbitFitOptions`
+  (trust-region tolerances, integration method, geometry thresholds, and
+  propagation context), numerical tolerance constants
   (`PIVOT_EPSILON`, `FREQUENCY_MATCH_EPS_HZ`, and related engine tolerances),
   and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.

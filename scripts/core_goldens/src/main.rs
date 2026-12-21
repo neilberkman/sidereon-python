@@ -962,7 +962,7 @@ fn main() {
         object
             .insert(
                 "api_470_requests".to_string(),
-                api_470_requests::section(&core, &sp3, &trace)
+                api_470_requests::section(&core, &fixtures, &sp3, &trace)
             )
             .is_none(),
         "section api_470_requests written twice"

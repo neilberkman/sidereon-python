@@ -174,6 +174,14 @@ All notable changes to the Sidereon Python interface are documented here.
   `force_model`, `mu_km3_s2`, `integrator`, `method`, `abs_tol`, `rel_tol`,
   `initial_step_s`, `min_step_s`, `max_step_s`, `max_steps`, and
   `dense_output`. Omitting `integrator` keeps the engine's automatic method.
+- `OrbitFitOptions` takes the remaining fit settings as keywords: the
+  trust-region tolerances and evaluation budget (`gtol`, `ftol`, `xtol`,
+  `max_nfev`), the integration `method` and `dense_output`,
+  `geometry_thresholds` (a `GeometryQualityThresholds`), and
+  `propagation_context` (a `PropagationContext`), with getters for each. A
+  changed tolerance selects the trust region under `OrbitFitEstimator.AUTO`,
+  and an explicit method runs the trust region with the current propagation
+  arithmetic.
 - `predict_with_media`, `predict_batch`, and `predict_batch_with_media` default
   to `light_time=True` and `sagnac=True`, the engine's defaults, and
   `look_angles_batch_at_instants` and

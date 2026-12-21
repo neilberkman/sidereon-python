@@ -21,6 +21,12 @@ IONEX_FILE = os.path.join(
 )
 SP3_2020 = os.path.join(CORE_FIXTURES, "sp3", "GRG0MGXFIN_20201760000_01D_15M_ORB.SP3")
 NAV_2020 = os.path.join(CORE_FIXTURES, "nav", "ESBC00DNK_R_20201770000_01D_MN.rnx")
+TIER_LABELS = {
+    "RankDeficient": "rank_deficient",
+    "ZeroRedundancy": "zero_redundancy",
+    "Weak": "weak",
+    "Nominal": "nominal",
+}
 STATUS_LABELS = {
     "Valid": "valid",
     "Gap": "gap",
@@ -801,3 +807,96 @@ def test_placement_codes_refuse_one_satellite_named_twice():
         sidereon.SppPlacementOptions({"G01": 22_000_000.0, "G1": 22_000_100.0})
     single = sidereon.SppPlacementOptions({"G1": 22_000_100.0})
     assert single.pseudoranges_m == {"G01": 22_000_100.0}
+
+
+# --- orbit fit options ------------------------------------------------------------
+
+
+def _fit_sp3():
+    with open(
+        os.path.join(
+            os.path.dirname(__file__),
+            "fixtures",
+            "sp3",
+            "IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3",
+        ),
+        "rb",
+    ) as handle:
+        return sidereon.load_sp3(handle.read())
+
+
+def _assert_fit(report, expected):
+    fit = report.fits[0]
+    _assert_bits(fit.fit_rms_3d_m, expected["fit_rms_3d_m"])
+    assert fit.iterations == expected["iterations"]
+    assert fit.geometry_quality.tier.label == TIER_LABELS[expected["tier"]]
+    _assert_bits(report.ledger.per_sat[0][1].rms_3d_m, expected["ledger_rms_3d_m"])
+
+
+def test_orbit_fit_options_reach_the_engine():
+    g = _golden("orbit_fit")
+    sp3 = _fit_sp3()
+
+    def options(**kwargs):
+        return sidereon.OrbitFitOptions(
+            force_model=sidereon.ForceModelKind.two_body(),
+            min_ledger_samples=3,
+            max_steps=200_000,
+            **kwargs,
+        )
+
+    _assert_fit(
+        sidereon.fit_sp3_ecef_precise_orbit(sp3, "G01", options()), g["default"]
+    )
+    _assert_fit(
+        sidereon.fit_sp3_ecef_precise_orbit(sp3, "G01", options(gtol=1.0e-10)),
+        g["gtol"],
+    )
+    _assert_fit(
+        sidereon.fit_sp3_ecef_precise_orbit(
+            sp3,
+            "G01",
+            options(method=sidereon.IntegrationMethod.DORMAND_PRINCE_54),
+        ),
+        g["dp54"],
+    )
+    thresholds = sidereon.GeometryQualityThresholds(cond_cutoff=10.0, gdop_cutoff=0.5)
+    _assert_fit(
+        sidereon.fit_sp3_ecef_precise_orbit(
+            sp3, "G01", options(geometry_thresholds=thresholds)
+        ),
+        g["thresholds"],
+    )
+
+    de = sidereon.DeEphemeris.load(
+        os.path.join(CORE_FIXTURES, "bodies", "de440", "lnxp1990.440")
+    )
+    context = sidereon.PropagationContext().with_de_ephemeris(de)
+    phase_a = sidereon.OrbitFitOptions(
+        force_model=sidereon.ForceModelKind.earth_phase_a(),
+        min_ledger_samples=3,
+        max_steps=200_000,
+        propagation_context=context,
+    )
+    with pytest.raises(Exception) as refused:
+        sidereon.fit_sp3_ecef_precise_orbit(sp3, "G01", phase_a)
+    assert g["context_error"] in str(refused.value)
+
+    tuned = options(
+        gtol=1.0e-10,
+        ftol=1.0e-11,
+        xtol=1.0e-9,
+        max_nfev=40,
+        method=sidereon.IntegrationMethod.DORMAND_PRINCE_54,
+        geometry_thresholds=thresholds,
+    )
+    assert (tuned.gtol, tuned.ftol, tuned.xtol, tuned.max_nfev) == (
+        1.0e-10,
+        1.0e-11,
+        1.0e-9,
+        40,
+    )
+    assert tuned.method == sidereon.IntegrationMethod.DORMAND_PRINCE_54
+    assert tuned.geometry_thresholds == thresholds
+    assert options().method == sidereon.IntegrationMethod.AUTOMATIC
+    assert options().gtol == 1.0e-12 and options().max_nfev == 500
