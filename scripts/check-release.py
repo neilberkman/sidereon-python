@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "5fcff301b860baa5a94c49ba6056d1e5a1ab9d06"
+CORE_SOURCE_REVISION = "fbb7ffc5ea30b92f75053e7d779f8ed791d51e69"
 
 
 def registry_version(name, value, package_version):
@@ -269,8 +269,17 @@ def main() -> None:
         "Copyright © 2015, Simonas Kazlauskas",
         "IERS Conventions Software License",
         "e) The source code must be included",
-        "third_party_licenses/ERFA-BSD-3-Clause.txt",
-        "third_party_licenses/SciPy-BSD-3-Clause.txt",
+        "© EU 2011-2026",
+        "third_party_licenses/APACHE-2.0.txt",
+        "third_party_licenses/BOOST-LICENSE.txt",
+        "third_party_licenses/ERFA-LICENSE.txt",
+        "third_party_licenses/GEOGRAPHICLIB-LICENSE.txt",
+        "third_party_licenses/HIPPARCHUS-NOTICE.txt",
+        "third_party_licenses/IERS-CONVENTIONS-SOFTWARE-LICENSE.txt",
+        "third_party_licenses/NETLIB-LICENSE.txt",
+        "third_party_licenses/OREKIT-NOTICE.txt",
+        "third_party_licenses/RTKLIB-LICENSE.txt",
+        "third_party_licenses/SCIPY-LICENSE.txt",
     )
     missing_notices = [item for item in required_notices if item not in notices]
     if missing_notices:
@@ -280,13 +289,34 @@ def main() -> None:
         )
 
     third_party_licenses = {
-        "ERFA-BSD-3-Clause.txt": (
-            "b1858f9a263f22c438a455a32945da51a31a0ae25a21055da13bb7ed57cc3b51"
+        "APACHE-2.0.txt": (
+            "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        ),
+        "BOOST-LICENSE.txt": (
+            "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+        ),
+        "ERFA-LICENSE.txt": (
+            "510ac24f4c7b667d3922eb87099ff4cc4cce2cf0af459a122d29d7a8779f37b8"
+        ),
+        "GEOGRAPHICLIB-LICENSE.txt": (
+            "44e8d5e992a01915a3522d48296b8a684df5641e8162be44431c9911b9e9f32b"
+        ),
+        "HIPPARCHUS-NOTICE.txt": (
+            "d3f82a2956ae7ddf9d810baa084df421ec2dfef584648c98ad065996914e52b3"
         ),
         "IERS-CONVENTIONS-SOFTWARE-LICENSE.txt": (
             "a441d8ffe8151ddd5f1e0a9f82ce88ed54bd2f55e83fee6a519e50b006a8cba2"
         ),
-        "SciPy-BSD-3-Clause.txt": (
+        "NETLIB-LICENSE.txt": (
+            "079d6e6f9f25252a85e925ab5ab24c4ed5cbb6d085b1d144d40d880d571fbc39"
+        ),
+        "OREKIT-NOTICE.txt": (
+            "dc8ea1d4aed11cba83d3f38de87518b274260fb529f01072af9d6c553ce8c440"
+        ),
+        "RTKLIB-LICENSE.txt": (
+            "ade8ffb0bbc44334906e55ca346208a8b5220d169c3d2ce59e23230d88613f50"
+        ),
+        "SCIPY-LICENSE.txt": (
             "221e59f5e910fd7f94e44f0dac77436a11338c285c6346232e4a850a50da0e94"
         ),
     }
@@ -303,23 +333,32 @@ def main() -> None:
             )
 
     tide_sources = {
-        "mod.rs": "9ec7c1df3adb0938647efb467ae95a5af2b696c337102aa76b6436e5dfa043ed",
-        "ocean.rs": "725e4d80287973d66a5d64b87aa0b5bf52a267fd99ec1e4f055296e4266e9f70",
-        "ocean_rtklib.rs": (
-            "9944f0699c813a28395c65fee01da4422631b14a0f3fff221def1256e19c8e6a"
+        "tides/mod.rs": (
+            "d2b1ddc1677d68de51e4fdb3394e79ce1012cca7b5585f1818d7fe62a8ccff5b"
         ),
-        "pole.rs": "244176c6aff5c48c37447ea2a487471cc4e373c0a8697c20ed2f1c2bbc2396ad",
+        "tides/ocean.rs": (
+            "9462f56d6ce9d77abdd72f3e0a5eb0849f01c8d1801529380bb772e0db6cee53"
+        ),
+        "tides/ocean_rtklib.rs": (
+            "b70a22232bd5f442dee78ea70ef9f9638f24e3a87e75895ed19ed667e8b1c7d9"
+        ),
+        "igs_erp/zonal_tides.rs": (
+            "482db6a174a0f35e89764ceac7c722f9668215ce63737123463176aa8c8f2cee"
+        ),
+        "rtk_filter/relpos_tide.rs": (
+            "e2221ff479e6ced59a06d85c4c5cafbf17e497eabe6ecf6449645f796d520657"
+        ),
     }
-    tide_root = ROOT / "third_party_source" / "sidereon-core-4.6.0" / "tides"
-    for filename, expected_digest in tide_sources.items():
-        source = tide_root / filename
+    tide_root = ROOT / "third_party_source" / "sidereon-core"
+    for relpath, expected_digest in tide_sources.items():
+        source = tide_root / relpath
         if not source.is_file():
             raise SystemExit(f"missing IERS-derived source disclosure {source}")
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         if digest != expected_digest:
             raise SystemExit(
                 f"IERS-derived source disclosure {source} has digest {digest}, "
-                f"expected {expected_digest} from sidereon-core 4.6.0 at "
+                f"expected {expected_digest} from sidereon-core at "
                 f"{CORE_SOURCE_REVISION}"
             )
 

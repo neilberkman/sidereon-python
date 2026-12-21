@@ -281,6 +281,68 @@ All notable changes to the Sidereon Python interface are documented here.
   typed `ValueError`; use `ModernBroadcastRecord.beidou_code_delay_s` for
   modern records or `BroadcastGroupDelays.try_beidou_code_delay_m` for checked
   legacy lookups.
+- **Protection levels could be too small.** With several constellations or very
+  uneven fault probabilities, `araim`, `araim_with_algorithm`, and
+  `araim_detailed` (`AraimAlgorithm.CONSERVATIVE` and
+  `AraimAlgorithm.MAAST_AUTOMATIC`) left out fault modes that the EU-US Working
+  Group C ARAIM ADD v3.1 algorithm keeps, leaving integrity risk above the
+  allocation by up to `3` % and vertical protection levels up to `2` m and
+  horizontal levels up to `0.3` m too small; those modes are now kept, and
+  levels that were larger than needed tighten by up to `0.05` m.
+- `araim`, `araim_with_algorithm`, and `araim_detailed` change the effective
+  monitor threshold (`emt_m`) by up to `0.2` m, count second-pass removed modes
+  in `p_unmonitored`, and no longer depend on satellite row order (shifting
+  `AraimAlgorithm.ADD_FIRST_PASS` levels by less than `0.0001` m).
+- `araim`, `araim_with_algorithm`, `araim_detailed`, `enumerate_fault_modes`,
+  and `reliability_araim` refuse out-of-range sigmas, sigma ratios, biases,
+  probabilities, and allocations with `ValueError` carrying `AraimError`
+  `detail` (`invalid_ism` or `invalid_allocation`), and accept zero `pfa_vert`
+  or `pfa_hor` on an active axis when no fault modes are monitored.
+- `cw_stm` and `cw_propagate` evaluate the closed-form Hill / Clohessy-Wiltshire
+  equations without small-angle, near-root, or large-phase cancellation. Across
+  LEO through GEO orbits from one second to one year, `cw_stm` changes by up to
+  `7e-13` relative in matrix norm (`5e-8` on non-root entries) and
+  `cw_propagate` changes by up to `2e-11` relative in position norm (`4e-12` in
+  velocity norm), returning the exact state at zero elapsed time and raising
+  `ValueError` on overflowing states.
+- Site-wise VMF1 mapping (`MappingModel.vmf1`, `tropo_mapping_factors`,
+  `tropo_mapping_at_rtklib_epoch`, `predict_with_media`,
+  `predict_batch_with_media`, `emission_media_batch_at_j2000_s`, and PPP
+  troposphere paths using VMF1) evaluates the published VMF1 equations directly
+  in binary64. Across realistic site-wise inputs, hydrostatic mapping factors
+  change by up to `6e-10` relative (`9e-9` absolute) and wet mapping factors by
+  up to `2e-9` relative (`3e-8` absolute).
+- `shapiro_wilk` evaluates the published Shapiro-Wilk equations directly in
+  binary64 with power-of-two sample scaling and a cancellation-free residual
+  form. Across realistic residual samples of size 3 to 6000, `statistic` changes
+  by up to `8e-10` and `p_value` by up to `9e-7`.
+- `RtcmSsrVtecMessage.evaluate` computes RTCM 1264 and IGS SSR 4076 subtype 201
+  ionospheric corrections by exact ray-sphere intersection and forward-column
+  associated Legendre recursion. Across terrestrial cases up to degree 16,
+  pierce latitude changes by up to `6e-12` rad, pierce and sun-fixed longitude
+  by up to `2e-8` rad, and mapping factor, VTEC, STEC, pseudorange delay, and
+  phase advance by up to `3e-12` relative.
+- `nequick_g_stec_tecu` and `nequick_g_delay_m` (and positioning, FDE, static,
+  Doppler, and media-corrected observable calls using
+  `GalileoIonosphereModel.NEQUICK_G` or `GalileoNequickCoeffs`) follow the
+  published Galileo Open Service NeQuick-G specification with an orthonormal 3D
+  ray frame, fixing wrong delays for a receiver at a pole by up to `500` TECU
+  (`80` m on E1). On non-polar rays at realistic solar activity, slant TEC
+  changes by up to `6e-12` TECU (`9e-13` m on E1, `1e-13` relative).
+- `atmosphere_density` and NRLMSISE-00 drag (`DragForce`, `SourcedDragForce`,
+  `estimate_decay`, `estimate_decay_with_context`, and
+  `estimate_decay_with_source_and_context`) follow the published NRLMSISE-00
+  formulation with continuity cubic splines and compensated local solar time,
+  fixing engine switch handling that previously counted the daily magnetic term
+  twice (a bug that shifted non-default switch densities by up to `2e4`
+  relative and temperatures by up to `8e-1` relative). Under the default
+  switches used here, total mass density changes by up to `1e-6` relative at
+  200 km (`4e-15` relative in the spline regime and `2e-14` relative via
+  derived local solar time), temperature by up to `7e-16` relative, and
+  adaptive drag decay by up to `8e-11` relative in reentry altitude (`9e-12` in
+  state); `atmosphere_density` now refuses `doy` outside `1..=366`, `g_lat_deg`
+  outside `-90..=90`, and non-physical model outputs with `SolveError` carrying
+  structured `AtmosphereError` `detail`.
 
 ### Fixed
 
@@ -353,6 +415,11 @@ All notable changes to the Sidereon Python interface are documented here.
   `SpkKernels.state`, and `SpkKernels.state_in_frame`) recovers exact finite
   states in rational arithmetic when binary64 intermediates overflow, leaving
   previously finite results unchanged.
+- `sp3_orbit_events` refuses non-finite or non-positive `cond_cutoff` and
+  `gdop_cutoff` in `GapFitOptions.fit.geometry_thresholds` with
+  `SatelliteEventError` (`detail["kind"] == "invalid_option"`), and
+  `reliability_araim` attaches structured `AraimError` `detail` to its
+  `ValueError` refusals.
 
 ## [4.6.0] - 2026-12-19
 

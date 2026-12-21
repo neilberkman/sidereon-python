@@ -1,15 +1,78 @@
 # Third-Party Notices
 
-sidereon is licensed under the MIT License (see LICENSE). It contains, ports,
-or reimplements algorithms from the following third-party sources. All are
-permissive licenses; their required attributions are reproduced below. No
-copyleft (GPL/LGPL/AGPL/MPL/EUPL/CDDL) code or dependencies are included.
+`sidereon` is licensed under the MIT License (see `LICENSE`). The Python
+extension statically links the `sidereon`, `sidereon-core`, and
+`trust-region-least-squares` Rust crates at engine revision
+`fbb7ffc5ea30b92f75053e7d779f8ed791d51e69`. It contains, ports, or implements
+code and data from the third-party sources below under each source's own terms,
+including permissive open-source licenses, the IERS Conventions Software License
+(which requires source-code inclusion, routine renaming, and derived-work
+descriptions), and the NASA/JPL NAIF SPICE rules.
+
+No copyleft code is included in this package. At runtime, the Python dependency
+`httpx` depends on `certifi` (MPL-2.0), which is a dependency of a dependency
+and is not included code.
+
+--------------------------------------------------------------------------------
+## Orekit 13.1.10 and Hipparchus 4.0.3 (Apache License 2.0)
+
+The IERS 2010 Earth-orientation module in `sidereon-core` includes Orekit's
+IERS coefficient tables and nutation arguments. Its date, rotation, and
+interpolation code includes adaptations of the following Apache-2.0 sources:
+
+- `AbsoluteDate.java`, `DateComponents.java`, `TimeComponents.java`,
+  `UTCScale.java`, `UTCTAIOffset.java`, `UT1Scale.java`, `CIRFProvider.java`,
+  `TIRFProvider.java`, `ITRFProvider.java`, `Transform.java`,
+  `EOPHistory.java`, `IERSConventions.java`, `FundamentalNutationArguments.java`,
+  `NutationCodec.java`, `PoissonSeries.java`, `PoissonSeriesParser.java`,
+  `PolynomialParser.java`, `PolynomialNutation.java`, `SeriesTerm.java`,
+  `TideTerm.java`, `LuniSolarTerm.java`, `PlanetaryTerm.java`,
+  `GeneralTerm.java`, and `NoFarPlanetsTerm.java`. Copyright 2002-2025 CS GROUP.
+- `TimeOffset.java`. Copyright 2022-2025 Luc Maisonobe.
+- `KinematicTransform.java`. Copyright 2022-2025 Romain Serra.
+- `Rotation.java`, `Vector3D.java`, `HermiteInterpolator.java`, `FastMath.java`,
+  and `MathArrays.java`. Licensed to the Apache Software Foundation (ASF) under
+  one or more contributor license agreements. Their headers refer to the
+  Hipparchus NOTICE for copyright ownership and identify the modifications by
+  the Hipparchus project.
+
+The JPL DE binary reader in `sidereon-core` also includes adaptations of these
+Orekit sources:
+
+- `JPLEphemeridesLoader.java`, `PosVelChebyshev.java`, `JPLCelestialBody.java`,
+  `Frame.java`, `TimeScale.java`, `TDBScale.java`, and `TCBScale.java`.
+  Copyright 2002-2025 CS GROUP.
+- `JPLInertialTransformProvider.java`. Copyright 2002-2026 CS Group.
+
+The analytic zonal propagators use the Eckstein-Hechler and Brouwer-Lyddane
+models and orbital element calculations from Orekit, copyright 2002-2025
+CS GROUP, with elementary functions and derivative arithmetic from Hipparchus
+under the same Apache License.
+
+The GNSS attitude module includes Orekit's `GNSSAttitudeContext`, turn
+providers, and `TurnSpan` (Copyright 2002-2025 CS GROUP), and Hipparchus'
+`BracketingNthOrderBrentSolver`, `UnivariateSolverUtils`,
+`UnivariateDerivative2`, and `FieldVector3D` under the licenses above.
+
+The conjunction module includes adaptations of Orekit's `DefaultEncounterLOF`,
+`ShortTermEncounter2DDefinition`, `StateCovariance`, and `Alfano2005`, and
+Hipparchus' symmetric eigensolver, error function, and FastMath tables, under
+the Apache License above.
+
+The full license and NOTICE files are packaged at
+`third_party_licenses/APACHE-2.0.txt`, `third_party_licenses/OREKIT-NOTICE.txt`,
+and `third_party_licenses/HIPPARCHUS-NOTICE.txt`.
 
 --------------------------------------------------------------------------------
 ## RTKLIB (BSD 2-Clause)
 
-The integer least-squares (MLAMBDA/LAMBDA) routine is a Rust port of RTKLIB's
-`lambda.c`.
+The integer least-squares (MLAMBDA/LAMBDA) solver (`lambda.c`), PPP measurement
+update, broadcast ephemeris evaluators (`ephemeris.c`: `eph2pos`, `eph2clk`,
+`geph2pos`, `geph2clk`, `seph2pos`, `deq`, `glorbit`, `seleph`, `selgeph`,
+`selseph`, `satexclude`, `uniqnav`), and the RTKLIB geometry, precise
+ephemeris, single-frequency SPP, and HARDISP routines in `sidereon-core` port
+or follow RTKLIB. The full license text is packaged at
+`third_party_licenses/RTKLIB-LICENSE.txt`.
 
   Copyright (c) 2007-2020, T. Takasu, All rights reserved.
 
@@ -25,320 +88,101 @@ The integer least-squares (MLAMBDA/LAMBDA) routine is a Rust port of RTKLIB's
   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
   AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT SHALL THE
   COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING IN ANY WAY
-  OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
-  DAMAGE.
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+  PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+  LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+  NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+  EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 ## ERFA (BSD 3-Clause)
 
-Nutation/precession coefficient tables and conventions are derived from ERFA
-(Essential Routines for Fundamental Astronomy), itself derived from IAU SOFA.
-The exact ERFA 2.0.1 license, including its SOFA heritage terms, is distributed
-at `third_party_licenses/ERFA-BSD-3-Clause.txt`.
+Precession/nutation conventions and coefficient tables in `sidereon-core` are
+derived from ERFA (Essential Routines for Fundamental Astronomy), itself
+derived from IAU SOFA. The full ERFA license, including its SOFA heritage
+terms, is packaged at `third_party_licenses/ERFA-LICENSE.txt`.
 
-  Copyright (C) 2013-2021, NumFOCUS Foundation. All rights reserved.
+  Copyright (C) 2013-2023, NumFOCUS Foundation. All rights reserved.
+  Licensed under the BSD 3-Clause License.
 
 --------------------------------------------------------------------------------
-## SciPy (BSD 3-Clause)
+## SciPy (BSD 3-Clause), Cephes, and Boost Math (Boost Software License 1.0)
 
-The trust-region least-squares solver (`trust-region-least-squares`)
-reimplements algorithms equivalent to SciPy's least-squares routines. The
-exact SciPy 1.18.0 license is distributed at
-`third_party_licenses/SciPy-BSD-3-Clause.txt`.
+The trust-region least-squares solver (`trust-region-least-squares`) contains
+Rust ports of corresponding SciPy least-squares routines. In `sidereon-core`,
+the Cephes inverse-gamma and normal functions and Brent's root solver are
+covered by the SciPy license (`third_party_licenses/SCIPY-LICENSE.txt`).
+Cephes Math Library copyright 1984-1995 Stephen L. Moshier. Brent's solver is
+credited to Charles Harris.
+
+The inverse-gamma seed and Lanczos coefficients include Boost Math material,
+copyright John Maddock 2006, under the Boost Software License, Version 1.0,
+packaged at `third_party_licenses/BOOST-LICENSE.txt`.
 
   Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
   All rights reserved.
+  Licensed under the BSD 3-Clause License.
 
 --------------------------------------------------------------------------------
-## ncompress (Unlicense)
+## Reference BLAS and LAPACK 3.12.1 (Modified BSD 3-Clause)
 
-Historical Unix-compress (`.Z`) transport decoding uses the `ncompress` Python
-package. It is free and unencumbered software released into the public domain
-under the Unlicense. See <https://github.com/valgur/ncompress>.
+`trust-region-least-squares/src/netlib.rs` ports the Reference BLAS and LAPACK
+3.12.1 thin-SVD (`DGESDD`) and BLAS routines used by trust-region least
+squares, and `sidereon-core/src/astro/math/netlib.rs` (with its `lstsq` and
+`small_matrix` submodules) ports 3-vector `DDOT`, unblocked Householder QR
+(`DGEQR2`, `DLARFG`, `DLARF1F`), small-system least squares (`DGELSD` /
+`DLALSD`), and small-matrix linear solve, inverse, and 2x2 symmetric
+eigensolver routines (`DGESV`, `DGETRF2`, `DGETRS`, `DLASWP`, `DTRSM`,
+`DLAEV2`). The full license text is packaged at
+`third_party_licenses/NETLIB-LICENSE.txt`.
 
---------------------------------------------------------------------------------
-## newtua-lzw-z (MIT OR Apache-2.0)
-
-The zero-output structural validator for historical Unix `compress` (`.Z`)
-archives is derived from the `newtua-lzw-z` 0.1.0 decoder core. It follows LZW
-code widths, CLEAR resets, and ncompress group alignment without decoding the
-payload.
-
-This derived code is used under the MIT license option:
-
-  MIT License
-
-  Copyright (c) 2026 Aleksei Trankov
-
-  Permission is hereby granted, free of charge, to any person obtaining a copy
-  of this software and associated documentation files (the "Software"), to deal
-  in the Software without restriction, including without limitation the rights
-  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-  copies of the Software, and to permit persons to whom the Software is
-  furnished to do so, subject to the following conditions:
-
-  The above copyright notice and this permission notice shall be included in all
-  copies or substantial portions of the Software.
-
-  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-  SOFTWARE.
+  Copyright (c) 1992-2025 The University of Tennessee and The University
+                          of Tennessee Research Foundation.  All rights
+                          reserved.
+  Copyright (c) 2000-2025 The University of California Berkeley. All
+                          rights reserved.
+  Copyright (c) 2006-2025 The University of Colorado Denver.  All rights
+                          reserved.
+  Licensed under the Modified BSD 3-Clause License.
 
 --------------------------------------------------------------------------------
-## Compiled Rust dependencies (Apache-2.0 and ISC)
+## GeographicLib 2.2 (MIT)
 
-The Python extension's compiled Rust dependency graph includes the following
-Apache-2.0 components:
+`sidereon-core/src/geodesic.rs` and `sidereon-core/src/geodesic/polygon.rs`
+port the ellipsoid geodesic series, starting guesses, inverse solver, and
+`PolygonArea` of GeographicLib 2.2 (`geodesic.c`). The full license text is
+packaged at `third_party_licenses/GEOGRAPHICLIB-LICENSE.txt`.
 
-- `approx` 0.5.1, Copyright 2015 Brendan Zabarauskas;
-- `nalgebra` 0.33.3, Copyright 2020 Sébastien Crozet;
-- `nalgebra-macros` 0.2.2, by Andreas Longva and Sébastien Crozet; and
-- `simba` 0.9.1, Copyright 2020 Sébastien Crozet.
-
-The full Apache License 2.0 text applying to those components follows.
-
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-   APPENDIX: How to apply the Apache License to your work.
-
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
-
-   Copyright [yyyy] [name of copyright owner]
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-
-`libloading` 0.8.9 is included under the following ISC license:
-
-  Copyright © 2015, Simonas Kazlauskas
-
-  Permission to use, copy, modify, and/or distribute this software for any
-  purpose with or without fee is hereby granted, provided that the above
-  copyright notice and this permission notice appear in all copies.
-
-  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
-  SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
-  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
-  CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  Copyright (c) 2012-2025, Charles Karney.
+  Licensed under the MIT License.
 
 --------------------------------------------------------------------------------
-## IERS Conventions Software
+## IERS Conventions Software (IERS Conventions Software License)
 
-Sidereon's `solid_earth_tide` implementation and its private Rust helpers are a
-derived work of the IERS Conventions `DEHANTTIDEINEL.F` routine and its
-companions. Sidereon is independently named and is neither distributed nor
-endorsed by the IERS Conventions Center. The Rust source describes the origin,
-the renamed routines, and the differences from the Fortran implementation.
-The complete non-test tide source distributed in the compiled extension is
-included under
-`third_party_source/sidereon-core-4.6.0/tides/` in wheels and source
-distributions. These files match the published [sidereon-core 4.6.0 tide source](https://github.com/neilberkman/sidereon/tree/v4.6.0/crates/sidereon-core/src/tides).
-The authoritative original is available from:
+The solid-earth, ocean, pole, and zonal Earth tide implementations in
+`sidereon-core` derive from the IERS Conventions reference routines under the
+IERS Conventions Software License (whose terms require distinct naming of the
+derived work and modified routines, descriptions of differences, acknowledgment
+in published works, and source-code distribution with the intact notice):
 
-<https://iers-conventions.obspm.fr/content/chapter7/software/dehanttideinel/DEHANTTIDEINEL.F>
+- `third_party_source/sidereon-core/tides/mod.rs` (`DEHANTTIDEINEL.F`, official
+  source accessed 2026-07-20:
+  <https://iers-conventions.obspm.fr/content/chapter7/software/dehanttideinel/DEHANTTIDEINEL.F>)
+- `third_party_source/sidereon-core/tides/ocean.rs` (`ARG2.F`)
+- `third_party_source/sidereon-core/tides/ocean_rtklib.rs` (`HARDISP.F`, via
+  RTKLIB `tides.c`)
+- `third_party_source/sidereon-core/igs_erp/zonal_tides.rs` (Chapter 8
+  `RG_ZONT2.F` rev. 2011-12-20 and `FUNDARG.F` rev. 2010-02-25)
+- `third_party_source/sidereon-core/rtk_filter/relpos_tide.rs`
+  (`DEHANTTIDEINEL.F`, via RTKLIB demo5 `tides.c`)
 
-The original routine's exact license notice is packaged at
-`third_party_licenses/IERS-CONVENTIONS-SOFTWARE-LICENSE.txt` and is also
-reproduced below for readability:
+Sidereon is independently named and is neither distributed by nor endorsed by
+the IERS Conventions Center. The complete source files above at engine revision
+`fbb7ffc5ea30b92f75053e7d779f8ed791d51e69` are included in wheels and source
+distributions under `third_party_source/sidereon-core/`. The intact license
+notice is packaged at `third_party_licenses/IERS-CONVENTIONS-SOFTWARE-LICENSE.txt`
+and reproduced below:
 
   Copyright (C) 2008
   IERS Conventions Center
@@ -418,16 +262,230 @@ reproduced below for readability:
                   Washington, DC 20392
 
 --------------------------------------------------------------------------------
-## Reference algorithms (no code copied)
+## NAIF CSPICE N0067 (NASA/JPL SPICE Rules)
 
-The following informed reimplementations from public specifications/literature;
-no source code was copied:
+`sidereon-core/src/astro/spk.rs`, `sidereon-core/src/astro/spk/`, and
+`sidereon-core/src/astro/body_frames/` follow the algorithms, arithmetic order,
+and constants of NAIF CSPICE N0067 (SPK/DAF segment lookup and evaluators, NAIF
+inertial frames, IAU WGCCRE 2015 / `pck00011.tpc` orientation models, binary
+PCK types 2, 3, and 20, lunar PA/ME frames, ellipsoid and surface geometry, and
+SPICELIB rotation/vector helpers).
 
-- SGP4 / SDP4: D. Vallado et al., "Revisiting Spacetrack Report #3" (AIAA), and
-  the CelesTrak reference vectors (validation only).
-- Frame/time-scale conventions cross-checked against Skyfield (MIT) and the IAU
+SPICE is implemented and maintained by the California Institute of Technology /
+Jet Propulsion Laboratory (JPL) under contract to NASA and sponsored by NASA's
+Planetary Science Division. Per the NAIF Rules Regarding Use of SPICE
+(<https://naif.jpl.nasa.gov/naif/rules.html>, JPL Clearance CL#05-2438): SPICE
+components are publicly available without fee or licensing for non-commercial
+and commercial use (TSPA export designation); redistribution of the unmodified
+SPICE Toolkit requires prior written clearance from the NAIF manager, while
+derived third-party SPICE-based software is permitted without NAIF support;
+modifications must be noted; and acknowledgement of NASA's SPICE system is
+encouraged. This Sidereon implementation is not supported or endorsed by NAIF,
+JPL, Caltech, or NASA.
+
+  THIS SOFTWARE AND ANY RELATED MATERIALS WERE CREATED BY THE CALIFORNIA
+  INSTITUTE OF TECHNOLOGY (CALTECH) UNDER A U.S. GOVERNMENT CONTRACT WITH THE
+  NATIONAL AERONAUTICS AND SPACE ADMINISTRATION (NASA). THE SOFTWARE IS
+  TECHNOLOGY AND SOFTWARE PUBLICLY AVAILABLE UNDER U.S. EXPORT LAWS AND IS
+  PROVIDED "AS-IS" TO THE RECIPIENT WITHOUT WARRANTY OF ANY KIND, INCLUDING ANY
+  WARRANTIES OF PERFORMANCE OR MERCHANTABILITY OR FITNESS FOR A PARTICULAR USE
+  OR PURPOSE (AS SET FORTH IN UNITED STATES UCC§2312-§2313) OR FOR ANY PURPOSE
+  WHATSOEVER, FOR THE SOFTWARE AND RELATED MATERIALS, HOWEVER USED.
+
+  IN NO EVENT SHALL CALTECH, ITS JET PROPULSION LABORATORY, OR NASA BE LIABLE
+  FOR ANY DAMAGES AND/OR COSTS, INCLUDING, BUT NOT LIMITED TO, INCIDENTAL OR
+  CONSEQUENTIAL DAMAGES OF ANY KIND, INCLUDING ECONOMIC DAMAGE OR INJURY TO
+  PROPERTY AND LOST PROFITS, REGARDLESS OF WHETHER CALTECH, JPL, OR NASA BE
+  ADVISED, HAVE REASON TO KNOW, OR, IN FACT, SHALL KNOW OF THE POSSIBILITY.
+
+  RECIPIENT BEARS ALL RISK RELATING TO QUALITY AND PERFORMANCE OF THE SOFTWARE
+  AND ANY RELATED MATERIALS, AND AGREES TO INDEMNIFY CALTECH AND NASA FOR ALL
+  THIRD-PARTY CLAIMS RESULTING FROM THE ACTIONS OF RECIPIENT IN THE USE OF THE
+  SOFTWARE
+
+--------------------------------------------------------------------------------
+## f2c / libf2c (AT&T / Lucent Technologies / Bellcore Permission Notice)
+
+`sidereon-core/src/astro/body_frames/spice_math.rs` (`d_mod`, `pow_di`) and
+`sidereon-core/src/astro/spk/propagation.rs` (`d_mod`) port the corresponding
+`f2c` / `libf2c` Fortran runtime helpers used by CSPICE.
+
+  Copyright 1990 - 1997 by AT&T, Lucent Technologies and Bellcore.
+
+  Permission to use, copy, modify, and distribute this software
+  and its documentation for any purpose and without fee is hereby
+  granted, provided that the above copyright notice appear in all
+  copies and that both that the copyright notice and this
+  permission notice and warranty disclaimer appear in supporting
+  documentation, and that the names of AT&T, Bell Laboratories,
+  Lucent or Bellcore or any of their entities not be used in
+  advertising or publicity pertaining to distribution of the
+  software without specific, written prior permission.
+
+  AT&T, Lucent and Bellcore disclaim all warranties with regard to
+  this software, including all implied warranties of
+  merchantability and fitness.  In no event shall AT&T, Lucent or
+  Bellcore be liable for any special, indirect or consequential
+  damages or any damages whatsoever resulting from loss of use,
+  data or profits, whether in an action of contract, negligence or
+  other tortious action, arising out of or in connection with the
+  use or performance of this software.
+
+--------------------------------------------------------------------------------
+## python-sgp4 (MIT) and Vallado / CelesTrak SGP4
+
+`sidereon-core/src/astro/sgp4/` and `sidereon-core/src/astro/tle.rs` port David
+Vallado's SGP4 C++ reference implementation distributed through CelesTrak and
+wrapped by `python-sgp4` (<https://github.com/brandon-rhodes/python-sgp4>).
+
+Reference citation requested by `python-sgp4` and CelesTrak:
+
+  Vallado, David A., Paul Crawford, Richard Hujsak, and T.S. Kelso,
+  "Revisiting Spacetrack Report #3," presented at the AIAA/AAS
+  Astrodynamics Specialist Conference, Keystone, CO, 2006 August 21-24,
+  AIAA 2006-6753 (<https://celestrak.org/publications/AIAA/2006-6753/>,
+  <https://celestrak.org/software/vallado-sw.php>).
+
+  The MIT License (MIT)
+  Copyright © 2012-2016 Brandon Rhodes
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+--------------------------------------------------------------------------------
+## FDLIBM (Sun Microsystems Permission Notice)
+
+`sidereon-core/src/astro/math/fdlibm.rs` ports the FDLIBM sine, cosine, and
+binary64 Payne-Hanek argument-reduction routines (`e_rem_pio2`, `k_rem_pio2`,
+`k_sin`, `k_cos`).
+
+  Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+  Developed at SunSoft, a Sun Microsystems, Inc. business.
+  Permission to use, copy, modify, and distribute this
+  software is freely granted, provided that this notice
+  is preserved.
+
+--------------------------------------------------------------------------------
+## Galileo NeQuick-G Data Tables
+
+`sidereon-core/src/ionex/nequick_g_data.rs` contains the MODIP
+(`modipNeQG_wrapped.txt`) and monthly CCIR (`ccir11.txt`-`ccir22.txt`) tables
+converted from Annex C of European Commission, *European GNSS (Galileo) Open
+Service: Ionospheric Correction Algorithm for Galileo Single Frequency Users*,
+Issue 1.2, September 2016
+(<https://www.gsc-europa.eu/sites/default/files/sites/all/files/Galileo_Ionospheric_Model.pdf>).
+
+Source acknowledgement per European GNSS Service Centre Terms of Use
+(<https://www.gsc-europa.eu/terms-of-use#copyright>, authorising downloading,
+reproduction and use of all materials and documents published on the Website
+with source acknowledgement): © EU 2011-2026. Document copyright
+© European Commission, 2016, subject to Terms of Use and Disclaimers (p. i).
+
+--------------------------------------------------------------------------------
+## EGM96 Geoid Undulation Grid (Public Domain)
+
+`sidereon-core/src/egm96_geoid_1deg.bin` embeds the Earth Gravitational Model
+1996 (a joint NIMA/NGA, NASA GSFC, and Ohio State University model) 15-arcminute
+grid (`WW15MGH.DAC`) decimated to a 1-degree lattice. As a work of the U.S.
+Government it is in the public domain and is distributed by NGA without
+restriction.
+
+--------------------------------------------------------------------------------
+## ncompress (Unlicense)
+
+Historical Unix-compress (`.Z`) transport decoding uses the `ncompress` Python
+package. It is free and unencumbered software released into the public domain
+under the Unlicense. See <https://github.com/valgur/ncompress>.
+
+--------------------------------------------------------------------------------
+## newtua-lzw-z (MIT OR Apache-2.0)
+
+The zero-output structural validator for historical Unix `compress` (`.Z`)
+archives is derived from the `newtua-lzw-z` 0.1.0 decoder core. It follows LZW
+code widths, CLEAR resets, and ncompress group alignment without decoding the
+payload.
+
+This derived code is used under the MIT license option:
+
+  MIT License
+
+  Copyright (c) 2026 Aleksei Trankov
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+--------------------------------------------------------------------------------
+## Compiled Rust Dependencies (Apache-2.0 and ISC)
+
+The Python extension's compiled Rust dependency graph includes the following
+Apache-2.0 components:
+
+- `approx` 0.5.1, Copyright 2015 Brendan Zabarauskas;
+- `nalgebra` 0.33.3, Copyright 2020 Sébastien Crozet;
+- `nalgebra-macros` 0.2.2, by Andreas Longva and Sébastien Crozet; and
+- `simba` 0.9.1, Copyright 2020 Sébastien Crozet.
+
+The full Apache License, Version 2.0 text applying to those components (and to
+Orekit and Hipparchus above) is packaged at `third_party_licenses/APACHE-2.0.txt`.
+
+`libloading` 0.8.9 is included under the following ISC license:
+
+  Copyright © 2015, Simonas Kazlauskas
+
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+  SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+  CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+--------------------------------------------------------------------------------
+## Reference Algorithms (No Code Copied)
+
+The following informed implementations from published specifications and
+literature; no source code was copied:
+
+- Frame and time-scale conventions cross-checked against Skyfield (MIT) and IAU
   conventions.
-- Galileo NeQuick-G: reimplemented from the Galileo OS SIS ICD "Ionospheric
-  Correction Algorithm for Galileo Single Frequency Users"; MODIP and CCIR data
-  tables transcribed as ITU-R / EU-JRC reference data (facts).
-- NRLMSISE-00: U.S. Naval Research Laboratory (public domain).
+- Galileo NeQuick-G algorithm: implemented from European Commission, *European
+  GNSS (Galileo) Open Service: Ionospheric Correction Algorithm for Galileo
+  Single Frequency Users*, Issue 1.2, September 2016 (embedded MODIP and CCIR
+  tables acknowledged above under `© EU 2011-2026`).
+- NRLMSISE-00: U.S. Naval Research Laboratory (public domain; Picone et al.,
+  *J. Geophys. Res.*, 2002; Hedin, *J. Geophys. Res.*, 1987).
