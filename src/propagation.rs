@@ -928,13 +928,27 @@ impl PyForceModelKind {
         }
     }
 
-    /// Canonical or custom Earth two-body plus J2 gravity.
+    /// Canonical or custom Earth two-body plus J2 gravity. Each of
+    /// `mu_km3_s2`, `re_km` (reference equatorial radius) and `j2` (zonal
+    /// coefficient) replaces the canonical Earth value when given.
     #[staticmethod]
-    #[pyo3(signature = (mu_km3_s2=None))]
-    fn two_body_j2(mu_km3_s2: Option<f64>) -> Self {
-        Self {
-            inner: PyForceModel::TWO_BODY_J2.to_kind(mu_km3_s2),
+    #[pyo3(signature = (mu_km3_s2=None, re_km=None, j2=None))]
+    fn two_body_j2(mu_km3_s2: Option<f64>, re_km: Option<f64>, j2: Option<f64>) -> Self {
+        let mut inner = PyForceModel::TWO_BODY_J2.to_kind(mu_km3_s2);
+        if let ForceModelKind::TwoBodyJ2 {
+            re_km: radius,
+            j2: coefficient,
+            ..
+        } = &mut inner
+        {
+            if let Some(re_km) = re_km {
+                *radius = re_km;
+            }
+            if let Some(j2) = j2 {
+                *coefficient = j2;
+            }
         }
+        Self { inner }
     }
 
     /// Additive force model from component switches.
@@ -1025,6 +1039,36 @@ fn force_kind_from_any(
     }
 }
 
+/// A force-model argument of the covariance-transport calls: a
+/// [`PyForceModel`] selector (or its label), resolved with `mu_km3_s2`, or a
+/// concrete [`PyForceModelKind`].
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Copy)]
+pub(crate) enum ForceModelArgument {
+    Model(PyForceModel),
+    Kind(ForceModelKind),
+}
+
+impl ForceModelArgument {
+    pub(crate) fn extract(obj: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(kind) = obj.extract::<PyRef<'_, PyForceModelKind>>() {
+            return Ok(Self::Kind(kind.inner()));
+        }
+        extract_force_model(obj).map(Self::Model)
+    }
+
+    /// The concrete force model; `mu_km3_s2` applies only to a selector.
+    pub(crate) fn resolve(self, mu_km3_s2: Option<f64>) -> PyResult<ForceModelKind> {
+        match self {
+            Self::Model(model) => Ok(model.to_kind(mu_km3_s2)),
+            Self::Kind(_) if mu_km3_s2.is_some() => Err(PyValueError::new_err(
+                "mu_km3_s2 may only be used with ForceModel.TWO_BODY or ForceModel.TWO_BODY_J2",
+            )),
+            Self::Kind(kind) => Ok(kind),
+        }
+    }
+}
+
 /// Numerical propagation integrator.
 #[pyclass(module = "sidereon._sidereon", name = "Integrator", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1083,7 +1127,9 @@ pub(crate) fn extract_integrator(obj: &Bound<'_, PyAny>) -> PyResult<PyIntegrato
     PyIntegrator::from_label(&obj.extract::<String>()?)
 }
 
-fn extract_explicit_integrator(obj: &Bound<'_, PyAny>) -> PyResult<Option<PyIntegrator>> {
+pub(crate) fn extract_explicit_integrator(
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<Option<PyIntegrator>> {
     extract_integrator(obj).map(Some)
 }
 
@@ -4814,9 +4860,11 @@ fn look_angle_arc_at_instants_with_validity(
 }
 
 /// Topocentric look angles for a fleet of TLEs over shared full-precision
-/// [`ClockInstant`] epochs, releasing the GIL for the batch compute.
+/// [`ClockInstant`] epochs, releasing the GIL for the batch compute. `opsmode`
+/// defaults to the core's `OpsMode.IMPROVED`, as the other full-precision
+/// pass and look-angle calls do.
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::IMPROVED, parallel=true, policy=PyTlePolicy::STRICT))]
 fn look_angles_batch_at_instants(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -4864,7 +4912,7 @@ fn look_angles_batch_at_instants(
 
 /// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::IMPROVED, parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
 #[allow(clippy::too_many_arguments)]
 fn look_angles_batch_at_instants_with_validity(
     py: Python<'_>,

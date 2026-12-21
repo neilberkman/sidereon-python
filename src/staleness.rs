@@ -289,7 +289,9 @@ impl PyIonexSelection {
 
     /// IONEX slant ionospheric group delay (positive metres) from the selected
     /// product. Degrees in, metres out; mirrors `Ionex.slant_delay` exactly.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, *, height_m=0.0))]
+    #[allow(clippy::too_many_arguments)]
     fn slant_delay(
         &self,
         lat_deg: f64,
@@ -298,8 +300,9 @@ impl PyIonexSelection {
         elevation_deg: f64,
         epoch_j2000_s: i64,
         frequency_hz: f64,
+        height_m: f64,
     ) -> PyResult<f64> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
         sidereon_core::atmosphere::ionex_slant_delay(
             &self.ionex,
@@ -318,7 +321,8 @@ impl PyIonexSelection {
     }
 
     /// Query the selected product at a scale-tagged instant without rounding it to seconds.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, *, height_m=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn slant_delay_at_instant(
         &self,
@@ -329,8 +333,9 @@ impl PyIonexSelection {
         elevation_deg: f64,
         epoch: &PyClockInstant,
         frequency_hz: f64,
+        height_m: f64,
     ) -> PyResult<f64> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| pyo3::exceptions::PyValueError::new_err(err.to_string()))?;
         sidereon_core::atmosphere::ionex_slant_delay(
             &self.ionex,

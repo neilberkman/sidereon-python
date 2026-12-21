@@ -2127,6 +2127,8 @@ class Ionex:
         epoch_j2000_s: int,
         frequency_hz: float,
         hold_out_of_coverage: bool = ...,
+        *,
+        height_m: float = ...,
     ) -> float: ...
     def slant_delay_with_policy(
         self,
@@ -2137,6 +2139,8 @@ class Ionex:
         epoch_j2000_s: int,
         frequency_hz: float,
         policy: IonexSlantPolicy | None = ...,
+        *,
+        height_m: float = ...,
     ) -> IonexSlantDelayEvaluation: ...
     def slant_delay_at_instant(
         self,
@@ -2147,6 +2151,8 @@ class Ionex:
         epoch: ClockInstant,
         frequency_hz: float,
         hold_out_of_coverage: bool = ...,
+        *,
+        height_m: float = ...,
     ) -> float: ...
     def slant_delay_at_instant_with_policy(
         self,
@@ -2157,6 +2163,8 @@ class Ionex:
         epoch: ClockInstant,
         frequency_hz: float,
         policy: IonexSlantPolicy | None = ...,
+        *,
+        height_m: float = ...,
     ) -> IonexSlantDelayEvaluation: ...
     def slant_delay_at_rtklib_epoch(
         self,
@@ -8776,7 +8784,11 @@ class ForceModelKind:
     @staticmethod
     def two_body(mu_km3_s2: float | None = ...) -> ForceModelKind: ...
     @staticmethod
-    def two_body_j2(mu_km3_s2: float | None = ...) -> ForceModelKind: ...
+    def two_body_j2(
+        mu_km3_s2: float | None = ...,
+        re_km: float | None = ...,
+        j2: float | None = ...,
+    ) -> ForceModelKind: ...
     @staticmethod
     def composite(components: ForceModelComponents) -> ForceModelKind: ...
     @staticmethod
@@ -9825,6 +9837,8 @@ def ionex_slant_delay(
     epoch_j2000_s: int,
     frequency_hz: float,
     hold_out_of_coverage: bool = ...,
+    *,
+    height_m: float = ...,
 ) -> float: ...
 def ionex_slant_delay_with_policy(
     ionex: Ionex,
@@ -9835,6 +9849,8 @@ def ionex_slant_delay_with_policy(
     epoch_j2000_s: int,
     frequency_hz: float,
     policy: IonexSlantPolicy | None = ...,
+    *,
+    height_m: float = ...,
 ) -> IonexSlantDelayEvaluation: ...
 def ionex_slant_delay_results(
     ionex: Ionex,
@@ -9850,6 +9866,8 @@ def ionex_slant_delay_at_instant(
     epoch: ClockInstant,
     frequency_hz: float,
     hold_out_of_coverage: bool = ...,
+    *,
+    height_m: float = ...,
 ) -> float: ...
 def ionex_slant_delay_at_instant_with_policy(
     ionex: Ionex,
@@ -9860,6 +9878,8 @@ def ionex_slant_delay_at_instant_with_policy(
     epoch: ClockInstant,
     frequency_hz: float,
     policy: IonexSlantPolicy | None = ...,
+    *,
+    height_m: float = ...,
 ) -> IonexSlantDelayEvaluation: ...
 def ionex_slant_delay_results_at_instants(
     ionex: Ionex,
@@ -9996,6 +10016,10 @@ def solve_spp(
     max_pdop: float | None = ...,
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
+    min_plausible_radius_m: float | None = ...,
+    max_plausible_radius_m: float | None = ...,
+    max_converged_residual_rms_m: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> SppSolution: ...
 def solve_spp_exact(
     sp3: Sp3,
@@ -10005,6 +10029,10 @@ def solve_spp_exact(
     max_pdop: float | None = ...,
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
+    min_plausible_radius_m: float | None = ...,
+    max_plausible_radius_m: float | None = ...,
+    max_converged_residual_rms_m: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> SppSolution: ...
 def spp_residual_rms_m(residuals_m: Sequence[float]) -> float: ...
 def solve_spp_batch(
@@ -10015,6 +10043,10 @@ def solve_spp_batch(
     max_pdop: float | None = ...,
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
+    min_plausible_radius_m: float | None = ...,
+    max_plausible_radius_m: float | None = ...,
+    max_converged_residual_rms_m: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> list[SppSolution]: ...
 def solve_spp_batch_exact(
     sp3: Sp3,
@@ -10024,6 +10056,10 @@ def solve_spp_batch_exact(
     max_pdop: float | None = ...,
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
+    min_plausible_radius_m: float | None = ...,
+    max_plausible_radius_m: float | None = ...,
+    max_converged_residual_rms_m: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> list[SppSolution]: ...
 def rinex_spp_receive_time_scale(
     source: Sp3 | BroadcastEphemeris,
@@ -10055,6 +10091,10 @@ def solve_spp_from_rinex_obs(
     coarse_search_seeds: int | None = ...,
     broadcast_context: BroadcastEphemeris | None = ...,
     max_gdop: float | None = ...,
+    min_plausible_radius_m: float | None = ...,
+    max_plausible_radius_m: float | None = ...,
+    max_converged_residual_rms_m: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> list[RinexSppEpochSolution]: ...
 def solve_static(
     source: Sp3 | BroadcastEphemeris,
@@ -12823,12 +12863,16 @@ def tropo_zenith_delay(
     pressure_hpa: float,
     temperature_k: float,
     relative_humidity: float,
+    *,
+    model: TropoModel | None = ...,
 ) -> tuple[float, float]: ...
 def tropo_mapping_factors(
     elevation_rad: float,
     lat_rad: float,
     height_m: float,
     epoch_unix_us: int,
+    *,
+    model: MappingModel | None = ...,
 ) -> tuple[float, float]: ...
 def tropo_slant_delay(
     elevation_rad: float,
@@ -13145,9 +13189,10 @@ def emission_media_batch_at_j2000_s(
     receiver_ecef_m: Sequence[float] | npt.NDArray[np.float64],
     *,
     carrier_hz: float = ...,
-    troposphere: bool = ...,
+    troposphere: bool | ObservableTroposphereCorrection | None = ...,
     ionex: Ionex | None = ...,
     min_elevation_rad: float | None = ...,
+    ionosphere: ObservableIonosphereCorrection | None = ...,
 ) -> EmissionMediaBatch: ...
 
 # --- Quality control: RAIM + FDE (sidereon_core::quality) --------------------
@@ -13730,6 +13775,8 @@ class IonexSelection:
         elevation_deg: float,
         epoch_j2000_s: int,
         frequency_hz: float,
+        *,
+        height_m: float = ...,
     ) -> float: ...
     def slant_delay_at_instant(
         self,
@@ -13739,6 +13786,8 @@ class IonexSelection:
         elevation_deg: float,
         epoch: ClockInstant,
         frequency_hz: float,
+        *,
+        height_m: float = ...,
     ) -> float: ...
     def __repr__(self) -> str: ...
 
@@ -19681,6 +19730,17 @@ def estimate_decay(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
+    force_model: ForceModel | str = ...,
+    mu_km3_s2: float | None = ...,
+    integrator: Integrator | str = ...,
+    method: IntegrationMethod | None = ...,
+    abs_tol: float = ...,
+    rel_tol: float = ...,
+    initial_step_s: float = ...,
+    min_step_s: float = ...,
+    max_step_s: float = ...,
+    max_steps: int = ...,
+    dense_output: bool = ...,
     space_weather_table: SpaceWeatherTable | None = ...,
 ) -> DecayEstimate: ...
 
@@ -22203,8 +22263,8 @@ def find_tca_conjunctions_with_propagated_covariance(
     window_end_jd: tuple[float, float],
     hard_body_radius_km: float,
     method: PcMethod = ...,
-    force_model: ForceModel = ...,
-    integrator: Integrator = ...,
+    force_model: ForceModel | ForceModelKind | str = ...,
+    integrator: Integrator | str = ...,
     abs_tol: float = ...,
     rel_tol: float = ...,
     initial_step_s: float = ...,
@@ -22215,6 +22275,8 @@ def find_tca_conjunctions_with_propagated_covariance(
     process_noise: ProcessNoise | None = ...,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
+    *,
+    integration_method: IntegrationMethod | None = ...,
 ) -> list[TcaConjunction]: ...
 def screen_tca_conjunctions_with_propagated_covariance(
     primary_line1: str,
@@ -22226,8 +22288,8 @@ def screen_tca_conjunctions_with_propagated_covariance(
     miss_distance_threshold_km: float,
     hard_body_radius_km: float,
     method: PcMethod = ...,
-    force_model: ForceModel = ...,
-    integrator: Integrator = ...,
+    force_model: ForceModel | ForceModelKind | str = ...,
+    integrator: Integrator | str = ...,
     abs_tol: float = ...,
     rel_tol: float = ...,
     initial_step_s: float = ...,
@@ -22238,6 +22300,8 @@ def screen_tca_conjunctions_with_propagated_covariance(
     process_noise: ProcessNoise | None = ...,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
+    *,
+    integration_method: IntegrationMethod | None = ...,
 ) -> list[TcaScreeningConjunctionHit]: ...
 def covariance6_km_to_m(
     covariance: npt.NDArray[np.float64],
@@ -22260,7 +22324,8 @@ def propagate_covariance(
     epochs_tdb_seconds: npt.NDArray[np.float64],
     *,
     force_model: ForceModel = ...,
-    integrator: Integrator = ...,
+    integrator: Integrator | str = ...,
+    method: IntegrationMethod | None = ...,
     abs_tol: float = ...,
     rel_tol: float = ...,
     initial_step_s: float = ...,
@@ -26162,6 +26227,17 @@ def estimate_decay_with_context(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
+    force_model: ForceModel | str = ...,
+    mu_km3_s2: float | None = ...,
+    integrator: Integrator | str = ...,
+    method: IntegrationMethod | None = ...,
+    abs_tol: float = ...,
+    rel_tol: float = ...,
+    initial_step_s: float = ...,
+    min_step_s: float = ...,
+    max_step_s: float = ...,
+    max_steps: int = ...,
+    dense_output: bool = ...,
 ) -> DecayEstimate: ...
 def estimate_decay_with_source_and_context(
     epoch_tdb_seconds: float,
@@ -26176,6 +26252,17 @@ def estimate_decay_with_source_and_context(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
+    force_model: ForceModel | str = ...,
+    mu_km3_s2: float | None = ...,
+    integrator: Integrator | str = ...,
+    method: IntegrationMethod | None = ...,
+    abs_tol: float = ...,
+    rel_tol: float = ...,
+    initial_step_s: float = ...,
+    min_step_s: float = ...,
+    max_step_s: float = ...,
+    max_steps: int = ...,
+    dense_output: bool = ...,
 ) -> DecayEstimate: ...
 
 _ForceModelObject = (
@@ -30580,6 +30667,68 @@ class MappingModel:
     def __eq__(self, other: object) -> bool: ...
     def __repr__(self) -> str: ...
 
+class AltitudeClamp:
+    def __init__(self, min_m: float = ..., max_m: float = ...) -> None: ...
+    @property
+    def min_m(self) -> float: ...
+    @property
+    def max_m(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ZwdProfile:
+    def __init__(
+        self,
+        sea_level_zenith_wet_delay_m: float = ...,
+        wet_scale_height_m: float = ...,
+        altitude_clamp: AltitudeClamp | None = ...,
+    ) -> None: ...
+    @property
+    def sea_level_zenith_wet_delay_m(self) -> float: ...
+    @property
+    def wet_scale_height_m(self) -> float: ...
+    @property
+    def altitude_clamp(self) -> AltitudeClamp: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class TropoModel:
+    @staticmethod
+    def saastamoinen() -> TropoModel: ...
+    @staticmethod
+    def zwd_altitude_scaled(profile: ZwdProfile) -> TropoModel: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def profile(self) -> ZwdProfile | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ZwdEpoch:
+    def __init__(self, unix_nanos: int, day_of_year: int) -> None: ...
+    @property
+    def unix_nanos(self) -> int: ...
+    @property
+    def day_of_year(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ZwdSlantOptions:
+    def __init__(self, epoch: ZwdEpoch, profile: ZwdProfile) -> None: ...
+    @property
+    def epoch(self) -> ZwdEpoch: ...
+    @property
+    def profile(self) -> ZwdProfile: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+def zwd_zenith_wet_delay(profile: ZwdProfile, height_m: float) -> float: ...
+def tropo_zwd_delay_xyz(
+    options: ZwdSlantOptions,
+    sat_xyz_m: Sequence[float],
+    receiver_xyz_m: Sequence[float],
+    ecef_to_lla: Callable[[tuple[float, float, float]], Sequence[float]],
+) -> float: ...
 def tropo_mapping_at_rtklib_epoch(
     elevation_rad: float,
     lat_rad: float,

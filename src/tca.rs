@@ -13,9 +13,7 @@ use pyo3::types::{PyAny, PyDict, PyModule};
 use pyo3::Bound;
 
 use sidereon_core::astro::propagator::api::IntegratorOptions;
-use sidereon_core::astro::propagator::{
-    ForceModelKind, IntegratorKind as CoreIntegratorKind, ProcessNoise,
-};
+use sidereon_core::astro::propagator::{IntegratorKind as CoreIntegratorKind, ProcessNoise};
 use sidereon_core::astro::sgp4::JulianDate;
 use sidereon_core::astro::tca::{
     find_tca_candidates_from_tles as core_find_tca_candidates_from_tles,
@@ -40,8 +38,11 @@ use crate::frames::PyJulianDate;
 use crate::marshal::{
     covariance6_from_array, mat3_to_array, matrix3_from_array, option_py_or_default, FinitePolicy,
 };
-use crate::propagation::{PyForceModel, PyIntegrator, PyOpsMode, PyTle};
+use crate::propagation::{
+    extract_explicit_integrator, ForceModelArgument, PyForceModel, PyIntegrator, PyOpsMode, PyTle,
+};
 use crate::sgp4_elements::PyElementSet;
+use crate::variational::IntegrationMethodArgument;
 use crate::{np_array, to_solve_err, SolveError};
 
 fn julian_date(jd: (f64, f64)) -> JulianDate {
@@ -118,31 +119,6 @@ fn finder_options(coarse_step_seconds: f64, time_tolerance_seconds: f64) -> TcaF
     options.coarse_step_seconds = coarse_step_seconds;
     options.time_tolerance_seconds = time_tolerance_seconds;
     options
-}
-
-fn force_model_kind(force_model: PyForceModel, mu_km3_s2: Option<f64>) -> ForceModelKind {
-    match force_model {
-        PyForceModel::TWO_BODY => match mu_km3_s2 {
-            Some(mu_km3_s2) => ForceModelKind::TwoBody { mu_km3_s2 },
-            None => ForceModelKind::two_body(),
-        },
-        PyForceModel::TWO_BODY_J2 => {
-            let mut kind = ForceModelKind::two_body_j2();
-            if let Some(mu) = mu_km3_s2 {
-                if let ForceModelKind::TwoBodyJ2 { mu_km3_s2, .. } = &mut kind {
-                    *mu_km3_s2 = mu;
-                }
-            }
-            kind
-        }
-    }
-}
-
-fn integrator_kind(integrator: PyIntegrator) -> CoreIntegratorKind {
-    match integrator {
-        PyIntegrator::DP54 => CoreIntegratorKind::Dp54,
-        PyIntegrator::RK4 => CoreIntegratorKind::Rk4,
-    }
 }
 
 fn pc_options(
@@ -479,6 +455,14 @@ fn find_tca_conjunctions(
 }
 
 /// Find TCA conjunctions and propagate each object's initial 6x6 covariance to TCA.
+///
+/// `force_model` is a `ForceModel` selector (resolved with `mu_km3_s2`) or a
+/// concrete `ForceModelKind` (custom J2 constants or a composite model).
+/// With `integrator` omitted the core's automatic method transports the
+/// covariance (adaptive Dormand-Prince 8(5,3)); an explicit `integrator` runs
+/// that integrator, so `Integrator.DP54` honours `rel_tol` and
+/// `initial_step_s`. `integration_method` selects an `IntegrationMethod`
+/// directly.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -491,8 +475,8 @@ fn find_tca_conjunctions(
     window_end_jd,
     hard_body_radius_km,
     method=PyPcMethod::FOSTER_EQUAL_AREA,
-    force_model=PyForceModel::TWO_BODY_J2,
-    integrator=PyIntegrator::DP54,
+    force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
+    integrator=None,
     abs_tol=1.0e-9,
     rel_tol=1.0e-12,
     initial_step_s=60.0,
@@ -503,6 +487,8 @@ fn find_tca_conjunctions(
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
+    *,
+    integration_method=IntegrationMethodArgument::Omitted,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions_with_propagated_covariance(
@@ -517,8 +503,8 @@ fn find_tca_conjunctions_with_propagated_covariance(
     window_end_jd: (f64, f64),
     hard_body_radius_km: f64,
     method: PyPcMethod,
-    force_model: PyForceModel,
-    integrator: PyIntegrator,
+    #[pyo3(from_py_with = ForceModelArgument::extract)] force_model: ForceModelArgument,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
     abs_tol: f64,
     rel_tol: f64,
     initial_step_s: f64,
@@ -529,6 +515,8 @@ fn find_tca_conjunctions_with_propagated_covariance(
     process_noise: Option<Py<PyProcessNoise>>,
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
+    integration_method: IntegrationMethodArgument,
 ) -> PyResult<Vec<PyTcaConjunction>> {
     let primary_covariance0 = covariance6_from_array(&primary_covariance0, "primary_covariance0")?;
     let secondary_covariance0 =
@@ -539,7 +527,9 @@ fn find_tca_conjunctions_with_propagated_covariance(
         PyProcessNoise::inner,
         ProcessNoise::default,
     );
+    let force_model = force_model.resolve(mu_km3_s2)?;
     let mut integrator_options = IntegratorOptions::default();
+    integrator_options.method = integration_method.resolve(integrator.is_some());
     integrator_options.abs_tol = abs_tol;
     integrator_options.rel_tol = rel_tol;
     integrator_options.initial_step = initial_step_s;
@@ -555,8 +545,8 @@ fn find_tca_conjunctions_with_propagated_covariance(
         secondary_covariance0,
     )
     .with_covariance_propagator(
-        force_model_kind(force_model, mu_km3_s2),
-        integrator_kind(integrator),
+        force_model,
+        CoreIntegratorKind::from(integrator.unwrap_or(PyIntegrator::DP54)),
         integrator_options,
     )
     .with_process_noise(process_noise);
@@ -689,6 +679,14 @@ fn screen_tca_conjunctions(
 }
 
 /// Screen a TLE catalog and propagate each object's initial 6x6 covariance to TCA.
+///
+/// `force_model` is a `ForceModel` selector (resolved with `mu_km3_s2`) or a
+/// concrete `ForceModelKind` (custom J2 constants or a composite model).
+/// With `integrator` omitted the core's automatic method transports the
+/// covariance (adaptive Dormand-Prince 8(5,3)); an explicit `integrator` runs
+/// that integrator, so `Integrator.DP54` honours `rel_tol` and
+/// `initial_step_s`. `integration_method` selects an `IntegrationMethod`
+/// directly.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -700,8 +698,8 @@ fn screen_tca_conjunctions(
     miss_distance_threshold_km,
     hard_body_radius_km,
     method=PyPcMethod::FOSTER_EQUAL_AREA,
-    force_model=PyForceModel::TWO_BODY_J2,
-    integrator=PyIntegrator::DP54,
+    force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
+    integrator=None,
     abs_tol=1.0e-9,
     rel_tol=1.0e-12,
     initial_step_s=60.0,
@@ -712,6 +710,8 @@ fn screen_tca_conjunctions(
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
+    *,
+    integration_method=IntegrationMethodArgument::Omitted,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions_with_propagated_covariance(
@@ -725,8 +725,8 @@ fn screen_tca_conjunctions_with_propagated_covariance(
     miss_distance_threshold_km: f64,
     hard_body_radius_km: f64,
     method: PyPcMethod,
-    force_model: PyForceModel,
-    integrator: PyIntegrator,
+    #[pyo3(from_py_with = ForceModelArgument::extract)] force_model: ForceModelArgument,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
     abs_tol: f64,
     rel_tol: f64,
     initial_step_s: f64,
@@ -737,6 +737,8 @@ fn screen_tca_conjunctions_with_propagated_covariance(
     process_noise: Option<Py<PyProcessNoise>>,
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
+    integration_method: IntegrationMethodArgument,
 ) -> PyResult<Vec<PyTcaScreeningConjunctionHit>> {
     let primary_covariance0 = covariance6_from_array(&primary_covariance0, "primary_covariance0")?;
     let mut secondary_tles = Vec::with_capacity(secondaries.len());
@@ -750,7 +752,9 @@ fn screen_tca_conjunctions_with_propagated_covariance(
         PyProcessNoise::inner,
         ProcessNoise::default,
     );
+    let force_model = force_model.resolve(mu_km3_s2)?;
     let mut integrator_options = IntegratorOptions::default();
+    integrator_options.method = integration_method.resolve(integrator.is_some());
     integrator_options.abs_tol = abs_tol;
     integrator_options.rel_tol = rel_tol;
     integrator_options.initial_step = initial_step_s;
@@ -761,8 +765,8 @@ fn screen_tca_conjunctions_with_propagated_covariance(
 
     let pc_options = TcaPropagatedCovarianceOptions::new(hard_body_radius_km, method.into())
         .with_covariance_propagator(
-            force_model_kind(force_model, mu_km3_s2),
-            integrator_kind(integrator),
+            force_model,
+            CoreIntegratorKind::from(integrator.unwrap_or(PyIntegrator::DP54)),
             integrator_options,
         )
         .with_process_noise(process_noise);
