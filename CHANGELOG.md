@@ -288,7 +288,7 @@ All notable changes to the Sidereon Python interface are documented here.
   method and its results. For a 7000 km orbit with J2 over 120 s the explicit
   DP54 position moves by 7.5e-10 km and the covariance diagonal by 2.7e-8
   relative; the TCA encounter-plane sigmas of the test conjunctions move by up
-  to 7.4e-9 relative.
+  to 8.2e-10 relative.
 - IONEX batch requests accept the receiver's ellipsoidal height. The default
   remains zero metres.
 - Standalone Niell troposphere evaluations build exact integer-nanosecond
