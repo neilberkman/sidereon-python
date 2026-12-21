@@ -293,11 +293,16 @@ All notable changes to the Sidereon Python interface are documented here.
   monitor threshold (`emt_m`) by up to `0.2` m, count second-pass removed modes
   in `p_unmonitored`, and no longer depend on satellite row order (shifting
   `AraimAlgorithm.ADD_FIRST_PASS` levels by less than `0.0001` m).
-- `araim`, `araim_with_algorithm`, `araim_detailed`, `enumerate_fault_modes`,
-  and `reliability_araim` refuse out-of-range sigmas, sigma ratios, biases,
-  probabilities, and allocations with `ValueError` carrying `AraimError`
-  `detail` (`invalid_ism` or `invalid_allocation`), and accept zero `pfa_vert`
-  or `pfa_hor` on an active axis when no fault modes are monitored.
+- `araim`, `araim_with_algorithm`, and `araim_detailed` refuse out-of-range
+  sigmas, cross-geometry sigma ratios, nominal biases, fault probabilities, and
+  allocations (including both `phmi_vert` and `phmi_hor` zero) with `ValueError`
+  carrying `AraimError` `detail` (`invalid_ism` or `invalid_allocation`), and
+  accept zero `pfa_vert` or `pfa_hor` on an active axis when no fault modes are
+  monitored. `enumerate_fault_modes` refuses out-of-range ISM sigmas, biases,
+  and fault probabilities (`invalid_ism`) and invalid `p_threshold_unmonitored`
+  (`invalid_allocation`). `reliability_araim` refuses per-row effective range
+  sigmas outside `[1e-30, 1e30]` m (or accuracy sigma above integrity sigma)
+  with `invalid_ism` and invalid `ReliabilityOptions` with `invalid_allocation`.
 - `cw_stm` and `cw_propagate` evaluate the closed-form Hill / Clohessy-Wiltshire
   equations without small-angle, near-root, or large-phase cancellation. Across
   LEO through GEO orbits from one second to one year, `cw_stm` changes by up to
@@ -322,9 +327,9 @@ All notable changes to the Sidereon Python interface are documented here.
   pierce latitude changes by up to `6e-12` rad, pierce and sun-fixed longitude
   by up to `2e-8` rad, and mapping factor, VTEC, STEC, pseudorange delay, and
   phase advance by up to `3e-12` relative.
-- `nequick_g_stec_tecu` and `nequick_g_delay_m` (and positioning, FDE, static,
-  Doppler, and media-corrected observable calls using
-  `GalileoIonosphereModel.NEQUICK_G` or `GalileoNequickCoeffs`) follow the
+- `nequick_g_stec_tecu` and `nequick_g_delay_m` (and SPP/positioning, FDE,
+  static, Doppler, and loosely coupled fusion calls using
+  `GalileoIonosphereModel.NEQUICK_G` or `SppConfig.galileo_nequick`) follow the
   published Galileo Open Service NeQuick-G specification with an orthonormal 3D
   ray frame, fixing wrong delays for a receiver at a pole by up to `500` TECU
   (`80` m on E1). On non-polar rays at realistic solar activity, slant TEC
