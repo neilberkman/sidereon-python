@@ -293,6 +293,12 @@ pub struct PyApHistorySample {
     inner: ApHistorySample,
 }
 
+impl PyApHistorySample {
+    pub(crate) fn ap_array(&self) -> [f64; 7] {
+        self.inner.ap
+    }
+}
+
 #[pymethods]
 impl PyApHistorySample {
     /// The seven-element NRLMSISE-00 Ap history array.

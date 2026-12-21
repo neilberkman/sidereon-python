@@ -1,21 +1,77 @@
 //! Neutral-atmosphere density via NRLMSISE-00.
 //!
-//! Thin INTERFACE over `sidereon_core::astro::atmosphere`. This layer assembles
+//! Thin interface over `sidereon_core::astro::atmosphere`. This layer assembles
 //! the [`NrlmsiseInput`](sidereon_core::astro::atmosphere::NrlmsiseInput) struct
 //! and calls
-//! [`nrlmsise00_with_lst`](sidereon_core::astro::atmosphere::nrlmsise00_with_lst),
-//! which derives local solar time internally when `lst` is `None`, then unpacks
-//! the result. All numeric logic, the local-solar-time derivation, and the
-//! model's default switch configuration live in the core engine; the binding
-//! adds none.
+//! [`nrlmsise00_with_lst`](sidereon_core::astro::atmosphere::nrlmsise00_with_lst)
+//! in daily-Ap mode or
+//! [`gtd7d`](sidereon_core::astro::atmosphere::gtd7d) with `Flags::metric()`
+//! and `switches[9] = -1` when a 3-hour Ap history (`ap_array`) is supplied.
+//! All numeric logic, the local-solar-time derivation, and input/output
+//! validation live in the core engine; the binding adds none.
 
+use numpy::{PyReadonlyArray1, PyUntypedArray, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyModule};
+use pyo3::types::{
+    PyByteArray, PyBytes, PyDict, PyFrozenSet, PyModule, PySequence, PySet, PyString,
+};
 use pyo3::Bound;
 
-use sidereon_core::astro::atmosphere::{nrlmsise00_with_lst, AtmosphereError, NrlmsiseInput};
+use sidereon_core::astro::atmosphere::{
+    gtd7d, local_solar_time, nrlmsise00_with_lst, ApArray, AtmosphereError, Flags, NrlmsiseInput,
+};
 
+use crate::marshal::{fixed_array, FinitePolicy};
+use crate::space_weather::PyApHistorySample;
 use crate::to_solve_err;
+
+const AP_ARRAY_LENGTH: usize = 7;
+
+fn extract_ap_array(value: &Bound<'_, PyAny>) -> PyResult<ApArray> {
+    if let Ok(sample) = value.extract::<PyRef<'_, PyApHistorySample>>() {
+        return Ok(sample.ap_array());
+    }
+    if value.is_instance_of::<PyBytes>()
+        || value.is_instance_of::<PyByteArray>()
+        || value.is_instance_of::<PyString>()
+        || value.is_instance_of::<PyDict>()
+        || value.is_instance_of::<PySet>()
+        || value.is_instance_of::<PyFrozenSet>()
+    {
+        return Err(PyTypeError::new_err(
+            "ap_array must be a length-7 numeric sequence or ApHistorySample",
+        ));
+    }
+    if let Ok(array) = value.extract::<PyReadonlyArray1<'_, f64>>() {
+        return fixed_array::<AP_ARRAY_LENGTH>("ap_array", &array, FinitePolicy::AllowNonFinite);
+    }
+    if let Ok(array) = value.downcast::<PyUntypedArray>() {
+        if array.ndim() != 1 || array.shape() != [AP_ARRAY_LENGTH] {
+            return Err(PyValueError::new_err(
+                "ap_array must be a length-7 numeric vector (7,)",
+            ));
+        }
+        let mut out = [0.0; AP_ARRAY_LENGTH];
+        for (index, slot) in out.iter_mut().enumerate() {
+            *slot = value.get_item(index)?.extract::<f64>()?;
+        }
+        return Ok(out);
+    }
+    let seq = value.downcast::<PySequence>().map_err(|_| {
+        PyTypeError::new_err("ap_array must be a length-7 numeric sequence or ApHistorySample")
+    })?;
+    if seq.len()? != AP_ARRAY_LENGTH {
+        return Err(PyValueError::new_err(
+            "ap_array must be a length-7 numeric vector (7,)",
+        ));
+    }
+    let mut out = [0.0; AP_ARRAY_LENGTH];
+    for (index, slot) in out.iter_mut().enumerate() {
+        *slot = seq.get_item(index)?.extract::<f64>()?;
+    }
+    Ok(out)
+}
 
 fn to_atmosphere_err(py: Python<'_>, err: AtmosphereError) -> PyErr {
     let py_err = to_solve_err(err);
@@ -77,17 +133,46 @@ impl PyNeutralDensity {
 /// `f107` the previous-day F10.7 flux (`>= 0`, finite), `f107a` the centered
 /// 81-day F10.7 average (`>= 0`, finite), and `ap` the daily magnetic Ap index
 /// (`>= 0`, finite). Local solar time defaults to the core-derived value when
-/// `lst` is omitted; pass a finite `lst` to override it. The model runs with
-/// its default daily-Ap switch configuration (metric output; 3-hour Ap-history
-/// mode is not selectable here).
+/// `lst` is omitted; pass a finite `lst` to override it.
 ///
-/// Inputs outside these limits, non-finite inputs, or evaluations producing a
-/// negative density or non-positive temperature raise `SolveError` with
-/// structured `AtmosphereError` `detail` (`"out_of_domain"`,
-/// `"non_finite_input"`, or `"missing_ap_array"`, plus `"field"` when
-/// applicable).
+/// When `ap_array` is omitted or `None`, the model runs in daily-Ap mode
+/// (metric drag-effective total density with anomalous oxygen included). Pass
+/// `ap_array` as a 7-element numeric sequence or an `ApHistorySample` (for
+/// example from `SpaceWeatherTable.ap_array_at` or
+/// `SpaceWeatherTable.ap_history_at_with_policy`) to evaluate 3-hour magnetic
+/// history mode (`switches[9] = -1`) in the order `[daily_ap, ap_0h, ap_3h,
+/// ap_6h, ap_9h, ap_12_33h_avg, ap_36_57h_avg]`: daily Ap, 3-hour Ap for the
+/// current time, 3-hour Ap at -3/-6/-9 h, average of eight 3-hour indices from
+/// 12 to 33 h prior, and average of eight from 36 to 57 h prior.
+///
+/// Example:
+///
+/// ```python
+/// sw = table.space_weather_at(epoch_j2000_s)
+/// ap_history = table.ap_array_at(epoch_j2000_s)
+/// out = sidereon.atmosphere_density(
+///     g_lat_deg=60.0,
+///     g_long_deg=-70.0,
+///     alt_km=400.0,
+///     year=2003,
+///     doy=303,
+///     sec=43200.0,
+///     f107=sw.f107,
+///     f107a=sw.f107a,
+///     ap=sw.ap,
+///     ap_array=ap_history,
+/// )
+/// ```
+///
+/// Inputs outside these limits, non-finite inputs (including non-finite or
+/// negative entries in `ap_array`), or evaluations producing a negative density
+/// or non-positive temperature raise `SolveError` with structured
+/// `AtmosphereError` `detail` (`"out_of_domain"`, `"non_finite_input"`, or
+/// `"missing_ap_array"`, plus `"field"` when applicable). An `ap_array` with a
+/// length other than 7 raises `ValueError`; a non-sequence object raises
+/// `TypeError`.
 #[pyfunction]
-#[pyo3(signature = (g_lat_deg, g_long_deg, alt_km, year, doy, sec, f107, f107a, ap, lst=None))]
+#[pyo3(signature = (g_lat_deg, g_long_deg, alt_km, year, doy, sec, f107, f107a, ap, lst=None, ap_array=None))]
 #[allow(clippy::too_many_arguments)]
 fn atmosphere_density(
     py: Python<'_>,
@@ -101,23 +186,48 @@ fn atmosphere_density(
     f107a: f64,
     ap: f64,
     lst: Option<f64>,
+    ap_array: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<PyNeutralDensity> {
-    let input = NrlmsiseInput {
-        year,
-        doy,
-        sec,
-        alt: alt_km,
-        g_lat: g_lat_deg,
-        g_long: g_long_deg,
-        // Overwritten by `nrlmsise00_with_lst`, which sets `lst` to the supplied
-        // value or derives it; the placeholder here is never read.
-        lst: 0.0,
-        f107a,
-        f107,
-        ap,
-        ap_array: None,
+    let ap_array = ap_array.map(extract_ap_array).transpose()?;
+    let output = match ap_array {
+        None => {
+            let input = NrlmsiseInput {
+                year,
+                doy,
+                sec,
+                alt: alt_km,
+                g_lat: g_lat_deg,
+                g_long: g_long_deg,
+                // Overwritten by `nrlmsise00_with_lst`, which sets `lst` to the supplied
+                // value or derives it; the placeholder here is never read.
+                lst: 0.0,
+                f107a,
+                f107,
+                ap,
+                ap_array: None,
+            };
+            nrlmsise00_with_lst(&input, lst).map_err(|err| to_atmosphere_err(py, err))?
+        }
+        Some(values) => {
+            let input = NrlmsiseInput {
+                year,
+                doy,
+                sec,
+                alt: alt_km,
+                g_lat: g_lat_deg,
+                g_long: g_long_deg,
+                lst: lst.unwrap_or_else(|| local_solar_time(sec, g_long_deg)),
+                f107a,
+                f107,
+                ap,
+                ap_array: Some(values),
+            };
+            let mut switches = Flags::metric().switches;
+            switches[9] = -1;
+            let flags = Flags::new(switches);
+            gtd7d(&input, &flags).map_err(|err| to_atmosphere_err(py, err))?
+        }
     };
-    let output = nrlmsise00_with_lst(&input, lst).map_err(|err| to_atmosphere_err(py, err))?;
     Ok(PyNeutralDensity {
         density_kg_m3: output.density(),
         temperature_k: output.temperature_alt(),

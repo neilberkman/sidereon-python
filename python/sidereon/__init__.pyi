@@ -14575,6 +14575,7 @@ def atmosphere_density(
     f107a: float,
     ap: float,
     lst: float | None = ...,
+    ap_array: Sequence[float] | npt.NDArray[np.float64] | ApHistorySample | None = ...,
 ) -> NeutralDensity: ...
 
 # --- Piecewise (multi-segment) reduced orbit (sidereon_core::orbit) -----------
