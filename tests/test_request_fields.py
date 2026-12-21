@@ -1136,3 +1136,27 @@ def test_sp3_continuity_takes_an_explicit_speed_bound():
             assert error.field == expected["field"] == "speed_bound"
             assert error.value == expected["value"]
             assert error.reason == expected["reason"]
+
+
+@pytest.mark.parametrize(
+    "force_model",
+    [
+        "earth_phase_a",
+        sidereon.ForceModelKind.earth_phase_a(),
+        sidereon.ForceModelKind.two_body(),
+    ],
+)
+def test_propagate_state_refuses_mu_beside_a_model_with_its_own(force_model):
+    def propagate(**settings):
+        return sidereon.propagate_state(
+            0.0,
+            np.array([7000.0, 0.0, 0.0]),
+            np.array([0.0, 7.5, 1.0]),
+            np.array([0.0, 60.0]),
+            **settings,
+        )
+
+    with pytest.raises(ValueError, match="mu_km3_s2 may only be used with"):
+        propagate(force_model=force_model, mu_km3_s2=398_600.4418)
+    propagate(force_model=force_model)
+    propagate(force_model=sidereon.ForceModel.TWO_BODY, mu_km3_s2=398_600.4418)

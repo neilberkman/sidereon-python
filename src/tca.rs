@@ -457,7 +457,9 @@ fn find_tca_conjunctions(
 /// Find TCA conjunctions and propagate each object's initial 6x6 covariance to TCA.
 ///
 /// `force_model` is a `ForceModel` selector (resolved with `mu_km3_s2`) or a
-/// concrete `ForceModelKind` (custom J2 constants or a composite model).
+/// concrete `ForceModelKind` (custom J2 constants or a composite model), which
+/// has its own gravitational parameter: `mu_km3_s2` given beside it raises
+/// `ValueError`.
 /// With `integrator` omitted the core's automatic method transports the
 /// covariance (adaptive Dormand-Prince 8(5,3)); an explicit `integrator` runs
 /// that integrator, so `Integrator.DP54` honours `rel_tol` and
@@ -681,7 +683,9 @@ fn screen_tca_conjunctions(
 /// Screen a TLE catalog and propagate each object's initial 6x6 covariance to TCA.
 ///
 /// `force_model` is a `ForceModel` selector (resolved with `mu_km3_s2`) or a
-/// concrete `ForceModelKind` (custom J2 constants or a composite model).
+/// concrete `ForceModelKind` (custom J2 constants or a composite model), which
+/// has its own gravitational parameter: `mu_km3_s2` given beside it raises
+/// `ValueError`.
 /// With `integrator` omitted the core's automatic method transports the
 /// covariance (adaptive Dormand-Prince 8(5,3)); an explicit `integrator` runs
 /// that integrator, so `Integrator.DP54` honours `rel_tol` and

@@ -2,7 +2,8 @@
 //!
 //! Two-body equinoctial and modified equinoctial element conversions are
 //! evaluated from the published equations and compared with Orekit and
-//! high-precision arithmetic.
+//! high-precision arithmetic. All conversions refuse input outside the ranges
+//! that `rv2coe` and `coe2rv` state with `ValueError`.
 
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
@@ -255,6 +256,10 @@ impl PyModifiedEquinoctialElements {
 /// Convert classical orbital elements to equinoctial elements.
 ///
 /// The optional retrograde factor selects the singularity convention.
+/// Takes the input range of `coe2rv`.
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`) and for a
+/// parabolic orbit.
 fn coe2eq(
     elements: &PyClassicalElements,
     retrograde: PyRetrogradeFactor,
@@ -266,6 +271,13 @@ fn coe2eq(
 
 #[pyfunction]
 /// Convert equinoctial elements to classical orbital elements.
+///
+/// The semi-major axis is `1e-9` to `1e15` km in magnitude, the eccentricity at
+/// most `1e6`, and the mean longitude at most `1e9` rad (`1e24` for a
+/// hyperbola).
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`), for a
+/// parabolic orbit and outside these ranges.
 fn eq2coe(elements: &PyEquinoctialElements) -> PyResult<PyClassicalElements> {
     core::eq2coe(&elements.inner)
         .map(PyClassicalElements::from_inner)
@@ -277,6 +289,9 @@ fn eq2coe(elements: &PyEquinoctialElements) -> PyResult<PyClassicalElements> {
 /// Convert classical orbital elements to modified equinoctial elements.
 ///
 /// The optional retrograde factor selects the singularity convention.
+/// Takes the input range of `coe2rv`.
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`).
 fn coe2mee(
     elements: &PyClassicalElements,
     retrograde: PyRetrogradeFactor,
@@ -288,6 +303,12 @@ fn coe2mee(
 
 #[pyfunction]
 /// Convert modified equinoctial elements to classical orbital elements.
+///
+/// The semi-latus rectum is `1e-9` to `1e15` km, the eccentricity at most `1e6`
+/// and the true longitude at most `1e9` rad.
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`), at or
+/// beyond the asymptote of an open orbit and outside these ranges.
 fn mee2coe(elements: &PyModifiedEquinoctialElements) -> PyResult<PyClassicalElements> {
     core::mee2coe(&elements.inner)
         .map(PyClassicalElements::from_inner)
@@ -299,6 +320,10 @@ fn mee2coe(elements: &PyModifiedEquinoctialElements) -> PyResult<PyClassicalElem
 /// Convert position and velocity vectors to equinoctial elements.
 ///
 /// `r` and `v` may be numpy arrays or ordinary Python sequences of three finite floats.
+/// Takes the input range of `rv2coe`.
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`) and for a
+/// parabolic orbit.
 fn rv2eq(
     r: &Bound<'_, PyAny>,
     v: &Bound<'_, PyAny>,
@@ -315,7 +340,8 @@ fn rv2eq(
 #[pyfunction]
 /// Convert equinoctial elements to position and velocity vectors.
 ///
-/// Returns `(r_km, v_km_s)` as numpy arrays.
+/// Returns `(r_km, v_km_s)` as numpy arrays. Takes the input range of `eq2coe`
+/// and refuses the same input.
 fn eq2rv<'py>(
     py: Python<'py>,
     elements: &PyEquinoctialElements,
@@ -330,6 +356,9 @@ fn eq2rv<'py>(
 /// Convert position and velocity vectors to modified equinoctial elements.
 ///
 /// `r` and `v` may be numpy arrays or ordinary Python sequences of three finite floats.
+/// Takes the input range of `rv2coe`.
+/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`).
 fn rv2mee(
     r: &Bound<'_, PyAny>,
     v: &Bound<'_, PyAny>,
@@ -346,7 +375,8 @@ fn rv2mee(
 #[pyfunction]
 /// Convert modified equinoctial elements to position and velocity vectors.
 ///
-/// Returns `(r_km, v_km_s)` as numpy arrays.
+/// Returns `(r_km, v_km_s)` as numpy arrays. Takes the input range of `mee2coe`
+/// and refuses the same input.
 fn mee2rv<'py>(
     py: Python<'py>,
     elements: &PyModifiedEquinoctialElements,

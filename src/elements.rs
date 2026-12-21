@@ -104,7 +104,8 @@ impl PyClassicalElements {
     /// `p` is the semi-latus rectum (km); `ecc` the eccentricity; `incl`,
     /// `raan`, `argp`, and `nu` are radians. For circular or equatorial orbits,
     /// obtain the element set from [`rv2coe`] so the auxiliary angle and orbit
-    /// type are populated.
+    /// type are populated. The semi-major axis `a` is `nan` when `p` is outside
+    /// `1e-9` to `1e15` km or `ecc` is negative or above `1e6`.
     #[new]
     fn new(p: f64, ecc: f64, incl: f64, raan: f64, argp: f64, nu: f64) -> Self {
         Self {
@@ -194,8 +195,10 @@ impl PyClassicalElements {
 /// Convert an inertial Cartesian state to classical orbital elements.
 ///
 /// `r` is the ECI position `(3,)` (km), `v` the ECI velocity `(3,)` (km/s), and
-/// `mu` the gravitational parameter (km^3/s^2). Raises `ValueError` on
-/// non-finite or degenerate input.
+/// `mu` the gravitational parameter (km^3/s^2). The position length is `1e-9` to
+/// `1e15` km, the speed `1e-9` to `1e9` km/s and `mu` `1e-9` to `1e15`
+/// km^3/s^2. Raises `ValueError` on non-finite input, on input outside these
+/// ranges, and on degenerate input such as a velocity along the position.
 #[pyfunction]
 #[pyo3(signature = (r, v, mu))]
 fn rv2coe(
@@ -213,7 +216,10 @@ fn rv2coe(
 /// Convert classical orbital elements to an inertial Cartesian state.
 ///
 /// Returns `(position_km, velocity_km_s)` as numpy `(3,)` arrays. `mu` is the
-/// gravitational parameter (km^3/s^2). Raises `ValueError` on invalid input.
+/// gravitational parameter (`1e-9` to `1e15` km^3/s^2). The semi-latus rectum is
+/// `1e-9` to `1e15` km, the eccentricity at most `1e6` and each angle at most
+/// `1e9` rad. Raises `ValueError` on input outside these ranges and on a true
+/// anomaly at or beyond the asymptote of an open orbit.
 #[pyfunction]
 #[pyo3(signature = (elements, mu))]
 fn coe2rv<'py>(

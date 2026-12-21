@@ -165,8 +165,8 @@ impl PyNeutralDensity {
 /// ```
 ///
 /// Inputs outside these limits, non-finite inputs (including non-finite or
-/// negative entries in `ap_array`), or evaluations producing a negative density
-/// or non-positive temperature raise `SolveError` with structured
+/// negative entries in `ap_array`), and evaluations whose result is not finite
+/// raise `SolveError` with structured
 /// `AtmosphereError` `detail` (`"out_of_domain"`, `"non_finite_input"`, or
 /// `"missing_ap_array"`, plus `"field"` when applicable). An `ap_array` with a
 /// length other than 7 raises `ValueError`; a non-sequence object raises

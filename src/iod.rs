@@ -52,8 +52,10 @@ fn iod_error(py: Python<'_>, error: IodError) -> PyErr {
 /// `(3,)`, km), return `(v2, theta12_rad, theta23_rad, coplanarity_rad)`: the
 /// velocity at `r2` (numpy `(3,)`, km/s), the angles between successive position
 /// vectors, and the coplanarity angle. Evaluated from the published Gibbs
-/// equations and compared with Orekit and high-precision arithmetic. Raises
-/// `ValueError` on a malformed shape and `SolveError` on degenerate geometry.
+/// equations and compared with Orekit and high-precision arithmetic. Position
+/// lengths are `1e-9` to `1e15` km with a ratio of at most `1e9`, and the
+/// coplanarity angle is at most 5 degrees. Raises `ValueError` on a malformed
+/// shape and `SolveError` on degenerate geometry or input outside these ranges.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, r3))]
 fn gibbs<'py>(
@@ -77,8 +79,11 @@ fn gibbs<'py>(
 /// `r2` (numpy `(3,)`, km/s), the angles between successive position vectors,
 /// and the coplanarity angle. Evaluated from the published Herrick-Gibbs
 /// Taylor-series equations for closely-spaced observations and compared with
-/// Orekit and high-precision arithmetic. Raises `ValueError` on a malformed
-/// shape and `SolveError` on degenerate geometry or time spacing.
+/// Orekit and high-precision arithmetic. Position lengths are `1e-9` to `1e15`
+/// km, the times between epochs `1e-9` to `1e15` s, each with a ratio of at most
+/// `1e9`, and the coplanarity angle is at most 5 degrees. Raises `ValueError` on
+/// a malformed shape and `SolveError` on degenerate geometry or time spacing or
+/// input outside these ranges.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, r3, jd1, jd2, jd3))]
 fn hgibbs<'py>(
@@ -107,8 +112,12 @@ fn hgibbs<'py>(
 /// orbit at the middle observation. Returns `(r2, v2)`: the position (numpy
 /// `(3,)`, km) and velocity (numpy `(3,)`, km/s) at the middle epoch. Evaluated
 /// from the published Gauss angles-only equations and compared with Orekit and
-/// high-precision arithmetic. Raises `ValueError` on a malformed shape and
-/// `SolveError` on degenerate geometry or a non-converging slant-range root solve.
+/// high-precision arithmetic. The epochs may be in any order. Angles are at most
+/// `1e9` rad, the times between epochs `1e-9` to `1e15` s and the site lengths
+/// zero or `1e-9` to `1e15` km, times and lengths each with a ratio of at most
+/// `1e9`. Raises `ValueError` on a malformed shape and `SolveError` on
+/// degenerate geometry, a non-converging slant-range root solve or input outside
+/// these ranges.
 #[pyfunction]
 #[pyo3(signature = (decl, rtasc, jd, jdf, rseci))]
 fn gauss_angles<'py>(
