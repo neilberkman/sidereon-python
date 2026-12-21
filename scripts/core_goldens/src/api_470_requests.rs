@@ -12,6 +12,9 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use sidereon_core::astro::atmosphere::{
+    gtd7d, local_solar_time, nrlmsise00_with_lst, ApArray, Flags, NrlmsiseInput,
+};
 use sidereon_core::astro::conjunction::PcMethod;
 use sidereon_core::astro::covariance::Covariance6;
 use sidereon_core::astro::de::DeEphemeris;
@@ -78,6 +81,7 @@ pub fn section(core: &Path, fixtures: &Path, sp3: &Sp3, trace: &Trace) -> Value 
         "orbit_fit": orbit_fit(core, fixtures),
         "imu_model": imu_model(),
         "continuity_speed_bound": continuity_speed_bound(core),
+        "atmosphere_ap_history": atmosphere_ap_history(core),
     })
 }
 
@@ -917,5 +921,124 @@ fn continuity_speed_bound(core: &Path) -> Value {
             "infinity": refusal(f64::INFINITY),
             "negative": refusal(-1.0),
         },
+    })
+}
+
+/// NRLMSISE-00 neutral-atmosphere evaluations with daily Ap and 3-hour Ap
+/// histories (quiet, storm, differing from daily Ap, and from a CelesTrak
+/// space-weather table).
+fn atmosphere_ap_history(core: &Path) -> Value {
+    let pack = |out: sidereon_core::astro::atmosphere::NrlmsiseOutput| {
+        json!({
+            "density_kg_m3": hex(out.density()),
+            "temperature_k": hex(out.temperature_alt()),
+        })
+    };
+    let mut switches = Flags::metric().switches;
+    switches[9] = -1;
+    let history_flags = Flags::new(switches);
+
+    let eval_daily = |input: NrlmsiseInput, lst: Option<f64>| {
+        nrlmsise00_with_lst(&input, lst).expect("nrlmsise00 daily")
+    };
+    let eval_history = |mut input: NrlmsiseInput, lst: Option<f64>, ap_array: ApArray| {
+        input.lst = lst.unwrap_or_else(|| local_solar_time(input.sec, input.g_long));
+        input.ap_array = Some(ap_array);
+        gtd7d(&input, &history_flags).expect("nrlmsise00 ap_array")
+    };
+
+    let base = NrlmsiseInput {
+        year: 2003,
+        doy: 172,
+        sec: 29_000.0,
+        alt: 400.0,
+        g_lat: 60.0,
+        g_long: -70.0,
+        lst: 0.0,
+        f107a: 150.0,
+        f107: 150.0,
+        ap: 4.0,
+        ap_array: None,
+    };
+    let explicit_lst = 16.0_f64;
+    let quiet_ap: ApArray = [6.0, 5.0, 4.0, 7.0, 9.0, 6.0, 5.0];
+    let storm_ap: ApArray = [150.0, 200.0, 180.0, 120.0, 80.0, 45.0, 20.0];
+    let differs_ap: ApArray = [4.0, 150.0, 80.0, 40.0, 20.0, 12.0, 8.0];
+
+    let daily_explicit = eval_daily(base, Some(explicit_lst));
+    let daily_derived = eval_daily(base, None);
+    let quiet_explicit = eval_history(base, Some(explicit_lst), quiet_ap);
+    let quiet_derived = eval_history(base, None, quiet_ap);
+    let storm_explicit = eval_history(base, Some(explicit_lst), storm_ap);
+    let storm_derived = eval_history(base, None, storm_ap);
+    let differs_derived = eval_history(base, None, differs_ap);
+
+    assert_ne!(
+        quiet_derived.density().to_bits(),
+        daily_derived.density().to_bits(),
+        "quiet 3-hour history must differ from ap=4 daily baseline"
+    );
+
+    assert_ne!(
+        storm_derived.density().to_bits(),
+        quiet_derived.density().to_bits(),
+        "storm history must differ from quiet history"
+    );
+    assert_ne!(
+        differs_derived.density().to_bits(),
+        daily_derived.density().to_bits(),
+        "3-hour history must differ from daily Ap"
+    );
+
+    let weather = sidereon_core::astro::space_weather::parse(
+        &std::fs::read(core.join("space_weather/SW-All-20260702-trim.csv"))
+            .expect("read space weather fixture"),
+    )
+    .expect("parse space weather fixture")
+    .value;
+    // 2003-10-30 12:00:00 UTC (Halloween storm, all bins observed).
+    let epoch_j2000_s = 1398.0 * 86_400.0;
+    let sw = weather
+        .space_weather_at(epoch_j2000_s)
+        .expect("space weather at epoch");
+    let table_ap = weather
+        .ap_array_at(epoch_j2000_s)
+        .expect("ap array at epoch");
+    let table_input = NrlmsiseInput {
+        year: 2003,
+        doy: 303,
+        sec: 43_200.0,
+        alt: 400.0,
+        g_lat: 45.0,
+        g_long: 15.0,
+        lst: 0.0,
+        f107a: sw.f107a,
+        f107: sw.f107,
+        ap: sw.ap,
+        ap_array: None,
+    };
+    let table_daily = eval_daily(table_input, None);
+    let table_history = eval_history(table_input, None, table_ap);
+    assert_ne!(
+        table_history.density().to_bits(),
+        table_daily.density().to_bits(),
+        "table Ap history must differ from table daily Ap"
+    );
+
+    json!({
+        "quiet_ap": hexes(&quiet_ap),
+        "storm_ap": hexes(&storm_ap),
+        "differs_ap": hexes(&differs_ap),
+        "daily_explicit_lst": pack(daily_explicit),
+        "daily_derived_lst": pack(daily_derived),
+        "quiet_explicit_lst": pack(quiet_explicit),
+        "quiet_derived_lst": pack(quiet_derived),
+        "storm_explicit_lst": pack(storm_explicit),
+        "storm_derived_lst": pack(storm_derived),
+        "differs_from_daily": pack(differs_derived),
+        "table_epoch_j2000_s": hex(epoch_j2000_s),
+        "table_ap": hexes(&table_ap),
+        "table_daily": pack(table_daily),
+        "table_history": pack(table_history),
     })
 }

@@ -63749,6 +63749,81 @@
           "message": "continuity speed_bound -1 is refused: it is negative"
         }
       }
+    },
+    "atmosphere_ap_history": {
+      "quiet_ap": [
+        "0x4018000000000000",
+        "0x4014000000000000",
+        "0x4010000000000000",
+        "0x401c000000000000",
+        "0x4022000000000000",
+        "0x4018000000000000",
+        "0x4014000000000000"
+      ],
+      "storm_ap": [
+        "0x4062c00000000000",
+        "0x4069000000000000",
+        "0x4066800000000000",
+        "0x405e000000000000",
+        "0x4054000000000000",
+        "0x4046800000000000",
+        "0x4034000000000000"
+      ],
+      "differs_ap": [
+        "0x4010000000000000",
+        "0x4062c00000000000",
+        "0x4054000000000000",
+        "0x4044000000000000",
+        "0x4034000000000000",
+        "0x4028000000000000",
+        "0x4020000000000000"
+      ],
+      "daily_explicit_lst": {
+        "density_kg_m3": "0x3d91ec846797ac3d",
+        "temperature_k": "0x409365aa1dfcdc07"
+      },
+      "daily_derived_lst": {
+        "density_kg_m3": "0x3d851cbdce1d3ce0",
+        "temperature_k": "0x409128feaf46c9d4"
+      },
+      "quiet_explicit_lst": {
+        "density_kg_m3": "0x3d925e51a1a89c33",
+        "temperature_k": "0x40938ccc321a8a2b"
+      },
+      "quiet_derived_lst": {
+        "density_kg_m3": "0x3d85e72c6d580e16",
+        "temperature_k": "0x4091797690770c90"
+      },
+      "storm_explicit_lst": {
+        "density_kg_m3": "0x3d9c6029d69ade83",
+        "temperature_k": "0x4096c24d531c2168"
+      },
+      "storm_derived_lst": {
+        "density_kg_m3": "0x3d9630710ca8f7f9",
+        "temperature_k": "0x4097f71d26ccfa33"
+      },
+      "differs_from_daily": {
+        "density_kg_m3": "0x3d91375d383ec222",
+        "temperature_k": "0x4095ad22ff36daf5"
+      },
+      "table_epoch_j2000_s": "0x419ccc4400000000",
+      "table_ap": [
+        "0x4067e00000000000",
+        "0x4048000000000000",
+        "0x4043800000000000",
+        "0x404c000000000000",
+        "0x4063400000000000",
+        "0x406d900000000000",
+        "0x403be00000000000"
+      ],
+      "table_daily": {
+        "density_kg_m3": "0x3db11842643a6794",
+        "temperature_k": "0x4094a30b3d382126"
+      },
+      "table_history": {
+        "density_kg_m3": "0x3dae5863809afe01",
+        "temperature_k": "0x40940eb95ca9f7a9"
+      }
     }
   }
 }
