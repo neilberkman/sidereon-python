@@ -778,7 +778,11 @@ impl PyClockSample {
 /// space-weather table without drag or a tide force without a body-fixed frame
 /// provider, raises `SatelliteEventError` (`gap_fit_options`). A body-fixed
 /// frame provider in the propagation context must have the same UT1 mode as
-/// `validity`.
+/// `validity`. The default `validity` is `ValidityMode.PERMISSIVE` and a
+/// provider is built strict, so with the default pass
+/// `provider.with_validity(ValidityMode.PERMISSIVE)`; a policy that differs is
+/// refused (`ut1_validity_mismatch`). No provider is used in place of a
+/// missing one.
 #[pyclass(module = "sidereon._sidereon", name = "GapFitOptions", frozen)]
 #[derive(Clone, Default)]
 pub struct PyGapFitOptions {

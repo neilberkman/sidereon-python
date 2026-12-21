@@ -1004,3 +1004,114 @@ def test_gap_fit_options_no_samples_can_be_fitted_with_raise(fit, validity, sour
             )
         assert refused.value.detail == {"kind": "gap_fit_options", "source": source}
         assert str(refused.value).startswith("orbit fit across gaps refused: ")
+
+
+_MODELS_WITH_FRAMES = {
+    "earth_phase_b": lambda: sidereon.ForceModelKind.earth_phase_b(4, 4),
+    "tide": lambda: sidereon.ForceModelKind.composite(
+        sidereon.ForceModelComponents(
+            two_body_mu_km3_s2=398600.4418, zonal_max_degree=6, solid_earth_tide=True
+        )
+    ),
+    "harmonics": lambda: sidereon.ForceModelKind.composite(
+        sidereon.ForceModelComponents(
+            two_body_mu_km3_s2=398600.4418,
+            spherical_harmonic_max_degree=4,
+            spherical_harmonic_max_order=4,
+        )
+    ),
+}
+
+
+def _provider_over_the_series():
+    """A provider as the constructor builds it, with the UT1 table of the library."""
+    return sidereon.PolarMotionSeriesEarthOrientationProvider(
+        [
+            sidereon.PolarMotionSample.from_radians(epoch_s, 1.0e-6, 2.0e-6)
+            for epoch_s in (757_000_000.0, 758_500_000.0)
+        ]
+    )
+
+
+def _fit_options(model, provider=None):
+    context = sidereon.PropagationContext()
+    if provider is not None:
+        context = context.with_polar_motion_provider(provider)
+    return sidereon.OrbitFitOptions(
+        force_model=_MODELS_WITH_FRAMES[model](), propagation_context=context
+    )
+
+
+@pytest.mark.parametrize("model", _MODELS_WITH_FRAMES)
+def test_default_gap_fit_needs_the_callers_frames(model):
+    # No provider is supplied for the caller, so there is no UT1 mode to differ.
+    gap_fit = sidereon.GapFitOptions(fit=_fit_options(model))
+    assert gap_fit.validity == _PERMISSIVE
+    with pytest.raises(sidereon.SatelliteEventError) as refused:
+        sidereon.sp3_orbit_events(
+            _g03_sp3_products(), sidereon.Sp3OrbitEventOptions(gap_fit=gap_fit)
+        )
+    source = refused.value.detail["source"]
+    assert source["kind"] == "propagation"
+    assert "body-fixed frame provider" in source["source"]["message"]
+
+
+def _g03_timeline(products, model, provider, **validity):
+    gap_fit = sidereon.GapFitOptions(fit=_fit_options(model, provider), **validity)
+    return sidereon.sp3_orbit_events(
+        products,
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]), gap_fit=gap_fit
+        ),
+    ).timeline("G03")
+
+
+@pytest.mark.parametrize("model", _MODELS_WITH_FRAMES)
+def test_default_gap_fit_follows_the_mode_of_the_callers_frames(model):
+    # The options are checked with or without a gap; one day has none to fit.
+    products = _g03_sp3_products()[:1]
+    provider = _provider_over_the_series()
+
+    with pytest.raises(sidereon.SatelliteEventError) as refused:
+        _g03_timeline(products, model, provider)
+    assert refused.value.detail["source"] == {
+        "kind": "ut1_validity_mismatch",
+        "fit": _PERMISSIVE,
+        "provider": "propagation",
+        "provider_mode": _STRICT,
+    }
+
+    _g03_timeline(products, model, provider.with_validity(_PERMISSIVE))
+    _g03_timeline(products, model, provider, validity=_STRICT)
+
+
+def test_default_gap_fit_with_permissive_frames_tests_the_gap():
+    timeline = _g03_timeline(
+        _g03_sp3_products(),
+        "earth_phase_b",
+        _provider_over_the_series().with_validity(_PERMISSIVE),
+    )
+    assert timeline.untested
+    assert all(
+        span.reason == sidereon.UntestedReason.RUN_END for span in timeline.untested
+    )
+    assert [event.kind for event in timeline.events] == [
+        sidereon.SatelliteEventKind.MANEUVER
+    ]
+
+
+@pytest.mark.parametrize("mode", [_STRICT, _PERMISSIVE], ids=["strict", "permissive"])
+def test_ecef_fit_built_in_orientation_follows_the_mode(mode):
+    # `orientation_provider` is omitted: the built-in one takes the mode, and
+    # the caller's provider in the propagation context has it too.
+    context = sidereon.PropagationContext().with_polar_motion_provider(
+        _provider_over_the_series().with_validity(mode)
+    )
+    report, degraded = sidereon.fit_sp3_ecef_precise_orbit_with_validity(
+        _g03_sp3_products()[0],
+        "G03",
+        sidereon.OrbitFitOptions(propagation_context=context),
+        mode=mode,
+    )
+    assert degraded is None
+    assert [fit.satellite for fit in report.fits] == ["G03"]
