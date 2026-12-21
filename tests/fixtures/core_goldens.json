@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "f0fe72d92fd0541c867093e6a074befef2382126",
+  "core_revision": "fbb7ffc5ea30b92f75053e7d779f8ed791d51e69",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
@@ -1274,17 +1274,17 @@
           "position": [
             [
               "0xbd323ae67cff347f",
-              "0xbd075ca83cfbcf8c",
+              "0xbd075ca83d038aa8",
               "0xbce4f9003c286fee"
             ],
             [
               "0x3d6131ecf259ff94",
-              "0x3d35215ca93b54f2",
+              "0x3d35215ca941f553",
               "0x3d13c3cffc3fd92a"
             ],
             [
               "0x3d2f764184f22c5d",
-              "0x3d035903407d428f",
+              "0x3d03590340835593",
               "0x3ce218f48d7d7222"
             ]
           ],
@@ -1311,47 +1311,47 @@
       "sourced_drag": {
         "parameters": [],
         "acceleration": [
-          "0x3d9c57dd427c7386",
-          "0xbdcab60b7b4f4b5a",
-          "0xbd98752f7955b7b7"
+          "0x3d9c57dd427c7388",
+          "0xbdcab60b7b4f4b5c",
+          "0xbd98752f7955b7b8"
         ],
         "acceleration_with_parameters": [
-          "0x3d9c57dd427c7386",
-          "0xbdcab60b7b4f4b5a",
-          "0xbd98752f7955b7b7"
+          "0x3d9c57dd427c7388",
+          "0xbdcab60b7b4f4b5c",
+          "0xbd98752f7955b7b8"
         ],
         "partials": {
           "position": [
             [
               "0xbd36a889fa694ba1",
-              "0xbd0bda41eeea4c72",
+              "0xbd0bda41eee931b8",
               "0xbce318de1265fb85"
             ],
             [
               "0x3d655f169c56787f",
-              "0x3d392c49807ffb6f",
+              "0x3d392c49807ee0b4",
               "0x3d11ff54627f1c2c"
             ],
             [
               "0x3d338d5d35e54d2f",
-              "0x3d070cbed5bef32a",
+              "0x3d070cbed5be65cc",
               "0x3ce07ab32b178e05"
             ]
           ],
           "velocity": [
             [
               "0xbd9f182cf8fc3f8a",
-              "0x3d6f797fd8cac5b7",
+              "0x3d6f797fd8c2c01b",
               "0x3d3cd1c436c26f55"
             ],
             [
-              "0x3d6f797fd90af29b",
+              "0x3d6f797fd8cac5b7",
               "0xbdae1e0d3d116dad",
-              "0xbd6b28ed6c8d298b"
+              "0xbd6b28ed6ccd566f"
             ],
             [
               "0x3d3cd1c437029c39",
-              "0xbd6b28ed6cd55c0c",
+              "0xbd6b28ed6ccd566f",
               "0xbd9ef60f286cedf5"
             ]
           ]
@@ -3874,9 +3874,9 @@
     },
     "araim": {
       "conservative": {
-        "hpl_m": "0x4057f8ae26c7ce67",
-        "vpl_m": "0x405608632ffc93e8",
-        "emt_m": "0x403f0dd2e2d1807b",
+        "hpl_m": "0x4057f7e84972a139",
+        "vpl_m": "0x405607e56742d5d0",
+        "emt_m": "0x403f0dd2e2d27400",
         "p_unmonitored": "0x3e628516b31fefb8",
         "available": true,
         "mode_statuses": [
@@ -3898,7 +3898,7 @@
       "capped_default": {
         "hpl_m": "0x7ff0000000000000",
         "vpl_m": "0x7ff0000000000000",
-        "emt_m": "0x3cb0000000000000",
+        "emt_m": "0x0000000000000000",
         "p_unmonitored": "0x3f33a89605670f4c",
         "available": false,
         "mode_statuses": [
@@ -3906,9 +3906,9 @@
         ]
       },
       "maast_automatic": {
-        "hpl_m": "0x4057f8ae26c7ce67",
-        "vpl_m": "0x405608632ffc93e8",
-        "emt_m": "0x403f0dd2e2d1807b",
+        "hpl_m": "0x4057f7e84972a139",
+        "vpl_m": "0x405607e56742d5d0",
+        "emt_m": "0x403f0dd2e2d27400",
         "p_unmonitored": "0x3e628516b31fefb8",
         "available": true,
         "mode_statuses": [
@@ -3928,10 +3928,10 @@
         ]
       },
       "add_first_pass": {
-        "hpl_m": "0x4057f7e84972a288",
-        "vpl_m": "0x405607e56742d714",
-        "emt_m": "0x403f0dd2e2d27599",
-        "p_unmonitored": "0x3e628516b31ff400",
+        "hpl_m": "0x4057f7e84972a138",
+        "vpl_m": "0x405607e56742d5d1",
+        "emt_m": "0x403f0dd2e2d27400",
+        "p_unmonitored": "0x3e628516b31fefb8",
         "available": true,
         "mode_statuses": [
           "monitored",
@@ -3956,7 +3956,22 @@
         "monitored",
         "monitored",
         "monitored",
-        "monitored"
+        "monitored",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable",
+        "unmonitorable"
       ]
     },
     "chi2": {
@@ -60383,8 +60398,8 @@
         "wet": "0x401233beaf22117c"
       },
       "tropo_vmf1": {
-        "dry": "0x4011fcc936b73909",
-        "wet": "0x4012372f82ec76fe"
+        "dry": "0x4011fcc936b805c8",
+        "wet": "0x4012372f82ebabd5"
       },
       "tropo_slant_m": "0x4025cecc5a9e89ee",
       "ionex_rtklib": {
@@ -60612,25 +60627,25 @@
       ],
       "batch_neq": [
         {
-          "range_m": "0x41780d0166e4fd98",
+          "range_m": "0x41780d0166e4fd99",
           "geometric_range_m": "0x41780cff5a2339ca",
-          "troposphere_m": "0x403b77cd0e7e76e5",
+          "troposphere_m": "0x403b77cd0e8f9cef",
           "ionosphere_m": "0x4015513cb97694dc",
-          "total_m": "0x4040660e1e6e0e0e"
+          "total_m": "0x4040660e1e76a113"
         },
         {
           "range_m": "0x41764aae2c1cb6a6",
           "geometric_range_m": "0x41764aad96464f89",
-          "troposphere_m": "0x4016d61cc416f4a6",
+          "troposphere_m": "0x4016d61cc41710aa",
           "ionosphere_m": "0x400d3efa0687d380",
-          "total_m": "0x4022bacce3ad6f33"
+          "total_m": "0x4022bacce3ad7d35"
         },
         {
           "range_m": "0x4174a02a07aba41e",
           "geometric_range_m": "0x4174a029a9831177",
-          "troposphere_m": "0x400ac55bee6e4c2e",
+          "troposphere_m": "0x400ac55bee6e51bf",
           "ionosphere_m": "0x40044eed6518e355",
-          "total_m": "0x40178a24a9c397c2"
+          "total_m": "0x40178a24a9c39a8a"
         }
       ],
       "batch_ionex": [
@@ -62999,7 +63014,7 @@
         ],
         "troposphere_delays_m": [
           null,
-          "0x40207a1664357c1b",
+          "0x40207a16643639ab",
           null
         ],
         "ionosphere_delays_m": [
@@ -63038,7 +63053,7 @@
         ],
         "troposphere_delays_m": [
           null,
-          "0x40207a1664357c1b",
+          "0x40207a16643639ab",
           null
         ],
         "ionosphere_delays_m": [
@@ -63077,7 +63092,7 @@
         ],
         "troposphere_delays_m": [
           null,
-          "0x40207a1664357c1b",
+          "0x40207a16643639ab",
           null
         ],
         "ionosphere_delays_m": [
@@ -63155,7 +63170,7 @@
         ],
         "troposphere_delays_m": [
           null,
-          "0x40207a1664357c1b",
+          "0x40207a16643639ab",
           null
         ],
         "ionosphere_delays_m": [
@@ -63254,8 +63269,8 @@
       ],
       "mapping_epoch_unix_us": 1710072000000000,
       "vmf1": [
-        "0x400abcd0f2d8168f",
-        "0x400ae9c61592abec"
+        "0x400abcd0f2d8875c",
+        "0x400ae9c615924f27"
       ],
       "niell": [
         "0x400abee4df998cdc",
@@ -63415,16 +63430,16 @@
     "decay": {
       "time_to_decay_s": "0x408b558000000000",
       "reentry_position_km": [
-        "0x40a99b9a7907e652",
-        "0x40b5d38c40379814",
-        "0x3eec85c22cf5f0eb"
+        "0x40a99b9a7907e663",
+        "0x40b5d38c4037980b",
+        "0x3eec85c22cf611b5"
       ],
       "reentry_velocity_km_s": [
-        "0xc018c13a26022a49",
-        "0x400b6aa470338e48",
-        "0xbe93b8f7913401e3"
+        "0xc018c13a26020ca3",
+        "0x400b6aa470336d74",
+        "0xbe93b8f791354247"
       ],
-      "reentry_altitude_km": "0x4058f82cfc6c32a7"
+      "reentry_altitude_km": "0x4058f82cfc6c3189"
     },
     "predict_default": {
       "satellite": "G10",
