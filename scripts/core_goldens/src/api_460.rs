@@ -1088,6 +1088,27 @@ fn satellite_events_section(core: &Path) -> Value {
     short_gap_opts.gap_fit = Some(short_gap);
     let declined_gap = sp3_orbit_events(&products, &short_gap_opts).expect("declined gap");
 
+    let mut custom_gap_opts = Sp3OrbitEventOptions::default();
+    custom_gap_opts.satellites =
+        sidereon::satellite_events::SatelliteSelection::Satellites(vec![sat("G03")]);
+    let mut custom_gap = GapFitOptions::default();
+    custom_gap.fit.force_model = sidereon_core::astro::propagator::ForceModelKind::two_body();
+    custom_gap.fit.estimator = sidereon_core::orbit_determination::OrbitFitEstimator::TrustRegion;
+    custom_gap.fit.solver_options.gtol = 1.0e-10;
+    custom_gap.fit.solver_options.ftol = 1.0e-11;
+    custom_gap.fit.solver_options.xtol = 1.0e-9;
+    custom_gap.fit.solver_options.max_nfev = 40;
+    custom_gap.fit.integrator_options.method =
+        Some(sidereon_core::astro::propagator::IntegrationMethod::DormandPrince54);
+    custom_gap.fit.geometry_thresholds =
+        sidereon_core::geometry_quality::GeometryQualityThresholds {
+            cond_cutoff: 10.0,
+            gdop_cutoff: 0.5,
+        };
+    custom_gap.fit.min_ledger_samples = 4;
+    custom_gap_opts.gap_fit = Some(custom_gap);
+    let custom_gap_report = sp3_orbit_events(&products, &custom_gap_opts).expect("custom gap fit");
+
     let ultra_1800 = load_sp3(core, "IGS0OPSULT_20261311800_02D_15M_ORB_2245_0415.SP3");
     let ultra_0000 = load_sp3(core, "IGS0OPSULT_20261320000_02D_15M_ORB_2145_0415.SP3");
     let mut ultra_opts = Sp3OrbitEventOptions::default();
@@ -1167,6 +1188,9 @@ fn satellite_events_section(core: &Path) -> Value {
             "G05": timeline_json(orbit_report.timeline(sat("G05")).expect("G05")),
         },
         "sp3_orbit_declined_gap_g03": timeline_json(declined_gap.timeline(sat("G03")).expect("G03")),
+        "sp3_orbit_custom_gap_fit_g03": timeline_json(
+            custom_gap_report.timeline(sat("G03")).expect("G03"),
+        ),
         "ultra_disagreement": {
             "event_count": ultra_report.events().count(),
             "largest_separation_m": hex(ultra_largest),

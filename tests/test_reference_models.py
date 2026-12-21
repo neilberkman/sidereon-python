@@ -994,6 +994,132 @@ def test_araim_algorithms_and_detailed_statuses(goldens):
         )
     assert caught.value.detail["kind"] == "insufficient_geometry"
 
+    # Satellite row order invariance (up to floating-point matrix summation ULP).
+    rev_geom = s.AraimGeometry(
+        list(reversed(rows)), receiver, [s.GnssSystem.GPS, s.GnssSystem.GALILEO]
+    )
+    for alg in (s.AraimAlgorithm.CONSERVATIVE, s.AraimAlgorithm.ADD_FIRST_PASS):
+        fwd_res = s.araim_with_algorithm(geometry, ism, allocation, alg)
+        rev_res = s.araim_with_algorithm(rev_geom, ism, allocation, alg)
+        assert rev_res.available == fwd_res.available
+        assert len(rev_res.fault_modes) == len(fwd_res.fault_modes)
+        assert math.isclose(rev_res.hpl_m, fwd_res.hpl_m, rel_tol=1e-12, abs_tol=0.0)
+        assert math.isclose(rev_res.vpl_m, fwd_res.vpl_m, rel_tol=1e-12, abs_tol=0.0)
+        assert math.isclose(
+            rev_res.sigma_acc_h_m, fwd_res.sigma_acc_h_m, rel_tol=1e-12, abs_tol=0.0
+        )
+        assert math.isclose(
+            rev_res.sigma_acc_v_m, fwd_res.sigma_acc_v_m, rel_tol=1e-12, abs_tol=0.0
+        )
+        assert math.isclose(rev_res.emt_m, fwd_res.emt_m, rel_tol=1e-12, abs_tol=0.0)
+        assert math.isclose(
+            rev_res.p_unmonitored, fwd_res.p_unmonitored, rel_tol=1e-12, abs_tol=0.0
+        )
+
+    # Newly enforced ISM limits: range error, sigma ratio, bias, fault probability.
+    invalid_ism_cases = [
+        # sigma below 1e-30 m
+        s.Ism(
+            [
+                s.ConstellationIsm(
+                    s.GnssSystem.GPS,
+                    1.0e-4,
+                    s.SatelliteIsmModel(
+                        1.0e-31, 1.0e-31, 0.0, 1.0e-5, 1.0e-31, 1.0e-31
+                    ),
+                ),
+                s.ConstellationIsm(s.GnssSystem.GALILEO, 1.0e-4, sat_model),
+            ],
+            [],
+        ),
+        # sigma above 1e30 m
+        s.Ism(
+            [
+                s.ConstellationIsm(
+                    s.GnssSystem.GPS,
+                    1.0e-4,
+                    s.SatelliteIsmModel(1.0e31, 1.0, 0.0, 1.0e-5, 1.0e31, 1.0),
+                ),
+                s.ConstellationIsm(s.GnssSystem.GALILEO, 1.0e-4, sat_model),
+            ],
+            [],
+        ),
+        # geometry sigma ratio above 1e15
+        s.Ism(
+            [
+                s.ConstellationIsm(s.GnssSystem.GPS, 1.0e-4, sat_model),
+                s.ConstellationIsm(s.GnssSystem.GALILEO, 1.0e-4, sat_model),
+            ],
+            [s.SatelliteIsm("G01", 1.0e16, 0.5, 0.0, 1.0e-5, 1.0e16, 0.5)],
+        ),
+        # nominal bias above 1e30 m
+        s.Ism(
+            [
+                s.ConstellationIsm(
+                    s.GnssSystem.GPS,
+                    1.0e-4,
+                    s.SatelliteIsmModel(1.0, 0.5, 1.0e31, 1.0e-5, 1.0, 0.5),
+                ),
+                s.ConstellationIsm(s.GnssSystem.GALILEO, 1.0e-4, sat_model),
+            ],
+            [],
+        ),
+        # nonzero fault probability below 1e-100
+        s.Ism(
+            [
+                s.ConstellationIsm(
+                    s.GnssSystem.GPS,
+                    1.0e-120,
+                    sat_model,
+                ),
+                s.ConstellationIsm(s.GnssSystem.GALILEO, 1.0e-4, sat_model),
+            ],
+            [],
+        ),
+    ]
+    for bad_ism in invalid_ism_cases:
+        with pytest.raises(ValueError) as ism_err:
+            s.araim(geometry, bad_ism, allocation)
+        assert ism_err.value.detail == {"family": "AraimError", "kind": "invalid_ism"}
+    with pytest.raises(ValueError) as rel_err:
+        s.reliability_araim(geometry, invalid_ism_cases[0])
+    assert rel_err.value.detail == {"family": "AraimError", "kind": "invalid_ism"}
+
+    # Newly enforced allocation limits.
+    for bad_alloc in [
+        # both phmi_vert and phmi_hor zero
+        s.IntegrityAllocation(1.0e-7, 0.0, 0.0, 0.0, 0.0, 8.0e-8, 2, 1.0e-5),
+        # nonzero probability below 1e-100
+        s.IntegrityAllocation(
+            1.0e-7, 1.0e-120, 2.0e-9, 3.9e-6, 9.0e-8, 8.0e-8, 2, 1.0e-5
+        ),
+    ]:
+        with pytest.raises(ValueError) as alloc_err:
+            s.araim(geometry, ism, bad_alloc)
+        assert alloc_err.value.detail == {
+            "family": "AraimError",
+            "kind": "invalid_allocation",
+        }
+
+    # Zero pfa on an active axis is accepted when no fault modes are monitored.
+    zero_pfa_alloc = s.IntegrityAllocation(
+        1.0e-2, 9.0e-3, 1.0e-3, 0.0, 0.0, 5.0e-3, 0, 0.0
+    )
+    zero_pfa_res = s.araim(geometry, ism, zero_pfa_alloc)
+    assert math.isfinite(zero_pfa_res.hpl_m) and math.isfinite(zero_pfa_res.vpl_m)
+
+    # enumerate_fault_modes refuses invalid p_threshold_unmonitored.
+    for bad_thresh in (-1.0e-6, 1.0, float("nan"), 1.0e-120):
+        bad_enum_alloc = s.IntegrityAllocation(
+            1.0e-7, 9.8e-8, 2.0e-9, 3.9e-6, 9.0e-8, bad_thresh, 2, 1.0e-5
+        )
+        with pytest.raises(ValueError) as enum_err:
+            s.enumerate_fault_modes(geometry, ism, bad_enum_alloc)
+        assert enum_err.value.detail == {
+            "family": "AraimError",
+            "kind": "invalid_allocation",
+        }
+
 
 def test_chi2_accurate_and_cephes(goldens):
     fx = goldens["chi2"]

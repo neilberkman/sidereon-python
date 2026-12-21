@@ -721,3 +721,144 @@ def test_satellite_event_errors():
         "satellite": "G01",
         "quantity": "clock_step_s",
     }
+
+
+def test_gap_fit_orbit_fit_options_and_geometry_thresholds():
+    fx = _fx()
+    sp3_004, sp3_005, sp3_006 = _g03_sp3_products()
+
+    thresholds = sidereon.GeometryQualityThresholds(cond_cutoff=10.0, gdop_cutoff=0.5)
+    custom_fit = sidereon.OrbitFitOptions(
+        force_model=sidereon.ForceModelKind.two_body(),
+        integrator=sidereon.Integrator.DP54,
+        abs_tol=1.0e-9,
+        rel_tol=1.0e-12,
+        initial_step_s=60.0,
+        min_step_s=1.0e-6,
+        max_step_s=3600.0,
+        max_steps=1_000_000,
+        min_ledger_samples=4,
+        estimator=sidereon.OrbitFitEstimator.TRUST_REGION,
+        linear_solve=sidereon.TrustRegionSolve.NALGEBRA_LU,
+        method=sidereon.IntegrationMethod.DORMAND_PRINCE_54,
+        dense_output=False,
+        gtol=1.0e-10,
+        ftol=1.0e-11,
+        xtol=1.0e-9,
+        max_nfev=40,
+        geometry_thresholds=thresholds,
+        propagation_context=sidereon.PropagationContext(),
+    )
+    custom_gap = sidereon.GapFitOptions(fit=custom_fit)
+    assert custom_gap.fit.estimator == sidereon.OrbitFitEstimator.TRUST_REGION
+    assert custom_gap.fit.linear_solve == sidereon.TrustRegionSolve.NALGEBRA_LU
+    assert custom_gap.fit.min_ledger_samples == 4
+    assert custom_gap.fit.method == sidereon.IntegrationMethod.DORMAND_PRINCE_54
+    assert (
+        custom_gap.fit.gtol,
+        custom_gap.fit.ftol,
+        custom_gap.fit.xtol,
+        custom_gap.fit.max_nfev,
+    ) == (1.0e-10, 1.0e-11, 1.0e-9, 40)
+    assert custom_gap.fit.geometry_thresholds == thresholds
+
+    custom_report = sidereon.sp3_orbit_events(
+        [sp3_004, sp3_005, sp3_006],
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]),
+            gap_fit=custom_gap,
+        ),
+    )
+    _assert_timeline_bits(
+        custom_report.timeline("G03"), fx["sp3_orbit_custom_gap_fit_g03"]
+    )
+    default_timeline = sidereon.sp3_orbit_events(
+        [sp3_004, sp3_005, sp3_006],
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]),
+        ),
+    ).timeline("G03")
+    default_rms = default_timeline.events[0].evidence[0].rms_3d_m
+    assert custom_report.timeline("G03").events == []
+    assert any(
+        span.reason == sidereon.UntestedReason.FIT_FAILED
+        for span in custom_report.timeline("G03").untested
+    )
+
+    two_body_report = sidereon.sp3_orbit_events(
+        [sp3_004, sp3_005, sp3_006],
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]),
+            gap_fit=sidereon.GapFitOptions(
+                fit=sidereon.OrbitFitOptions(
+                    force_model=sidereon.ForceModelKind.two_body(),
+                )
+            ),
+        ),
+    )
+    two_body_rms = two_body_report.timeline("G03").events[0].evidence[0].rms_3d_m
+    assert two_body_rms != default_rms
+
+    # Valid tighter geometry thresholds are accepted; gap fit uses only fit_rms_3d_m.
+    threshold_only_report = sidereon.sp3_orbit_events(
+        [sp3_004, sp3_005, sp3_006],
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]),
+            gap_fit=sidereon.GapFitOptions(
+                fit=sidereon.OrbitFitOptions(geometry_thresholds=thresholds)
+            ),
+        ),
+    )
+    _assert_timeline_bits(threshold_only_report.timeline("G03"), fx["sp3_orbit"]["G03"])
+
+    # Invalid geometry thresholds on gap_fit.fit are refused with SatelliteEventError.
+    for bad in (float("nan"), float("inf"), float("-inf"), 0.0, -1.0):
+        bad_cond = sidereon.GapFitOptions(
+            fit=sidereon.OrbitFitOptions(
+                geometry_thresholds=sidereon.GeometryQualityThresholds(
+                    cond_cutoff=bad, gdop_cutoff=10.0
+                )
+            )
+        )
+        with pytest.raises(sidereon.SatelliteEventError) as cond_err:
+            sidereon.sp3_orbit_events(
+                [sp3_004], sidereon.Sp3OrbitEventOptions(gap_fit=bad_cond)
+            )
+        assert cond_err.value.detail == {
+            "kind": "invalid_option",
+            "field": "gap_fit.fit.geometry_thresholds.cond_cutoff",
+            "reason": "not a positive finite number",
+        }
+
+        bad_gdop = sidereon.GapFitOptions(
+            fit=sidereon.OrbitFitOptions(
+                geometry_thresholds=sidereon.GeometryQualityThresholds(
+                    cond_cutoff=1.0e8, gdop_cutoff=bad
+                )
+            )
+        )
+        with pytest.raises(sidereon.SatelliteEventError) as gdop_err:
+            sidereon.sp3_orbit_events(
+                [sp3_004], sidereon.Sp3OrbitEventOptions(gap_fit=bad_gdop)
+            )
+        assert gdop_err.value.detail == {
+            "kind": "invalid_option",
+            "field": "gap_fit.fit.geometry_thresholds.gdop_cutoff",
+            "reason": "not a positive finite number",
+        }
+
+    # Invalid fit option (min_ledger_samples=0) causes the gap fit to fail and
+    # record UntestedReason.FIT_FAILED.
+    failed_fit = sidereon.sp3_orbit_events(
+        [sp3_004, sp3_005, sp3_006],
+        sidereon.Sp3OrbitEventOptions(
+            satellites=sidereon.SatelliteSelection.satellites(["G03"]),
+            gap_fit=sidereon.GapFitOptions(
+                fit=sidereon.OrbitFitOptions(min_ledger_samples=0)
+            ),
+        ),
+    )
+    assert any(
+        span.reason == sidereon.UntestedReason.FIT_FAILED
+        for span in failed_fit.timeline("G03").untested
+    )

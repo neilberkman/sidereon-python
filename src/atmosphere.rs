@@ -10,12 +10,33 @@
 //! adds none.
 
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyDict, PyModule};
 use pyo3::Bound;
 
-use sidereon_core::astro::atmosphere::{nrlmsise00_with_lst, NrlmsiseInput};
+use sidereon_core::astro::atmosphere::{nrlmsise00_with_lst, AtmosphereError, NrlmsiseInput};
 
 use crate::to_solve_err;
+
+fn to_atmosphere_err(py: Python<'_>, err: AtmosphereError) -> PyErr {
+    let py_err = to_solve_err(err);
+    let detail = PyDict::new(py);
+    let _ = detail.set_item("family", "AtmosphereError");
+    match err {
+        AtmosphereError::MissingApArray => {
+            let _ = detail.set_item("kind", "missing_ap_array");
+        }
+        AtmosphereError::NonFiniteInput(field) => {
+            let _ = detail.set_item("kind", "non_finite_input");
+            let _ = detail.set_item("field", field);
+        }
+        AtmosphereError::OutOfDomain(field) => {
+            let _ = detail.set_item("kind", "out_of_domain");
+            let _ = detail.set_item("field", field);
+        }
+    }
+    let _ = py_err.value(py).setattr("detail", detail);
+    py_err
+}
 
 /// One NRLMSISE-00 neutral-atmosphere evaluation.
 #[pyclass(module = "sidereon._sidereon", name = "NeutralDensity")]
@@ -47,19 +68,29 @@ impl PyNeutralDensity {
     }
 }
 
-/// Evaluate NRLMSISE-00 neutral-atmosphere density and temperature.
+/// Evaluate NRLMSISE-00 neutral-atmosphere density and temperature (Picone et
+/// al., J. Geophys. Res., 2002; Hedin, J. Geophys. Res., 1987).
 ///
-/// `alt_km` is geodetic altitude, `g_lat_deg` / `g_long_deg` geodetic latitude
-/// and longitude, `doy` the day of year (1-366), `sec` seconds in the UT day,
-/// `f107` the previous-day F10.7 flux, `f107a` the centered 81-day F10.7
-/// average, and `ap` the daily magnetic Ap index. Local solar time defaults to
-/// the core-derived value (`sec/3600 + g_long/15`) when `lst` is omitted; pass
-/// `lst` to override it. The model runs with its default switch configuration
-/// (metric output).
+/// `alt_km` is geodetic altitude in `[0, 1000]` km, `g_lat_deg` geodetic
+/// latitude in `[-90, 90]` degrees, `g_long_deg` geodetic longitude (finite),
+/// `doy` the day of year in `1..=366`, `sec` finite seconds in the UT day,
+/// `f107` the previous-day F10.7 flux (`>= 0`, finite), `f107a` the centered
+/// 81-day F10.7 average (`>= 0`, finite), and `ap` the daily magnetic Ap index
+/// (`>= 0`, finite). Local solar time defaults to the core-derived value when
+/// `lst` is omitted; pass a finite `lst` to override it. The model runs with
+/// its default daily-Ap switch configuration (metric output; 3-hour Ap-history
+/// mode is not selectable here).
+///
+/// Inputs outside these limits, non-finite inputs, or evaluations producing a
+/// negative density or non-positive temperature raise `SolveError` with
+/// structured `AtmosphereError` `detail` (`"out_of_domain"`,
+/// `"non_finite_input"`, or `"missing_ap_array"`, plus `"field"` when
+/// applicable).
 #[pyfunction]
 #[pyo3(signature = (g_lat_deg, g_long_deg, alt_km, year, doy, sec, f107, f107a, ap, lst=None))]
 #[allow(clippy::too_many_arguments)]
 fn atmosphere_density(
+    py: Python<'_>,
     g_lat_deg: f64,
     g_long_deg: f64,
     alt_km: f64,
@@ -86,7 +117,7 @@ fn atmosphere_density(
         ap,
         ap_array: None,
     };
-    let output = nrlmsise00_with_lst(&input, lst).map_err(to_solve_err)?;
+    let output = nrlmsise00_with_lst(&input, lst).map_err(|err| to_atmosphere_err(py, err))?;
     Ok(PyNeutralDensity {
         density_kg_m3: output.density(),
         temperature_k: output.temperature_alt(),
@@ -97,4 +128,78 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNeutralDensity>()?;
     m.add_function(wrap_pyfunction!(atmosphere_density, m)?)?;
     Ok(())
+}
+
+#[cfg(all(test, feature = "test-harness"))]
+mod error_detail_tests {
+    use super::*;
+
+    #[test]
+    fn atmosphere_error_maps_all_variants_with_structured_detail() {
+        Python::with_gil(|py| {
+            let missing = to_atmosphere_err(py, AtmosphereError::MissingApArray);
+            assert!(missing.is_instance_of::<crate::SolveError>(py));
+            let detail = missing
+                .value(py)
+                .getattr("detail")
+                .expect("detail attribute");
+            assert_eq!(
+                detail
+                    .get_item("family")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "AtmosphereError"
+            );
+            assert_eq!(
+                detail
+                    .get_item("kind")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "missing_ap_array"
+            );
+
+            let out = to_atmosphere_err(py, AtmosphereError::OutOfDomain("doy"));
+            let out_detail = out.value(py).getattr("detail").expect("detail attribute");
+            assert_eq!(
+                out_detail
+                    .get_item("kind")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "out_of_domain"
+            );
+            assert_eq!(
+                out_detail
+                    .get_item("field")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "doy"
+            );
+
+            let non_finite = to_atmosphere_err(py, AtmosphereError::NonFiniteInput("g_lat"));
+            let nf_detail = non_finite
+                .value(py)
+                .getattr("detail")
+                .expect("detail attribute");
+            assert_eq!(
+                nf_detail
+                    .get_item("kind")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "non_finite_input"
+            );
+            assert_eq!(
+                nf_detail
+                    .get_item("field")
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "g_lat"
+            );
+        });
+    }
 }

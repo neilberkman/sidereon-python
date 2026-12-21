@@ -14,12 +14,8 @@ use sidereon_core::quality::{
     RangeReliabilityRow, ReliabilityOptions, ReliabilityReport, ReliabilitySummary,
 };
 
-use crate::araim::{PyAraimGeometry, PyIsm};
+use crate::araim::{to_araim_err, PyAraimGeometry, PyIsm};
 use crate::quality_err;
-
-fn to_value_err<E: std::fmt::Display>(err: E) -> PyErr {
-    PyValueError::new_err(err.to_string())
-}
 
 /// Baarda w-test detection constants.
 #[pyclass(module = "sidereon._sidereon", name = "WtestNoncentrality")]
@@ -402,6 +398,11 @@ fn reliability_design(
 }
 
 /// Compute reliability for ARAIM geometry and an integrity support model.
+///
+/// Enforces the ARAIM ISM range-error (`[1e-30, 1e30]` m, sigma ratio at most
+/// `1e15`), nominal bias (`[0, 1e30]` m), and fault-probability (`0` or
+/// `[1e-100, 1)`) limits, raising `ValueError` with structured `AraimError`
+/// `detail` on invalid inputs.
 #[pyfunction]
 #[pyo3(signature = (geometry, ism, options=None))]
 fn reliability_araim(
@@ -412,7 +413,7 @@ fn reliability_araim(
     let options = PyReliabilityOptions::inner_or_default(options);
     core_reliability_araim(&geometry.inner, &ism.inner, &options)
         .map(Into::into)
-        .map_err(to_value_err)
+        .map_err(to_araim_err)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
