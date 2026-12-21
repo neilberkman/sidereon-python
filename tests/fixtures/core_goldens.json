@@ -63622,6 +63622,60 @@
           "0x3feedc1f25322d42"
         ]
       }
+    },
+    "continuity_speed_bound": {
+      "bound_m_s": "0x40ac4b93b9eb4a80",
+      "pairs_checked": 25920,
+      "every_pair_defects": 25920,
+      "defects": [
+        {
+          "satellite": "R20",
+          "from_j2000_s": "0x41c3434b22000000",
+          "to_j2000_s": "0x41c3434bb8000000",
+          "implied_speed_m_s": "0x40ac4be8ce4034fe",
+          "bound_m_s": "0x40ac4b93b9eb4a80"
+        },
+        {
+          "satellite": "R20",
+          "from_j2000_s": "0x41c3434bb8000000",
+          "to_j2000_s": "0x41c3434c4e000000",
+          "implied_speed_m_s": "0x40ac4c75296dfac6",
+          "bound_m_s": "0x40ac4b93b9eb4a80"
+        },
+        {
+          "satellite": "R20",
+          "from_j2000_s": "0x41c3439ad2000000",
+          "to_j2000_s": "0x41c3439b68000000",
+          "implied_speed_m_s": "0x40ac4ca1ff5e10f7",
+          "bound_m_s": "0x40ac4b93b9eb4a80"
+        }
+      ],
+      "window": [
+        "0x41c3434b22000000",
+        "0x41c3434bb8000000"
+      ],
+      "explicit_decision": "refuse",
+      "class_decision": "accept",
+      "refusals": {
+        "nan": {
+          "field": "speed_bound",
+          "value": "NaN",
+          "reason": "NotFinite",
+          "message": "continuity speed_bound NaN is refused: it is not finite"
+        },
+        "infinity": {
+          "field": "speed_bound",
+          "value": "inf",
+          "reason": "NotFinite",
+          "message": "continuity speed_bound inf is refused: it is not finite"
+        },
+        "negative": {
+          "field": "speed_bound",
+          "value": "-1.0",
+          "reason": "Negative",
+          "message": "continuity speed_bound -1 is refused: it is negative"
+        }
+      }
     }
   }
 }

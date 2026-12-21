@@ -344,7 +344,8 @@ The Python package mirrors the full breadth of the engine.
   and 21 in little- and big-endian files, uniform satellite-state sampling across broadcast and
   precise sources with batched multi-satellite interpolation, configurable
   SP3 gap policy (`gap_threshold_factor`) and window-scoped continuity
-  verification (`check_continuity` and `continuity_verdict`), scale-aware time
+  verification (`check_continuity` and `continuity_verdict`, with an
+  orbit-class or explicit `max_speed_m_s` speed bound), scale-aware time
   (UTC/TAI/TT/TDB/UT1 and the GNSS system times) with leap-second handling,
   ISO 8601 / RFC 3339 parsing and formatting (`Iso8601DateTime`,
   `ClockInstant.parse_iso8601`, `ClockInstant.from_datetime`,

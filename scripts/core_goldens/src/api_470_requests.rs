@@ -2,9 +2,10 @@
 //! the single IONEX queries, the media of the emission batch, the SPP
 //! validation gates, the ZWD troposphere model, explicit integrators and force
 //! models in covariance transport and decay, and the default light time of the
-//! observable predictions, and the IMU error model of the inertial filter.
-//! Each case uses values that are not the defaults, so a field that is dropped
-//! or replaced before the engine call changes the bits.
+//! observable predictions, the IMU error model of the inertial filter, and an
+//! explicit SP3 continuity speed bound. Each case uses values that are not the
+//! defaults, so a field that is dropped or replaced before the engine call
+//! changes the bits.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -38,7 +39,10 @@ use sidereon_core::atmosphere::{
     ionex_slant_delay, ionex_slant_delay_with_policy, GalileoNequickCoeffs, Ionex,
     IonexCoveragePolicy, IonexSlantPolicy, IonoModel, KlobucharParams,
 };
-use sidereon_core::ephemeris::{BroadcastEphemeris, Sp3};
+use sidereon_core::ephemeris::{
+    check_continuity, BroadcastEphemeris, ContinuityDefect, ContinuityOptions, EpochWindow,
+    OrbitClass, Sp3, SpeedBound, StencilExtent, WindowContinuityDecision,
+};
 use sidereon_core::fusion::{
     ErrorStateLayout, FusionUpdate, GnssFixMeasurement, InertialFilter, InertialFilterConfig,
     InsFilterState,
@@ -73,6 +77,7 @@ pub fn section(core: &Path, fixtures: &Path, sp3: &Sp3, trace: &Trace) -> Value 
         "predict_default": predict_default(core),
         "orbit_fit": orbit_fit(core, fixtures),
         "imu_model": imu_model(),
+        "continuity_speed_bound": continuity_speed_bound(core),
     })
 }
 
@@ -811,5 +816,106 @@ fn imu_model() -> Value {
         "gyro_scale_misalignment": hexes(&calibration.gyro_scale_misalignment.concat()),
         "calibrated": block(&update, &state),
         "default": block(&default_update, &default_state),
+    })
+}
+
+/// SP3 continuity with an explicit earth-fixed speed bound on the daily
+/// CODE MGEX product, residual check off. The bound is the fourth-largest
+/// implied speed of any adjacent pair, so the gate flags the three fastest
+/// pairs, where the GNSS MEO class bound flags none and the window around the
+/// first flagged pair is accepted. Non-finite and negative bounds give the
+/// engine's `ContinuityOptionsError`.
+fn continuity_speed_bound(core: &Path) -> Value {
+    let product = Sp3::parse(
+        &std::fs::read(core.join("sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"))
+            .expect("read SP3 fixture"),
+    )
+    .expect("parse SP3 fixture");
+    let samples = product.precise_ephemeris_samples();
+    let run = |bound: SpeedBound| {
+        check_continuity(
+            &samples,
+            &ContinuityOptions::new(Some(bound), None).expect("continuity options"),
+        )
+        .expect("continuity check")
+    };
+    let speed_defects = |defects: &[ContinuityDefect]| -> Vec<(String, f64, f64, f64, f64)> {
+        defects
+            .iter()
+            .filter_map(|defect| match defect {
+                ContinuityDefect::SpeedBound {
+                    sat,
+                    from_j2000_s,
+                    to_j2000_s,
+                    implied_speed_m_s,
+                    bound_m_s,
+                    ..
+                } => Some((
+                    sat.to_string(),
+                    *from_j2000_s,
+                    *to_j2000_s,
+                    *implied_speed_m_s,
+                    *bound_m_s,
+                )),
+                _ => None,
+            })
+            .collect()
+    };
+    let every_pair = run(SpeedBound::ExplicitMaxSpeed(0.0));
+    let mut speeds: Vec<f64> = speed_defects(&every_pair.defects)
+        .into_iter()
+        .map(|defect| defect.3)
+        .collect();
+    speeds.sort_by(|a, b| b.total_cmp(a));
+    let bound_m_s = speeds[3];
+    let explicit = run(SpeedBound::ExplicitMaxSpeed(bound_m_s));
+    let class = run(SpeedBound::OrbitClass(OrbitClass::MeoGnss));
+    let flagged = speed_defects(&explicit.defects);
+    assert_eq!(flagged.len(), explicit.defects.len(), "speed findings only");
+    assert!(class.defects.is_empty(), "the class bound flags no pair");
+    let stencil = StencilExtent::for_sp3(&product).expect("stencil");
+    let window = EpochWindow::new(flagged[0].1, flagged[0].2).expect("window");
+    let decision = |decision: WindowContinuityDecision| match decision {
+        WindowContinuityDecision::Accept => "accept",
+        WindowContinuityDecision::Refuse => "refuse",
+    };
+    let explicit_decision = decision(explicit.verdict_for_window(window, stencil).decision);
+    let class_decision = decision(class.verdict_for_window(window, stencil).decision);
+    assert_ne!(
+        explicit_decision, class_decision,
+        "the bound changes the verdict"
+    );
+    let refusal = |value: f64| {
+        let error = ContinuityOptions::new(Some(SpeedBound::ExplicitMaxSpeed(value)), None)
+            .expect_err("refused speed bound");
+        json!({
+            "field": error.field,
+            "value": format!("{:?}", error.value),
+            "reason": format!("{:?}", error.reason),
+            "message": error.to_string(),
+        })
+    };
+    json!({
+        "bound_m_s": hex(bound_m_s),
+        "pairs_checked": explicit.pairs_checked,
+        "every_pair_defects": every_pair.defects.len(),
+        "defects": flagged
+            .iter()
+            .map(|(satellite, from_s, to_s, speed_m_s, bound)| json!({
+                "satellite": satellite,
+                "from_j2000_s": hex(*from_s),
+                "to_j2000_s": hex(*to_s),
+                "implied_speed_m_s": hex(*speed_m_s),
+                "bound_m_s": hex(*bound),
+            }))
+            .collect::<Vec<_>>(),
+        "window": [hex(flagged[0].1), hex(flagged[0].2)],
+        "explicit_decision": explicit_decision,
+        "class_decision": class_decision,
+        "refusals": {
+            "nan": refusal(f64::NAN),
+            "infinity": refusal(f64::INFINITY),
+            "negative": refusal(-1.0),
+        },
     })
 }

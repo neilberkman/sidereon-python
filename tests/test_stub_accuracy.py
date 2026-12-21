@@ -164,6 +164,7 @@ def test_engine_option_constructor_parameters_match_stubs():
         "OrbitFitOptions",
         "QpOptions",
         "RelposOptions",
+        "Sp3ContinuityOptions",
         "SppPlacementOptions",
         "TcaCatalogScreeningOptions",
         "ZwdEpoch",
@@ -196,6 +197,7 @@ def test_request_field_method_parameters_match_stubs():
         "IonexSelection": {"slant_delay", "slant_delay_at_instant"},
         "ForceModelKind": {"two_body_j2"},
         "TropoModel": {"saastamoinen", "zwd_altitude_scaled"},
+        "Sp3": {"check_continuity", "continuity_verdict"},
     }
     checked = set()
     for node in _stub_module().body:
