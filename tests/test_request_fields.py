@@ -954,3 +954,93 @@ def test_cuc_p_field_takes_and_checks_the_agency_reserved_bits():
     assert refused.value.detail["field"] == "agency_reserved_bits"
     assert sidereon.TimeScale.TCG.abbrev == "TCG"
     assert sidereon.TimeScale.TCB.abbrev == "TCB"
+
+
+# --- inertial filter IMU error model -------------------------------------------
+
+WGS84_A_M = 6_378_137.0
+
+
+def _hex_matrix(values):
+    return np.array([hex_to_f64(value) for value in values]).reshape(3, 3)
+
+
+def _run_imu_model_filter(**config_kwargs):
+    state = sidereon.InsFilterState.from_diagonal(
+        sidereon.NavState(0.0, [WGS84_A_M, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        sidereon.ErrorStateLayout.FIFTEEN,
+        [1.0] * 15,
+    )
+    config = sidereon.InertialFilterConfig(sidereon.ImuSpec.mems(), **config_kwargs)
+    filter_ = sidereon.InertialFilter.with_config(state, config)
+    for t_j2000_s in (0.1, 0.2, 0.3, 0.4):
+        filter_.propagate(
+            sidereon.ImuSample.rate(
+                t_j2000_s, [9.79, 0.02, -0.01], [1.0e-3, -2.0e-3, 5.0e-4]
+            )
+        )
+    fix = sidereon.GnssFixMeasurement.position_velocity(
+        0.4,
+        [WGS84_A_M + 1.0, 2.0, -3.0],
+        [0.4, -0.2, 0.1],
+        np.eye(6, dtype=np.float64),
+        8,
+    )
+    return filter_.update_loose(fix), filter_.state
+
+
+def _assert_filter_matches(update, state, expected):
+    assert update.applied is expected["applied"]
+    assert update.rows == expected["rows"]
+    _assert_bits(update.nis, expected["nis"])
+    nominal = state.nominal
+    _assert_array_bits(nominal.position_ecef_m, expected["position_ecef_m"])
+    _assert_array_bits(nominal.velocity_ecef_mps, expected["velocity_ecef_mps"])
+    _assert_array_bits(nominal.attitude_body_to_ecef, expected["attitude_body_to_ecef"])
+    _assert_array_bits(nominal.accel_bias_mps2, expected["accel_bias_mps2"])
+    _assert_array_bits(nominal.gyro_bias_rps, expected["gyro_bias_rps"])
+    _assert_array_bits(np.diag(state.covariance), expected["covariance_diagonal"])
+
+
+def test_inertial_filter_config_takes_the_imu_error_model():
+    g = _golden("imu_model")
+    model = sidereon.ImuErrorModel(
+        bias=sidereon.ImuBias(
+            accel_mps2=[hex_to_f64(value) for value in g["bias_accel_mps2"]],
+            gyro_rps=[hex_to_f64(value) for value in g["bias_gyro_rps"]],
+        ),
+        calibration=sidereon.ImuCalibration(
+            accel_scale_misalignment=_hex_matrix(g["accel_scale_misalignment"]),
+            gyro_scale_misalignment=_hex_matrix(g["gyro_scale_misalignment"]),
+        ),
+    )
+    config = sidereon.InertialFilterConfig(sidereon.ImuSpec.mems(), imu_model=model)
+    _assert_array_bits(config.imu_model.bias.accel_mps2, g["bias_accel_mps2"])
+    _assert_array_bits(config.imu_model.bias.gyro_rps, g["bias_gyro_rps"])
+    _assert_array_bits(
+        config.imu_model.calibration.accel_scale_misalignment,
+        g["accel_scale_misalignment"],
+    )
+    _assert_array_bits(
+        config.imu_model.calibration.gyro_scale_misalignment,
+        g["gyro_scale_misalignment"],
+    )
+
+    update, state = _run_imu_model_filter(imu_model=model)
+    _assert_filter_matches(update, state, g["calibrated"])
+
+    # Omitted or given as the default model, the filter runs the zero bias and
+    # identity calibration, as the engine's `InertialFilterConfig::new` does.
+    omitted = sidereon.InertialFilterConfig(sidereon.ImuSpec.mems())
+    assert list(omitted.imu_model.bias.accel_mps2) == [0.0, 0.0, 0.0]
+    assert list(omitted.imu_model.bias.gyro_rps) == [0.0, 0.0, 0.0]
+    assert np.array_equal(
+        omitted.imu_model.calibration.accel_scale_misalignment, np.zeros((3, 3))
+    )
+    for kwargs in ({}, {"imu_model": sidereon.ImuErrorModel()}):
+        default_update, default_state = _run_imu_model_filter(**kwargs)
+        _assert_filter_matches(default_update, default_state, g["default"])
+    assert g["calibrated"]["position_ecef_m"] != g["default"]["position_ecef_m"]
+
+    with pytest.raises(TypeError):
+        sidereon.InertialFilterConfig(sidereon.ImuSpec.mems(), imu_model=model.bias)

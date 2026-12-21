@@ -63482,6 +63482,146 @@
         "ledger_rms_3d_m": "0x4061756052c563c0"
       },
       "context_error": "satellite G01 propagation failed: Force model failure: Sun/Moon: DE ephemeris does not cover TDB epoch 830814351.1854742 s from J2000"
+    },
+    "imu_model": {
+      "bias_accel_mps2": [
+        "0x3f889374bc6a7efa",
+        "0xbf95810624dd2f1b",
+        "0x3fa16872b020c49c"
+      ],
+      "bias_gyro_rps": [
+        "0x3f23a92a30553261",
+        "0xbf30624dd2f1a9fc",
+        "0x3f36f0068db8bac7"
+      ],
+      "accel_scale_misalignment": [
+        "0x3f1f75104d551d69",
+        "0x3f2a36e2eb1c432d",
+        "0xbf1a36e2eb1c432d",
+        "0x3f33a92a30553261",
+        "0xbf2cd5f99c38b04b",
+        "0x3f1a36e2eb1c432d",
+        "0xbf2a36e2eb1c432d",
+        "0x3f1a36e2eb1c432d",
+        "0x3f34f8b588e368f1"
+      ],
+      "gyro_scale_misalignment": [
+        "0xbf0a36e2eb1c432d",
+        "0x3f1a36e2eb1c432d",
+        "0x3ef4f8b588e368f1",
+        "0xbf1a36e2eb1c432d",
+        "0x3f0f75104d551d69",
+        "0xbeff75104d551d69",
+        "0x3f04f8b588e368f1",
+        "0x3ef4f8b588e368f1",
+        "0xbf12599ed7c6fbd2"
+      ],
+      "calibrated": {
+        "applied": true,
+        "nis": "0x401b6e20b9629a79",
+        "rows": 6,
+        "position_ecef_m": [
+          "0x415854a663b1050c",
+          "0x3ff0564609a5c109",
+          "0xbff8cf311fb4c480"
+        ],
+        "velocity_ecef_mps": [
+          "0x3fd368f305be17ea",
+          "0x3f72ccbd67e901ca",
+          "0xbfc8912d978601e9"
+        ],
+        "attitude_body_to_ecef": [
+          "0x3fefe6f0e2801685",
+          "0x3fb01ee15d69766f",
+          "0xbfa7b3f147fa3c43",
+          "0xbfb01b8cea7ac729",
+          "0x3fefefbdbc726316",
+          "0x3f64ef081fb4e773",
+          "0x3fa7bcfda9557e5c",
+          "0x3f37f0f197e36d70",
+          "0x3feff730a14da1af"
+        ],
+        "accel_bias_mps2": [
+          "0xbfb2f69872ead60d",
+          "0x3f6cc3e6f98a121f",
+          "0xbf4a6432f16c8ea2"
+        ],
+        "gyro_bias_rps": [
+          "0x3f15613aa24c1638",
+          "0xbfb64b9387b6e822",
+          "0xbfb093912255f6dc"
+        ],
+        "covariance_diagonal": [
+          "0x3fe09d905b48478c",
+          "0x3fe0a3d9368d4477",
+          "0x3fe0a3d9355e0091",
+          "0x3fe093b2a45b3454",
+          "0x3feda135c7f50cf0",
+          "0x3feda134c74b7422",
+          "0x3ff28f3390f03e1d",
+          "0x3fc615e265193e23",
+          "0x3fc615eaa4d447ee",
+          "0x3fed9fdd7fa53010",
+          "0x3fefb5a610f40e28",
+          "0x3fefb5a59e905101",
+          "0x3feffe2ba5a848aa",
+          "0x3feedc3f66eedc7c",
+          "0x3feedc3f811c8718"
+        ]
+      },
+      "default": {
+        "applied": true,
+        "nis": "0x401b6c2a84c47a34",
+        "rows": 6,
+        "position_ecef_m": [
+          "0x415854a663b1340f",
+          "0x3ff056397bdd40b6",
+          "0xbff8cf2df8e1ae70"
+        ],
+        "velocity_ecef_mps": [
+          "0x3fd38b37e4ba112c",
+          "0x3f72551337654285",
+          "0xbfc88ab7088eef87"
+        ],
+        "attitude_body_to_ecef": [
+          "0x3fefe91cd51c4dd0",
+          "0x3faf3cb9c62e942d",
+          "0xbfa611535292e137",
+          "0xbfaf388d706b2399",
+          "0x3feff0bcf481221f",
+          "0x3f60d41d2fa62603",
+          "0x3fa6173a62ffa995",
+          "0x3f42fed2bd51005c",
+          "0x3feff85ebc5bccec"
+        ],
+        "accel_bias_mps2": [
+          "0xbfb2bfb5dea78532",
+          "0x3f6c665c20edd4fb",
+          "0xbf47c2a6a3a6633c"
+        ],
+        "gyro_bias_rps": [
+          "0x3f2246114798234c",
+          "0xbfb62f3488fcd48a",
+          "0xbfb085107166e014"
+        ],
+        "covariance_diagonal": [
+          "0x3fe09d90507757cd",
+          "0x3fe0a3dd80db2464",
+          "0x3fe0a3dd816a44cd",
+          "0x3fe0939c08069e5c",
+          "0x3feda24fb35dbba0",
+          "0x3feda252f971ae2b",
+          "0x3ff28f4eeca58c33",
+          "0x3fc60b3868fed2d1",
+          "0x3fc60b180c0f80bf",
+          "0x3fed9fd99e67f70c",
+          "0x3fefb5d31da3623c",
+          "0x3fefb5d38bee6bfb",
+          "0x3feffe2da5154087",
+          "0x3feedc1f6c8aaa98",
+          "0x3feedc1f25322d42"
+        ]
+      }
     }
   }
 }

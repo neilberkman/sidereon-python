@@ -2,8 +2,9 @@
 //! the single IONEX queries, the media of the emission batch, the SPP
 //! validation gates, the ZWD troposphere model, explicit integrators and force
 //! models in covariance transport and decay, and the default light time of the
-//! observable predictions. Each case uses values that are not the defaults, so
-//! a field that is dropped or replaced before the engine call changes the bits.
+//! observable predictions, and the IMU error model of the inertial filter.
+//! Each case uses values that are not the defaults, so a field that is dropped
+//! or replaced before the engine call changes the bits.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -38,7 +39,14 @@ use sidereon_core::atmosphere::{
     IonexCoveragePolicy, IonexSlantPolicy, IonoModel, KlobucharParams,
 };
 use sidereon_core::ephemeris::{BroadcastEphemeris, Sp3};
+use sidereon_core::fusion::{
+    ErrorStateLayout, FusionUpdate, GnssFixMeasurement, InertialFilter, InertialFilterConfig,
+    InsFilterState,
+};
 use sidereon_core::geometry_quality::GeometryQualityThresholds;
+use sidereon_core::inertial::{
+    ImuBias, ImuCalibration, ImuErrorModel, ImuSample, ImuSpec, NavState,
+};
 use sidereon_core::observables::{
     emission_media_batch_at_j2000_s, predict, EmissionMediaBatch, EmissionMediaBatchOptions,
     ObservableIonosphereCorrection, ObservableMediaOptions, ObservableTroposphereCorrection,
@@ -64,6 +72,7 @@ pub fn section(core: &Path, fixtures: &Path, sp3: &Sp3, trace: &Trace) -> Value 
         "decay": decay(),
         "predict_default": predict_default(core),
         "orbit_fit": orbit_fit(core, fixtures),
+        "imu_model": imu_model(),
     })
 }
 
@@ -712,5 +721,95 @@ fn orbit_fit(core: &Path, fixtures: &Path) -> Value {
         "dp54": summary(&dp54),
         "thresholds": summary(&thresholds),
         "context_error": context_error.to_string(),
+    })
+}
+
+/// A loose EKF filter with a deterministic IMU bias and scale/misalignment
+/// calibration: `ImuSpec::mems()`, the unit 15-state filter at the WGS84
+/// equator, four rate samples at 0.1 s steps, then one position and velocity
+/// fix. The same steps with the default model give different bits.
+fn imu_model() -> Value {
+    const A_M: f64 = 6_378_137.0;
+    let bias = ImuBias {
+        accel_mps2: [0.012, -0.021, 0.034],
+        gyro_rps: [1.5e-4, -2.5e-4, 3.5e-4],
+    };
+    let calibration = ImuCalibration {
+        accel_scale_misalignment: [
+            [1.2e-4, 2.0e-4, -1.0e-4],
+            [3.0e-4, -2.2e-4, 1.0e-4],
+            [-2.0e-4, 1.0e-4, 3.2e-4],
+        ],
+        gyro_scale_misalignment: [
+            [-5.0e-5, 1.0e-4, 2.0e-5],
+            [-1.0e-4, 6.0e-5, -3.0e-5],
+            [4.0e-5, 2.0e-5, -7.0e-5],
+        ],
+    };
+    let model = ImuErrorModel { bias, calibration };
+    let run = |model: ImuErrorModel| {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let nav = NavState::new(0.0, [A_M, 0.0, 0.0], [0.0; 3], identity)
+            .and_then(|state| state.with_biases([0.0; 3], [0.0; 3]))
+            .expect("nav state");
+        let state = InsFilterState::from_diagonal(nav, ErrorStateLayout::Fifteen, &[1.0; 15])
+            .expect("filter state");
+        let mut config = InertialFilterConfig::new(ImuSpec::mems()).expect("filter config");
+        config.imu_model = model;
+        config.validate().expect("filter config");
+        let mut filter = InertialFilter::with_config(state, config).expect("filter");
+        for t_j2000_s in [0.1, 0.2, 0.3, 0.4] {
+            filter
+                .propagate(ImuSample::rate(
+                    t_j2000_s,
+                    [9.79, 0.02, -0.01],
+                    [1.0e-3, -2.0e-3, 5.0e-4],
+                ))
+                .expect("propagate");
+        }
+        let mut identity6 = vec![vec![0.0; 6]; 6];
+        for (index, row) in identity6.iter_mut().enumerate() {
+            row[index] = 1.0;
+        }
+        let fix = GnssFixMeasurement::position_velocity(
+            0.4,
+            [A_M + 1.0, 2.0, -3.0],
+            [0.4, -0.2, 0.1],
+            identity6,
+            8,
+        )
+        .expect("fix");
+        let update = filter.update_loose(&fix).expect("loose update");
+        (update, filter.state().clone())
+    };
+    let block = |update: &FusionUpdate, state: &InsFilterState| {
+        let covariance_diagonal: Vec<f64> = (0..state.covariance.len())
+            .map(|index| state.covariance[index][index])
+            .collect();
+        json!({
+            "applied": update.applied,
+            "nis": hex(update.nis),
+            "rows": update.rows,
+            "position_ecef_m": hexes(&state.nominal.position_ecef_m),
+            "velocity_ecef_mps": hexes(&state.nominal.velocity_ecef_mps),
+            "attitude_body_to_ecef": hexes(&state.nominal.attitude_body_to_ecef.concat()),
+            "accel_bias_mps2": hexes(&state.nominal.accel_bias_mps2),
+            "gyro_bias_rps": hexes(&state.nominal.gyro_bias_rps),
+            "covariance_diagonal": hexes(&covariance_diagonal),
+        })
+    };
+    let (update, state) = run(model);
+    let (default_update, default_state) = run(ImuErrorModel::default());
+    assert_ne!(
+        state.nominal.position_ecef_m, default_state.nominal.position_ecef_m,
+        "the IMU model changes the filter position"
+    );
+    json!({
+        "bias_accel_mps2": hexes(&bias.accel_mps2),
+        "bias_gyro_rps": hexes(&bias.gyro_rps),
+        "accel_scale_misalignment": hexes(&calibration.accel_scale_misalignment.concat()),
+        "gyro_scale_misalignment": hexes(&calibration.gyro_scale_misalignment.concat()),
+        "calibrated": block(&update, &state),
+        "default": block(&default_update, &default_state),
     })
 }

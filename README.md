@@ -431,8 +431,9 @@ The Python package mirrors the full breadth of the engine.
   guard, an RTS fixed-interval smoother, checkpointed time synchronization,
   a serializable filter state, and field mode: zero-velocity and
   zero-angular-rate updates with a stationarity detector, non-holonomic
-  vehicle constraints, per-fix-status measurement weighting, and an
-  IMU-to-body mounting matrix, all off by default.
+  vehicle constraints, per-fix-status measurement weighting, an
+  IMU-to-body mounting matrix, and a deterministic IMU bias and calibration
+  (`InertialFilterConfig(imu_model=...)`), all off by default.
 - **Reference-station static solve:** rover and reference observations across
   epochs in, one station coordinate with covariance and typed per-mode errors
   out, selecting fixed carrier, then code-DGNSS, then float.
