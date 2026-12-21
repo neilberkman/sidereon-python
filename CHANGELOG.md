@@ -342,18 +342,66 @@ All notable changes to the Sidereon Python interface are documented here.
   changes by up to `6e-12` TECU (`9e-13` m on E1, `1e-13` relative).
 - `atmosphere_density` and NRLMSISE-00 drag (`DragForce`, `SourcedDragForce`,
   `estimate_decay`, `estimate_decay_with_context`, and
-  `estimate_decay_with_source_and_context`) follow the published NRLMSISE-00
-  formulation with continuity cubic splines and compensated local solar time,
-  fixing engine switch handling that previously counted the daily magnetic term
-  twice (a bug that shifted non-default switch densities by up to `2e4`
-  relative and temperatures by up to `8e-1` relative). Under the default
-  switches used here, total mass density changes by up to `1e-6` relative at
-  200 km (`4e-15` relative in the spline regime and `2e-14` relative via
-  derived local solar time), temperature by up to `7e-16` relative, and
-  adaptive drag decay by up to `8e-11` relative in reentry altitude (`9e-12` in
-  state); `atmosphere_density` now refuses `doy` outside `1..=366`, `g_lat_deg`
-  outside `-90..=90`, and non-physical model outputs with `SolveError` carrying
-  structured `AtmosphereError` `detail`.
+  `estimate_decay_with_source_and_context`) give the results of the NRL Fortran
+  source of the model bit for bit. At exactly 200 km altitude helium gets its
+  turbopause and chemistry correction, which changes the total mass density by
+  up to `2e-6` relative. At other altitudes, with an explicit `lst`, results
+  are unchanged. The local solar time derived when `lst` is omitted no longer
+  loses digits near midnight: densities change by up to `3e-14` relative, and
+  by up to `1e-7` right at local midnight. Drag and decay results change
+  accordingly.
+- `atmosphere_density` refuses `doy` outside `1..=366` and `g_lat_deg` outside
+  `-90..=90` with `SolveError` carrying structured `AtmosphereError` `detail`,
+  and gives a result for an `ap` above about 590 below 62.5 km altitude, which
+  it refused before.
+- `solve_kepler`, `mean_to_eccentric`, `mean_to_true`, `eccentric_to_mean`,
+  `eccentric_to_true`, `true_to_eccentric`, `true_to_mean`, and
+  `propagate_kepler` no longer lose digits near the parabola, at large angles,
+  and near the asymptote of an open orbit. On realistic inputs `solve_kepler`
+  and `mean_to_eccentric` change by up to `2e-10` rad for ellipses and `2e-7`
+  relative for open orbits, the other conversions by up to `3e-14` rad, and
+  `propagate_kepler` by up to `2e-13` rad. `KeplerSolution.iterations` is `0`
+  for parabolic and exactly circular orbits. A hyperbolic true anomaly beyond
+  the asymptote raises `ValueError` in `true_to_eccentric` and `true_to_mean`.
+- `rv2coe`, `coe2rv`, and `ClassicalElements` no longer lose digits on
+  near-circular, near-equatorial, and near-parabolic orbits. On realistic orbits
+  `rv2coe` changes by up to `2e-8` rad in angles, `3e-14` relative in `a`, and
+  `2e-15` relative in `p`, `coe2rv` by up to `4e-15` relative in position, and
+  `mean_motion_from_state` in the last bits. `coe2rv` refuses a true anomaly at
+  or beyond the asymptote of an open orbit, and `ClassicalElements.a` is `nan`
+  when `p` or `ecc` is outside the accepted range.
+- `rv2eq`, `eq2rv`, `rv2mee`, `mee2rv`, `coe2eq`, `eq2coe`, `coe2mee`, and
+  `mee2coe` keep their digits at large longitudes and on near-circular,
+  near-parabolic, and hyperbolic orbits. On realistic orbits `rv2eq` and
+  `rv2mee` change by up to `5e-13` rad in longitude and `7e-9` in the
+  inclination components, `eq2rv` and `mee2rv` by up to `2e-10` relative, and
+  the conversions between element sets by up to `2e-10` rad. `eq2coe` takes
+  `arglat` and `truelon` of a circular orbit from the true longitude instead of
+  the mean longitude, and the hyperbolic mean longitude of `rv2eq` and `coe2eq`
+  no longer has an offset of `2*pi` when `raan + argp >= 2*pi`. `eq2coe`,
+  `eq2rv`, `mee2coe`, and `mee2rv` refuse elements at the singular inclination
+  of their retrograde factor, as the other conversions do.
+- `gibbs` velocities change by up to `2e-15` relative, the angles of `gibbs` and
+  `hgibbs` by up to `1e-14` rad, and `gauss_angles` by up to `5e-11` relative on
+  nominal arcs and `2e-5` on short arcs. `gauss_angles` accepts orbits beyond
+  geostationary altitude, observations in any order, and arcs shorter than a
+  kilometer. `gibbs` refuses two positions on the same ray and near-straight
+  orbits with `SolveError` (`orbit_not_possible`).
+- `lambert_battin` changes by up to `2e-4` relative on elliptical transfers and
+  up to `4e-3` relative on strongly hyperbolic long-way transfers without a
+  complete revolution, closer to the high-precision two-body solution in every
+  measured case. Nearly parallel positions raise `SolveError`, and nearly
+  opposite positions take the transfer plane from `v1`.
+- The two-body, initial-orbit, and Lambert calls above refuse inputs far beyond
+  any physical orbit with the errors they already raise (`ValueError`, or
+  `SolveError` for `gibbs`, `hgibbs`, `gauss_angles`, and `lambert_battin`). The
+  documentation of each call states its range. Negligible vector components and
+  angles count as zero, and a position nearly parallel to the velocity is
+  refused.
+- `fit_tle` and the precise orbit fits (`fit_sp3_precise_orbit`,
+  `fit_sp3_precise_orbits`, and their variants) start from initial states of the
+  revised conversions, so fitted elements and states can change in the last
+  digits.
 
 ### Fixed
 
@@ -426,6 +474,14 @@ All notable changes to the Sidereon Python interface are documented here.
   `SpkKernels.state`, and `SpkKernels.state_in_frame`) recovers exact finite
   states in rational arithmetic when binary64 intermediates overflow, leaving
   previously finite results unchanged.
+- `sp3_orbit_events` raises `SatelliteEventError`
+  (`detail["kind"] == "gap_fit_options"`, with the cause in `detail["source"]`)
+  for `GapFitOptions.fit` that no samples can be fitted with, such as a
+  space-weather table without drag, a tide force without a body-fixed frame
+  provider, or `min_ledger_samples=0`, with or without a gap in the series.
+  Every gap ended as `UntestedReason.FIT_FAILED` before, and a maneuver in it was
+  not reported. A fit that fails on the samples of one gap still lists that gap
+  with `FIT_FAILED`.
 - `sp3_orbit_events` refuses non-finite or non-positive `cond_cutoff` and
   `gdop_cutoff` in `GapFitOptions.fit.geometry_thresholds` with
   `SatelliteEventError` (`detail["kind"] == "invalid_option"`), and
