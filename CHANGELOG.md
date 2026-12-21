@@ -198,6 +198,12 @@ All notable changes to the Sidereon Python interface are documented here.
   `look_angles_batch_at_instants` and
   `look_angles_batch_at_instants_with_validity` default to
   `OpsMode.IMPROVED`, as `find_exact_passes` and `look_angle_at_instant` do.
+- `atmosphere_density` accepts an optional 7-element 3-hour magnetic Ap history
+  `ap_array` (a numeric sequence or `ApHistorySample`, as returned by
+  `SpaceWeatherTable.ap_array_at` and
+  `SpaceWeatherTable.ap_history_at_with_policy`) to evaluate NRLMSISE-00
+  drag-effective density with switch 9 set to `-1`, keeping the daily-Ap result
+  unchanged when omitted.
 
 ### Changed
 
