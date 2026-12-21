@@ -63455,6 +63455,33 @@
         "geometric_range_m": "0x417bae0bd1754b22",
         "transmit_offset_us": 96815
       }
+    },
+    "orbit_fit": {
+      "default": {
+        "fit_rms_3d_m": "0x4061756052c563c0",
+        "iterations": 3,
+        "tier": "Nominal",
+        "ledger_rms_3d_m": "0x4061756052c563c0"
+      },
+      "gtol": {
+        "fit_rms_3d_m": "0x40617560523b9b08",
+        "iterations": 5,
+        "tier": "Nominal",
+        "ledger_rms_3d_m": "0x40617560523b9b09"
+      },
+      "dp54": {
+        "fit_rms_3d_m": "0x4061756052325482",
+        "iterations": 3,
+        "tier": "Nominal",
+        "ledger_rms_3d_m": "0x4061756052325482"
+      },
+      "thresholds": {
+        "fit_rms_3d_m": "0x4061756052c563c0",
+        "iterations": 3,
+        "tier": "Weak",
+        "ledger_rms_3d_m": "0x4061756052c563c0"
+      },
+      "context_error": "satellite G01 propagation failed: Force model failure: Sun/Moon: DE ephemeris does not cover TDB epoch 830814351.1854742 s from J2000"
     }
   }
 }

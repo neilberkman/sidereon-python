@@ -7,15 +7,19 @@
 
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use sidereon_core::astro::conjunction::PcMethod;
 use sidereon_core::astro::covariance::Covariance6;
+use sidereon_core::astro::de::DeEphemeris;
 use sidereon_core::astro::forces::{DragForce, DragParameters, SpaceWeather};
+use sidereon_core::astro::frames::orientation::TdbEarthOrientationProvider;
 use sidereon_core::astro::propagator::decay::{estimate_decay, DecayConfig};
 use sidereon_core::astro::propagator::{
-    CovarianceFrame, CovariancePropagationOptions, ForceModelKind, IntegratorKind,
-    IntegratorOptions, LabeledCovariance6, ProcessNoise, PropagationForceModel,
+    CovarianceFrame, CovariancePropagationOptions, ForceModelKind, IntegrationMethod,
+    IntegratorKind, IntegratorOptions, LabeledCovariance6, ProcessNoise, PropagationContext,
+    PropagationForceModel,
 };
 use sidereon_core::astro::sgp4::JulianDate;
 use sidereon_core::astro::tca::{
@@ -34,11 +38,13 @@ use sidereon_core::atmosphere::{
     IonexCoveragePolicy, IonexSlantPolicy, IonoModel, KlobucharParams,
 };
 use sidereon_core::ephemeris::{BroadcastEphemeris, Sp3};
+use sidereon_core::geometry_quality::GeometryQualityThresholds;
 use sidereon_core::observables::{
     emission_media_batch_at_j2000_s, predict, EmissionMediaBatch, EmissionMediaBatchOptions,
     ObservableIonosphereCorrection, ObservableMediaOptions, ObservableTroposphereCorrection,
     PredictOptions,
 };
+use sidereon_core::orbit_determination::{fit_sp3_ecef_precise_orbit, OrbitFitOptions};
 use sidereon_core::positioning::{SolvePolicy, SolvePolicyError};
 use sidereon_core::quality::{SolutionValidationError, SolutionValidationOptions};
 use sidereon_core::{GnssSatelliteId, Wgs84Geodetic};
@@ -47,7 +53,7 @@ use crate::{hex, hexes, load_sp3, Trace, CONSISTENT_SATS, C_M_S, F_L1_HZ, F_L2_H
 
 const DEG_TO_RAD: f64 = std::f64::consts::PI / 180.0;
 
-pub fn section(core: &Path, sp3: &Sp3, trace: &Trace) -> Value {
+pub fn section(core: &Path, fixtures: &Path, sp3: &Sp3, trace: &Trace) -> Value {
     json!({
         "ionex_height": ionex_height(core),
         "emission_media": emission_media(core),
@@ -57,6 +63,7 @@ pub fn section(core: &Path, sp3: &Sp3, trace: &Trace) -> Value {
         "tca_transport": tca_transport(),
         "decay": decay(),
         "predict_default": predict_default(core),
+        "orbit_fit": orbit_fit(core, fixtures),
     })
 }
 
@@ -641,5 +648,69 @@ fn predict_default(core: &Path) -> Value {
             "geometric_range_m": hex(nav_default.geometric_range_m),
             "transmit_offset_us": nav_default.transmit_offset_us,
         },
+    })
+}
+
+/// Precise-orbit fits with a changed trust-region tolerance, an explicit
+/// Dormand-Prince 5(4), custom geometry thresholds, and a propagation context
+/// whose DE ephemeris does not cover the fit epoch.
+fn orbit_fit(core: &Path, fixtures: &Path) -> Value {
+    let source = Sp3::parse(
+        &std::fs::read(fixtures.join("sp3/IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"))
+            .expect("read orbit product"),
+    )
+    .expect("parse orbit product");
+    let base = || {
+        let mut options = OrbitFitOptions::default();
+        options.force_model = ForceModelKind::two_body();
+        options.integrator = IntegratorKind::Dp54;
+        options.integrator_options.abs_tol = 1.0e-9;
+        options.integrator_options.rel_tol = 1.0e-12;
+        options.integrator_options.initial_step = 60.0;
+        options.integrator_options.min_step = 1.0e-6;
+        options.integrator_options.max_step = 3600.0;
+        options.integrator_options.max_steps = 200_000;
+        options.min_ledger_samples = 3;
+        options
+    };
+    let satellite = GnssSatelliteId::from_str("G01").expect("satellite");
+    let fit = |options: &OrbitFitOptions| {
+        fit_sp3_ecef_precise_orbit(
+            &source,
+            satellite,
+            &TdbEarthOrientationProvider::new(),
+            options,
+        )
+    };
+    let summary = |options: &OrbitFitOptions| {
+        let report = fit(options).expect("orbit fit");
+        let solution = &report.fits[&satellite];
+        json!({
+            "fit_rms_3d_m": hex(solution.fit_rms_3d_m),
+            "iterations": solution.iterations,
+            "tier": format!("{:?}", solution.geometry_quality.tier),
+            "ledger_rms_3d_m": hex(report.ledger.per_sat[&satellite].rms_3d_m),
+        })
+    };
+    let mut tolerance = base();
+    tolerance.solver_options.gtol = 1.0e-10;
+    let mut dp54 = base();
+    dp54.integrator_options.method = Some(IntegrationMethod::DormandPrince54);
+    let mut thresholds = base();
+    thresholds.geometry_thresholds = GeometryQualityThresholds {
+        cond_cutoff: 10.0,
+        gdop_cutoff: 0.5,
+    };
+    let de = DeEphemeris::load(core.join("bodies/de440/lnxp1990.440")).expect("DE ephemeris");
+    let mut context = base();
+    context.force_model = ForceModelKind::earth_phase_a(None);
+    context.propagation_context = PropagationContext::default().with_de_ephemeris(Arc::new(de));
+    let context_error = fit(&context).expect_err("the DE ephemeris does not cover the fit epoch");
+    json!({
+        "default": summary(&base()),
+        "gtol": summary(&tolerance),
+        "dp54": summary(&dp54),
+        "thresholds": summary(&thresholds),
+        "context_error": context_error.to_string(),
     })
 }

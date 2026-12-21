@@ -160,6 +160,7 @@ def test_engine_option_constructor_parameters_match_stubs():
         "IonexSlantRequest",
         "LambdaSearchOptions",
         "NmeaParseOptions",
+        "OrbitFitOptions",
         "QpOptions",
         "RelposOptions",
         "SppPlacementOptions",

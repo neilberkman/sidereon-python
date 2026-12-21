@@ -978,6 +978,15 @@ class OrbitFitOptions:
         space_weather_table: SpaceWeatherTable | None = ...,
         estimator: OrbitFitEstimator = ...,
         linear_solve: TrustRegionSolve | None = ...,
+        *,
+        method: IntegrationMethod | None = ...,
+        dense_output: bool = ...,
+        gtol: float | None = ...,
+        ftol: float | None = ...,
+        xtol: float | None = ...,
+        max_nfev: int | None = ...,
+        geometry_thresholds: GeometryQualityThresholds | None = ...,
+        propagation_context: PropagationContext | None = ...,
     ) -> None: ...
     @staticmethod
     def trust_region(
@@ -989,6 +998,18 @@ class OrbitFitOptions:
     def linear_solve(self) -> TrustRegionSolve: ...
     @property
     def min_ledger_samples(self) -> int: ...
+    @property
+    def method(self) -> IntegrationMethod | None: ...
+    @property
+    def gtol(self) -> float: ...
+    @property
+    def ftol(self) -> float: ...
+    @property
+    def xtol(self) -> float: ...
+    @property
+    def max_nfev(self) -> int: ...
+    @property
+    def geometry_thresholds(self) -> GeometryQualityThresholds: ...
 
 class OrbitFitCovariance:
     """State covariance result for a fitted initial state."""
