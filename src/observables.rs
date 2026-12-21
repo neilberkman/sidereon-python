@@ -3025,7 +3025,8 @@ fn build_predict_requests(
 
 /// Decode the troposphere argument of the media calls: `False` or `None`
 /// applies none, `True` the standard-atmosphere Niell correction, and an
-/// `ObservableTroposphereCorrection` its own meteorology and mapping.
+/// `ObservableTroposphereCorrection` its own meteorology and mapping. A flag is
+/// anything a `bool` parameter takes, `numpy.bool_` included.
 pub(crate) fn extract_troposphere_selection(
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Option<ObservableTroposphereCorrection>> {
@@ -3035,10 +3036,8 @@ pub(crate) fn extract_troposphere_selection(
     if let Ok(correction) = value.downcast::<PyObservableTroposphereCorrection>() {
         return Ok(Some(correction.get().inner));
     }
-    if let Ok(flag) = value.downcast::<pyo3::types::PyBool>() {
-        return Ok(flag
-            .is_true()
-            .then(ObservableTroposphereCorrection::default));
+    if let Ok(flag) = value.extract::<bool>() {
+        return Ok(flag.then(ObservableTroposphereCorrection::default));
     }
     Err(pyo3::exceptions::PyTypeError::new_err(
         "troposphere must be a bool, None, or an ObservableTroposphereCorrection",

@@ -242,8 +242,25 @@ def test_emission_media_batch_troposphere_selection_and_refusals():
         assert np.array_equal(
             batch.troposphere_delays_m, off.troposphere_delays_m, equal_nan=True
         )
+    # A NumPy bool is taken as the bool it is, as the 4.6.0 `bool` parameter
+    # took it.
+    for value, expected in (
+        (np.bool_(True), flag),
+        (np.True_, flag),
+        (np.bool_(False), off),
+        (np.False_, off),
+    ):
+        batch = run(troposphere=value)
+        assert np.array_equal(
+            batch.troposphere_delays_m, expected.troposphere_delays_m, equal_nan=True
+        )
+    assert not np.array_equal(
+        flag.troposphere_delays_m, off.troposphere_delays_m, equal_nan=True
+    )
     with pytest.raises(TypeError, match="troposphere"):
         run(troposphere="niell")
+    with pytest.raises(TypeError, match="troposphere"):
+        run(troposphere=1.0)
     ionex = _load_ionex()
     with pytest.raises(ValueError, match="either ionex or ionosphere"):
         run(
