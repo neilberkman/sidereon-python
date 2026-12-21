@@ -136,6 +136,49 @@ All notable changes to the Sidereon Python interface are documented here.
 - `RinexNavParseError` and `RinexNavWriteError` attach structured `detail`
   dictionaries matching the engine's `NavParseError` and `NavWriteError`
   variants (with `detail = None` on hand-built instances).
+- Receiver height on the single IONEX queries: keyword `height_m` (default
+  `0.0`, the height these calls used before) on `Ionex.slant_delay`,
+  `Ionex.slant_delay_with_policy`, `Ionex.slant_delay_at_instant`,
+  `Ionex.slant_delay_at_instant_with_policy`, `ionex_slant_delay`,
+  `ionex_slant_delay_with_policy`, `ionex_slant_delay_at_instant`,
+  `ionex_slant_delay_at_instant_with_policy`, `IonexSelection.slant_delay`,
+  and `IonexSelection.slant_delay_at_instant`. For a receiver at 3 km the L1
+  delay at 10 degrees elevation in the CODE 2024-01-01 map rises by 0.037 m,
+  and at 10 km by 0.124 m.
+- `emission_media_batch_at_j2000_s` takes an `ObservableTroposphereCorrection`
+  as `troposphere` (surface meteorology and `MappingModel.vmf1`, besides
+  `True` for the standard atmosphere) and any `ObservableIonosphereCorrection`
+  as `ionosphere` (GPS Klobuchar, Galileo NeQuick-G, or IONEX with an
+  `IonexSlantPolicy`). Passing both `ionex` and `ionosphere` raises
+  `ValueError`.
+- The remaining receiver-solution gates on the SPP solves `solve_spp`,
+  `solve_spp_exact`, `solve_spp_batch`, `solve_spp_batch_exact`, and
+  `solve_spp_from_rinex_obs`: `min_plausible_radius_m`,
+  `max_plausible_radius_m`, `max_converged_residual_rms_m`, and `validation`
+  (a `SolutionValidationOptions`; a gate given on its own replaces that
+  field). A receiver outside the default radius band, such as one in low Earth
+  orbit, solves with a wider band; malformed gates raise `SolveError` with the
+  engine's `invalid_options` detail.
+- The ZWD troposphere model: `AltitudeClamp`, `ZwdProfile`, `TropoModel`
+  (`saastamoinen`, `zwd_altitude_scaled`), `ZwdEpoch`, `ZwdSlantOptions`,
+  `zwd_zenith_wet_delay`, and `tropo_zwd_delay_xyz`, with the keyword `model`
+  on `tropo_zenith_delay` (a `TropoModel`) and on `tropo_mapping_factors` (a
+  `MappingModel`, such as `MappingModel.vmf1`).
+- Covariance transport settings: keyword `method` on `propagate_covariance`
+  and `integration_method` on `find_tca_conjunctions_with_propagated_covariance`
+  and `screen_tca_conjunctions_with_propagated_covariance`; both TCA calls take
+  a `ForceModelKind` (custom J2 constants or a composite model) as
+  `force_model`; and `ForceModelKind.two_body_j2` takes `re_km` and `j2`.
+- Gravity and integrator settings on `estimate_decay`,
+  `estimate_decay_with_context`, and `estimate_decay_with_source_and_context`:
+  `force_model`, `mu_km3_s2`, `integrator`, `method`, `abs_tol`, `rel_tol`,
+  `initial_step_s`, `min_step_s`, `max_step_s`, `max_steps`, and
+  `dense_output`. Omitting `integrator` keeps the engine's automatic method.
+- `predict_with_media`, `predict_batch`, and `predict_batch_with_media` default
+  to `light_time=True` and `sagnac=True`, the engine's defaults, and
+  `look_angles_batch_at_instants` and
+  `look_angles_batch_at_instants_with_validity` default to
+  `OpsMode.IMPROVED`, as `find_exact_passes` and `look_angle_at_instant` do.
 
 ### Changed
 
@@ -222,6 +265,22 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Fixed
 
+- `observe`, `observe_broadcast`, and `observe_batch` default to
+  `light_time=True`, the engine's default. With the previous default
+  (`light_time=False`) the satellite was evaluated at the receive time instead
+  of the transmit time, and the default `sagnac=True` had no effect. At the
+  GRG0MGXFIN 2020-06-24 test epoch the geometric range of the GPS satellites
+  above the horizon changes by up to 74 m (2.2 m for G10); pass
+  `light_time=False` for the previous result.
+- `propagate_covariance`, `find_tca_conjunctions_with_propagated_covariance`,
+  and `screen_tca_conjunctions_with_propagated_covariance` run Dormand-Prince
+  5(4) when `integrator=Integrator.DP54` is passed, using `rel_tol` and
+  `initial_step_s`. They ran the automatic Dormand-Prince 8(5,3) method, which
+  ignores both, for every call. Omitting `integrator` keeps the automatic
+  method and its results. For a 7000 km orbit with J2 over 120 s the explicit
+  DP54 position moves by 7.5e-10 km and the covariance diagonal by 2.7e-8
+  relative; the TCA encounter-plane sigmas of the test conjunctions move by up
+  to 7.4e-9 relative.
 - IONEX batch requests accept the receiver's ellipsoidal height. The default
   remains zero metres.
 - Standalone Niell troposphere evaluations build exact integer-nanosecond
