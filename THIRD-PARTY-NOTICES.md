@@ -3,7 +3,7 @@
 `sidereon` is licensed under the MIT License (see `LICENSE`). The Python
 extension statically links the `sidereon`, `sidereon-core`, and
 `trust-region-least-squares` Rust crates at engine revision
-`fbb7ffc5ea30b92f75053e7d779f8ed791d51e69`. It contains, ports, or implements
+`4ffa8c41f4f44da4548cddd043e8d7d4dcff51f7`. It contains, ports, or implements
 code and data from the third-party sources below under each source's own terms,
 including permissive open-source licenses, the IERS Conventions Software License
 (which requires source-code inclusion, routine renaming, and derived-work
@@ -130,7 +130,7 @@ packaged at `third_party_licenses/BOOST-LICENSE.txt`.
 `trust-region-least-squares/src/netlib.rs` ports the Reference BLAS and LAPACK
 3.12.1 thin-SVD (`DGESDD`) and BLAS routines used by trust-region least
 squares, and `sidereon-core/src/astro/math/netlib.rs` (with its `lstsq` and
-`small_matrix` submodules) ports 3-vector `DDOT`, unblocked Householder QR
+`small_matrix` submodules) ports unblocked Householder QR
 (`DGEQR2`, `DLARFG`, `DLARF1F`), small-system least squares (`DGELSD` /
 `DLALSD`), and small-matrix linear solve, inverse, and 2x2 symmetric
 eigensolver routines (`DGESV`, `DGETRF2`, `DGETRS`, `DLASWP`, `DTRSM`,
@@ -179,7 +179,7 @@ in published works, and source-code distribution with the intact notice):
 
 Sidereon is independently named and is neither distributed by nor endorsed by
 the IERS Conventions Center. The complete source files above at engine revision
-`fbb7ffc5ea30b92f75053e7d779f8ed791d51e69` are included in wheels and source
+`4ffa8c41f4f44da4548cddd043e8d7d4dcff51f7` are included in wheels and source
 distributions under `third_party_source/sidereon-core/`. The intact license
 notice is packaged at `third_party_licenses/IERS-CONVENTIONS-SOFTWARE-LICENSE.txt`
 and reproduced below:

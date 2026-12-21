@@ -8,8 +8,8 @@
 //! values. This program reads those inputs, builds the solve inputs exactly as
 //! the Python constructors build them, solves with the same `sidereon` entry
 //! points the binding calls, and adds the binding-level values to the
-//! `expected` block. Run it from this directory after regenerating the core
-//! dump:
+//! `expected` block. `scripts/regenerate-goldens.sh` runs it after an engine
+//! change. By hand, from this directory after regenerating the core dump:
 //!
 //!     cargo run --release --locked -- ../../tests/fixtures/ppp_esbc.json <core-fixtures>/sp3
 //!
