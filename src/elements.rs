@@ -4,7 +4,8 @@
 //! position/velocity vectors and the gravitational parameter into the core
 //! [`rv2coe`](sidereon_core::astro::elements::rv2coe) /
 //! [`coe2rv`](sidereon_core::astro::elements::coe2rv) functions and packages the
-//! result. Every number is produced by the core (Vallado Algorithms 9 and 10);
+//! result. Classical orbital elements are evaluated from the published
+//! two-body equations and compared with Orekit and high-precision arithmetic;
 //! no element logic lives here.
 
 use numpy::{PyArray1, PyReadonlyArray1};
@@ -72,11 +73,13 @@ impl PyOrbitType {
     }
 }
 
-/// Classical (Keplerian) orbital elements in the Vallado convention.
+/// Classical (Keplerian) orbital elements.
 ///
-/// Angles are radians. Auxiliary angles (`arglat`, `truelon`, `lonper`) carry
-/// `nan` when they do not apply to the orbit type, exactly as the core returns
-/// them. A value produced by [`rv2coe`] round-trips through [`coe2rv`].
+/// Evaluated from the published two-body equations and compared with Orekit
+/// and high-precision arithmetic. Angles are radians. Auxiliary angles
+/// (`arglat`, `truelon`, `lonper`) carry `nan` when they do not apply to the
+/// orbit type, exactly as the core returns them. A value produced by
+/// [`rv2coe`] round-trips through [`coe2rv`].
 #[pyclass(module = "sidereon._sidereon", name = "ClassicalElements")]
 #[derive(Clone)]
 pub struct PyClassicalElements {

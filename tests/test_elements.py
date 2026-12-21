@@ -1,20 +1,19 @@
-"""rv2coe / coe2rv element conversions delegate to the core Vallado algorithms.
+"""rv2coe / coe2rv element conversions evaluate the published two-body equations.
 
 The binding adds no element logic; it marshals the state vectors and gravitational
 parameter into ``sidereon_core::astro::elements`` and packages the result. These
-tests use the Vallado Algorithm 9 worked example and check the round trip.
+tests check a worked elliptical-inclined example and the round trip.
 """
 
 import numpy as np
 import pytest
 import sidereon
 
-# Standard Earth gravitational parameter (km^3 / s^2), Vallado.
+# Standard Earth gravitational parameter (km^3 / s^2).
 MU_EARTH = 398600.4418
 
 
-def test_rv2coe_matches_vallado_example():
-    # Vallado, Algorithm 9 worked example.
+def test_rv2coe_worked_example():
     r = np.array([6524.834, 6862.875, 6448.296])
     v = np.array([4.901327, 5.533756, -1.976341])
     coe = sidereon.rv2coe(r, v, MU_EARTH)

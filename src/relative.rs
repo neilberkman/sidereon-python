@@ -174,7 +174,9 @@ fn absolute_from_relative(
 #[pyfunction]
 /// Return the Clohessy-Wiltshire state-transition matrix.
 ///
-/// `mean_motion_rad_s` is the circular-orbit mean motion and `dt_s` is the propagation interval.
+/// Evaluates the closed-form Hill / Clohessy-Wiltshire equations (Hill, 1878;
+/// Clohessy and Wiltshire, 1960). `mean_motion_rad_s` is the circular-orbit
+/// mean motion and `dt_s` is the propagation interval.
 fn cw_stm<'py>(
     py: Python<'py>,
     mean_motion_rad_s: f64,
@@ -185,7 +187,8 @@ fn cw_stm<'py>(
 }
 
 #[pyfunction]
-/// Propagate a relative state with the Clohessy-Wiltshire equations.
+/// Propagate a relative state with the closed-form Hill / Clohessy-Wiltshire
+/// equations (Hill, 1878; Clohessy and Wiltshire, 1960).
 ///
 /// The returned state uses the same local frame convention as `relative_state`.
 fn cw_propagate(

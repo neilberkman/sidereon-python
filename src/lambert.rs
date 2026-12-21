@@ -142,15 +142,16 @@ fn extract_energy(obj: Option<&Bound<'_, PyAny>>) -> PyResult<PyDirectionOfEnerg
 
 /// Solve Lambert's problem with Battin's method.
 ///
-/// Given two position vectors `r1`, `r2` (numpy `(3,)`, km) and a time of flight
-/// `dtsec` (seconds), return the transfer velocity vectors `(v1_transfer,
-/// v2_transfer)` at `r1` and `r2` (each numpy `(3,)`, km/s). `v1` (km/s) is only
-/// consulted for the degenerate 180-degree transfer where the transfer-plane
-/// normal is otherwise undefined. `direction_of_motion` is `"short"`/`"long"`
-/// (or a `DirectionOfMotion`), `direction_of_energy` is `"low"`/`"high"` (or a
-/// `DirectionOfEnergy`), and `nrev` is the number of complete revolutions.
-/// Raises `ValueError` on a malformed shape and `SolveError` on a degenerate
-/// geometry or non-convergence.
+/// Evaluated from Battin's published Lambert equations and compared with Orekit
+/// and high-precision arithmetic. Given two position vectors `r1`, `r2` (numpy
+/// `(3,)`, km) and a time of flight `dtsec` (seconds), return the transfer
+/// velocity vectors `(v1_transfer, v2_transfer)` at `r1` and `r2` (each numpy
+/// `(3,)`, km/s). `v1` (km/s) is only consulted for the degenerate 180-degree
+/// transfer where the transfer-plane normal is otherwise undefined.
+/// `direction_of_motion` is `"short"`/`"long"` (or a `DirectionOfMotion`),
+/// `direction_of_energy` is `"low"`/`"high"` (or a `DirectionOfEnergy`), and
+/// `nrev` is the number of complete revolutions. Raises `ValueError` on a
+/// malformed shape and `SolveError` on a degenerate geometry or non-convergence.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, v1, dtsec, direction_of_motion=None, direction_of_energy=None, nrev=0))]
 #[allow(clippy::too_many_arguments)]
