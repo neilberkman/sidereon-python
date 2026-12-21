@@ -399,10 +399,12 @@ fn reliability_design(
 
 /// Compute reliability for ARAIM geometry and an integrity support model.
 ///
-/// Enforces the ARAIM ISM range-error (`[1e-30, 1e30]` m, sigma ratio at most
-/// `1e15`), nominal bias (`[0, 1e30]` m), and fault-probability (`0` or
-/// `[1e-100, 1)`) limits, raising `ValueError` with structured `AraimError`
-/// `detail` on invalid inputs.
+/// Enforces the per-row effective integrity and accuracy range-sigma limits
+/// (`[1e-30, 1e30]` m with accuracy sigma at most integrity sigma) from `ism`
+/// and validates `options` (`ReliabilityOptions`), raising `ValueError` with
+/// structured `AraimError` `detail` (`"invalid_ism"`, `"invalid_allocation"`,
+/// `"insufficient_geometry"`, or `"numerical_failure"`) on invalid inputs.
+/// Does not validate `b_nom_m`, `p_sat`, `p_const`, or cross-row sigma ratios.
 #[pyfunction]
 #[pyo3(signature = (geometry, ism, options=None))]
 fn reliability_araim(
