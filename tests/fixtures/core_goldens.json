@@ -62891,5 +62891,570 @@
         }
       }
     }
+  },
+  "api_470_requests": {
+    "ionex_height": {
+      "epoch_j2000_s": 757342800,
+      "instant_nanos": "757342800250000000",
+      "lat_deg": "0x0000000000000000",
+      "lon_deg": "0x4020000000000000",
+      "azimuth_deg": "0x4056800000000000",
+      "elevation_deg": "0x4024000000000000",
+      "cases": [
+        {
+          "height_m": "0x0000000000000000",
+          "strict_s": "0x4027065c63e08b9e",
+          "hold_s": "0x4027065c63e08b9e",
+          "plain_s": "0x4027065c63e08b9e",
+          "plain_instant": "0x4027064898f30a7f",
+          "strict_instant": "0x4027064898f30a7f",
+          "hold_instant": "0x4027064898f30a7f"
+        },
+        {
+          "height_m": "0x40a7700000000000",
+          "strict_s": "0x4027192eb67ec0ad",
+          "hold_s": "0x4027192eb67ec0ad",
+          "plain_s": "0x4027192eb67ec0ad",
+          "plain_instant": "0x4027191ae6f881e6",
+          "strict_instant": "0x4027191ae6f881e6",
+          "hold_instant": "0x4027191ae6f881e6"
+        },
+        {
+          "height_m": "0x40c3880000000000",
+          "strict_s": "0x402745b49413184a",
+          "hold_s": "0x402745b49413184a",
+          "plain_s": "0x402745b49413184a",
+          "plain_instant": "0x402745a0b9a8c546",
+          "strict_instant": "0x402745a0b9a8c546",
+          "hold_instant": "0x402745a0b9a8c546"
+        }
+      ]
+    },
+    "emission_media": {
+      "satellites": [
+        "G08",
+        "G10",
+        "G16"
+      ],
+      "epoch_j2000_s": "0x41c34278c8000000",
+      "receiver_ecef_m": [
+        "0x41511b07ff8243fd",
+        "0x4120cd6b5f861f13",
+        "0x41511e62229e1c2b"
+      ],
+      "carrier_hz": "0x41d24aec20000000",
+      "met": [
+        "0x4088d80000000000",
+        "0x4071300000000000",
+        "0x3fc999999999999a"
+      ],
+      "vmf1": [
+        "0x3f5426fe718a86d7",
+        "0x3f42ad81adea8976"
+      ],
+      "klobuchar_alpha": [
+        "0x3e4800122b7be394",
+        "0x3e400002bb11ca4a",
+        "0xbe7000063fca1753",
+        "0xbe7000063fca1753"
+      ],
+      "klobuchar_beta": [
+        "0x40f6000000000000",
+        "0x0000000000000000",
+        "0xc108000000000000",
+        "0xc0f0000000000000"
+      ],
+      "nequick": [
+        "0x406d9a9ccd962068",
+        "0xbfd93136c43751fc",
+        "0x3f707ff1749b6131"
+      ],
+      "troposphere_only": {
+        "statuses": [
+          "BelowElevationCutoff",
+          "Valid",
+          "BelowElevationCutoff"
+        ],
+        "errors": [
+          null,
+          null,
+          null
+        ],
+        "positions_ecef_m": [
+          [
+            "0xc17862e2fb0e5605",
+            "0xc1589c38cbb645a2",
+            "0xc14fbbab1c8b4394"
+          ],
+          [
+            "0x41622a7299604188",
+            "0xc175a31a4f8d4fdd",
+            "0x4162a3283b8d4fdf"
+          ],
+          [
+            "0xc16428f5b8a3d70a",
+            "0xc1641be8dd89374b",
+            "0xc1752766ff0a3d6f"
+          ]
+        ],
+        "troposphere_delays_m": [
+          null,
+          "0x40207a1664357c1b",
+          null
+        ],
+        "ionosphere_delays_m": [
+          null,
+          "0x0000000000000000",
+          null
+        ]
+      },
+      "klobuchar": {
+        "statuses": [
+          "BelowElevationCutoff",
+          "Valid",
+          "BelowElevationCutoff"
+        ],
+        "errors": [
+          null,
+          null,
+          null
+        ],
+        "positions_ecef_m": [
+          [
+            "0xc17862e2fb0e5605",
+            "0xc1589c38cbb645a2",
+            "0xc14fbbab1c8b4394"
+          ],
+          [
+            "0x41622a7299604188",
+            "0xc175a31a4f8d4fdd",
+            "0x4162a3283b8d4fdf"
+          ],
+          [
+            "0xc16428f5b8a3d70a",
+            "0xc1641be8dd89374b",
+            "0xc1752766ff0a3d6f"
+          ]
+        ],
+        "troposphere_delays_m": [
+          null,
+          "0x40207a1664357c1b",
+          null
+        ],
+        "ionosphere_delays_m": [
+          null,
+          "0x40194fb30ce05a6a",
+          null
+        ]
+      },
+      "nequick_g": {
+        "statuses": [
+          "BelowElevationCutoff",
+          "Valid",
+          "BelowElevationCutoff"
+        ],
+        "errors": [
+          null,
+          null,
+          null
+        ],
+        "positions_ecef_m": [
+          [
+            "0xc17862e2fb0e5605",
+            "0xc1589c38cbb645a2",
+            "0xc14fbbab1c8b4394"
+          ],
+          [
+            "0x41622a7299604188",
+            "0xc175a31a4f8d4fdd",
+            "0x4162a3283b8d4fdf"
+          ],
+          [
+            "0xc16428f5b8a3d70a",
+            "0xc1641be8dd89374b",
+            "0xc1752766ff0a3d6f"
+          ]
+        ],
+        "troposphere_delays_m": [
+          null,
+          "0x40207a1664357c1b",
+          null
+        ],
+        "ionosphere_delays_m": [
+          null,
+          "0x40264d004e0e33a3",
+          null
+        ]
+      },
+      "ionex_strict": {
+        "statuses": [
+          "BelowElevationCutoff",
+          "Error",
+          "BelowElevationCutoff"
+        ],
+        "errors": [
+          null,
+          "IONEX out of coverage: epoch precedes first map",
+          null
+        ],
+        "positions_ecef_m": [
+          [
+            "0xc17862e2fb0e5605",
+            "0xc1589c38cbb645a2",
+            "0xc14fbbab1c8b4394"
+          ],
+          [
+            "0x41622a7299604188",
+            "0xc175a31a4f8d4fdd",
+            "0x4162a3283b8d4fdf"
+          ],
+          [
+            "0xc16428f5b8a3d70a",
+            "0xc1641be8dd89374b",
+            "0xc1752766ff0a3d6f"
+          ]
+        ],
+        "troposphere_delays_m": [
+          null,
+          null,
+          null
+        ],
+        "ionosphere_delays_m": [
+          null,
+          null,
+          null
+        ]
+      },
+      "ionex_hold": {
+        "statuses": [
+          "BelowElevationCutoff",
+          "Valid",
+          "BelowElevationCutoff"
+        ],
+        "errors": [
+          null,
+          null,
+          null
+        ],
+        "positions_ecef_m": [
+          [
+            "0xc17862e2fb0e5605",
+            "0xc1589c38cbb645a2",
+            "0xc14fbbab1c8b4394"
+          ],
+          [
+            "0x41622a7299604188",
+            "0xc175a31a4f8d4fdd",
+            "0x4162a3283b8d4fdf"
+          ],
+          [
+            "0xc16428f5b8a3d70a",
+            "0xc1641be8dd89374b",
+            "0xc1752766ff0a3d6f"
+          ]
+        ],
+        "troposphere_delays_m": [
+          null,
+          "0x40207a1664357c1b",
+          null
+        ],
+        "ionosphere_delays_m": [
+          null,
+          "0x403594fed2f8ac5b",
+          null
+        ]
+      }
+    },
+    "spp_validation": {
+      "observations": [
+        {
+          "sat_id": "G08",
+          "pseudorange_m": "0x417615b7505bea57"
+        },
+        {
+          "sat_id": "G10",
+          "pseudorange_m": "0x4174959f44599b4a"
+        },
+        {
+          "sat_id": "G16",
+          "pseudorange_m": "0x41718ca62b2514fc"
+        },
+        {
+          "sat_id": "G18",
+          "pseudorange_m": "0x417372543ccdd8a8"
+        },
+        {
+          "sat_id": "G20",
+          "pseudorange_m": "0x4172beb840c5a37b"
+        },
+        {
+          "sat_id": "G21",
+          "pseudorange_m": "0x4171d2d7dd7ee54e"
+        },
+        {
+          "sat_id": "G26",
+          "pseudorange_m": "0x41727b148dca3609"
+        },
+        {
+          "sat_id": "G27",
+          "pseudorange_m": "0x4172c83dbbd89265"
+        }
+      ],
+      "spaceborne_default_radius_m": "0x4160366571583557",
+      "spaceborne_floor_radius_m": "0x4160366571583557",
+      "spaceborne_position_m": [
+        "0x4156db83be22a249",
+        "0x412451500abd225e",
+        "0x4156db83aa47ca02"
+      ],
+      "spaceborne_rx_clock_s": "0x3e51d7913ab3afe4",
+      "residual_refusal_rms_m": "0x400476f84f615389",
+      "crossed_field": "plausible_radius_m",
+      "crossed_reason": "must be increasing"
+    },
+    "troposphere": {
+      "profile": {
+        "clamp": [
+          "0xc069000000000000",
+          "0x40b3880000000000"
+        ],
+        "sea_level_zenith_wet_delay_m": "0x3fd3d70a3d70a3d7",
+        "wet_scale_height_m": "0x40a3240000000000"
+      },
+      "met": [
+        "0x408c200000000000",
+        "0x4071800000000000",
+        "0x3fe3333333333333"
+      ],
+      "zenith": [
+        {
+          "height_m": "0x4097700000000000",
+          "zwd": [
+            "0x40006842c7bf9d53",
+            "0x3fc58306666725f4"
+          ],
+          "saastamoinen": [
+            "0x40006842c7bf9d53",
+            "0x3faf8f814efbbcee"
+          ],
+          "zwd_wet_delay_m": "0x3fc58306666725f4"
+        },
+        {
+          "height_m": "0x40b7700000000000",
+          "zwd": [
+            "0x40006d9082e104e8",
+            "0x3fa49f0e974849aa"
+          ],
+          "saastamoinen": [
+            "0x40006d9082e104e8",
+            "0x3faf8f814efbbcee"
+          ],
+          "zwd_wet_delay_m": "0x3fa49f0e974849aa"
+        }
+      ],
+      "mapping_epoch_unix_us": 1710072000000000,
+      "vmf1": [
+        "0x400abcd0f2d8168f",
+        "0x400ae9c61592abec"
+      ],
+      "niell": [
+        "0x400abee4df998cdc",
+        "0x400ae94bb6c20d71"
+      ],
+      "xyz_delay_m": "0x4006b2d0d912d596",
+      "bad_profile_message": "invalid input: profile.wet_scale_height_m not positive",
+      "bad_day_message": "invalid input: day_of_year out of range"
+    },
+    "covariance_integrator": {
+      "dp54_position_km": [
+        "0x40bb1d6f1cd28713",
+        "0x408c0be8c7698dab",
+        "0x405dea83231f5eff"
+      ],
+      "dp54_covariance": [
+        [
+          "0x3ec4e2eab2cfe67c",
+          "0x3e37d11d936ac921",
+          "0x3e10fe05f37af33d",
+          "0x3e4af3e1dded17b5",
+          "0x3dd218871dc86839",
+          "0x3da539814e46250b"
+        ],
+        [
+          "0x3e37d11d936ac922",
+          "0x3ed44364f59ec99d",
+          "0x3dd79c9b43c61d08",
+          "0x3dde914fe93614c0",
+          "0x3e59329b6b1e8c5f",
+          "0x3d79f608c10492f0"
+        ],
+        [
+          "0x3e10fe05f37af33e",
+          "0x3dd79c9b43c61d08",
+          "0x3ede6410c5e3ba6e",
+          "0x3db80edc88f2e691",
+          "0x3d8207559fac9431",
+          "0x3e62e385fe4d5102"
+        ],
+        [
+          "0x3e4af3e1dded17b5",
+          "0x3dde914fe93614bd",
+          "0x3db80edc88f2e690",
+          "0x3ddc6e4846094dc0",
+          "0x3d66a2a7db6b0a04",
+          "0x3d400eeda4a3ba77"
+        ],
+        [
+          "0x3dd218871dc8683a",
+          "0x3e59329b6b1e8c5c",
+          "0x3d8207559fac9431",
+          "0x3d66a2a7db6b0a05",
+          "0x3deb0be038b50dcf",
+          "0x3d0edd6ba8458eab"
+        ],
+        [
+          "0x3da539814e46250c",
+          "0x3d79f608c10492f1",
+          "0x3e62e385fe4d5104",
+          "0x3d400eeda4a3ba77",
+          "0x3d0edd6ba8458eac",
+          "0x3df4468c6ea348c1"
+        ]
+      ],
+      "tuned_position_km": [
+        "0x40bb1d6f1cd25026",
+        "0x408c0be8c7698bdc",
+        "0x405dea83231f5d13"
+      ],
+      "tuned_covariance": [
+        [
+          "0x3ec4e2eab18702cd",
+          "0x3e37d21ebb4ec47d",
+          "0x3e10fe1404aba024",
+          "0x3e4af3e1dd31be2d",
+          "0x3dd21884ada56a24",
+          "0x3da539a8c2f6be0d"
+        ],
+        [
+          "0x3e37d21ebb4ec47d",
+          "0x3ed44364f4c867f7",
+          "0x3dd795f6074b705f",
+          "0x3dde91551adf5b01",
+          "0x3e59329b8b37be7f",
+          "0x3d79f5f348d114d6"
+        ],
+        [
+          "0x3e10fe1404aba023",
+          "0x3dd795f6074b7060",
+          "0x3ede6410c735639b",
+          "0x3db80ec468210b7a",
+          "0x3d8204737f2e5e04",
+          "0x3e62e385fe36c076"
+        ],
+        [
+          "0x3e4af3e1dd31be2d",
+          "0x3dde91551adf5b01",
+          "0x3db80ec468210b7b",
+          "0x3ddc6e48462cd71e",
+          "0x3d66a2a7a77fe839",
+          "0x3d400eedf9724023"
+        ],
+        [
+          "0x3dd21884ada56a24",
+          "0x3e59329b8b37be81",
+          "0x3d8204737f2e5e05",
+          "0x3d66a2a7a77fe83a",
+          "0x3deb0be03776c49a",
+          "0x3d0edd99ffa32eed"
+        ],
+        [
+          "0x3da539a8c2f6be0e",
+          "0x3d79f5f348d114d6",
+          "0x3e62e385fe36c076",
+          "0x3d400eedf9724022",
+          "0x3d0edd99ffa32eee",
+          "0x3df4468c6e902550"
+        ]
+      ],
+      "automatic_position_km": [
+        "0x40bb1d6f1cd28a4b",
+        "0x408c0be8c7698d4f",
+        "0x405dea83231f5e98"
+      ],
+      "position_change_km": "0x3e09c00000000000",
+      "covariance_relative_change": "0x3e5d424ea4ec4a85"
+    },
+    "tca_transport": {
+      "dp54_count": 3,
+      "dp54_first": {
+        "tca_s": "0x40a037030fde830f",
+        "miss_km": "0x40a6ad46baa398c4",
+        "collision": [
+          "0x0000000000000000",
+          "0x40a6ad46b9a6abe0",
+          "0x3f9b9d6a111eb9f9",
+          "0x3f8bbe6928ea2a9c"
+        ]
+      },
+      "custom_count": 3,
+      "custom_first": {
+        "tca_s": "0x40a037030fde830f",
+        "miss_km": "0x40a6ad46baa398c4",
+        "collision": [
+          "0x0000000000000000",
+          "0x40a6ad46b9a6abe0",
+          "0x3f9b9d5aa3fef6c9",
+          "0x3f8bbe6c0050b391"
+        ]
+      },
+      "screen_count": 3,
+      "screen_first_pc": "0x0000000000000000",
+      "sigma_x_relative_change": "0x3dfa3845ed70e95a",
+      "sigma_z_relative_change": "0x3e0c3a250b457e88"
+    },
+    "decay": {
+      "time_to_decay_s": "0x408b558000000000",
+      "reentry_position_km": [
+        "0x40a99b9a7907e652",
+        "0x40b5d38c40379814",
+        "0x3eec85c22cf5f0eb"
+      ],
+      "reentry_velocity_km_s": [
+        "0xc018c13a26022a49",
+        "0x400b6aa470338e48",
+        "0xbe93b8f7913401e3"
+      ],
+      "reentry_altitude_km": "0x4058f82cfc6c32a7"
+    },
+    "predict_default": {
+      "satellite": "G10",
+      "t_rx_j2000_s": "0x41c34278c8000000",
+      "receiver_ecef_m": [
+        "0x41511b07ff8243fd",
+        "0x4120cd6b5f861f13",
+        "0x41511e62229e1c2b"
+      ],
+      "geometric_range_m": "0x41773b030370d7eb",
+      "range_rate_m_s": "0x4075bc00d7e5132e",
+      "transmit_offset_us": 81253,
+      "sat_pos_ecef_m": [
+        "0x41622a57f1b14510",
+        "0xc175a319bf554689",
+        "0x4162a345531b218d"
+      ],
+      "light_time_off_range_m": "0x41773b03272fce95",
+      "light_time_off_transmit_offset_us": 0,
+      "broadcast": {
+        "satellite": "G01",
+        "t_rx_j2000_s": "0x41c34352c0000000",
+        "receiver_ecef_m": [
+          "0x414acd5400000000",
+          "0x4127be2000000000",
+          "0x4154050000000000"
+        ],
+        "geometric_range_m": "0x417bae0bd1754b22",
+        "transmit_offset_us": 96815
+      }
+    }
   }
 }

@@ -189,6 +189,13 @@ def test_exact_passes_look_angles_and_rtklib_epoch_delays_match_core_bits():
             parallel=False,
         )
     )
+    # The default operation mode is the core's `OpsMode.IMPROVED`.
+    batch_looks_default = sidereon.look_angles_batch_at_instants(
+        [(l1, l2)], station, arc_instants, parallel=False
+    )
+    batch_looks_default_val, _ = sidereon.look_angles_batch_at_instants_with_validity(
+        [(l1, l2)], station, arc_instants, parallel=False
+    )
     fleet_arcs = constellation.look_angle_arcs_at_instants(station, arc_instants)
     fleet_arcs_det = constellation.look_angle_arcs_at_instants_detailed(
         station, arc_instants
@@ -196,7 +203,13 @@ def test_exact_passes_look_angles_and_rtklib_epoch_delays_match_core_bits():
     assert batch_looks_deg == [None]
     assert len(fleet_arcs) == 1
     assert len(fleet_arcs_det) == 1 and fleet_arcs_det[0]["error"] is None
-    for bl in (batch_looks_serial, batch_looks_parallel, batch_looks_val):
+    for bl in (
+        batch_looks_serial,
+        batch_looks_parallel,
+        batch_looks_val,
+        batch_looks_default,
+        batch_looks_default_val,
+    ):
         assert bl.azimuth_deg.shape == (1, 3)
         assert bl.elevation_deg.shape == (1, 3)
         assert bl.range_km.shape == (1, 3)

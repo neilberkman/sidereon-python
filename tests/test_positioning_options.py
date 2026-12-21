@@ -464,6 +464,82 @@ def test_rtk_arc_sequential_and_static_receiver_antenna_corrections():
     ]
 
 
+def _find_detail(detail, family, kind):
+    if isinstance(detail, dict):
+        if detail.get("family") == family and detail.get("kind") == kind:
+            return True
+        return any(_find_detail(value, family, kind) for value in detail.values())
+    if isinstance(detail, (list, tuple)):
+        return any(_find_detail(value, family, kind) for value in detail)
+    return False
+
+
+def test_rtk_arc_refuses_a_receiver_calibration_without_pcv():
+    wtzr = json.loads((FIXTURES_DIR / "rtk_wtzr.json").read_text("utf-8"))
+    empty = sidereon.ReceiverAntennaCalibration([0.0, 0.0, 0.10])
+    assert empty.noazi_pcv_m == [] and empty.azi_pcv_m == []
+    corrections = sidereon.ReceiverAntennaCorrections(empty, empty)
+    epochs = []
+    for ep in wtzr["epochs"]:
+        rows = ep["references"] + ep["nonref"]
+        epochs.append(
+            sidereon.RtkArcEpoch(
+                base=[
+                    sidereon.RtkArcObservation(
+                        r["sat"],
+                        r["sd_ambiguity_id"],
+                        r["base_code_m"],
+                        r["base_phase_m"],
+                    )
+                    for r in rows
+                ],
+                rover=[
+                    sidereon.RtkArcObservation(
+                        r["sat"],
+                        r["sd_ambiguity_id"],
+                        r["rover_code_m"],
+                        r["rover_phase_m"],
+                    )
+                    for r in rows
+                ],
+                satellite_positions_m={r["sat"]: r["pos"] for r in rows},
+                base_satellite_positions_m={r["sat"]: r["base_tx_pos"] for r in rows},
+                rover_satellite_positions_m={r["sat"]: r["rover_tx_pos"] for r in rows},
+                velocity_mps=ep.get("velocity_mps"),
+            )
+        )
+    wavelengths = {}
+    offsets = {}
+    for k, v in wtzr["wavelengths_m"].items():
+        wavelengths[k.split("|", 1)[0]] = v
+        wavelengths[k] = v
+    for k, v in wtzr["offsets_m"].items():
+        offsets[k.split("|", 1)[0]] = v
+        offsets[k] = v
+    stochastic = wtzr["model"]["stochastic"]
+    arc_cfg = sidereon.RtkArcConfig(
+        base=wtzr["base_arp_m"],
+        model=sidereon.RtkMeasurementModel(
+            code_sigma_m=wtzr["model"]["code_sigma_m"],
+            phase_sigma_m=wtzr["model"]["phase_sigma_m"],
+            sagnac=wtzr["model"]["sagnac"],
+            stochastic=stochastic["kind"],
+            elevation_weighting=stochastic.get("elevation_weighting", False),
+        ),
+        wavelengths_m=wavelengths,
+        offsets_m=offsets,
+        baseline_prior_sigma_m=30.0,
+        ambiguity_prior_sigma_m=30.0,
+        initial_baseline_m=[0.0, 0.0, 0.0],
+        update_options=sidereon.RtkArcUpdateOptions(
+            receiver_antenna_corrections=corrections
+        ),
+    )
+    with pytest.raises(sidereon.SolveError) as refused:
+        sidereon.solve_rtk_arc(epochs, arc_cfg)
+    assert _find_detail(refused.value.detail, "ReceiverAntennaError", "missing_pcv")
+
+
 def test_wide_lane_fixed_rtk_arc_accepts_static_and_sequential():
     f_l1_hz = 1_575_420_000.0
     f_l2_hz = 1_227_600_000.0

@@ -147,6 +147,7 @@ def test_engine_option_constructor_parameters_match_stubs():
     options = {
         "AlmanacParseOptions",
         "AlmanacWriteOptions",
+        "AltitudeClamp",
         "BodyObserveOptions",
         "C04ConversionOptions",
         "DopplerVelocityOptions",
@@ -163,6 +164,9 @@ def test_engine_option_constructor_parameters_match_stubs():
         "RelposOptions",
         "SppPlacementOptions",
         "TcaCatalogScreeningOptions",
+        "ZwdEpoch",
+        "ZwdProfile",
+        "ZwdSlantOptions",
     }
     checked = set()
     for node in _stub_module().body:
@@ -177,6 +181,36 @@ def test_engine_option_constructor_parameters_match_stubs():
             ), node.name
             checked.add(node.name)
     assert checked == options
+
+
+def test_request_field_method_parameters_match_stubs():
+    methods = {
+        "Ionex": {
+            "slant_delay",
+            "slant_delay_with_policy",
+            "slant_delay_at_instant",
+            "slant_delay_at_instant_with_policy",
+        },
+        "IonexSelection": {"slant_delay", "slant_delay_at_instant"},
+        "ForceModelKind": {"two_body_j2"},
+        "TropoModel": {"saastamoinen", "zwd_altitude_scaled"},
+    }
+    checked = set()
+    for node in _stub_module().body:
+        if not isinstance(node, ast.ClassDef) or node.name not in methods:
+            continue
+        for member in node.body:
+            if (
+                isinstance(member, ast.FunctionDef)
+                and member.name in methods[node.name]
+            ):
+                runtime = getattr(getattr(sidereon, node.name), member.name)
+                assert _runtime_param_names(runtime) == _param_names(member), (
+                    node.name,
+                    member.name,
+                )
+                checked.add((node.name, member.name))
+    assert checked == {(cls, name) for cls, names in methods.items() for name in names}
 
 
 def test_time_scale_stub_members_match_runtime():
