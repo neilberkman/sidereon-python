@@ -1044,3 +1044,95 @@ def test_inertial_filter_config_takes_the_imu_error_model():
 
     with pytest.raises(TypeError):
         sidereon.InertialFilterConfig(sidereon.ImuSpec.mems(), imu_model=model.bias)
+
+
+# --- SP3 continuity explicit speed bound ---------------------------------------
+
+SP3_DAILY = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+
+
+def test_sp3_continuity_takes_an_explicit_speed_bound():
+    g = _golden("continuity_speed_bound")
+    product = _load_sp3(SP3_DAILY)
+    bound_m_s = hex_to_f64(g["bound_m_s"])
+    from_s, through_s = (hex_to_f64(value) for value in g["window"])
+
+    report = product.check_continuity(
+        max_speed_m_s=bound_m_s, residual_tolerance_m=None
+    )
+    assert report["pairs_checked"] == g["pairs_checked"]
+    assert [defect["kind"] for defect in report["defects"]] == ["speed_bound"] * len(
+        g["defects"]
+    )
+    for defect, expected in zip(report["defects"], g["defects"]):
+        assert defect["satellite"] == expected["satellite"]
+        _assert_bits(defect["from_j2000_s"], expected["from_j2000_s"])
+        _assert_bits(defect["to_j2000_s"], expected["to_j2000_s"])
+        _assert_bits(defect["magnitude"], expected["implied_speed_m_s"])
+        _assert_bits(defect["implied_speed_m_s"], expected["implied_speed_m_s"])
+        _assert_bits(defect["bound"], expected["bound_m_s"])
+        _assert_bits(defect["bound_m_s"], expected["bound_m_s"])
+    every_pair = product.check_continuity(max_speed_m_s=0.0, residual_tolerance_m=None)
+    assert len(every_pair["defects"]) == g["every_pair_defects"]
+
+    # The bound changes the window verdict: the class bound flags no pair.
+    explicit = product.continuity_verdict(
+        from_s, through_s, max_speed_m_s=bound_m_s, residual_tolerance_m=None
+    )
+    class_bound = product.continuity_verdict(
+        from_s, through_s, residual_tolerance_m=None
+    )
+    assert explicit["decision"] == g["explicit_decision"] == "refuse"
+    assert class_bound["decision"] == g["class_decision"] == "accept"
+    assert class_bound == product.continuity_verdict(
+        from_s, through_s, orbit_class="meo_gnss", residual_tolerance_m=None
+    )
+
+    options = sidereon.Sp3ContinuityOptions(
+        max_speed_m_s=bound_m_s, residual_tolerance_m=None
+    )
+    assert options.orbit_class is None
+    assert _bits(options.max_speed_m_s) == _bits(bound_m_s)
+    assert repr(options).startswith("Sp3ContinuityOptions(max_speed_m_s=")
+    default = sidereon.Sp3ContinuityOptions()
+    assert default.orbit_class == "meo_gnss"
+    assert default.max_speed_m_s is None
+    assert repr(default) == (
+        'Sp3ContinuityOptions(orbit_class=Some("meo_gnss"), '
+        "residual_tolerance_m=Some(1.0), gap_threshold_factor=None)"
+    )
+
+    # An explicit bound and any orbit_class argument, None included, are refused.
+    for orbit_class in ("meo_gnss", "leo", None):
+        with pytest.raises(ValueError, match="either orbit_class or max_speed_m_s"):
+            product.check_continuity(orbit_class=orbit_class, max_speed_m_s=1500.0)
+        with pytest.raises(ValueError, match="either orbit_class or max_speed_m_s"):
+            product.continuity_verdict(
+                from_s, through_s, orbit_class=orbit_class, max_speed_m_s=1500.0
+            )
+        with pytest.raises(ValueError, match="either orbit_class or max_speed_m_s"):
+            sidereon.Sp3ContinuityOptions(orbit_class=orbit_class, max_speed_m_s=1500.0)
+
+    # A bound that is not finite, or is negative, is the engine's typed error.
+    calls = (
+        lambda bound: product.check_continuity(max_speed_m_s=bound),
+        lambda bound: product.continuity_verdict(
+            from_s, through_s, max_speed_m_s=bound
+        ),
+        lambda bound: sidereon.Sp3ContinuityOptions(max_speed_m_s=bound),
+    )
+    for label, value in (
+        ("nan", math.nan),
+        ("infinity", math.inf),
+        ("negative", -1.0),
+    ):
+        expected = g["refusals"][label]
+        for call in calls:
+            with pytest.raises(ValueError) as excinfo:
+                call(value)
+            error = excinfo.value
+            assert str(error) == expected["message"]
+            assert error.kind == "continuity_options"
+            assert error.field == expected["field"] == "speed_bound"
+            assert error.value == expected["value"]
+            assert error.reason == expected["reason"]

@@ -2639,6 +2639,59 @@ def test_merge_report_schema_3_verifies_core_withheld_arcs_omissions_and_splices
     for mutation in splice_inconsistencies:
         assert not data.verify_merge_report(changed(splice, mutation))
 
+    # An explicit speed bound is recorded with the request and is the bound
+    # every speed finding states. A zero bound flags every gated pair.
+    bounded = recorded(
+        [a, b_displaced],
+        sidereon.Sp3MergeOptions(
+            combine="precedence",
+            precedence_scope="cell",
+            min_agree=1,
+            position_tolerance_m=5.0,
+            verify_continuity=sidereon.Sp3ContinuityOptions(
+                max_speed_m_s=0.0, residual_tolerance_m=None
+            ),
+            provenance="summary",
+        ),
+    )
+    assert bounded["merge_policy"]["verify_continuity"] == {
+        "orbit_class": None,
+        "residual_tolerance_m": None,
+        "gap_threshold_factor": None,
+        "max_speed_m_s": 0.0,
+    }
+    assert data.verify_merge_report(bounded)
+    assert data.verify_merge_report(json.loads(json.dumps(bounded)))
+    bounded_continuity = bounded["merge_report"]["continuity"]
+    speed = [
+        defect
+        for defect in bounded_continuity["defects"]
+        if defect["kind"] == "speed_bound"
+    ]
+    assert speed
+    assert len(speed) == len(bounded_continuity["defects"])
+    assert all(defect["bound_m_s"] == 0.0 for defect in speed)
+    restored = data._merge_options_from_policy(bounded["merge_policy"])
+    assert restored.verify_continuity.max_speed_m_s == 0.0
+    assert restored.verify_continuity.orbit_class is None
+    policy_inconsistencies = [
+        # The findings state the requested bound.
+        lambda policy: policy.__setitem__("max_speed_m_s", 1.0),
+        # A policy names an orbit class or a speed bound, not both.
+        lambda policy: policy.__setitem__("orbit_class", "meo_gnss"),
+        # The bound is a finite non-negative float.
+        lambda policy: policy.__setitem__("max_speed_m_s", -1.0),
+        lambda policy: policy.__setitem__("max_speed_m_s", math.inf),
+        lambda policy: policy.__setitem__("max_speed_m_s", 0),
+        lambda policy: policy.__setitem__("max_speed_m_s", None),
+        # Without the bound no speed gate was requested.
+        lambda policy: policy.pop("max_speed_m_s"),
+    ]
+    for mutation in policy_inconsistencies:
+        candidate = copy.deepcopy(bounded)
+        mutation(candidate["merge_policy"]["verify_continuity"])
+        assert not data.verify_merge_report(candidate)
+
 
 def test_ultra_sp3_candidates_include_only_evidenced_current_product():
     candidates = data._sp3_candidates("esa_ult", dt.date(2026, 7, 13), None)

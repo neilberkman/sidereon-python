@@ -28,7 +28,9 @@ use sidereon_core::ephemeris::{
 use sidereon_core::Error as CoreError;
 use sidereon_core::GnssSystem;
 
-use crate::ephemeris::{continuity_options, continuity_verdict_to_py, parse_sat};
+use crate::ephemeris::{
+    continuity_options, continuity_verdict_to_py, parse_sat, OrbitClassArgument,
+};
 use crate::marshal::option_py_or_default;
 use crate::rinex_clock::PyClockInstant;
 use crate::PySp3;
@@ -330,13 +332,16 @@ fn extract_provenance_mode(obj: &Bound<'_, PyAny>) -> PyResult<PySp3ProvenanceMo
 /// `orbit_class` (`"meo_gnss"`, `"geosynchronous"`, `"leo"`, or `None` to
 /// disable the speed gate), `residual_tolerance_m` (`None` disables the
 /// hold-out residual check) and `gap_threshold_factor` (`None` keeps the core
-/// default). The defaults are the core `ContinuityOptions::for_orbit_class`
-/// settings for GNSS MEO. A residual tolerance must be finite and
-/// non-negative.
+/// default). `max_speed_m_s` sets an explicit earth-fixed speed bound in
+/// place of a class bound and is refused together with an `orbit_class`
+/// argument. The defaults are the core `ContinuityOptions::for_orbit_class`
+/// settings for GNSS MEO. A residual tolerance and an explicit speed bound
+/// must be finite and non-negative.
 #[pyclass(module = "sidereon._sidereon", name = "Sp3ContinuityOptions")]
 #[derive(Clone)]
 pub struct PySp3ContinuityOptions {
     orbit_class: Option<String>,
+    max_speed_m_s: Option<f64>,
     residual_tolerance_m: Option<f64>,
     gap_threshold_factor: Option<f64>,
     inner: ContinuityOptions,
@@ -346,37 +351,55 @@ pub struct PySp3ContinuityOptions {
 impl PySp3ContinuityOptions {
     #[new]
     #[pyo3(signature = (
-        orbit_class = Some("meo_gnss".to_string()),
+        orbit_class = OrbitClassArgument::Omitted,
         residual_tolerance_m = Some(1.0),
         gap_threshold_factor = None,
+        *,
+        max_speed_m_s = None,
     ))]
     fn new(
         py: Python<'_>,
-        orbit_class: Option<String>,
+        orbit_class: OrbitClassArgument,
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
+        max_speed_m_s: Option<f64>,
     ) -> PyResult<Self> {
-        // A NaN or infinite tolerance, which no residual exceeds, or a
-        // negative one, which every residual exceeds, would disable or
-        // saturate the check silently; `None` is how the check is turned off.
+        // A NaN or infinite bound, which no residual or speed exceeds, or a
+        // negative one, which every one exceeds, would disable or saturate the
+        // check silently; `None` is how a check is turned off.
         let inner = continuity_options(
             py,
-            orbit_class.as_deref(),
+            &orbit_class,
+            max_speed_m_s,
             residual_tolerance_m,
             gap_threshold_factor,
         )?;
+        let orbit_class = if max_speed_m_s.is_some() {
+            None
+        } else {
+            orbit_class.class_name().map(str::to_string)
+        };
         Ok(Self {
             orbit_class,
+            max_speed_m_s,
             residual_tolerance_m,
             gap_threshold_factor,
             inner,
         })
     }
 
-    /// Orbit class of the speed gate, or `None` when the gate is disabled.
+    /// Orbit class of the speed gate, or `None` when the gate is disabled or
+    /// uses an explicit bound.
     #[getter]
     fn orbit_class(&self) -> Option<String> {
         self.orbit_class.clone()
+    }
+
+    /// Explicit earth-fixed speed bound, meters per second, or `None` when the
+    /// gate uses an orbit class or is disabled.
+    #[getter]
+    fn max_speed_m_s(&self) -> Option<f64> {
+        self.max_speed_m_s
     }
 
     /// Hold-out residual tolerance, metres, or `None` when the check is
@@ -394,10 +417,16 @@ impl PySp3ContinuityOptions {
     }
 
     fn __repr__(&self) -> String {
-        format!(
-            "Sp3ContinuityOptions(orbit_class={:?}, residual_tolerance_m={:?}, gap_threshold_factor={:?})",
-            self.orbit_class, self.residual_tolerance_m, self.gap_threshold_factor
-        )
+        match self.max_speed_m_s {
+            None => format!(
+                "Sp3ContinuityOptions(orbit_class={:?}, residual_tolerance_m={:?}, gap_threshold_factor={:?})",
+                self.orbit_class, self.residual_tolerance_m, self.gap_threshold_factor
+            ),
+            Some(bound_m_s) => format!(
+                "Sp3ContinuityOptions(max_speed_m_s={:?}, residual_tolerance_m={:?}, gap_threshold_factor={:?})",
+                bound_m_s, self.residual_tolerance_m, self.gap_threshold_factor
+            ),
+        }
     }
 }
 

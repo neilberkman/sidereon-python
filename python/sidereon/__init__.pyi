@@ -457,6 +457,8 @@ class Sp3:
         orbit_class: str | None = ...,
         residual_tolerance_m: float | None = ...,
         gap_threshold_factor: float | None = ...,
+        *,
+        max_speed_m_s: float | None = ...,
     ) -> dict[str, Any]: ...
     def stencil_extent(self) -> tuple[float, float]: ...
     def continuity_verdict(
@@ -466,6 +468,8 @@ class Sp3:
         orbit_class: str | None = ...,
         residual_tolerance_m: float | None = ...,
         gap_threshold_factor: float | None = ...,
+        *,
+        max_speed_m_s: float | None = ...,
     ) -> dict[str, Any]: ...
     @property
     def epochs_j2000_seconds(self) -> npt.NDArray[np.float64]: ...
@@ -3531,8 +3535,9 @@ class Sp3ContinuityOptions:
     """Continuity checks run on a merged product as a merge post-condition.
 
     The same checks and arguments as `Sp3.check_continuity`; the defaults are
-    the core GNSS MEO settings. A residual tolerance must be finite and
-    non-negative; `None` turns the residual check off.
+    the core GNSS MEO settings. A residual tolerance and an explicit speed
+    bound must be finite and non-negative; `None` turns the residual check
+    off. `max_speed_m_s` is refused together with an `orbit_class` argument.
     """
 
     def __init__(
@@ -3540,9 +3545,13 @@ class Sp3ContinuityOptions:
         orbit_class: str | None = ...,
         residual_tolerance_m: float | None = ...,
         gap_threshold_factor: float | None = ...,
+        *,
+        max_speed_m_s: float | None = ...,
     ) -> None: ...
     @property
     def orbit_class(self) -> str | None: ...
+    @property
+    def max_speed_m_s(self) -> float | None: ...
     @property
     def residual_tolerance_m(self) -> float | None: ...
     @property

@@ -186,6 +186,13 @@ All notable changes to the Sidereon Python interface are documented here.
   deterministic IMU bias and scale/misalignment calibration the filter applies
   to each sample before mechanization, with an `imu_model` getter. Omitted, it
   is the zero bias and identity calibration the filter used before.
+- `Sp3.check_continuity`, `Sp3.continuity_verdict`, and `Sp3ContinuityOptions`
+  take keyword `max_speed_m_s`, an explicit earth-fixed speed bound in meters
+  per second in place of an orbit-class bound, with a `max_speed_m_s` getter on
+  `Sp3ContinuityOptions`. It is refused with `ValueError` together with an
+  `orbit_class` argument; a bound that is not finite or is negative raises the
+  `continuity_options` error. An SP3 merge policy that asks for it records it
+  as `max_speed_m_s` in `verify_continuity`.
 - `predict_with_media`, `predict_batch`, and `predict_batch_with_media` default
   to `light_time=True` and `sagnac=True`, the engine's defaults, and
   `look_angles_batch_at_instants` and

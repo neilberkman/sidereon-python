@@ -808,27 +808,72 @@ fn precise_samples_error(py: Python<'_>, error: CorePreciseSamplesError) -> PyEr
     python_error
 }
 
+/// The `orbit_class` argument of the continuity calls: omitted (the GNSS MEO
+/// class), `None` (speed gate off), or a class name.
+#[derive(Clone, Debug)]
+pub(crate) enum OrbitClassArgument {
+    Omitted,
+    Disabled,
+    Named(String),
+}
+
+impl<'py> FromPyObject<'py> for OrbitClassArgument {
+    fn extract_bound(value: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if value.is_none() {
+            Ok(Self::Disabled)
+        } else {
+            value.extract::<String>().map(Self::Named)
+        }
+    }
+}
+
+impl OrbitClassArgument {
+    /// The class name the speed gate uses, `None` when the gate is off.
+    pub(crate) fn class_name(&self) -> Option<&str> {
+        match self {
+            Self::Omitted => Some("meo_gnss"),
+            Self::Disabled => None,
+            Self::Named(name) => Some(name),
+        }
+    }
+}
+
+/// The speed bound of the continuity calls: an explicit earth-fixed bound
+/// (`max_speed_m_s`, refused together with an `orbit_class` argument), the
+/// bound of the named orbit class, or none.
+fn continuity_speed_bound(
+    orbit_class: &OrbitClassArgument,
+    max_speed_m_s: Option<f64>,
+) -> PyResult<Option<SpeedBound>> {
+    if let Some(bound_m_s) = max_speed_m_s {
+        if !matches!(orbit_class, OrbitClassArgument::Omitted) {
+            return Err(PyValueError::new_err(
+                "pass either orbit_class or max_speed_m_s, not both",
+            ));
+        }
+        return Ok(Some(SpeedBound::ExplicitMaxSpeed(bound_m_s)));
+    }
+    match orbit_class.class_name() {
+        None => Ok(None),
+        Some("meo_gnss") => Ok(Some(SpeedBound::OrbitClass(OrbitClass::MeoGnss))),
+        Some("geosynchronous") => Ok(Some(SpeedBound::OrbitClass(OrbitClass::Geosynchronous))),
+        Some("leo") => Ok(Some(SpeedBound::OrbitClass(OrbitClass::Leo))),
+        Some(other) => Err(PyValueError::new_err(format!(
+            "unknown orbit class: {other}"
+        ))),
+    }
+}
+
 pub(crate) fn continuity_options(
     py: Python<'_>,
-    orbit_class: Option<&str>,
+    orbit_class: &OrbitClassArgument,
+    max_speed_m_s: Option<f64>,
     residual_tolerance_m: Option<f64>,
     gap_threshold_factor: Option<f64>,
 ) -> PyResult<ContinuityOptions> {
-    let speed_bound = match orbit_class {
-        None => None,
-        Some("meo_gnss") => Some(SpeedBound::OrbitClass(OrbitClass::MeoGnss)),
-        Some("geosynchronous") => Some(SpeedBound::OrbitClass(OrbitClass::Geosynchronous)),
-        Some("leo") => Some(SpeedBound::OrbitClass(OrbitClass::Leo)),
-        Some(other) => {
-            return Err(PyValueError::new_err(format!(
-                "unknown orbit class: {other}"
-            )))
-        }
-    };
+    let speed_bound = continuity_speed_bound(orbit_class, max_speed_m_s)?;
     let mut options = ContinuityOptions::new(speed_bound, residual_tolerance_m)
         .map_err(|error| continuity_options_error(py, error))?;
-    options.speed_bound = speed_bound;
-    options.residual_tolerance_m = residual_tolerance_m;
     if let Some(factor) = gap_threshold_factor {
         let interpolation = Sp3InterpolationOptions::new(factor)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
@@ -1138,7 +1183,11 @@ impl PySp3 {
     /// implied speed by a fraction of a percent).
     ///
     /// `orbit_class` is one of `"meo_gnss"` (default), `"geosynchronous"`,
-    /// `"leo"`, or `None` to disable the speed gate.
+    /// `"leo"`, or `None` to disable the speed gate. `max_speed_m_s` sets an
+    /// explicit earth-fixed speed bound, meters per second, in place of a class
+    /// bound; it is refused together with an `orbit_class` argument, and a
+    /// bound that is not finite or is negative raises the `continuity_options`
+    /// error.
     /// `residual_tolerance_m` enables the residual check; `None` disables it.
     /// `gap_threshold_factor` configures the hold-out interpolation policy;
     /// `None` leaves the core default (1.5).
@@ -1147,20 +1196,31 @@ impl PySp3 {
     /// examined, so "checked and clean" stays distinguishable from "not
     /// checked". This reports rather than refuses: whether a product with
     /// defects is acceptable is the caller's decision.
-    #[pyo3(signature = (
-        orbit_class = "meo_gnss",
-        residual_tolerance_m = Some(1.0),
-        gap_threshold_factor = None,
-    ))]
+    #[pyo3(
+        signature = (
+            orbit_class = OrbitClassArgument::Omitted,
+            residual_tolerance_m = Some(1.0),
+            gap_threshold_factor = None,
+            *,
+            max_speed_m_s = None,
+        ),
+        text_signature = "($self, orbit_class=\"meo_gnss\", residual_tolerance_m=..., gap_threshold_factor=None, *, max_speed_m_s=None)"
+    )]
     fn check_continuity(
         &self,
         py: Python<'_>,
-        orbit_class: Option<&str>,
+        orbit_class: OrbitClassArgument,
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
+        max_speed_m_s: Option<f64>,
     ) -> PyResult<PyObject> {
-        let options =
-            continuity_options(py, orbit_class, residual_tolerance_m, gap_threshold_factor)?;
+        let options = continuity_options(
+            py,
+            &orbit_class,
+            max_speed_m_s,
+            residual_tolerance_m,
+            gap_threshold_factor,
+        )?;
         let report = check_continuity(&self.inner.precise_ephemeris_samples(), &options)
             .map_err(|error| continuity_options_error(py, error))?;
 
@@ -1188,29 +1248,41 @@ impl PySp3 {
 
     /// Decide whether product-wide continuity findings can influence an
     /// inclusive evaluation window through this product's interpolation
-    /// stencil.
-    #[pyo3(signature = (
-        from_j2000_s,
-        through_j2000_s,
-        orbit_class = "meo_gnss",
-        residual_tolerance_m = Some(1.0),
-        gap_threshold_factor = None,
-    ))]
+    /// stencil. The check arguments are those of `check_continuity`.
+    #[pyo3(
+        signature = (
+            from_j2000_s,
+            through_j2000_s,
+            orbit_class = OrbitClassArgument::Omitted,
+            residual_tolerance_m = Some(1.0),
+            gap_threshold_factor = None,
+            *,
+            max_speed_m_s = None,
+        ),
+        text_signature = "($self, from_j2000_s, through_j2000_s, orbit_class=\"meo_gnss\", residual_tolerance_m=..., gap_threshold_factor=None, *, max_speed_m_s=None)"
+    )]
+    #[allow(clippy::too_many_arguments)]
     fn continuity_verdict(
         &self,
         py: Python<'_>,
         from_j2000_s: f64,
         through_j2000_s: f64,
-        orbit_class: Option<&str>,
+        orbit_class: OrbitClassArgument,
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
+        max_speed_m_s: Option<f64>,
     ) -> PyResult<PyObject> {
         let window = EpochWindow::new(from_j2000_s, through_j2000_s)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         let stencil = StencilExtent::for_sp3(&self.inner)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        let options =
-            continuity_options(py, orbit_class, residual_tolerance_m, gap_threshold_factor)?;
+        let options = continuity_options(
+            py,
+            &orbit_class,
+            max_speed_m_s,
+            residual_tolerance_m,
+            gap_threshold_factor,
+        )?;
         let report = check_continuity(&self.inner.precise_ephemeris_samples(), &options)
             .map_err(|error| continuity_options_error(py, error))?;
         continuity_verdict_to_py(py, report.verdict_for_window(window, stencil))

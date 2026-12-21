@@ -3984,9 +3984,14 @@ def _continuity_options_from_policy(
     the core as the merge would take it."""
     if value is None:
         return None
+    # `max_speed_m_s` is written only for an explicit speed bound, so a policy
+    # with a class bound or no speed gate keeps the three original fields.
+    expected = {"orbit_class", "residual_tolerance_m", "gap_threshold_factor"}
+    if isinstance(value, Mapping) and "max_speed_m_s" in value:
+        expected = expected | {"max_speed_m_s"}
     fields = _exact_fields(
         value,
-        {"orbit_class", "residual_tolerance_m", "gap_threshold_factor"},
+        expected,
         "merged-SP3 continuity policy",
     )
     orbit_class = fields["orbit_class"]
@@ -4005,6 +4010,20 @@ def _continuity_options_from_policy(
         _exact_float(factor, "merged-SP3 continuity gap threshold factor") > 1.0
     ):
         raise ValueError("invalid merged-SP3 continuity gap threshold factor")
+    if "max_speed_m_s" in fields:
+        if orbit_class is not None:
+            raise ValueError(
+                "SP3 merge continuity policy names an orbit class and a speed bound"
+            )
+        return sidereon.Sp3ContinuityOptions(
+            residual_tolerance_m=tolerance,
+            gap_threshold_factor=factor,
+            max_speed_m_s=_exact_float(
+                fields["max_speed_m_s"],
+                "SP3 merge continuity speed bound",
+                nonnegative=True,
+            ),
+        )
     return sidereon.Sp3ContinuityOptions(
         orbit_class=orbit_class,
         residual_tolerance_m=tolerance,
@@ -5814,16 +5833,23 @@ def _validate_merge_continuity(
         raise ValueError("SP3 continuity violations disagree with the defects")
     if fields["splices"] != crossing:
         raise ValueError("SP3 continuity splices disagree with the violations")
-    # What the requested checks allow: with no orbit class no pair is gated
-    # and no speed finding exists, and every speed finding states the one class
-    # bound; with no residual tolerance no residual is checked or skipped and
-    # no residual finding exists, and every residual finding states it.
+    # What the requested checks allow: with no orbit class and no explicit
+    # speed bound no pair is gated and no speed finding exists, and every speed
+    # finding states the one requested bound; with no residual tolerance no
+    # residual is checked or skipped and no residual finding exists, and every
+    # residual finding states it.
     speed = [defect for defect in defects if defect["kind"] == "speed_bound"]
     residual = [defect for defect in defects if defect["kind"] == "hold_out_residual"]
     # Each finding is on a pair or a sample its check examined.
     if len(speed) > pairs or len(residual) > checked:
         raise ValueError("SP3 continuity findings outnumber what was checked")
-    if requested["orbit_class"] is None:
+    max_speed_m_s = requested.get("max_speed_m_s")
+    if max_speed_m_s is not None:
+        if any(defect["bound_m_s"] != max_speed_m_s for defect in speed):
+            raise ValueError(
+                "SP3 continuity speed bound disagrees with the requested bound"
+            )
+    elif requested["orbit_class"] is None:
         if speed or pairs != 0:
             raise ValueError("SP3 continuity speed gate ran without a request")
     elif speed:
@@ -6234,6 +6260,19 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
         return False
 
 
+def _continuity_policy_to_dict(continuity: "sidereon.Sp3ContinuityOptions") -> dict:
+    """The persisted continuity request. `max_speed_m_s` is written only for an
+    explicit speed bound, so the record of a class bound keeps its fields."""
+    policy = {
+        "orbit_class": continuity.orbit_class,
+        "residual_tolerance_m": continuity.residual_tolerance_m,
+        "gap_threshold_factor": continuity.gap_threshold_factor,
+    }
+    if continuity.max_speed_m_s is not None:
+        policy["max_speed_m_s"] = continuity.max_speed_m_s
+    return policy
+
+
 def _merge_policy_to_dict(
     merge_options: Optional["sidereon.Sp3MergeOptions"],
     artifacts: Sequence[ArtifactIdentity],
@@ -6283,13 +6322,7 @@ def _merge_policy_to_dict(
             else []
         ),
         "verify_continuity": (
-            None
-            if continuity is None
-            else {
-                "orbit_class": continuity.orbit_class,
-                "residual_tolerance_m": continuity.residual_tolerance_m,
-                "gap_threshold_factor": continuity.gap_threshold_factor,
-            }
+            None if continuity is None else _continuity_policy_to_dict(continuity)
         ),
         "provenance": (
             None if options.provenance is None else options.provenance.label
