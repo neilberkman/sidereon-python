@@ -130,36 +130,37 @@ impl Trace {
     /// the frozen initial guess, and the trace's Klobuchar and met values.
     fn inputs_for(&self, observations: &[(String, f64)], met: bool) -> SolveInputs {
         let inputs = self.inputs();
-        let mut solve = SolveInputs::default();
-        solve.observations = observations
-            .iter()
-            .map(|(sat, pseudorange_m)| Observation {
-                satellite_id: GnssSatelliteId::from_str(sat).expect("satellite"),
-                pseudorange_m: *pseudorange_m,
-            })
-            .collect();
-        solve.t_rx_j2000_s = from_hex(&inputs["t_rx_j2000_s"]);
-        solve.t_rx_second_of_day_s = from_hex(&inputs["t_rx_sod_s"]);
-        solve.day_of_year = from_hex(&inputs["doy"]);
-        solve.initial_guess = self.four(&self.doc["fixture"]["frozen"]["initial_guess_x0"]);
-        solve.corrections = Corrections {
-            ionosphere: false,
-            troposphere: false,
-        };
-        solve.klobuchar = KlobucharCoeffs {
-            alpha: self.four(&inputs["klobuchar_alpha"]),
-            beta: self.four(&inputs["klobuchar_beta"]),
-        };
-        solve.met = if met {
-            SurfaceMet {
-                pressure_hpa: from_hex(&inputs["met"]["pressure_hpa"]),
-                temperature_k: from_hex(&inputs["met"]["temperature_k"]),
-                relative_humidity: from_hex(&inputs["met"]["relative_humidity"]),
-            }
-        } else {
-            SurfaceMet::default()
-        };
-        solve
+        SolveInputs {
+            observations: observations
+                .iter()
+                .map(|(sat, pseudorange_m)| Observation {
+                    satellite_id: GnssSatelliteId::from_str(sat).expect("satellite"),
+                    pseudorange_m: *pseudorange_m,
+                })
+                .collect(),
+            t_rx_j2000_s: from_hex(&inputs["t_rx_j2000_s"]),
+            t_rx_second_of_day_s: from_hex(&inputs["t_rx_sod_s"]),
+            day_of_year: from_hex(&inputs["doy"]),
+            initial_guess: self.four(&self.doc["fixture"]["frozen"]["initial_guess_x0"]),
+            corrections: Corrections {
+                ionosphere: false,
+                troposphere: false,
+            },
+            klobuchar: KlobucharCoeffs {
+                alpha: self.four(&inputs["klobuchar_alpha"]),
+                beta: self.four(&inputs["klobuchar_beta"]),
+            },
+            met: if met {
+                SurfaceMet {
+                    pressure_hpa: from_hex(&inputs["met"]["pressure_hpa"]),
+                    temperature_k: from_hex(&inputs["met"]["temperature_k"]),
+                    relative_humidity: from_hex(&inputs["met"]["relative_humidity"]),
+                }
+            } else {
+                SurfaceMet::default()
+            },
+            ..SolveInputs::default()
+        }
     }
 }
 
@@ -196,6 +197,9 @@ fn trace_default(sp3: &Sp3, trace: &Trace) -> Value {
     })
 }
 
+/// Largest residual, pseudoranges and solution of one solve in `consistent`.
+type Attempt = (f64, Vec<(String, f64)>, ReceiverSolution);
+
 /// Pseudoranges of the consistent trace satellites that the default model
 /// fits to within one unit in the last place of a pseudorange: each round
 /// subtracts the residuals of the solve from the pseudoranges and stops when
@@ -213,7 +217,7 @@ fn consistent(sp3: &Sp3, trace: &Trace) -> Value {
     // Each round subtracts the post-fit residuals; the rounds stop when the
     // largest residual no longer falls, which is where the solver's own
     // convergence tolerance leaves it.
-    let mut best: Option<(f64, Vec<(String, f64)>, ReceiverSolution)> = None;
+    let mut best: Option<Attempt> = None;
     for round in 0..30 {
         let solution = spp(sp3, &trace.inputs_for(&observations, false));
         let max_residual = solution

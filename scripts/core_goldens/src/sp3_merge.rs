@@ -683,7 +683,10 @@ fn coverage_cases(trajectory: &[[[f64; 3]; 6]]) -> (Map<String, Value>, Map<Stri
     );
     cases.insert(
         "single_starting_at_five".to_string(),
-        merged(&[b.clone()], &precedence(MergePrecedenceScope::Cell)),
+        merged(
+            std::slice::from_ref(&b),
+            &precedence(MergePrecedenceScope::Cell),
+        ),
     );
 
     {

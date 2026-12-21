@@ -57,8 +57,8 @@ pub fn revision_from_lock(lock: &str) -> Result<String, String> {
     if source != REGISTRY_SOURCE {
         return Err(format!("unsupported sidereon source {source:?}"));
     }
-    let facade_checksum = checked_checksum(&facade)?;
-    let core_checksum = checked_checksum(&core)?;
+    let facade_checksum = checked_checksum(facade)?;
+    let core_checksum = checked_checksum(core)?;
     let cargo_home = cargo_home()?;
     let facade_revision =
         registry_revision(&cargo_home, &facade.name, &facade.version, &facade_checksum)?;
