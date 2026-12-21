@@ -2324,7 +2324,7 @@ fn observables_error(err: ObservablesError) -> PyErr {
 
 /// Predict geometric observables for one satellite from an SP3 precise product.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=false, sagnac=true))]
+#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=true, sagnac=true))]
 fn observe(
     sp3: &PySp3,
     satellite_id: &str,
@@ -2351,7 +2351,7 @@ fn observe(
 
 /// Predict geometric observables for one satellite from a broadcast NAV source.
 #[pyfunction]
-#[pyo3(signature = (broadcast, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=false, sagnac=true))]
+#[pyo3(signature = (broadcast, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=true, sagnac=true))]
 fn observe_broadcast(
     broadcast: &PyBroadcastEphemeris,
     satellite_id: &str,
@@ -2576,7 +2576,7 @@ fn predict_ranges_py(
 /// independent requests fan across a thread pool; each value is bit-identical to
 /// the serial path.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=false, sagnac=true, parallel=true))]
+#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=true, sagnac=true, parallel=true))]
 #[allow(clippy::too_many_arguments)]
 fn observe_batch(
     sp3: &PySp3,
@@ -3023,6 +3023,68 @@ fn build_predict_requests(
     Ok(requests)
 }
 
+/// Decode the troposphere argument of the media calls: `False` or `None`
+/// applies none, `True` the standard-atmosphere Niell correction, and an
+/// `ObservableTroposphereCorrection` its own meteorology and mapping.
+pub(crate) fn extract_troposphere_selection(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<ObservableTroposphereCorrection>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    if let Ok(correction) = value.downcast::<PyObservableTroposphereCorrection>() {
+        return Ok(Some(correction.get().inner));
+    }
+    if let Ok(flag) = value.downcast::<pyo3::types::PyBool>() {
+        return Ok(flag
+            .is_true()
+            .then(ObservableTroposphereCorrection::default));
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(
+        "troposphere must be a bool, None, or an ObservableTroposphereCorrection",
+    ))
+}
+
+/// Run `f` with the engine media options the troposphere and ionosphere
+/// selections describe, borrowing any IONEX product for the call.
+pub(crate) fn with_observable_media<R>(
+    py: Python<'_>,
+    troposphere: Option<ObservableTroposphereCorrection>,
+    ionosphere: Option<&PyObservableIonosphereCorrection>,
+    f: impl FnOnce(ObservableMediaOptions<'_>) -> PyResult<R>,
+) -> PyResult<R> {
+    match ionosphere.map(|i| &i.inner) {
+        None => {
+            let mut media = ObservableMediaOptions::default();
+            media.troposphere = troposphere;
+            f(media)
+        }
+        Some(PyObservableIonosphereInner::Broadcast(model)) => {
+            let mut media = ObservableMediaOptions::default();
+            media.troposphere = troposphere;
+            media.ionosphere = Some(ObservableIonosphereCorrection::Broadcast(*model));
+            f(media)
+        }
+        Some(PyObservableIonosphereInner::Ionex(ionex_py)) => {
+            let ionex = ionex_py.borrow(py);
+            let mut media = ObservableMediaOptions::default();
+            media.troposphere = troposphere;
+            media.ionosphere = Some(ObservableIonosphereCorrection::Ionex(&ionex.inner));
+            f(media)
+        }
+        Some(PyObservableIonosphereInner::IonexWithPolicy(ionex_py, policy)) => {
+            let ionex = ionex_py.borrow(py);
+            let mut media = ObservableMediaOptions::default();
+            media.troposphere = troposphere;
+            media.ionosphere = Some(ObservableIonosphereCorrection::IonexWithPolicy(
+                &ionex.inner,
+                *policy,
+            ));
+            f(media)
+        }
+    }
+}
+
 fn with_media_options<R>(
     py: Python<'_>,
     prediction: PredictOptions,
@@ -3030,49 +3092,12 @@ fn with_media_options<R>(
     ionosphere: Option<&PyObservableIonosphereCorrection>,
     f: impl FnOnce(MediaPredictOptions<'_>) -> PyResult<R>,
 ) -> PyResult<R> {
-    let tropo = troposphere.map(|t| t.inner);
-    match ionosphere.map(|i| &i.inner) {
-        None => {
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = tropo;
-            let mut options = MediaPredictOptions::default();
-            options.prediction = prediction;
-            options.media = media;
-            f(options)
-        }
-        Some(PyObservableIonosphereInner::Broadcast(model)) => {
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = tropo;
-            media.ionosphere = Some(ObservableIonosphereCorrection::Broadcast(*model));
-            let mut options = MediaPredictOptions::default();
-            options.prediction = prediction;
-            options.media = media;
-            f(options)
-        }
-        Some(PyObservableIonosphereInner::Ionex(ionex_py)) => {
-            let ionex = ionex_py.borrow(py);
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = tropo;
-            media.ionosphere = Some(ObservableIonosphereCorrection::Ionex(&ionex.inner));
-            let mut options = MediaPredictOptions::default();
-            options.prediction = prediction;
-            options.media = media;
-            f(options)
-        }
-        Some(PyObservableIonosphereInner::IonexWithPolicy(ionex_py, policy)) => {
-            let ionex = ionex_py.borrow(py);
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = tropo;
-            media.ionosphere = Some(ObservableIonosphereCorrection::IonexWithPolicy(
-                &ionex.inner,
-                *policy,
-            ));
-            let mut options = MediaPredictOptions::default();
-            options.prediction = prediction;
-            options.media = media;
-            f(options)
-        }
-    }
+    with_observable_media(py, troposphere.map(|t| t.inner), ionosphere, |media| {
+        let mut options = MediaPredictOptions::default();
+        options.prediction = prediction;
+        options.media = media;
+        f(options)
+    })
 }
 
 /// Predict observables and add optional troposphere and ionosphere range delays
@@ -3085,7 +3110,7 @@ fn with_media_options<R>(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = false,
+    light_time = true,
     sagnac = true,
     troposphere = None,
     ionosphere = None,
@@ -3132,7 +3157,7 @@ fn predict_with_media_py(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = false,
+    light_time = true,
     sagnac = true,
     parallel = false,
 ))]
@@ -3181,7 +3206,7 @@ fn predict_batch_py(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = false,
+    light_time = true,
     sagnac = true,
     troposphere = None,
     ionosphere = None,

@@ -2499,6 +2499,13 @@ from ._sidereon import (
     ModernBroadcastRecord,
     parse_rinex_nav_modern,
     encode_rinex_nav_modern,
+    AltitudeClamp,
+    ZwdProfile,
+    TropoModel,
+    ZwdEpoch,
+    ZwdSlantOptions,
+    zwd_zenith_wet_delay,
+    tropo_zwd_delay_xyz,
 )
 
 
@@ -4943,4 +4950,11 @@ __all__ += [
     "ModernBroadcastRecord",
     "parse_rinex_nav_modern",
     "encode_rinex_nav_modern",
+    "AltitudeClamp",
+    "ZwdProfile",
+    "TropoModel",
+    "ZwdEpoch",
+    "ZwdSlantOptions",
+    "zwd_zenith_wet_delay",
+    "tropo_zwd_delay_xyz",
 ]

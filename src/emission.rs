@@ -20,6 +20,9 @@ use crate::ephemeris::{observable_state_batch_error, parse_satellites, with_obse
 use crate::ionex::PyIonex;
 use crate::marshal::rows3_to_array;
 use crate::np_array;
+use crate::observables::{
+    extract_troposphere_selection, with_observable_media, PyObservableIonosphereCorrection,
+};
 
 fn option_scalar(value: Option<f64>) -> f64 {
     value.unwrap_or(f64::NAN)
@@ -197,6 +200,12 @@ impl PyEmissionMediaBatch {
 }
 
 /// Evaluate emission-epoch satellite state and media corrections in one batch.
+///
+/// `troposphere` is `False` or `None` for no troposphere, `True` for the
+/// standard-atmosphere Niell correction, or an `ObservableTroposphereCorrection`
+/// with its own meteorology and mapping. The ionosphere is either `ionex`, a
+/// parsed IONEX product evaluated with its strict policy, or `ionosphere`, any
+/// `ObservableIonosphereCorrection`; passing both raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     source,
@@ -205,38 +214,61 @@ impl PyEmissionMediaBatch {
     receiver_ecef_m,
     *,
     carrier_hz=F_L1_HZ,
-    troposphere=false,
+    troposphere=None,
     ionex=None,
     min_elevation_rad=None,
+    ionosphere=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn emission_media_batch_at_j2000_s(
+    py: Python<'_>,
     source: &Bound<'_, PyAny>,
     satellites: Vec<String>,
     emission_epochs_j2000_s: PyReadonlyArray1<'_, f64>,
     receiver_ecef_m: [f64; 3],
     carrier_hz: f64,
-    troposphere: bool,
+    #[pyo3(from_py_with = extract_troposphere_selection)] troposphere: Option<
+        ObservableTroposphereCorrection,
+    >,
     ionex: Option<&PyIonex>,
     min_elevation_rad: Option<f64>,
+    ionosphere: Option<&PyObservableIonosphereCorrection>,
 ) -> PyResult<PyEmissionMediaBatch> {
+    if ionex.is_some() && ionosphere.is_some() {
+        return Err(PyValueError::new_err(
+            "pass either ionex or ionosphere, not both",
+        ));
+    }
     let satellites = parse_satellites(&satellites)?;
     let epochs = emission_epochs_j2000_s
         .as_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    let mut media = ObservableMediaOptions::default();
-    media.troposphere = troposphere.then(ObservableTroposphereCorrection::default);
-    media.ionosphere = ionex.map(|ionex| ObservableIonosphereCorrection::Ionex(&ionex.inner));
-
-    let mut options = EmissionMediaBatchOptions::default();
-    options.carrier_hz = carrier_hz;
-    options.media = media;
-    options.min_elevation_rad = min_elevation_rad;
-    with_observable_source(source, |source| {
-        core_emission_media_batch_at_j2000_s(source, &satellites, epochs, receiver_ecef_m, options)
+    let run = |media: ObservableMediaOptions<'_>| {
+        let mut options = EmissionMediaBatchOptions::default();
+        options.carrier_hz = carrier_hz;
+        options.media = media;
+        options.min_elevation_rad = min_elevation_rad;
+        with_observable_source(source, |source| {
+            core_emission_media_batch_at_j2000_s(
+                source,
+                &satellites,
+                epochs,
+                receiver_ecef_m,
+                options,
+            )
             .map(Into::into)
             .map_err(observable_state_batch_error)
-    })
+        })
+    };
+    match ionex {
+        Some(ionex) => {
+            let mut media = ObservableMediaOptions::default();
+            media.troposphere = troposphere;
+            media.ionosphere = Some(ObservableIonosphereCorrection::Ionex(&ionex.inner));
+            run(media)
+        }
+        None => with_observable_media(py, troposphere, ionosphere, run),
+    }
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

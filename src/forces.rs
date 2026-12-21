@@ -15,7 +15,7 @@ use sidereon_core::astro::forces::{
     DragForce, DragParameters, ForceModel, J2Gravity, SourcedDragForce, SpaceWeather,
     TwoBodyGravity,
 };
-use sidereon_core::astro::propagator::api::PropagationContext;
+use sidereon_core::astro::propagator::api::{IntegratorOptions, PropagationContext};
 use sidereon_core::astro::propagator::decay::{
     estimate_decay as core_estimate_decay,
     estimate_decay_with_context as core_estimate_decay_with_context,
@@ -29,8 +29,12 @@ use crate::earth_orientation::PyPropagationContext;
 use crate::force_models::{
     propagation_error, with_context, PyAccelerationPartials, PyForceParameter,
 };
+use crate::propagation::{
+    extract_explicit_integrator, extract_force_model, PyForceModel, PyIntegrator,
+};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
+use crate::variational::IntegrationMethodArgument;
 use crate::{binding_error, np_array, SolveError};
 
 fn acceleration<'py>(
@@ -639,6 +643,13 @@ fn force_drag_acceleration<'py>(
     Ok(np_array(py, &[accel.x, accel.y, accel.z]))
 }
 
+/// Estimate the reentry time of a decaying orbit under drag.
+///
+/// `force_model` and `mu_km3_s2` select the gravity under the drag. With
+/// `integrator` omitted the core's automatic method runs (adaptive
+/// Dormand-Prince 8(5,3)); an explicit `integrator` runs that integrator with
+/// the given tolerances and steps unless `method` names another. Invalid
+/// settings raise `ValueError` with the typed core detail.
 #[pyfunction]
 #[pyo3(signature = (
     epoch_tdb_seconds,
@@ -651,6 +662,17 @@ fn force_drag_acceleration<'py>(
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
+    force_model=PyForceModel::TWO_BODY,
+    mu_km3_s2=None,
+    integrator=None,
+    method=IntegrationMethodArgument::Omitted,
+    abs_tol=IntegratorOptions::default().abs_tol,
+    rel_tol=IntegratorOptions::default().rel_tol,
+    initial_step_s=IntegratorOptions::default().initial_step,
+    min_step_s=IntegratorOptions::default().min_step,
+    max_step_s=IntegratorOptions::default().max_step,
+    max_steps=IntegratorOptions::default().max_steps,
+    dense_output=false,
     space_weather_table=None,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -665,6 +687,17 @@ fn estimate_decay(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
+    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    mu_km3_s2: Option<f64>,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
+    abs_tol: f64,
+    rel_tol: f64,
+    initial_step_s: f64,
+    min_step_s: f64,
+    max_step_s: f64,
+    max_steps: u32,
+    dense_output: bool,
     space_weather_table: Option<&PySpaceWeatherTable>,
 ) -> PyResult<PyDecayEstimate> {
     let initial = CartesianState::new(epoch_tdb_seconds, position_km, velocity_km_s);
@@ -675,7 +708,21 @@ fn estimate_decay(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
-    );
+    )
+    .with_force_model(force_model.to_core())
+    .with_mu_km3_s2(mu_km3_s2)
+    .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
+    .with_options(decay_integrator_options(
+        integrator.is_some(),
+        method,
+        abs_tol,
+        rel_tol,
+        initial_step_s,
+        min_step_s,
+        max_step_s,
+        max_steps,
+        dense_output,
+    ));
     if let Some(table) = space_weather_table {
         let source = table.source();
         py.allow_threads(move || core_estimate_decay_with_source(initial, &config, &source))
@@ -702,6 +749,33 @@ fn decay_config(
         .with_crossing_tolerance_s(crossing_tolerance_s)
         .with_max_duration_s(max_duration_s)
         .with_max_scan_samples(max_scan_samples)
+}
+
+/// Integrator controls for a decay run. With `integrator` omitted the core's
+/// automatic method runs, as `DecayConfig::new` selects; an explicit integrator
+/// runs that integrator unless `method` names another.
+#[allow(clippy::too_many_arguments)]
+fn decay_integrator_options(
+    explicit_integrator: bool,
+    method: IntegrationMethodArgument,
+    abs_tol: f64,
+    rel_tol: f64,
+    initial_step_s: f64,
+    min_step_s: f64,
+    max_step_s: f64,
+    max_steps: u32,
+    dense_output: bool,
+) -> IntegratorOptions {
+    let mut options = IntegratorOptions::default();
+    options.method = method.resolve(explicit_integrator);
+    options.abs_tol = abs_tol;
+    options.rel_tol = rel_tol;
+    options.initial_step = initial_step_s;
+    options.min_step = min_step_s;
+    options.max_step = max_step_s;
+    options.max_steps = max_steps;
+    options.dense_output = dense_output;
+    options
 }
 
 fn decay_error(error: DecayError) -> PyErr {
@@ -756,6 +830,17 @@ fn decay_error_detail(error: DecayError, exception: PyErr) -> PyErr {
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
+    force_model=PyForceModel::TWO_BODY,
+    mu_km3_s2=None,
+    integrator=None,
+    method=IntegrationMethodArgument::Omitted,
+    abs_tol=IntegratorOptions::default().abs_tol,
+    rel_tol=IntegratorOptions::default().rel_tol,
+    initial_step_s=IntegratorOptions::default().initial_step,
+    min_step_s=IntegratorOptions::default().min_step,
+    max_step_s=IntegratorOptions::default().max_step,
+    max_steps=IntegratorOptions::default().max_steps,
+    dense_output=false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn estimate_decay_with_context(
@@ -770,6 +855,17 @@ fn estimate_decay_with_context(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
+    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    mu_km3_s2: Option<f64>,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
+    abs_tol: f64,
+    rel_tol: f64,
+    initial_step_s: f64,
+    min_step_s: f64,
+    max_step_s: f64,
+    max_steps: u32,
+    dense_output: bool,
 ) -> PyResult<PyDecayEstimate> {
     let initial = CartesianState::new(epoch_tdb_seconds, position_km, velocity_km_s);
     let config = decay_config(
@@ -779,7 +875,21 @@ fn estimate_decay_with_context(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
-    );
+    )
+    .with_force_model(force_model.to_core())
+    .with_mu_km3_s2(mu_km3_s2)
+    .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
+    .with_options(decay_integrator_options(
+        integrator.is_some(),
+        method,
+        abs_tol,
+        rel_tol,
+        initial_step_s,
+        min_step_s,
+        max_step_s,
+        max_steps,
+        dense_output,
+    ));
 
     let context = &context.inner;
     py.allow_threads(move || core_estimate_decay_with_context(initial, &config, context))
@@ -802,6 +912,17 @@ fn estimate_decay_with_context(
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
+    force_model=PyForceModel::TWO_BODY,
+    mu_km3_s2=None,
+    integrator=None,
+    method=IntegrationMethodArgument::Omitted,
+    abs_tol=IntegratorOptions::default().abs_tol,
+    rel_tol=IntegratorOptions::default().rel_tol,
+    initial_step_s=IntegratorOptions::default().initial_step,
+    min_step_s=IntegratorOptions::default().min_step,
+    max_step_s=IntegratorOptions::default().max_step,
+    max_steps=IntegratorOptions::default().max_steps,
+    dense_output=false,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn estimate_decay_with_source_and_context(
@@ -817,6 +938,17 @@ fn estimate_decay_with_source_and_context(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
+    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    mu_km3_s2: Option<f64>,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
+    abs_tol: f64,
+    rel_tol: f64,
+    initial_step_s: f64,
+    min_step_s: f64,
+    max_step_s: f64,
+    max_steps: u32,
+    dense_output: bool,
 ) -> PyResult<PyDecayEstimate> {
     let initial = CartesianState::new(epoch_tdb_seconds, position_km, velocity_km_s);
     let config = decay_config(
@@ -826,7 +958,21 @@ fn estimate_decay_with_source_and_context(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
-    );
+    )
+    .with_force_model(force_model.to_core())
+    .with_mu_km3_s2(mu_km3_s2)
+    .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
+    .with_options(decay_integrator_options(
+        integrator.is_some(),
+        method,
+        abs_tol,
+        rel_tol,
+        initial_step_s,
+        min_step_s,
+        max_step_s,
+        max_steps,
+        dense_output,
+    ));
     let weather = source.source();
     let context = &context.inner;
     py.allow_threads(move || {

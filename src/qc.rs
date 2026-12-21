@@ -593,21 +593,16 @@ impl PySolutionValidationOptions {
     }
 }
 
-/// The core FDE options for one binding call.
-#[allow(clippy::too_many_arguments)]
-fn fde_spp_options(
-    p_fa: f64,
-    max_exclusions: Option<usize>,
-    weights: Option<&Bound<'_, PyAny>>,
-    n_systems: Option<isize>,
+/// The receiver-solution validation gates for one call: `validation` (or the
+/// core defaults) with each gate given on its own replacing that field.
+pub(crate) fn resolve_validation_options(
     max_pdop: Option<f64>,
-    max_exclusion_rms_m: f64,
     max_gdop: Option<f64>,
     min_plausible_radius_m: Option<f64>,
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
-) -> PyResult<FdeSppOptions> {
+) -> SolutionValidationOptions {
     let mut resolved = validation.map(|v| v.inner).unwrap_or_default();
     if max_pdop.is_some() {
         resolved.max_pdop = max_pdop;
@@ -624,6 +619,32 @@ fn fde_spp_options(
     if let Some(value) = max_converged_residual_rms_m {
         resolved.max_converged_residual_rms_m = value;
     }
+    resolved
+}
+
+/// The core FDE options for one binding call.
+#[allow(clippy::too_many_arguments)]
+fn fde_spp_options(
+    p_fa: f64,
+    max_exclusions: Option<usize>,
+    weights: Option<&Bound<'_, PyAny>>,
+    n_systems: Option<isize>,
+    max_pdop: Option<f64>,
+    max_exclusion_rms_m: f64,
+    max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
+) -> PyResult<FdeSppOptions> {
+    let resolved = resolve_validation_options(
+        max_pdop,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    );
     let mut fde = FdeOptions::new(
         raim_options(p_fa, weights, n_systems)?,
         exclusion_budget(max_exclusions),

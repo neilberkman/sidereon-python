@@ -2739,7 +2739,8 @@ impl PyIonex {
     /// IONEX vertical-TEC-grid slant ionospheric group delay, positive metres.
     ///
     /// Preserves scalar strict convenience and exact DEG_TO_RAD conversion order.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, hold_out_of_coverage=false))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn slant_delay(
         &self,
@@ -2750,8 +2751,9 @@ impl PyIonex {
         epoch_j2000_s: i64,
         frequency_hz: f64,
         hold_out_of_coverage: bool,
+        height_m: f64,
     ) -> PyResult<f64> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         let policy = if hold_out_of_coverage {
             IonexSlantPolicy::default().with_coverage(IonexCoveragePolicy::Hold)
@@ -2786,7 +2788,8 @@ impl PyIonex {
     }
 
     /// Policy-aware IONEX slant-delay query returning delay and detailed status.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, policy=None))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, policy=None, *, height_m=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn slant_delay_with_policy(
         &self,
@@ -2797,8 +2800,9 @@ impl PyIonex {
         epoch_j2000_s: i64,
         frequency_hz: f64,
         policy: Option<&PyIonexSlantPolicy>,
+        height_m: f64,
     ) -> PyResult<PyIonexSlantDelayEvaluation> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         let pol = policy.map_or_else(IonexSlantPolicy::default, |p| p.inner);
         core_ionex_slant_delay_with_policy(
@@ -2829,7 +2833,8 @@ impl PyIonex {
     }
 
     /// Query using a scale-tagged `ClockInstant`, retaining fractional-second precision.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn slant_delay_at_instant(
         &self,
@@ -2841,8 +2846,9 @@ impl PyIonex {
         epoch: &PyClockInstant,
         frequency_hz: f64,
         hold_out_of_coverage: bool,
+        height_m: f64,
     ) -> PyResult<f64> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         let policy = if hold_out_of_coverage {
             IonexSlantPolicy::default().with_coverage(IonexCoveragePolicy::Hold)
@@ -2880,7 +2886,8 @@ impl PyIonex {
     }
 
     /// Policy-aware query using a scale-tagged `ClockInstant`.
-    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None))]
+    /// `height_m` is the receiver's ellipsoidal height.
+    #[pyo3(signature = (lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None, *, height_m=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn slant_delay_at_instant_with_policy(
         &self,
@@ -2892,8 +2899,9 @@ impl PyIonex {
         epoch: &PyClockInstant,
         frequency_hz: f64,
         policy: Option<&PyIonexSlantPolicy>,
+        height_m: f64,
     ) -> PyResult<PyIonexSlantDelayEvaluation> {
-        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, 0.0)
+        let receiver = Wgs84Geodetic::new(lat_deg * DEG_TO_RAD, lon_deg * DEG_TO_RAD, height_m)
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         core_ionex_slant_delay_with_policy(
             &self.inner,
@@ -3248,8 +3256,9 @@ fn load_ionex_with_warnings(source: &Bound<'_, PyAny>) -> PyResult<PyIonexParseR
 }
 
 /// Top-level scalar IONEX slant-delay calculation convenience.
+/// `height_m` is the receiver's ellipsoidal height.
 #[pyfunction]
-#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, hold_out_of_coverage=false))]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn ionex_slant_delay(
     ionex: &PyIonex,
@@ -3260,6 +3269,7 @@ fn ionex_slant_delay(
     epoch_j2000_s: i64,
     frequency_hz: f64,
     hold_out_of_coverage: bool,
+    height_m: f64,
 ) -> PyResult<f64> {
     ionex.slant_delay(
         lat_deg,
@@ -3269,12 +3279,14 @@ fn ionex_slant_delay(
         epoch_j2000_s,
         frequency_hz,
         hold_out_of_coverage,
+        height_m,
     )
 }
 
 /// Top-level policy-aware IONEX slant-delay calculation returning evaluation and status.
+/// `height_m` is the receiver's ellipsoidal height.
 #[pyfunction]
-#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, policy=None))]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch_j2000_s, frequency_hz, policy=None, *, height_m=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn ionex_slant_delay_with_policy(
     ionex: &PyIonex,
@@ -3285,6 +3297,7 @@ fn ionex_slant_delay_with_policy(
     epoch_j2000_s: i64,
     frequency_hz: f64,
     policy: Option<&PyIonexSlantPolicy>,
+    height_m: f64,
 ) -> PyResult<PyIonexSlantDelayEvaluation> {
     ionex.slant_delay_with_policy(
         lat_deg,
@@ -3294,6 +3307,7 @@ fn ionex_slant_delay_with_policy(
         epoch_j2000_s,
         frequency_hz,
         policy,
+        height_m,
     )
 }
 
@@ -3309,8 +3323,9 @@ fn ionex_slant_delay_results(
 }
 
 /// Top-level scalar IONEX query retaining the supplied `ClockInstant` precision.
+/// `height_m` is the receiver's ellipsoidal height.
 #[pyfunction]
-#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false))]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, hold_out_of_coverage=false, *, height_m=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn ionex_slant_delay_at_instant(
     py: Python<'_>,
@@ -3322,6 +3337,7 @@ fn ionex_slant_delay_at_instant(
     epoch: &PyClockInstant,
     frequency_hz: f64,
     hold_out_of_coverage: bool,
+    height_m: f64,
 ) -> PyResult<f64> {
     ionex.slant_delay_at_instant(
         py,
@@ -3332,12 +3348,14 @@ fn ionex_slant_delay_at_instant(
         epoch,
         frequency_hz,
         hold_out_of_coverage,
+        height_m,
     )
 }
 
 /// Top-level policy-aware IONEX query retaining the supplied instant.
+/// `height_m` is the receiver's ellipsoidal height.
 #[pyfunction]
-#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None))]
+#[pyo3(signature = (ionex, lat_deg, lon_deg, azimuth_deg, elevation_deg, epoch, frequency_hz, policy=None, *, height_m=0.0))]
 #[allow(clippy::too_many_arguments)]
 fn ionex_slant_delay_at_instant_with_policy(
     py: Python<'_>,
@@ -3349,6 +3367,7 @@ fn ionex_slant_delay_at_instant_with_policy(
     epoch: &PyClockInstant,
     frequency_hz: f64,
     policy: Option<&PyIonexSlantPolicy>,
+    height_m: f64,
 ) -> PyResult<PyIonexSlantDelayEvaluation> {
     ionex.slant_delay_at_instant_with_policy(
         py,
@@ -3359,6 +3378,7 @@ fn ionex_slant_delay_at_instant_with_policy(
         epoch,
         frequency_hz,
         policy,
+        height_m,
     )
 }
 

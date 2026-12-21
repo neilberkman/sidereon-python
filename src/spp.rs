@@ -14,6 +14,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 use rayon::prelude::*;
 
+use crate::qc::{resolve_validation_options, PySolutionValidationOptions};
 use sidereon::{
     GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
 };
@@ -26,7 +27,6 @@ use sidereon_core::positioning::{
     RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError, RtklibSppOptions,
     RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
 };
-use sidereon_core::quality::SolutionValidationOptions;
 use sidereon_core::GnssSatelliteId;
 
 use crate::events::PyDop;
@@ -756,15 +756,22 @@ impl PySppConfig {
     }
 }
 
-/// Build the SPP solve policy from the boundary's optional gates: a PDOP ceiling
-/// and a cold-start coarse-search seed count. A non-positive `max_pdop` or a
-/// zero `coarse_search_seeds` is rejected here rather than silently ignored,
-/// matching the Elixir `solve/4` option contract. All other validation gates
-/// keep their core defaults.
+/// Build the SPP solve policy from the boundary's optional gates: the
+/// receiver-solution validation gates and a cold-start coarse-search seed
+/// count. A non-positive `max_pdop` or a zero `coarse_search_seeds` is rejected
+/// here rather than silently ignored. `validation` supplies every gate at once;
+/// a gate given on its own replaces that field. The core validates the
+/// resolved gates and refuses malformed ones with a typed
+/// `SolutionValidationError::InvalidOptions`.
+#[allow(clippy::too_many_arguments)]
 fn build_policy(
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<SolvePolicy> {
     if let Some(pdop) = max_pdop {
         if !(pdop.is_finite() && pdop > 0.0) {
@@ -780,9 +787,14 @@ fn build_policy(
             ));
         }
     }
-    let mut validation = SolutionValidationOptions::default();
-    validation.max_pdop = max_pdop;
-    validation.max_gdop = max_gdop;
+    let validation = resolve_validation_options(
+        max_pdop,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    );
     Ok(SolvePolicy {
         validation,
         coarse_search_seeds,
@@ -1496,9 +1508,14 @@ fn solve_with_placement_pseudoranges(
 /// each of that many deterministic golden-spiral near-surface seeds (plus the
 /// config's `initial_guess`) and selects the best redundant converged fix, so no
 /// good position prior is needed. Both delegate to the core `SolvePolicy`; raise
-/// `ValueError` on a non-positive value.
+/// `ValueError` on a non-positive value. `min_plausible_radius_m`,
+/// `max_plausible_radius_m` and `max_converged_residual_rms_m` set the remaining
+/// receiver-solution gates (for example a wider radius band for a spaceborne
+/// receiver); `validation` supplies all five gates as one
+/// `SolutionValidationOptions`, and a gate given on its own replaces that field.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None))]
+#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[allow(clippy::too_many_arguments)]
 fn solve_spp(
     py: Python<'_>,
     sp3: &PySp3,
@@ -1506,8 +1523,20 @@ fn solve_spp(
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PySppSolution> {
-    let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
+    let policy = build_policy(
+        max_pdop,
+        coarse_search_seeds,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    )?;
     let inner = solve_spp_config(
         &sp3.inner,
         config.to_inputs(),
@@ -1520,7 +1549,8 @@ fn solve_spp(
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None))]
+#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[allow(clippy::too_many_arguments)]
 fn solve_spp_exact(
     py: Python<'_>,
     sp3: &PySp3,
@@ -1529,8 +1559,20 @@ fn solve_spp_exact(
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PySppSolution> {
-    let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
+    let policy = build_policy(
+        max_pdop,
+        coarse_search_seeds,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    )?;
     let inner = solve_spp_config(
         &sp3.inner,
         config.to_inputs(),
@@ -1557,7 +1599,8 @@ fn solve_spp_exact(
 /// batch returns an empty list. Raises `SidereonError` (naming the epoch index)
 /// if an epoch fails to solve.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None))]
+#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[allow(clippy::too_many_arguments)]
 fn solve_spp_batch(
     py: Python<'_>,
     sp3: &PySp3,
@@ -1566,13 +1609,25 @@ fn solve_spp_batch(
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<Vec<PySppSolution>> {
     let with_geodetic = configs.first().map(|c| c.with_geodetic).unwrap_or(false);
     let epochs: Vec<_> = configs
         .iter()
         .map(|config| (config.to_inputs(), config.receive_epoch))
         .collect();
-    let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
+    let policy = build_policy(
+        max_pdop,
+        coarse_search_seeds,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    )?;
     let eph = &sp3.inner;
 
     // GIL released for the whole batch: the closure owns plain Rust data (the
@@ -1605,7 +1660,8 @@ fn solve_spp_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None))]
+#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[allow(clippy::too_many_arguments)]
 fn solve_spp_batch_exact(
     py: Python<'_>,
     sp3: &PySp3,
@@ -1614,6 +1670,10 @@ fn solve_spp_batch_exact(
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<Vec<PySppSolution>> {
     if configs.len() != receive_epochs.len() {
         return Err(PyValueError::new_err(
@@ -1632,7 +1692,15 @@ fn solve_spp_batch_exact(
             receive_epoch: epoch.inner,
         })
         .collect();
-    let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
+    let policy = build_policy(
+        max_pdop,
+        coarse_search_seeds,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    )?;
     let ephemeris = &sp3.inner;
     let results = py.allow_threads(move || {
         exact_inputs
@@ -1827,6 +1895,10 @@ fn spp_inputs_from_rtcm_msm(
     coarse_search_seeds=None,
     broadcast_context=None,
     max_gdop=None,
+    min_plausible_radius_m=None,
+    max_plausible_radius_m=None,
+    max_converged_residual_rms_m=None,
+    validation=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_from_rinex_obs(
@@ -1839,9 +1911,21 @@ fn solve_spp_from_rinex_obs(
     coarse_search_seeds: Option<usize>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
     max_gdop: Option<f64>,
+    min_plausible_radius_m: Option<f64>,
+    max_plausible_radius_m: Option<f64>,
+    max_converged_residual_rms_m: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<Vec<PyRinexSppEpochSolution>> {
     let options = default_or_supplied_rinex_options(py, obs, options)?;
-    let policy = build_policy(max_pdop, coarse_search_seeds, max_gdop)?;
+    let policy = build_policy(
+        max_pdop,
+        coarse_search_seeds,
+        max_gdop,
+        min_plausible_radius_m,
+        max_plausible_radius_m,
+        max_converged_residual_rms_m,
+        validation,
+    )?;
     with_source(
         source,
         broadcast_context,

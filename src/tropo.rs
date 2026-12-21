@@ -20,7 +20,9 @@ use sidereon_core::astro::time::tai_utc_offset_s;
 use sidereon_core::atmosphere::troposphere::{
     tropo_mapping, tropo_mapping_at_rtklib_epoch as core_tropo_mapping_at_rtklib_epoch,
     tropo_slant, tropo_slant_at_rtklib_epoch as core_tropo_slant_at_rtklib_epoch, tropo_zenith,
-    MappingModel, Met, TropoModel,
+    tropo_zwd_delay_xyz as core_tropo_zwd_delay_xyz,
+    zwd_zenith_wet_delay as core_zwd_zenith_wet_delay, AltitudeClamp, MappingModel, Met,
+    TropoModel, ZwdEpoch, ZwdProfile, ZwdSlantOptions,
 };
 use sidereon_core::{Error as CoreError, FrameValueError, Wgs84Geodetic};
 
@@ -245,48 +247,290 @@ impl PyMappingModel {
     }
 }
 
+/// Closed altitude interval (metres) a ZWD profile clamps a height into before
+/// evaluating the wet delay. The defaults are the core's `-500` to `9000` m.
+#[pyclass(module = "sidereon._sidereon", name = "AltitudeClamp", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyAltitudeClamp(pub(crate) AltitudeClamp);
+
+#[pymethods]
+impl PyAltitudeClamp {
+    #[new]
+    #[pyo3(signature = (min_m=AltitudeClamp::default().min_m, max_m=AltitudeClamp::default().max_m))]
+    fn new(min_m: f64, max_m: f64) -> Self {
+        Self(AltitudeClamp { min_m, max_m })
+    }
+
+    /// Lower endpoint, metres.
+    #[getter]
+    fn min_m(&self) -> f64 {
+        self.0.min_m
+    }
+
+    /// Upper endpoint, metres.
+    #[getter]
+    fn max_m(&self) -> f64 {
+        self.0.max_m
+    }
+
+    fn __eq__(&self, other: &PyAltitudeClamp) -> bool {
+        self == other
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "AltitudeClamp(min_m={}, max_m={})",
+            self.0.min_m, self.0.max_m
+        )
+    }
+}
+
+/// Exponential zenith wet delay profile: `sea_level_zenith_wet_delay_m *
+/// exp(-h / wet_scale_height_m)` at the height clamped into `altitude_clamp`.
+/// The defaults are the core's (`0.25` m, `2000` m, `-500` to `9000` m). The
+/// calls that use a profile validate it and raise `ValueError` with the typed
+/// core detail for a malformed one.
+#[pyclass(module = "sidereon._sidereon", name = "ZwdProfile", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyZwdProfile(pub(crate) ZwdProfile);
+
+#[pymethods]
+impl PyZwdProfile {
+    #[new]
+    #[pyo3(signature = (
+        sea_level_zenith_wet_delay_m=ZwdProfile::default().sea_level_zenith_wet_delay_m,
+        wet_scale_height_m=ZwdProfile::default().wet_scale_height_m,
+        altitude_clamp=None,
+    ))]
+    fn new(
+        sea_level_zenith_wet_delay_m: f64,
+        wet_scale_height_m: f64,
+        altitude_clamp: Option<&PyAltitudeClamp>,
+    ) -> Self {
+        Self(ZwdProfile {
+            altitude_clamp: altitude_clamp.map_or_else(AltitudeClamp::default, |clamp| clamp.0),
+            sea_level_zenith_wet_delay_m,
+            wet_scale_height_m,
+        })
+    }
+
+    /// Zenith wet delay at zero altitude, metres.
+    #[getter]
+    fn sea_level_zenith_wet_delay_m(&self) -> f64 {
+        self.0.sea_level_zenith_wet_delay_m
+    }
+
+    /// Exponential scale height, metres.
+    #[getter]
+    fn wet_scale_height_m(&self) -> f64 {
+        self.0.wet_scale_height_m
+    }
+
+    /// Altitude interval applied before evaluating the profile.
+    #[getter]
+    fn altitude_clamp(&self) -> PyAltitudeClamp {
+        PyAltitudeClamp(self.0.altitude_clamp)
+    }
+
+    fn __eq__(&self, other: &PyZwdProfile) -> bool {
+        self == other
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ZwdProfile(sea_level_zenith_wet_delay_m={}, wet_scale_height_m={}, altitude_clamp={})",
+            self.0.sea_level_zenith_wet_delay_m,
+            self.0.wet_scale_height_m,
+            self.altitude_clamp().__repr__()
+        )
+    }
+}
+
+/// Zenith tropospheric delay model: Saastamoinen hydrostatic and wet delays, or
+/// the Saastamoinen hydrostatic delay with an exponential ZWD wet profile.
+#[pyclass(module = "sidereon._sidereon", name = "TropoModel", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyTropoModel(pub(crate) TropoModel);
+
+#[pymethods]
+impl PyTropoModel {
+    /// Saastamoinen (1972) zenith hydrostatic and wet delays.
+    #[staticmethod]
+    fn saastamoinen() -> Self {
+        Self(TropoModel::Saastamoinen)
+    }
+
+    /// Saastamoinen hydrostatic delay plus the exponential wet `profile`.
+    #[staticmethod]
+    fn zwd_altitude_scaled(profile: &PyZwdProfile) -> Self {
+        Self(TropoModel::ZwdAltitudeScaled(profile.0))
+    }
+
+    /// Model selector string: `"saastamoinen"` or `"zwd_altitude_scaled"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.0 {
+            TropoModel::Saastamoinen => "saastamoinen",
+            TropoModel::ZwdAltitudeScaled(_) => "zwd_altitude_scaled",
+        }
+    }
+
+    /// The wet profile of `zwd_altitude_scaled`, or `None` for Saastamoinen.
+    #[getter]
+    fn profile(&self) -> Option<PyZwdProfile> {
+        match self.0 {
+            TropoModel::ZwdAltitudeScaled(profile) => Some(PyZwdProfile(profile)),
+            TropoModel::Saastamoinen => None,
+        }
+    }
+
+    fn __eq__(&self, other: &PyTropoModel) -> bool {
+        self == other
+    }
+
+    fn __repr__(&self) -> String {
+        match self.0 {
+            TropoModel::Saastamoinen => "TropoModel.saastamoinen()".to_string(),
+            TropoModel::ZwdAltitudeScaled(profile) => format!(
+                "TropoModel.zwd_altitude_scaled({})",
+                PyZwdProfile(profile).__repr__()
+            ),
+        }
+    }
+}
+
+/// Epoch metadata for the ZWD XYZ slant delay: a unix timestamp in nanoseconds
+/// kept with the epoch, and the day of year (`1..=366`) the Niell seasonal term
+/// reads. A day outside that range raises `ValueError` with the typed core
+/// detail.
+#[pyclass(module = "sidereon._sidereon", name = "ZwdEpoch", frozen)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PyZwdEpoch(pub(crate) ZwdEpoch);
+
+#[pymethods]
+impl PyZwdEpoch {
+    #[new]
+    fn new(unix_nanos: i64, day_of_year: i64) -> PyResult<Self> {
+        // A day that does not fit the core's `u16` is outside `1..=366` too;
+        // the core refuses `0` with the same typed out-of-range error.
+        let day_of_year = u16::try_from(day_of_year).unwrap_or(0);
+        ZwdEpoch::new(unix_nanos, day_of_year)
+            .map(Self)
+            .map_err(tropo_error)
+    }
+
+    /// Unix timestamp, nanoseconds.
+    #[getter]
+    fn unix_nanos(&self) -> i64 {
+        self.0.unix_nanos
+    }
+
+    /// Day of year used by the Niell seasonal term.
+    #[getter]
+    fn day_of_year(&self) -> u16 {
+        self.0.day_of_year
+    }
+
+    fn __eq__(&self, other: &PyZwdEpoch) -> bool {
+        self == other
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ZwdEpoch(unix_nanos={}, day_of_year={})",
+            self.0.unix_nanos, self.0.day_of_year
+        )
+    }
+}
+
+/// Options for [`tropo_zwd_delay_xyz`]: the epoch and the validated wet profile.
+#[pyclass(module = "sidereon._sidereon", name = "ZwdSlantOptions", frozen)]
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PyZwdSlantOptions(pub(crate) ZwdSlantOptions);
+
+#[pymethods]
+impl PyZwdSlantOptions {
+    #[new]
+    fn new(epoch: &PyZwdEpoch, profile: &PyZwdProfile) -> PyResult<Self> {
+        ZwdSlantOptions::new(epoch.0, profile.0)
+            .map(Self)
+            .map_err(tropo_error)
+    }
+
+    #[getter]
+    fn epoch(&self) -> PyZwdEpoch {
+        PyZwdEpoch(self.0.epoch)
+    }
+
+    #[getter]
+    fn profile(&self) -> PyZwdProfile {
+        PyZwdProfile(self.0.profile)
+    }
+
+    fn __eq__(&self, other: &PyZwdSlantOptions) -> bool {
+        self == other
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ZwdSlantOptions(epoch={}, profile={})",
+            self.epoch().__repr__(),
+            self.profile().__repr__()
+        )
+    }
+}
+
 fn receiver(lat_rad: f64, lon_rad: f64, height_m: f64) -> PyResult<Wgs84Geodetic> {
     Wgs84Geodetic::new(lat_rad, lon_rad, height_m).map_err(frame_value_error)
 }
 
 /// Zenith hydrostatic and wet tropospheric delays (positive metres).
 ///
-/// Returns `(dry_m, wet_m)` from the Saastamoinen model: `lat_rad` and
-/// `height_m` set the hydrostatic gravity correction; `pressure_hpa`,
-/// `temperature_k`, and `relative_humidity` (unit fraction in `[0, 1]`) drive
-/// the formulas. Raises `ValueError` on out-of-domain input; core refusals have
-/// the complete typed `CoreError` dictionary on the exception's `detail` field.
+/// Returns `(dry_m, wet_m)` from the Saastamoinen model, or from `model` (such
+/// as `TropoModel.zwd_altitude_scaled(profile)`): `lat_rad` and `height_m` set
+/// the hydrostatic gravity correction; `pressure_hpa`, `temperature_k`, and
+/// `relative_humidity` (unit fraction in `[0, 1]`) drive the formulas. Raises
+/// `ValueError` on out-of-domain input; core refusals have the complete typed
+/// `CoreError` dictionary on the exception's `detail` field.
 #[pyfunction]
+#[pyo3(signature = (lat_rad, height_m, pressure_hpa, temperature_k, relative_humidity, *, model=None))]
 fn tropo_zenith_delay(
     lat_rad: f64,
     height_m: f64,
     pressure_hpa: f64,
     temperature_k: f64,
     relative_humidity: f64,
+    model: Option<&PyTropoModel>,
 ) -> PyResult<(f64, f64)> {
     let rx = receiver(lat_rad, 0.0, height_m)?;
     let met = Met::new(pressure_hpa, temperature_k, relative_humidity).map_err(tropo_error)?;
-    let z = tropo_zenith(TropoModel::Saastamoinen, rx, met).map_err(tropo_error)?;
+    let model = model.map_or(TropoModel::Saastamoinen, |m| m.0);
+    let z = tropo_zenith(model, rx, met).map_err(tropo_error)?;
     Ok((z.dry_m, z.wet_m))
 }
 
-/// Niell hydrostatic and wet mapping factors at an elevation (dimensionless).
+/// Hydrostatic and wet mapping factors at an elevation (dimensionless).
 ///
-/// Returns `(dry, wet)`. The mapping depends on `elevation_rad`, the receiver
-/// `lat_rad` and `height_m`, and the seasonal day-of-year taken from
-/// `epoch_unix_us` (unix-microsecond UTC). Elevations outside the Niell mapping
-/// validity range of 3 to 90 degrees raise `ValueError` with the core error
-/// message and complete typed detail on the exception's `detail` field.
+/// Returns `(dry, wet)` using `MappingModel.niell()` by default or an explicit
+/// `model` (such as `MappingModel.vmf1(ah, aw)`). The mapping depends on
+/// `elevation_rad`, the receiver `lat_rad` and `height_m`, and the seasonal
+/// day-of-year taken from `epoch_unix_us` (unix-microsecond UTC). Elevations
+/// outside the mapping validity range of 3 to 90 degrees raise `ValueError`
+/// with the core error message and complete typed detail on the exception's
+/// `detail` field.
 #[pyfunction]
+#[pyo3(signature = (elevation_rad, lat_rad, height_m, epoch_unix_us, *, model=None))]
 fn tropo_mapping_factors(
     elevation_rad: f64,
     lat_rad: f64,
     height_m: f64,
     epoch_unix_us: i64,
+    model: Option<&PyMappingModel>,
 ) -> PyResult<(f64, f64)> {
     let rx = receiver(lat_rad, 0.0, height_m)?;
     let epoch = instant_from_unix_micros(epoch_unix_us)?;
-    let m = tropo_mapping(MappingModel::Niell, elevation_rad, rx, epoch).map_err(tropo_error)?;
+    let mapping_model = model.map_or(MappingModel::Niell, |m| m.0);
+    let m = tropo_mapping(mapping_model, elevation_rad, rx, epoch).map_err(tropo_error)?;
     Ok((m.dry, m.wet))
 }
 
@@ -359,9 +603,67 @@ fn tropo_slant_at_rtklib_epoch(
     core_tropo_slant_at_rtklib_epoch(elevation_rad, rx, met, epoch.inner).map_err(tropo_error)
 }
 
+/// Exponential zenith wet delay (positive metres) of `profile` at `height_m`,
+/// the height first clamped into the profile's altitude interval. A malformed
+/// profile, a non-finite height, or a delay that overflows raises `ValueError`
+/// with the typed core detail.
+#[pyfunction]
+fn zwd_zenith_wet_delay(profile: &PyZwdProfile, height_m: f64) -> PyResult<f64> {
+    core_zwd_zenith_wet_delay(profile.0, height_m).map_err(tropo_error)
+}
+
+/// ZWD-variant slant tropospheric delay (positive metres) from ECEF positions.
+///
+/// `sat_xyz_m` and `receiver_xyz_m` are ECEF metres. `ecef_to_lla` is called
+/// with the receiver position and must return `(longitude_deg, latitude_deg,
+/// ellipsoidal_height_m)`; the height is clamped by the profile, and the
+/// standard-atmosphere Saastamoinen hydrostatic and exponential wet delays are
+/// mapped by the Niell factors at the satellite's elevation above the geodetic
+/// horizon at that latitude and longitude. An exception raised by
+/// `ecef_to_lla` propagates unchanged; invalid positions or a callback result
+/// out of range raise `ValueError` with the typed core detail.
+#[pyfunction]
+fn tropo_zwd_delay_xyz(
+    options: &PyZwdSlantOptions,
+    sat_xyz_m: [f64; 3],
+    receiver_xyz_m: [f64; 3],
+    ecef_to_lla: &Bound<'_, PyAny>,
+) -> PyResult<f64> {
+    if !ecef_to_lla.is_callable() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "ecef_to_lla must be callable",
+        ));
+    }
+    let callback_error: std::cell::RefCell<Option<PyErr>> = std::cell::RefCell::new(None);
+    let convert = |xyz: &[f64; 3]| -> [f64; 3] {
+        let result = ecef_to_lla
+            .call1(((xyz[0], xyz[1], xyz[2]),))
+            .and_then(|value| value.extract::<[f64; 3]>());
+        match result {
+            Ok(lla) => lla,
+            Err(error) => {
+                callback_error.borrow_mut().get_or_insert(error);
+                [f64::NAN; 3]
+            }
+        }
+    };
+    let delay = core_tropo_zwd_delay_xyz(options.0, &sat_xyz_m, &receiver_xyz_m, convert);
+    if let Some(error) = callback_error.into_inner() {
+        return Err(error);
+    }
+    delay.map_err(tropo_error)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyMet>()?;
     m.add_class::<PyMappingModel>()?;
+    m.add_class::<PyAltitudeClamp>()?;
+    m.add_class::<PyZwdProfile>()?;
+    m.add_class::<PyTropoModel>()?;
+    m.add_class::<PyZwdEpoch>()?;
+    m.add_class::<PyZwdSlantOptions>()?;
+    m.add_function(wrap_pyfunction!(zwd_zenith_wet_delay, m)?)?;
+    m.add_function(wrap_pyfunction!(tropo_zwd_delay_xyz, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_zenith_delay, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_mapping_factors, m)?)?;
     m.add_function(wrap_pyfunction!(tropo_mapping_at_rtklib_epoch, m)?)?;
@@ -399,7 +701,7 @@ mod tests {
             assert_eq!(epoch, expected, "{year}-{month:02}-{day:02} +{second}s");
             for rx in sites {
                 let (dry, wet) =
-                    tropo_mapping_factors(elevation, rx.lat_rad, rx.height_m, utc).unwrap();
+                    tropo_mapping_factors(elevation, rx.lat_rad, rx.height_m, utc, None).unwrap();
                 let mapping = tropo_mapping(MappingModel::Niell, elevation, rx, expected).unwrap();
                 assert_eq!(
                     dry.to_bits(),
@@ -482,7 +784,7 @@ mod tests {
         let epoch = instant_from_unix_micros(pre_1972).unwrap();
         assert!(epoch.julian_date().is_some());
         let (dry, wet) =
-            tropo_mapping_factors(3.0_f64.to_radians(), -0.75, 424.0, pre_1972).unwrap();
+            tropo_mapping_factors(3.0_f64.to_radians(), -0.75, 424.0, pre_1972, None).unwrap();
         assert!(dry.is_finite() && wet.is_finite());
     }
 }

@@ -53,9 +53,13 @@ def test_broadcast_and_sp3_observables_agree_for_visible_gps():
     compared = 0
     for row in visible:
         sat = row.satellite
-        sp3_obs = sidereon.observe(precise, sat, RECEIVER, t, carrier)
+        # The visibility scan evaluates the geometry at the receive epoch, so
+        # the comparison predicts without the light-time iteration.
+        sp3_obs = sidereon.observe(precise, sat, RECEIVER, t, carrier, light_time=False)
         try:
-            bc_obs = sidereon.observe_broadcast(broadcast, sat, RECEIVER, t, carrier)
+            bc_obs = sidereon.observe_broadcast(
+                broadcast, sat, RECEIVER, t, carrier, light_time=False
+            )
         except sidereon.SidereonError:
             # Not every visible PRN has a usable broadcast record at this epoch.
             continue

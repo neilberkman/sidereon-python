@@ -39,6 +39,7 @@ use crate::marshal::{covariance6_from_array, covariance6_to_array, option_py_or_
 use crate::propagation::{PyForceModel, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
+use crate::variational::IntegrationMethodArgument;
 use crate::SolveError;
 
 /// Map a core least-squares [`CoreSolveError`]: a malformed input/shape is a
@@ -619,6 +620,12 @@ fn rtn_to_eci_covariance6<'py>(
 }
 
 /// Propagate a Cartesian state covariance to requested TDB epochs.
+///
+/// With `integrator` omitted the core's automatic method runs (adaptive
+/// Dormand-Prince 8(5,3), which derives its tolerances from `abs_tol`). An
+/// explicit `integrator` runs that integrator: `Integrator.DP54` honours
+/// `rel_tol` and `initial_step_s`. `method` selects an `IntegrationMethod`
+/// directly; `None` runs the given (or default DP54) integrator.
 #[pyfunction]
 #[pyo3(signature = (
     initial_state,
@@ -626,7 +633,8 @@ fn rtn_to_eci_covariance6<'py>(
     epochs_tdb_seconds,
     *,
     force_model = PyForceModel::TWO_BODY,
-    integrator = PyIntegrator::DP54,
+    integrator = None,
+    method = IntegrationMethodArgument::Omitted,
     abs_tol = 1.0e-9,
     rel_tol = 1.0e-12,
     initial_step_s = 60.0,
@@ -646,7 +654,10 @@ fn propagate_covariance(
     initial_covariance: &PyLabeledCovariance6,
     epochs_tdb_seconds: PyReadonlyArray1<'_, f64>,
     #[pyo3(from_py_with = crate::propagation::extract_force_model)] force_model: PyForceModel,
-    #[pyo3(from_py_with = crate::propagation::extract_integrator)] integrator: PyIntegrator,
+    #[pyo3(from_py_with = crate::propagation::extract_explicit_integrator)] integrator: Option<
+        PyIntegrator,
+    >,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
     abs_tol: f64,
     rel_tol: f64,
     initial_step_s: f64,
@@ -676,6 +687,7 @@ fn propagate_covariance(
     let state = *initial_state.inner();
 
     let mut integrator_options = IntegratorOptions::default();
+    integrator_options.method = method.resolve(integrator.is_some());
     integrator_options.abs_tol = abs_tol;
     integrator_options.rel_tol = rel_tol;
     integrator_options.initial_step = initial_step_s;
@@ -691,7 +703,7 @@ fn propagate_covariance(
     );
     config.force_model = force_model.to_core();
     config.mu_km3_s2 = mu_km3_s2;
-    config.integrator = IntegratorKind::from(integrator);
+    config.integrator = IntegratorKind::from(integrator.unwrap_or(PyIntegrator::DP54));
     config.options = integrator_options;
     config.drag = drag;
 
