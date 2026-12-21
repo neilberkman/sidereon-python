@@ -900,3 +900,40 @@ def test_orbit_fit_options_reach_the_engine():
     assert tuned.geometry_thresholds == thresholds
     assert options().method == sidereon.IntegrationMethod.AUTOMATIC
     assert options().gtol == 1.0e-12 and options().max_nfev == 500
+
+
+def test_rinex_spp_options_keep_the_satellite_allow_list():
+    obs = sidereon.load_rinex_obs(
+        os.path.join(
+            os.path.dirname(__file__),
+            "fixtures",
+            "obs",
+            "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx",
+        )
+    )
+    nav = sidereon.load_rinex_nav(NAV_2020)
+    policy = sidereon.SignalPolicy([(sidereon.GnssSystem.GPS, ["C1C"])])
+    every = sidereon.spp_inputs_from_rinex_obs(
+        nav, obs, sidereon.RinexSppOptions(obs, signal_policy=policy)
+    )
+    kept = sorted(every[0].satellites)[:5]
+    allowed = sidereon.spp_inputs_from_rinex_obs(
+        nav,
+        obs,
+        sidereon.RinexSppOptions(obs, signal_policy=policy, satellites=kept),
+    )
+    assert allowed[0].satellites == [sat for sat in every[0].satellites if sat in kept]
+    assert len(allowed[0].satellites) < len(every[0].satellites)
+
+
+def test_cuc_p_field_takes_and_checks_the_agency_reserved_bits():
+    field = sidereon.CcsdsCucPField(False, 4, 3, agency_reserved_bits=3)
+    assert field.agency_reserved_bits == 3
+    parsed, _ = sidereon.CcsdsCucPField.from_bytes(field.to_bytes())
+    assert parsed == field
+    assert parsed.agency_reserved_bits == 3
+    with pytest.raises(sidereon.CcsdsTimeError) as refused:
+        sidereon.CcsdsCucPField(False, 4, 3, agency_reserved_bits=4)
+    assert refused.value.detail["field"] == "agency_reserved_bits"
+    assert sidereon.TimeScale.TCG.abbrev == "TCG"
+    assert sidereon.TimeScale.TCB.abbrev == "TCB"
