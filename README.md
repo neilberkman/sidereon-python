@@ -166,7 +166,11 @@ The Python package mirrors the full breadth of the engine.
 - **Orbit propagation:** SGP4/SDP4 from TLE/OMM, numerical propagation with a
   composable force model (spherical-harmonic geopotential to selectable degree
   and order, Sun/Moon third-body, solar radiation pressure, relativistic
-  correction, atmospheric drag) and orbital-decay estimation with a post-decay
+  correction, atmospheric drag), NRLMSISE-00 neutral-atmosphere density
+  (`atmosphere_density`, supporting both daily Ap and the 7-element 3-hour
+  magnetic history `ap_array` returned by `SpaceWeatherTable.ap_array_at` and
+  `SpaceWeatherTable.ap_history_at_with_policy`), and orbital-decay estimation
+  with a post-decay
   validity latch and selectable gravity and integrator (`estimate_decay`),
   batch and constellation arcs (`propagate_batch`,
   `look_angles_batch`, `look_angles_batch_at_instants`, `ground_tracks_batch`
@@ -610,6 +614,33 @@ Pass force objects in `additional_forces` to `propagate_state`,
 The propagator evaluates the configured gravity and optional drag first, then
 sums the additional forces in list order. Supply `DragParameters` for fixed
 space weather and add a `space_weather_table` for time-varying conditions.
+`atmosphere_density` evaluates NRLMSISE-00 drag-effective neutral density and
+temperature directly, either in daily-Ap mode or in 3-hour magnetic history
+mode when `ap_array` is supplied as a 7-element sequence or `ApHistorySample`
+in the order `[daily_ap, ap_0h, ap_3h, ap_6h, ap_9h, ap_12_33h_avg,
+ap_36_57h_avg]`:
+
+```python
+import sidereon
+
+table = sidereon.load_space_weather("SW-All.csv")
+epoch_j2000_s = 1398 * 86400.0  # 2003-10-30 12:00 UTC
+sw = table.space_weather_at(epoch_j2000_s)
+ap_history = table.ap_array_at(epoch_j2000_s)
+out = sidereon.atmosphere_density(
+    g_lat_deg=60.0,
+    g_long_deg=-70.0,
+    alt_km=400.0,
+    year=2003,
+    doy=303,
+    sec=43200.0,
+    f107=sw.f107,
+    f107a=sw.f107a,
+    ap=sw.ap,
+    ap_array=ap_history,
+)
+```
+
 For example, choose `force_model=ForceModelKind.two_body_j2()` and pass
 `additional_forces=[empirical]` to integrate two-body gravity, J2, and an
 empirical acceleration together.
