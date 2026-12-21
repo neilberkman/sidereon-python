@@ -167,7 +167,8 @@ The Python package mirrors the full breadth of the engine.
   composable force model (spherical-harmonic geopotential to selectable degree
   and order, Sun/Moon third-body, solar radiation pressure, relativistic
   correction, atmospheric drag) and orbital-decay estimation with a post-decay
-  validity latch, batch and constellation arcs (`propagate_batch`,
+  validity latch and selectable gravity and integrator (`estimate_decay`),
+  batch and constellation arcs (`propagate_batch`,
   `look_angles_batch`, `look_angles_batch_at_instants`, `ground_tracks_batch`
   returning `BatchGroundTracks`, and `Constellation`), pass prediction
   (microsecond `Tle.find_passes` / `Constellation.passes` and full-precision
@@ -193,7 +194,9 @@ The Python package mirrors the full breadth of the engine.
   and relative
   motion in RIC/RTN/LVLH frames with Clohessy-Wiltshire propagation.
 - **GNSS positioning:** single-point positioning (SPP) with RTKLIB demo5
-  `pntpos` (`estpos`) iteration and `estvel` Doppler velocity,
+  `pntpos` (`estpos`) iteration and `estvel` Doppler velocity, every
+  receiver-solution gate on the SPP solves (DOP ceilings, the plausible radius
+  band, and the residual ceiling, or one `SolutionValidationOptions`),
   `solve_static` multi-epoch static positioning with covariance,
   RINEX observation assembly and solve helpers (`spp_inputs_from_rinex_obs`,
   `solve_spp_from_rinex_obs`, and `rinex_spp_receive_time_scale`) converting
@@ -309,8 +312,11 @@ The Python package mirrors the full breadth of the engine.
   `from_sat_metadata_at`, `merge_sat_metadata_at`, `dated_records`, and
   `DatedCatalog`), Klobuchar (GPS and `beidou_klobuchar` on `SppConfig`),
   SBAS ionospheric grids (`sbas_iono` on `SppConfig`), NeQuick-G ionosphere,
-  IONEX maps, troposphere models, top-level SBAS/SSR decode and SSR store
-  helpers, and NTRIP client stream handling.
+  IONEX maps (single queries take the receiver height `height_m`),
+  troposphere models (Saastamoinen or the exponential ZWD wet profile through
+  `TropoModel`, `ZwdProfile`, `zwd_zenith_wet_delay`, and
+  `tropo_zwd_delay_xyz`, with Niell or VMF1 mapping), top-level SBAS/SSR
+  decode and SSR store helpers, and NTRIP client stream handling.
 - **Ephemeris and time:** broadcast ephemeris and precise SP3 products (full
   header descriptors, clocks kept beside missing orbits, optional-clock
   position reads via `try_position_optional_clock_selected_at_j2000_s` across
@@ -350,7 +356,8 @@ The Python package mirrors the full breadth of the engine.
   orientation parameters (EOP). Multi-source observable prediction supports
   batched geometric and media-corrected requests via `predict_with_media`,
   `predict_batch`, and `predict_batch_with_media` with
-  `ObservableTroposphereCorrection` and `ObservableIonosphereCorrection`.
+  `ObservableTroposphereCorrection` and `ObservableIonosphereCorrection`, which
+  `emission_media_batch_at_j2000_s` also accepts.
   `try_find_leap_seconds` checks the UTC date before returning TAI minus UTC.
   `utc_to_tai_jd` and `tai_to_utc_jd` preserve the order of a two-part Julian
   date across leap seconds.
