@@ -19,7 +19,7 @@ use crate::events::PyWgs84Geodetic;
 use crate::marshal::{fixed_array_from_any, FinitePolicy, PyGnssSystem};
 use crate::np_array;
 
-fn to_araim_err(err: sidereon_core::araim::AraimError) -> PyErr {
+pub(crate) fn to_araim_err(err: sidereon_core::araim::AraimError) -> PyErr {
     use sidereon_core::araim::AraimError as E;
     let kind = match err {
         E::UnsupportedConstellation(_) => "unsupported_constellation",
@@ -225,6 +225,15 @@ pub struct PyIntegrityAllocation {
 #[pymethods]
 impl PyIntegrityAllocation {
     /// Build an ARAIM integrity allocation.
+    ///
+    /// `phmi_total` must lie in `[1e-100, 1)`. `phmi_vert`, `phmi_hor`,
+    /// `pfa_vert`, `pfa_hor`, `p_threshold_unmonitored`, and `p_emt` must be
+    /// `0` where allowed (disabled axis, zero unmonitored or EMT threshold, or
+    /// zero `pfa` when no fault modes are monitored) or in `[1e-100, 1)`.
+    /// `phmi_vert + phmi_hor` must be positive and at most `phmi_total`,
+    /// `p_threshold_unmonitored` must be strictly less than `phmi_total`, and
+    /// a disabled axis (`phmi == 0`) must have `pfa == 0`. Values outside these
+    /// limits are refused with `ValueError` (`detail["kind"] == "invalid_allocation"`).
     #[new]
     #[pyo3(signature = (
         phmi_total,
@@ -335,6 +344,13 @@ pub struct PySatelliteIsmModel {
 #[pymethods]
 impl PySatelliteIsmModel {
     /// Build a per-satellite ISM model.
+    ///
+    /// Effective integrity and accuracy range sigmas must lie in `[1e-30, 1e30]`
+    /// m (`sigma_ura_m <= 1e30` m, accuracy sigma no larger than integrity sigma),
+    /// nominal biases `b_nom_m` in `[0, 1e30]` m, and `p_sat` equal to `0` or
+    /// in `[1e-100, 1)`. Across a geometry the largest-to-smallest integrity
+    /// and accuracy sigma ratios must each be at most `1e15`. Values outside
+    /// these limits are refused with `ValueError` (`detail["kind"] == "invalid_ism"`).
     #[new]
     #[pyo3(signature = (
         sigma_ura_m,
@@ -838,11 +854,11 @@ impl PyAraimResult {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
 pub enum PyAraimAlgorithm {
-    /// MAAST 0.4 baseline MHSS with the caller's maximum fault order.
+    /// Two-pass EU-US Working Group C ARAIM ADD v3.1 MHSS with the caller's maximum fault order.
     CONSERVATIVE,
-    /// First-pass ADD v3.0 equations with a Brent bracketed search.
+    /// First-pass EU-US Working Group C ARAIM ADD v3.1 / v3.0 equations with a Brent bracketed search.
     ADD_FIRST_PASS,
-    /// MAAST MHSS with fault order derived from event probabilities and the unmonitored-risk threshold.
+    /// Two-pass EU-US Working Group C ARAIM ADD v3.1 MHSS with fault order derived from event probabilities and the unmonitored-risk threshold.
     MAAST_AUTOMATIC,
 }
 
@@ -980,7 +996,20 @@ impl PyAraimDetailedResult {
     }
 }
 
-/// Run MAAST 0.4 MHSS using allocation.max_fault_order.
+/// Run the two-pass EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm using
+/// `allocation.max_fault_order` (`AraimAlgorithm.CONSERVATIVE`).
+///
+/// Effective integrity and accuracy range sigmas must lie in `[1e-30, 1e30]` m
+/// (`sigma_ura_m <= 1e30` m, largest-to-smallest integrity and accuracy sigma
+/// ratios across the geometry each at most `1e15`), nominal biases `b_nom_m`
+/// in `[0, 1e30]` m, and fault probabilities (`p_sat`, `p_const`) equal to `0`
+/// or in `[1e-100, 1)` (otherwise `ValueError` with `detail["kind"] == "invalid_ism"`).
+/// Integrity and continuity allocations must have `phmi_total` in `[1e-100, 1)`,
+/// `phmi_vert + phmi_hor` positive and at most `phmi_total`,
+/// `p_threshold_unmonitored < phmi_total`, and remaining probabilities equal to
+/// `0` where allowed (disabled axis, zero unmonitored or EMT threshold, or zero
+/// `pfa` when no fault modes are monitored) or in `[1e-100, 1)` (otherwise
+/// `ValueError` with `detail["kind"] == "invalid_allocation"`).
 #[pyfunction]
 fn araim(
     geometry: &PyAraimGeometry,
@@ -992,7 +1021,11 @@ fn araim(
         .map_err(to_araim_err)
 }
 
-/// Run the selected ARAIM MHSS algorithm.
+/// Run the selected EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm.
+///
+/// Enforces the same ISM range-error, sigma-ratio, bias, fault-probability,
+/// and allocation limits as [`araim`], raising `ValueError` with structured
+/// `AraimError` `detail` (`"invalid_ism"` or `"invalid_allocation"`).
 #[pyfunction]
 fn araim_with_algorithm(
     geometry: &PyAraimGeometry,
@@ -1010,7 +1043,12 @@ fn araim_with_algorithm(
     .map_err(to_araim_err)
 }
 
-/// Run the selected ARAIM MHSS algorithm and report per-mode disposition.
+/// Run the selected EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm and
+/// report per-mode disposition.
+///
+/// Enforces the same ISM range-error, sigma-ratio, bias, fault-probability,
+/// and allocation limits as [`araim`], raising `ValueError` with structured
+/// `AraimError` `detail` (`"invalid_ism"` or `"invalid_allocation"`).
 #[pyfunction]
 fn araim_detailed(
     geometry: &PyAraimGeometry,
@@ -1029,6 +1067,13 @@ fn araim_detailed(
 }
 
 /// Enumerate ARAIM fault modes in the order used by the MHSS solve.
+///
+/// Fault probabilities (`p_sat`, `p_const`) must be `0` or in `[1e-100, 1)`,
+/// effective range sigmas (when supplied) in `[1e-30, 1e30]` m (`sigma_ura_m <= 1e30` m),
+/// and nominal biases `b_nom_m` in `[0, 1e30]` m (otherwise `ValueError` with
+/// `detail["kind"] == "invalid_ism"`). `allocation.p_threshold_unmonitored`
+/// must be `0` or in `[1e-100, 1)` (otherwise `ValueError` with
+/// `detail["kind"] == "invalid_allocation"`).
 #[pyfunction]
 fn enumerate_fault_modes(
     geometry: &PyAraimGeometry,

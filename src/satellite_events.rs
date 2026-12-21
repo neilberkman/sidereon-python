@@ -759,6 +759,15 @@ impl PyClockSample {
 }
 
 /// Options for the arc-fit test across a gap in an SP3 position series.
+///
+/// `fit` takes an `OrbitFitOptions` configuring every field of the underlying
+/// orbit fit (estimator, force model, integrator and integration options,
+/// trust-region tolerances and evaluation budget, linear solver, geometry
+/// thresholds, minimum ledger samples, drag, space-weather table, and
+/// propagation context). `sp3_orbit_events` requires positive finite
+/// `geometry_thresholds` cutoffs (`cond_cutoff` and `gdop_cutoff`) when
+/// `gap_fit` is enabled, raising `SatelliteEventError` (`invalid_option`)
+/// otherwise.
 #[pyclass(module = "sidereon._sidereon", name = "GapFitOptions", frozen)]
 #[derive(Clone, Default)]
 pub struct PyGapFitOptions {
@@ -1504,6 +1513,10 @@ impl PyPostEventSeed {
 }
 
 /// Detect orbit maneuvers and discontinuities across a series of SP3 products.
+///
+/// When `options.gap_fit` is enabled, `gap_fit.fit.geometry_thresholds` must
+/// have positive finite `cond_cutoff` and `gdop_cutoff` values; invalid values
+/// raise `SatelliteEventError` with `detail["kind"] == "invalid_option"`.
 #[pyfunction]
 #[pyo3(signature = (products, options=None))]
 fn sp3_orbit_events(
@@ -1513,6 +1526,25 @@ fn sp3_orbit_events(
 ) -> PyResult<PySatelliteEventReport> {
     let owned: Vec<Sp3> = products.iter().map(|p| p.inner.clone()).collect();
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
+    if let Some(gap_fit) = &opts.gap_fit {
+        let thresholds = gap_fit.fit.geometry_thresholds;
+        if !thresholds.cond_cutoff.is_finite() || thresholds.cond_cutoff <= 0.0 {
+            return Err(satellite_event_error(
+                CoreSatelliteEventError::InvalidOption {
+                    field: "gap_fit.fit.geometry_thresholds.cond_cutoff",
+                    reason: "not a positive finite number",
+                },
+            ));
+        }
+        if !thresholds.gdop_cutoff.is_finite() || thresholds.gdop_cutoff <= 0.0 {
+            return Err(satellite_event_error(
+                CoreSatelliteEventError::InvalidOption {
+                    field: "gap_fit.fit.geometry_thresholds.gdop_cutoff",
+                    reason: "not a positive finite number",
+                },
+            ));
+        }
+    }
     let report = py
         .allow_threads(move || {
             let refs: Vec<&Sp3> = owned.iter().collect();
