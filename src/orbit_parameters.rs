@@ -5,12 +5,15 @@ use std::collections::BTreeMap;
 use numpy::PyArray2;
 use pyo3::create_exception;
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyDict, PyModule};
 use sidereon_core::astro::covariance::RtnFrameError;
+use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::math::least_squares::SolveError as LeastSquaresError;
 use sidereon_core::astro::propagator::IntegratorKind;
 use sidereon_core::astro::time::ValidityMode;
-use sidereon_core::orbit_determination::{self as core, OrbitFitError, Ut1ProviderRole};
+use sidereon_core::orbit_determination::{
+    self as core, OrbitFitError, OrbitFitOptionsError, Ut1ProviderRole,
+};
 
 use crate::earth_orientation::{PyIers2010EarthOrientationProvider, PyPropagationContext};
 use crate::ephemeris::{parse_sat, PySp3};
@@ -89,6 +92,84 @@ fn orbit_parameter_fit_error(error: core::OrbitParameterFitError) -> PyErr {
     }
 }
 
+fn propagation_source(py: Python<'_>, source: PropagationError) -> PyResult<Bound<'_, PyAny>> {
+    crate::force_models::propagation_error(source)
+        .value(py)
+        .getattr("detail")
+}
+
+fn least_squares_source(py: Python<'_>, source: LeastSquaresError) -> PyResult<Bound<'_, PyDict>> {
+    match source {
+        LeastSquaresError::SingularJacobian => {
+            binding_error_detail(py, "singular_jacobian", |_| Ok(()))
+        }
+        LeastSquaresError::InvalidInput { field, reason } => {
+            binding_error_detail(py, "invalid_input", |source| {
+                source.set_item("field", field)?;
+                source.set_item("reason", reason)
+            })
+        }
+    }
+}
+
+fn set_ut1_validity_mismatch(
+    detail: &Bound<'_, PyDict>,
+    fit: ValidityMode,
+    provider: Ut1ProviderRole,
+    provider_mode: ValidityMode,
+) -> PyResult<()> {
+    let policy = |mode| match mode {
+        ValidityMode::Strict => PyValidityMode::STRICT,
+        ValidityMode::Permissive => PyValidityMode::PERMISSIVE,
+    };
+    let role = match provider {
+        Ut1ProviderRole::Orientation => "orientation",
+        Ut1ProviderRole::Propagation => "propagation",
+    };
+    detail.set_item("fit", policy(fit))?;
+    detail.set_item("provider", role)?;
+    detail.set_item("provider_mode", policy(provider_mode))
+}
+
+/// Detail dictionary of refused orbit-fit options, with the kinds and fields of
+/// the orbit-fit error of the same name but no satellite.
+pub(crate) fn orbit_fit_options_detail(
+    py: Python<'_>,
+    error: OrbitFitOptionsError,
+) -> PyResult<Bound<'_, PyDict>> {
+    match error {
+        OrbitFitOptionsError::InvalidOption { field, reason } => {
+            binding_error_detail(py, "invalid_option", |detail| {
+                detail.set_item("field", field)?;
+                detail.set_item("reason", reason)
+            })
+        }
+        OrbitFitOptionsError::Ut1ValidityMismatch {
+            fit,
+            provider,
+            provider_mode,
+        } => binding_error_detail(py, "ut1_validity_mismatch", |detail| {
+            set_ut1_validity_mismatch(detail, fit, provider, provider_mode)
+        }),
+        OrbitFitOptionsError::Propagation(source) => {
+            binding_error_detail(py, "propagation", |detail| {
+                detail.set_item("source", propagation_source(py, source)?)
+            })
+        }
+        OrbitFitOptionsError::LeastSquares(source) => {
+            binding_error_detail(py, "least_squares", |detail| {
+                detail.set_item("source", least_squares_source(py, source)?)
+            })
+        }
+        OrbitFitOptionsError::DidNotConverge { iterations } => {
+            binding_error_detail(py, "did_not_converge", |detail| {
+                detail.set_item("iterations", iterations)
+            })
+        }
+        _ => binding_error_detail(py, "orbit_fit_options_error", |_| Ok(())),
+    }
+}
+
 fn orbit_fit_error(exception: PyErr, source: OrbitFitError) -> PyErr {
     match source {
         OrbitFitError::InvalidOption { field, reason } => {
@@ -140,31 +221,15 @@ fn orbit_fit_error(exception: PyErr, source: OrbitFitError) -> PyErr {
         OrbitFitError::Propagation { satellite, source } => {
             binding_error(exception, "propagation", |detail| {
                 detail.set_item("satellite", satellite.to_string())?;
-                detail.set_item(
-                    "source",
-                    crate::force_models::propagation_error(source)
-                        .value(detail.py())
-                        .getattr("detail")?,
-                )
+                detail.set_item("source", propagation_source(detail.py(), source)?)
             })
         }
         OrbitFitError::EmptySelection => binding_error(exception, "empty_selection", |_| Ok(())),
         OrbitFitError::MixedTimeScales => binding_error(exception, "mixed_time_scales", |_| Ok(())),
         OrbitFitError::LeastSquares { satellite, source } => {
             binding_error(exception, "least_squares", |detail| {
-                let source = match source {
-                    LeastSquaresError::SingularJacobian => {
-                        binding_error_detail(detail.py(), "singular_jacobian", |_| Ok(()))
-                    }
-                    LeastSquaresError::InvalidInput { field, reason } => {
-                        binding_error_detail(detail.py(), "invalid_input", |source| {
-                            source.set_item("field", field)?;
-                            source.set_item("reason", reason)
-                        })
-                    }
-                }?;
                 detail.set_item("satellite", satellite.to_string())?;
-                detail.set_item("source", source)
+                detail.set_item("source", least_squares_source(detail.py(), source)?)
             })
         }
         OrbitFitError::SingularGeometry {
@@ -189,17 +254,7 @@ fn orbit_fit_error(exception: PyErr, source: OrbitFitError) -> PyErr {
             provider,
             provider_mode,
         } => binding_error(exception, "ut1_validity_mismatch", |detail| {
-            let policy = |mode| match mode {
-                ValidityMode::Strict => PyValidityMode::STRICT,
-                ValidityMode::Permissive => PyValidityMode::PERMISSIVE,
-            };
-            let role = match provider {
-                Ut1ProviderRole::Orientation => "orientation",
-                Ut1ProviderRole::Propagation => "propagation",
-            };
-            detail.set_item("fit", policy(fit))?;
-            detail.set_item("provider", role)?;
-            detail.set_item("provider_mode", policy(provider_mode))
+            set_ut1_validity_mismatch(detail, fit, provider, provider_mode)
         }),
         OrbitFitError::RtnFrame { satellite, reason } => {
             binding_error(exception, "rtn_frame", |detail| {

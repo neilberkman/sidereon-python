@@ -847,18 +847,160 @@ def test_gap_fit_orbit_fit_options_and_geometry_thresholds():
             "reason": "not a positive finite number",
         }
 
-    # Invalid fit option (min_ledger_samples=0) causes the gap fit to fail and
-    # record UntestedReason.FIT_FAILED.
+    # An evaluation budget the arc exceeds leaves the gap untested.
     failed_fit = sidereon.sp3_orbit_events(
         [sp3_004, sp3_005, sp3_006],
         sidereon.Sp3OrbitEventOptions(
             satellites=sidereon.SatelliteSelection.satellites(["G03"]),
-            gap_fit=sidereon.GapFitOptions(
-                fit=sidereon.OrbitFitOptions(min_ledger_samples=0)
-            ),
+            gap_fit=sidereon.GapFitOptions(fit=sidereon.OrbitFitOptions(max_nfev=1)),
         ),
     )
     assert any(
         span.reason == sidereon.UntestedReason.FIT_FAILED
         for span in failed_fit.timeline("G03").untested
     )
+
+
+def _frames_context(validity):
+    provider = sidereon.Iers2010EarthOrientationProvider(
+        [
+            sidereon.Iers2010EopSample(mjd, 0.1, 0.2, -0.2, 0.001, 0.0, 0.0)
+            for mjd in (60313, 60314)
+        ]
+    ).with_validity(validity)
+    return sidereon.PropagationContext().with_body_fixed_frame_provider(provider)
+
+
+_PERMISSIVE = sidereon.ValidityMode.PERMISSIVE
+_STRICT = sidereon.ValidityMode.STRICT
+_ESTIMATOR = sidereon.OrbitFitEstimator
+
+
+def _propagation(message):
+    return {
+        "kind": "propagation",
+        "source": {"kind": "invalid_input", "message": message},
+    }
+
+
+def _least_squares(field, reason):
+    return {
+        "kind": "least_squares",
+        "source": {"kind": "invalid_input", "field": field, "reason": reason},
+    }
+
+
+@pytest.mark.parametrize(
+    ("fit", "validity", "source"),
+    [
+        (
+            lambda: {"min_ledger_samples": 0},
+            _PERMISSIVE,
+            {
+                "kind": "invalid_option",
+                "field": "min_ledger_samples",
+                "reason": "not positive",
+            },
+        ),
+        (
+            lambda: {"propagation_context": _frames_context(_STRICT)},
+            _PERMISSIVE,
+            {
+                "kind": "ut1_validity_mismatch",
+                "fit": _PERMISSIVE,
+                "provider": "propagation",
+                "provider_mode": _STRICT,
+            },
+        ),
+        (
+            lambda: {"propagation_context": _frames_context(_PERMISSIVE)},
+            _STRICT,
+            {
+                "kind": "ut1_validity_mismatch",
+                "fit": _STRICT,
+                "provider": "propagation",
+                "provider_mode": _PERMISSIVE,
+            },
+        ),
+        (
+            lambda: {
+                "space_weather_table": sidereon.load_space_weather(
+                    Path(CORE_FIXTURES) / "space_weather" / "SW-All-20260702-trim.csv"
+                )
+            },
+            _PERMISSIVE,
+            _propagation("space weather source without drag"),
+        ),
+        (
+            lambda: {
+                "force_model": sidereon.ForceModelKind.composite(
+                    sidereon.ForceModelComponents(solid_earth_tide=True)
+                )
+            },
+            _PERMISSIVE,
+            _propagation(
+                "solid Earth tide geopotential forces require a body-fixed frame "
+                "provider"
+            ),
+        ),
+        (
+            lambda: {
+                "force_model": sidereon.ForceModelKind.two_body(float("nan")),
+                "estimator": _ESTIMATOR.TRUST_REGION,
+            },
+            _PERMISSIVE,
+            _propagation("mu must be finite"),
+        ),
+        (
+            lambda: {"rel_tol": 0.0},
+            _PERMISSIVE,
+            _propagation("rel_tol not positive"),
+        ),
+        (
+            lambda: {"max_steps": 0},
+            _PERMISSIVE,
+            {"kind": "propagation", "source": {"kind": "max_steps_exceeded"}},
+        ),
+        (
+            lambda: {"gtol": float("nan")},
+            _PERMISSIVE,
+            _least_squares("gtol", "not finite"),
+        ),
+        (
+            lambda: {"max_nfev": 0},
+            _PERMISSIVE,
+            _least_squares("max_nfev", "not positive"),
+        ),
+        (
+            lambda: {"max_nfev": 1, "estimator": _ESTIMATOR.NORMALIZED_QR},
+            _PERMISSIVE,
+            {"kind": "did_not_converge", "iterations": 0},
+        ),
+    ],
+    ids=[
+        "ledger_samples",
+        "strict_frames",
+        "permissive_frames",
+        "weather_without_drag",
+        "tide_without_frames",
+        "central_mass",
+        "relative_tolerance",
+        "no_steps",
+        "gradient_tolerance",
+        "no_evaluations",
+        "one_evaluation",
+    ],
+)
+def test_gap_fit_options_no_samples_can_be_fitted_with_raise(fit, validity, source):
+    products = _g03_sp3_products()
+    gap_fit = sidereon.GapFitOptions(
+        fit=sidereon.OrbitFitOptions(**fit()), validity=validity
+    )
+    # The three days have the gap of G03; the first day alone has none.
+    for series in (products, products[:1]):
+        with pytest.raises(sidereon.SatelliteEventError) as refused:
+            sidereon.sp3_orbit_events(
+                series, sidereon.Sp3OrbitEventOptions(gap_fit=gap_fit)
+            )
+        assert refused.value.detail == {"kind": "gap_fit_options", "source": source}
+        assert str(refused.value).startswith("orbit fit across gaps refused: ")

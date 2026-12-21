@@ -19,6 +19,7 @@ use crate::ephemeris::{parse_sat, parse_satellites, PySp3};
 use crate::frames::PyTimeScale;
 use crate::marshal::PyGnssSystem;
 use crate::orbit_determination::PyOrbitFitOptions;
+use crate::orbit_parameters::orbit_fit_options_detail;
 use crate::rinex::{PyBroadcastEphemeris, PyNavMessage};
 use crate::{binding_error, np_array, PyValidityMode, SolveError};
 
@@ -66,6 +67,11 @@ fn satellite_event_error(err: CoreSatelliteEventError) -> PyErr {
             detail.set_item("value", err.value)?;
             detail.set_item("reason", continuity_rejection_label(err.reason))
         }),
+        CoreSatelliteEventError::GapFitOptions(source) => {
+            binding_error(py_err, "gap_fit_options", |detail| {
+                detail.set_item("source", orbit_fit_options_detail(detail.py(), source)?)
+            })
+        }
         CoreSatelliteEventError::EventNotEnded { satellite } => {
             binding_error(py_err, "event_not_ended", |detail| {
                 detail.set_item("satellite", satellite.to_string())
@@ -198,7 +204,8 @@ pub enum PyUntestedReason {
     TOO_FEW_SAMPLES,
     /// Gap exceeds the arc-fit maximum gap limit.
     GAP_TOO_LONG,
-    /// Orbit fit across the gap failed to produce a result.
+    /// Orbit fit across the gap failed on its samples. Options the fit
+    /// refuses raise `SatelliteEventError` instead.
     FIT_FAILED,
     /// Interval between consecutive clock samples exceeds nominal spacing.
     CLOCK_GAP,
@@ -767,7 +774,11 @@ impl PyClockSample {
 /// propagation context). `sp3_orbit_events` requires positive finite
 /// `geometry_thresholds` cutoffs (`cond_cutoff` and `gdop_cutoff`) when
 /// `gap_fit` is enabled, raising `SatelliteEventError` (`invalid_option`)
-/// otherwise.
+/// otherwise. Any other `fit` that no samples can be fitted with, such as a
+/// space-weather table without drag or a tide force without a body-fixed frame
+/// provider, raises `SatelliteEventError` (`gap_fit_options`). A body-fixed
+/// frame provider in the propagation context must have the same UT1 mode as
+/// `validity`.
 #[pyclass(module = "sidereon._sidereon", name = "GapFitOptions", frozen)]
 #[derive(Clone, Default)]
 pub struct PyGapFitOptions {
@@ -1517,6 +1528,14 @@ impl PyPostEventSeed {
 /// When `options.gap_fit` is enabled, `gap_fit.fit.geometry_thresholds` must
 /// have positive finite `cond_cutoff` and `gdop_cutoff` values; invalid values
 /// raise `SatelliteEventError` with `detail["kind"] == "invalid_option"`.
+///
+/// Other `gap_fit.fit` options that no samples can be fitted with raise
+/// `SatelliteEventError` with `detail["kind"] == "gap_fit_options"`, with or
+/// without a gap in the series. `detail["source"]` has the cause: its `kind` is
+/// `invalid_option`, `ut1_validity_mismatch`, `propagation`, `least_squares` or
+/// `did_not_converge`, with the fields of that kind. A fit that fails on the
+/// samples of one gap lists that gap in `SatelliteTimeline.untested` with
+/// `UntestedReason.FIT_FAILED`.
 #[pyfunction]
 #[pyo3(signature = (products, options=None))]
 fn sp3_orbit_events(
