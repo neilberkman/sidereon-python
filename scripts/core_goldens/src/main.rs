@@ -4,7 +4,8 @@
 //! binding calls, so a test that feeds the same inputs through the binding has
 //! to reproduce the section exactly.
 //!
-//! Run from this directory after an engine change:
+//! `scripts/regenerate-goldens.sh` runs it after an engine change. By hand, from
+//! this directory:
 //!
 //!     cargo run --release --locked -- <core-fixtures> ../../tests/fixtures
 //!
@@ -27,6 +28,7 @@ mod parity_v3;
 mod reference_models;
 mod rtk_wtzr;
 mod sp3_merge;
+mod two_body;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -907,6 +909,7 @@ fn main() {
         "spp_doppler": spp_doppler(&sp3, &trace),
         "spp_doppler_terms": spp_doppler_terms(&sp3, &trace),
         "tle_fit": tle_fit_parity(),
+        "two_body": two_body::section(),
         "ppp_corrections": ppp_corrections(&core),
         "rtk_wtzr": rtk_wtzr::generate(&fixtures),
         "scenario": scenario(&fixtures),

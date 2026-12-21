@@ -215,6 +215,24 @@ def test_omitted_and_none_ap_array_keep_daily_bits():
     )
 
 
+@pytest.mark.parametrize(
+    ("golden", "changes"),
+    [
+        ("strong_ap_50_km", {"alt_km": 50.0, "ap": 700.0}),
+        (
+            "strong_ap_polar_118_km",
+            {"alt_km": 118.0, "g_lat_deg": 90.0, "g_long_deg": 0.0, "ap": 275.0},
+        ),
+        ("daily_200_km", {"alt_km": 200.0}),
+    ],
+)
+def test_strong_ap_and_200_km_match_engine_bits(golden, changes):
+    _assert_neutral_bits(
+        sidereon.atmosphere_density(**(_base_atmosphere_kwargs() | changes), lst=16.0),
+        _ap_history_golden()[golden],
+    )
+
+
 def test_ap_array_quiet_and_storm_histories_match_engine_bits():
     g = _ap_history_golden()
     base = _base_atmosphere_kwargs()

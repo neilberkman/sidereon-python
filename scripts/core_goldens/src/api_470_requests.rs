@@ -1017,6 +1017,29 @@ fn atmosphere_ap_history(core: &Path) -> Value {
         ap: sw.ap,
         ap_array: None,
     };
+    // Below 62.5 km with a daily Ap above about 590, and over the pole where
+    // the anomalous oxygen density is negative.
+    let strong_low = eval_daily(
+        NrlmsiseInput {
+            alt: 50.0,
+            ap: 700.0,
+            ..base
+        },
+        Some(explicit_lst),
+    );
+    let polar = eval_daily(
+        NrlmsiseInput {
+            alt: 118.0,
+            g_lat: 90.0,
+            g_long: 0.0,
+            ap: 275.0,
+            ..base
+        },
+        Some(explicit_lst),
+    );
+    assert!(polar.d[8] < 0.0 && polar.density() > 0.0);
+    let helium_boundary = eval_daily(NrlmsiseInput { alt: 200.0, ..base }, Some(explicit_lst));
+
     let table_daily = eval_daily(table_input, None);
     let table_history = eval_history(table_input, None, table_ap);
     assert_ne!(
@@ -1036,6 +1059,9 @@ fn atmosphere_ap_history(core: &Path) -> Value {
         "storm_explicit_lst": pack(storm_explicit),
         "storm_derived_lst": pack(storm_derived),
         "differs_from_daily": pack(differs_derived),
+        "strong_ap_50_km": pack(strong_low),
+        "strong_ap_polar_118_km": pack(polar),
+        "daily_200_km": pack(helium_boundary),
         "table_epoch_j2000_s": hex(epoch_j2000_s),
         "table_ap": hexes(&table_ap),
         "table_daily": pack(table_daily),
