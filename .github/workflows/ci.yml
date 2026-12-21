@@ -99,9 +99,10 @@ jobs:
           path: .core-checkout
       - name: Install locked environment
         run: uv sync --locked --extra test --group dev
-      - name: Test typed precise-sample error mapping
+      - name: cargo test (extension library)
         env:
           PYO3_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SIDEREON_CORE_FIXTURES: ${{ github.workspace }}/.core-checkout/crates/sidereon-core/tests/fixtures
         run: |
           set -euo pipefail
           test -n "${PYO3_PYTHON:-}" || { echo "PYO3_PYTHON is not set" >&2; exit 1; }
@@ -109,26 +110,10 @@ jobs:
           pyo3_home="$(env -u PYTHONHOME "$PYO3_PYTHON" -c 'import sys; print(sys.base_prefix)')"
           test -n "$pyo3_home" || { echo "Derived PYTHONHOME is empty" >&2; exit 1; }
           test -d "$pyo3_home" || { echo "Derived PYTHONHOME is not a directory: $pyo3_home" >&2; exit 1; }
-          PYO3_PYTHON="$PYO3_PYTHON" PYTHONHOME="$pyo3_home" \
-            cargo test --locked --no-default-features --features test-harness --lib \
-            ephemeris::precise_samples_error_tests::invalid_accuracy_from_valid_samples_keeps_typed_satellite_payload \
-            -- --exact 2>&1 | tee "$RUNNER_TEMP/precise-sample-invalid-accuracy.log"
-          grep -Fx \
-            'test ephemeris::precise_samples_error_tests::invalid_accuracy_from_valid_samples_keeps_typed_satellite_payload ... ok' \
-            "$RUNNER_TEMP/precise-sample-invalid-accuracy.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in .*s$' \
-            "$RUNNER_TEMP/precise-sample-invalid-accuracy.log"
-      - name: Test registry source identity from the verified archive
-        run: |
-          set -euo pipefail
-          cargo test --locked --manifest-path scripts/core_goldens/Cargo.toml \
-            core_source_identity::tests::registry_revision_reads_vcs_from_checksum_verified_archive \
-            -- --exact 2>&1 | tee "$RUNNER_TEMP/core-source-identity.log"
-          grep -Fx \
-            'test core_source_identity::tests::registry_revision_reads_vcs_from_checksum_verified_archive ... ok' \
-            "$RUNNER_TEMP/core-source-identity.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in .*s$' \
-            "$RUNNER_TEMP/core-source-identity.log"
+          PYTHONHOME="$pyo3_home" \
+            cargo test --locked --no-default-features --features test-harness --lib
+      - name: cargo test (golden generator)
+        run: cargo test --locked --manifest-path scripts/core_goldens/Cargo.toml
       - name: Verify candidate-generated fixtures
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
