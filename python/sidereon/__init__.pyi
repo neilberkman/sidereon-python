@@ -15263,7 +15263,7 @@ class OrbitType:
     def __repr__(self) -> str: ...
 
 class ClassicalElements:
-    """Classical (Keplerian) orbital elements in the Vallado convention."""
+    """Classical (Keplerian) orbital elements."""
 
     def __init__(
         self,

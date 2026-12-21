@@ -1,4 +1,8 @@
 //! Equinoctial-family element binding.
+//!
+//! Two-body equinoctial and modified equinoctial element conversions are
+//! evaluated from the published equations and compared with Orekit and
+//! high-precision arithmetic.
 
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;

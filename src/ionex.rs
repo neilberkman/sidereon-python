@@ -3569,10 +3569,11 @@ fn nequick_g_error(err: sidereon_core::Error) -> PyErr {
 }
 
 /// Full Galileo NeQuick-G slant total electron content along a receiver-to-
-/// satellite ray, in TECU.
+/// satellite ray, in TECU, evaluated from the European Commission Galileo Open
+/// Service NeQuick-G specification (Issue 1.2, September 2016).
 ///
-/// This is the reference-grade three-dimensional NeQuick 2 profiler integrated
-/// along the ray (the full model), distinct from the compact broadcast-driven
+/// This is the three-dimensional NeQuick-G electron-density profiler integrated
+/// along the ray, distinct from the compact broadcast-driven
 /// [`galileo_nequick_g_native`]. `ai0` / `ai1` / `ai2` are the three broadcast
 /// effective-ionisation coefficients. `month` is `1..=12` and `utc_hours` the
 /// UTC time of day in `[0, 24]`. Station and satellite longitudes/latitudes are

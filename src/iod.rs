@@ -51,7 +51,8 @@ fn iod_error(py: Python<'_>, error: IodError) -> PyErr {
 /// Given three coplanar geocentric position vectors `r1`, `r2`, `r3` (numpy
 /// `(3,)`, km), return `(v2, theta12_rad, theta23_rad, coplanarity_rad)`: the
 /// velocity at `r2` (numpy `(3,)`, km/s), the angles between successive position
-/// vectors, and the coplanarity angle. Algorithm 54 (Vallado). Raises
+/// vectors, and the coplanarity angle. Evaluated from the published Gibbs
+/// equations and compared with Orekit and high-precision arithmetic. Raises
 /// `ValueError` on a malformed shape and `SolveError` on degenerate geometry.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, r3))]
@@ -74,9 +75,10 @@ fn gibbs<'py>(
 /// (numpy `(3,)`, km) and their Julian-date epochs `jd1`, `jd2`, `jd3` (days),
 /// return `(v2, theta12_rad, theta23_rad, coplanarity_rad)`: the velocity at
 /// `r2` (numpy `(3,)`, km/s), the angles between successive position vectors,
-/// and the coplanarity angle. The Taylor-series companion to [`gibbs`] for
-/// tightly-spaced observations. Raises `ValueError` on a malformed shape and
-/// `SolveError` on degenerate geometry or time spacing.
+/// and the coplanarity angle. Evaluated from the published Herrick-Gibbs
+/// Taylor-series equations for closely-spaced observations and compared with
+/// Orekit and high-precision arithmetic. Raises `ValueError` on a malformed
+/// shape and `SolveError` on degenerate geometry or time spacing.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, r3, jd1, jd2, jd3))]
 fn hgibbs<'py>(
@@ -103,9 +105,10 @@ fn hgibbs<'py>(
 /// part) and `jdf` (fraction) (each numpy `(3,)`, days) and the observer site
 /// ECI positions `rseci` (numpy `(3, 3)`, one row per epoch, km), determine the
 /// orbit at the middle observation. Returns `(r2, v2)`: the position (numpy
-/// `(3,)`, km) and velocity (numpy `(3,)`, km/s) at the middle epoch. Algorithm
-/// 52 (Vallado). Raises `ValueError` on a malformed shape and `SolveError` on
-/// degenerate geometry or a non-converging slant-range root solve.
+/// `(3,)`, km) and velocity (numpy `(3,)`, km/s) at the middle epoch. Evaluated
+/// from the published Gauss angles-only equations and compared with Orekit and
+/// high-precision arithmetic. Raises `ValueError` on a malformed shape and
+/// `SolveError` on degenerate geometry or a non-converging slant-range root solve.
 #[pyfunction]
 #[pyo3(signature = (decl, rtasc, jd, jdf, rseci))]
 fn gauss_angles<'py>(

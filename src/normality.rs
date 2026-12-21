@@ -8,7 +8,7 @@
 //! [`moments`](sidereon_core::quality::normality::moments) /
 //! [`jarque_bera`](sidereon_core::quality::normality::jarque_bera) /
 //! [`shapiro_wilk`](sidereon_core::quality::normality::shapiro_wilk) primitives.
-//! The statistics match `scipy.stats`; no statistics are computed here.
+//! No statistics are computed here.
 
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
@@ -159,7 +159,8 @@ fn jarque_bera(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
     })
 }
 
-/// Shapiro-Wilk W test for normality (`scipy.stats.shapiro`, Royston AS R94).
+/// Shapiro-Wilk W test for normality (Shapiro and Wilk, 1965 for `n = 3`;
+/// Royston, 1992, AS R94 for `n >= 4`).
 ///
 /// `statistic` is the `W` statistic in `(0, 1]`; closer to one is more Gaussian.
 /// Needs at least three residuals.

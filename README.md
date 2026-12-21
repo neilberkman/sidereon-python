@@ -752,10 +752,11 @@ independently.
       print(state, np.diag(covariance))
   ```
 - **ARAIM and chi-square:** `araim_with_algorithm` and `araim_detailed` select
-  `AraimAlgorithm.CONSERVATIVE` (the default MAAST 0.4 baseline using the caller's
-  `max_fault_order`), `AraimAlgorithm.MAAST_AUTOMATIC` (fault order derived from
-  event probabilities and the unmonitored-risk threshold), or
-  `AraimAlgorithm.ADD_FIRST_PASS`. `araim_detailed` returns an
+  `AraimAlgorithm.CONSERVATIVE` (the default two-pass EU-US Working Group C
+  ARAIM ADD v3.1 algorithm using the caller's `max_fault_order`),
+  `AraimAlgorithm.MAAST_AUTOMATIC` (the same two-pass algorithm with fault
+  order derived from event probabilities and the unmonitored-risk threshold),
+  or `AraimAlgorithm.ADD_FIRST_PASS`. `araim_detailed` returns an
   `AraimDetailedResult` with per-mode `FaultModeStatus` values. `chi2_inv_accurate`,
   `chi2_isf_accurate`, `chi2_inv_cephes`, and `chi2_isf_cephes` expose the
   compensated extreme-tail and Cephes chi-square quantile routines directly.

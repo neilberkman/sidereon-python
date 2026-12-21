@@ -1,4 +1,7 @@
 //! Kepler anomaly conversion binding.
+//!
+//! Two-body anomaly conversions and Kepler propagation are evaluated from the
+//! published equations and compared with Orekit and high-precision arithmetic.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;

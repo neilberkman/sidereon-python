@@ -202,7 +202,9 @@ impl PyMappingModel {
         Self(MappingModel::Niell)
     }
 
-    /// Vienna Mapping Function 1 (VMF1) with hydrostatic and wet coefficients.
+    /// Site-wise Vienna Mapping Function 1 (VMF1; Böhm, Werl, and Schuh 2006;
+    /// *IERS Conventions (2010)*) with hydrostatic `ah` and wet `aw`
+    /// coefficients.
     #[staticmethod]
     fn vmf1(ah: f64, aw: f64) -> Self {
         Self(MappingModel::Vmf1 { ah, aw })

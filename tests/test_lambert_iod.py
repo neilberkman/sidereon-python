@@ -1,5 +1,6 @@
 """Lambert transfer + initial orbit determination (Gibbs / Herrick-Gibbs /
-Gauss) through the binding reproduce the crate-side Vallado reference vectors.
+Gauss) through the binding evaluate the published equations and match the core
+results.
 
 The expected numbers are lifted verbatim from the core unit tests
 (`astro::lambert` and `astro::iod`); these only confirm the binding marshals the
