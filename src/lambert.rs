@@ -150,8 +150,11 @@ fn extract_energy(obj: Option<&Bound<'_, PyAny>>) -> PyResult<PyDirectionOfEnerg
 /// transfer where the transfer-plane normal is otherwise undefined.
 /// `direction_of_motion` is `"short"`/`"long"` (or a `DirectionOfMotion`),
 /// `direction_of_energy` is `"low"`/`"high"` (or a `DirectionOfEnergy`), and
-/// `nrev` is the number of complete revolutions. Raises `ValueError` on a
-/// malformed shape and `SolveError` on a degenerate geometry or non-convergence.
+/// `nrev` is the number of complete revolutions. Position lengths are `1e-9` to
+/// `1e15` km with a ratio of at most `1e9`, the speed of `v1` is zero or `1e-9`
+/// to `1e9` km/s and `dtsec` is `1e-9` to `1e15` s. Raises `ValueError` on a
+/// malformed shape and `SolveError` on parallel positions, input outside these
+/// ranges or non-convergence.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, v1, dtsec, direction_of_motion=None, direction_of_energy=None, nrev=0))]
 #[allow(clippy::too_many_arguments)]

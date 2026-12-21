@@ -3224,6 +3224,9 @@ impl PyEphemeris {
 /// then sums `additional_forces` in list order. Omit `integrator` for automatic
 /// method selection, or pass `Integrator.DP54` or `Integrator.RK4` directly.
 /// The `method` keyword overrides that selection.
+/// `mu_km3_s2` sets the gravitational parameter of `ForceModel.TWO_BODY` and
+/// `ForceModel.TWO_BODY_J2`. A `ForceModelKind` and the label `"earth_phase_a"`
+/// have their own, and a `mu_km3_s2` given beside them raises `ValueError`.
 /// The tolerance and step keywords are forwarded to the integrator. Bad input
 /// (wrong array length, unknown selector, non-positive step) raises
 /// `ValueError`; a propagation failure raises `SidereonError`.
