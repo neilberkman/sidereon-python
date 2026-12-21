@@ -156,6 +156,7 @@ def test_engine_option_constructor_parameters_match_stubs():
         "GeodesicPolygonOptions",
         "GeoidGridSpec",
         "HorizonMaskOptions",
+        "InertialFilterConfig",
         "IonexInstantSlantRequest",
         "IonexSlantRequest",
         "LambdaSearchOptions",

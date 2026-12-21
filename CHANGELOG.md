@@ -182,6 +182,10 @@ All notable changes to the Sidereon Python interface are documented here.
   changed tolerance selects the trust region under `OrbitFitEstimator.AUTO`,
   and an explicit method runs the trust region with the current propagation
   arithmetic.
+- `InertialFilterConfig` takes keyword `imu_model` (an `ImuErrorModel`), the
+  deterministic IMU bias and scale/misalignment calibration the filter applies
+  to each sample before mechanization, with an `imu_model` getter. Omitted, it
+  is the zero bias and identity calibration the filter used before.
 - `predict_with_media`, `predict_batch`, and `predict_batch_with_media` default
   to `light_time=True` and `sagnac=True`, the engine's defaults, and
   `look_angles_batch_at_instants` and

@@ -2562,7 +2562,9 @@ impl PyInertialFilterConfig {
 
 #[pymethods]
 impl PyInertialFilterConfig {
-    /// Build a filter configuration.
+    /// Build a filter configuration. `imu_model` is the deterministic IMU bias
+    /// and scale/misalignment calibration applied to each sample before
+    /// mechanization; omitted, it is the zero bias and identity calibration.
     #[new]
     #[pyo3(signature = (
         imu_spec,
@@ -2573,7 +2575,9 @@ impl PyInertialFilterConfig {
         ukf_update_options=None,
         *,
         imu_to_body_dcm=None,
+        imu_model=None,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         imu_spec: &PyImuSpec,
         filter_kind: PyFusionFilterKind,
@@ -2582,9 +2586,13 @@ impl PyInertialFilterConfig {
         tight: Option<&PyTightCouplingConfig>,
         ukf_update_options: Option<&PyUkfUpdateOptions>,
         imu_to_body_dcm: Option<PyReadonlyArray2<'_, f64>>,
+        imu_model: Option<&PyImuErrorModel>,
     ) -> PyResult<Self> {
         let mut inner = InertialFilterConfig::new(imu_spec.inner()).map_err(fusion_err)?;
         inner.filter_kind = filter_kind.into();
+        if let Some(imu_model) = imu_model {
+            inner.imu_model = imu_model.inner;
+        }
         if let Some(imu_to_body_dcm) = imu_to_body_dcm {
             inner.imu_to_body_dcm = matrix3_from_array(
                 &imu_to_body_dcm,
@@ -2626,6 +2634,14 @@ impl PyInertialFilterConfig {
     #[getter]
     fn imu_to_body_dcm<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         mat3_to_array(py, &self.inner.imu_to_body_dcm)
+    }
+
+    /// Deterministic IMU bias and calibration applied before mechanization.
+    #[getter]
+    fn imu_model(&self) -> PyImuErrorModel {
+        PyImuErrorModel {
+            inner: self.inner.imu_model,
+        }
     }
 
     /// Strapdown mechanization options.
