@@ -47,7 +47,19 @@ All notable changes to the Sidereon Python interface are documented here.
   positioning and published Eckstein–Hechler terms.
 - Bounded-variable and nonnegative linear least squares with starting points,
   dense quadratic programming, nonlinear trust-region and finite-difference
-  options, and standard meteorology through `Met.standard`.
+  options, and standard meteorology through `Met.standard`. `lsq_linear_bvls`,
+  `nnls`, and `solve_dense_qp` return the results of the exact minimizer for the
+  given doubles, each rounded once. Dependent columns give the minimizer of least
+  norm, multipliers that are not unique have the least norm, and a `start` changes
+  the work and not the result, except where `max_iter` or the limit of work ends a
+  solve. `solve_dense_qp` decides infeasible, unbounded and nonconvex problems
+  exactly. If the constraints have no common point, often by rounding as with
+  `x = 0.1`, `y = 0.2` and `x + y = 0.3`, all equalities and inequalities are relaxed
+  by `QpOptions.tolerance`, bounds stay as they are, and the result has the `status`
+  `"relaxed"`. Fits of `least_squares` with a `subproblem`, `diff_step` or
+  `diff_step_scaling` other than the default return finite numbers only and raise
+  `SolveError` for a cost out of range; the default options report it as `inf`, as
+  before.
 - Full-precision satellite pass search (`ExactSatellitePass`, `ExactFleetPass`,
   `Tle.find_exact_passes`, `Tle.find_exact_passes_with_validity`,
   `VisibilitySeries.exact_passes`, `Constellation.exact_passes`,
@@ -233,6 +245,11 @@ All notable changes to the Sidereon Python interface are documented here.
   `SbasCorrectionStore` it started with when another thread changes it; later
   calls see the change. A change from a callback of a call that reads the
   ephemeris raises `RuntimeError`, as before.
+- The text of the `SolveError` of a nonlinear fit that ends because a cost, the
+  gradient, a sum of squared parameters or another number inside a step is beyond the
+  range of binary64 says so. Residuals or parameters above about `1e154` have squares
+  beyond that range, higher powers inside a step can leave it earlier, and such a fit
+  can be refused although its minimum is in range.
 - Each `os.fork` waits up to 0.3 s for the long calls of other threads to end, so
   starting a pool of four processes by forking can take 1.2 s longer beside a
   longer call. Long calls that start meanwhile wait up to 0.3 s for the fork.

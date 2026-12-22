@@ -575,23 +575,17 @@ def test_linear_solvers_match_netlib_fixtures():
                 result = sidereon.lsq_linear_bvls(
                     a, b, lower, upper, max_iter=case["max_iter"]
                 )
-                assert result.status == case["status"]
-                # SciPy's interpolated steps end one rounding error from the bound
-                # in these cases. Here an active parameter equals its bound.
-                if case["name"] in ("bounded_5_5", "mixed_3"):
-                    x = np.array(floats(case["x"]))
-                    bound = np.select(
-                        [result.active_mask == -1, result.active_mask == 1],
-                        [lower, upper],
-                        x,
-                    )
-                    assert np.count_nonzero(bound != x) == 1
-                    np.testing.assert_array_equal(result.x, bound)
-                    np.testing.assert_allclose(
-                        result.fun, floats(case["fun"]), rtol=0.0, atol=1e-15
-                    )
+                if case["name"] == "scaled":
+                    # SciPy leaves the small second parameter at zero.
+                    np.testing.assert_array_equal(result.x, [4.5 / 7e110, 1.0])
+                    assert result.cost == 3.0 / 28.0
                     continue
-                assert_array_bits(result.fun, case["fun"])
+                assert result.success == (case["status"] != 0)
+                # SciPy's results have rounding errors.
+                for key in ("x", "fun"):
+                    expected = np.array(floats(case[key]))
+                    limit = 1e-12 * np.maximum(np.abs(expected), 1.0)
+                    assert np.all(np.abs(getattr(result, key) - expected) <= limit)
                 if case["name"] == "bounded_7_3":
                     warm = sidereon.lsq_linear_bvls(
                         a,
@@ -603,6 +597,7 @@ def test_linear_solvers_match_netlib_fixtures():
                         ),
                     )
                     assert warm.success
+                    np.testing.assert_array_equal(warm.x, result.x)
             else:
                 if case.get("iteration_limit"):
                     with pytest.raises(sidereon.SolveError) as error:
@@ -610,8 +605,115 @@ def test_linear_solvers_match_netlib_fixtures():
                     assert error.value.detail["limit"] == case["limit"]
                     continue
                 result = sidereon.nnls(a, b, max_iter=case["limit"])
-                assert_bits(result.residual_norm, case["norm"][0])
-            assert_array_bits(result.x, case["x"])
+                norm = floats(case["norm"])[0]
+                assert abs(result.residual_norm - norm) <= 1e-12 * max(norm, 1.0)
+                expected = np.array(floats(case["x"]))
+                limit = 1e-12 * np.maximum(np.abs(expected), 1.0)
+                if not np.all(np.abs(result.x - expected) <= limit):
+                    # Dependent columns have more solutions, and SciPy's is not
+                    # that of least norm.
+                    assert case["m"] < case["n"] or case["name"] == "rank_deficient"
+                    assert result.x @ result.x < expected @ expected
+
+
+def test_quadratic_solver_relaxes_constraints_that_contradict_by_rounding():
+    def solve(rhs, options=None):
+        rows = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+        return sidereon.solve_dense_qp(
+            np.array([[2.0, 0.5], [0.5, 1.0]]),
+            np.array([-1.0, 3.0]),
+            equalities=(rows, np.array(rhs)),
+            options=options,
+        )
+
+    # 0.1 + 0.2 differs from 0.3.
+    fit = solve([0.1, 0.2, 0.3])
+    assert fit.status == "relaxed"
+    np.testing.assert_allclose(fit.x, [0.1, 0.2], rtol=0.0, atol=1e-13)
+    assert solve([0.25, 0.5, 0.75]).status == "optimal"
+    for rhs, options in (
+        ([0.1, 0.2, 0.3], sidereon.QpOptions(tolerance=0.0)),
+        ([0.25, 0.5, 0.75 + 1e-9], None),
+    ):
+        with pytest.raises(sidereon.SolveError):
+            solve(rhs, options)
+
+
+def test_quadratic_solver_relaxes_all_constraints_and_no_bound():
+    rows = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]])
+    problem = {
+        "h": np.eye(3),
+        "c": np.array([0.0, 0.0, -100.0]),
+        "equalities": (rows, np.array([0.1, 0.2, 0.3])),
+    }
+    # An inequality without a part in the contradiction, and the same limit as a bound.
+    fit = sidereon.solve_dense_qp(
+        **problem, inequalities=(np.array([[0.0, 0.0, -1.0]]), np.array([-5.0]))
+    )
+    assert fit.status == "relaxed"
+    tolerance = sidereon.QpOptions().tolerance
+    # d = tolerance * (abs(b) + max(abs(a))), as every variable may be zero.
+    assert fit.x[2] == 5.0 + tolerance * 6.0
+    fit = sidereon.solve_dense_qp(**problem, upper=np.array([np.inf, np.inf, 5.0]))
+    assert fit.status == "relaxed"
+    assert fit.x[2] == 5.0
+
+
+def test_quadratic_solver_reports_its_step_limit():
+    with pytest.raises(sidereon.SolveError) as error:
+        sidereon.solve_dense_qp(
+            np.eye(2),
+            np.array([1.0, 1.0]),
+            lower=np.zeros(2),
+            options=sidereon.QpOptions(max_steps=1),
+        )
+    assert error.value.detail == {"kind": "step_limit", "limit": 1}
+
+
+def test_bounded_solver_reports_its_iteration_limit():
+    rng = np.random.default_rng(1)
+    a, b = rng.normal(size=(12, 6)), rng.normal(size=12)
+    bounds = np.full(6, -0.1), np.full(6, 0.1)
+    full = sidereon.lsq_linear_bvls(a, b, *bounds)
+    short = sidereon.lsq_linear_bvls(a, b, *bounds, max_iter=1)
+    assert full.success and not short.success
+    assert short.cost > full.cost
+    start = sidereon.LeastSquaresStart.active_mask(full.active_mask)
+    warm = sidereon.lsq_linear_bvls(a, b, *bounds, max_iter=1, start=start)
+    assert warm.success
+    np.testing.assert_array_equal(warm.x, full.x)
+
+
+def test_extended_fits_refuse_costs_beyond_binary64():
+    problem = {
+        "kind": "linear",
+        "x0": np.array([0.0]),
+        "a": np.ones((2, 1)),
+        "b": np.array([1e200, -1e200]),
+    }
+    assert sidereon.least_squares(**problem).cost == math.inf
+    with pytest.raises(sidereon.SolveError, match="cost at the initial parameters"):
+        sidereon.least_squares(**problem, diff_step=sidereon.DiffStep.scalar(1e-8))
+
+
+@pytest.mark.parametrize(
+    ("problem", "number"),
+    [
+        (
+            {"x0": [1.0, 1.0], "a": np.ones((2, 2)), "b": [6.0, 8.0]}
+            | {"x_scale": np.array([1e-160, 1e-160])},
+            "sum of the squares of the parameters",
+        ),
+        (
+            {"x0": [1.0], "a": np.ones((1, 1)), "b": [3.0], "x_scale": [1e155]},
+            "a number inside a step",
+        ),
+    ],
+)
+def test_fits_name_the_number_beyond_binary64(problem, number):
+    problem = {**problem, "x0": np.array(problem["x0"]), "b": np.array(problem["b"])}
+    with pytest.raises(sidereon.SolveError, match=number):
+        sidereon.least_squares(kind="linear", **problem)
 
 
 def test_quadratic_and_extended_nonlinear_solvers():

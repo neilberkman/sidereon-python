@@ -500,7 +500,10 @@ The Python package mirrors the full breadth of the engine.
   `screen_tca_catalog_serial` and `screen_tca_catalog_parallel` report
   catalog-wide close approaches and propagation errors.
 - `lsq_linear_bvls`, `nnls` and `solve_dense_qp` return NumPy
-  solution vectors and diagnostics. `least_squares` and
+  solution vectors and diagnostics of the exact minimizer, rounded once.
+  If the constraints of `solve_dense_qp` have no common point, all equalities
+  and inequalities are relaxed by a small tolerance, and its `status` is then
+  `"relaxed"`. `least_squares` and
   `least_squares_drop_one` accept trust-region and finite-difference options.
 - `BroadcastSelectionPolicy`, `SppPlacementOptions` and
   `DopplerVelocityOptions` configure signal selection, placement and velocity
