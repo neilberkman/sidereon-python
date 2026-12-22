@@ -1591,6 +1591,7 @@ from ._sidereon import (
     atmosphere_density,
     # Klobuchar broadcast ionosphere (native bit-exact entry)
     klobuchar_native,
+    NequickGArithmetic,
     nequick_g_stec_tecu,
     nequick_g_delay_m,
     # Exact SP3-backed DOP at one epoch / over a uniform window
@@ -3756,6 +3757,7 @@ __all__ = [
     "atmosphere_density",
     "klobuchar_native",
     "nequick_g_stec_tecu",
+    "NequickGArithmetic",
     "nequick_g_delay_m",
     "DopAtEpoch",
     "DopSeriesPoint",

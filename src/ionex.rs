@@ -34,8 +34,8 @@ use sidereon_core::astro::time::{
 use sidereon_core::atmosphere::ionosphere::{
     galileo_nequick_g_native as core_galileo_nequick_g_native,
     ionosphere_delay as core_ionosphere_delay, klobuchar_native as core_klobuchar_native,
-    nequick_g_delay_m as core_nequick_g_delay_m, nequick_g_stec_tecu as core_nequick_g_stec_tecu,
-    GalileoNequickCoeffs, GalileoNequickEval, IonoModel, KlobucharParams, NequickGRayEval,
+    nequick_g_delay_m_with_arithmetic, nequick_g_stec_tecu_with_arithmetic, GalileoNequickCoeffs,
+    GalileoNequickEval, IonoModel, KlobucharParams, NequickGArithmetic, NequickGRayEval,
 };
 use sidereon_core::atmosphere::{
     ionex_slant_delay_results as core_ionex_slant_delay_results,
@@ -3568,6 +3568,73 @@ fn nequick_g_error(err: sidereon_core::Error) -> PyErr {
     }
 }
 
+/// The arithmetic that evaluates NeQuick-G.
+///
+/// Both choices follow the same equations and the same integration rule. The
+/// direct calls `nequick_g_stec_tecu` and `nequick_g_delay_m` and every solve
+/// that can evaluate NeQuick-G take one as `nequick_g_arithmetic`, `EXACT` by
+/// default. A solve evaluates NeQuick-G for Galileo pseudoranges when the
+/// ionosphere is corrected and its inputs carry `galileo_nequick` coefficients
+/// and no `sbas_iono` grid; otherwise the choice has no effect.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "NequickGArithmetic",
+    eq,
+    eq_int,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::upper_case_acronyms)]
+pub(crate) enum PyNequickGArithmetic {
+    /// The exact value of the published equations for the given doubles,
+    /// rounded once to the nearest double. A ray from the ground to a
+    /// navigation satellite takes 0.1 to 1 ms, 0.63 ms in the median, on an
+    /// Apple M4 core.
+    EXACT,
+    /// Double arithmetic throughout, in a fifth of the time: 0.12 ms in the
+    /// median.
+    ///
+    /// The errors here are the largest ones found, not bounds. For 750,000
+    /// random rays from the ground to navigation satellites at ordinary
+    /// activity they are `1.7e-12` relative and `3.0e-11` TECU, and for 56,600
+    /// rays of all kinds `1.1e-11` relative and `3.3e-11` TECU.
+    ///
+    /// They are larger where rounding decides a comparison of the equations
+    /// the other way, which none of these rays met: `7.0e-3` relative and 0.52
+    /// TECU where the two sums of an integration panel differ by almost exactly
+    /// the tolerance, `6.7e-10` relative and `3.9e-8` TECU at a point `5e-6`
+    /// degrees above a row of the MODIP grid, and `1.2e-10` relative for a ray
+    /// that touches a height of 1000 km or 2000 km without crossing it. A ray
+    /// that touches the reference sphere can be refused.
+    FAST,
+}
+
+#[pymethods]
+impl PyNequickGArithmetic {
+    /// `"exact"` or `"fast"`.
+    #[getter]
+    fn label(&self) -> &'static str {
+        match self {
+            Self::EXACT => "exact",
+            Self::FAST => "fast",
+        }
+    }
+
+    /// Hash consistently with the integer value used in comparisons.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+impl From<PyNequickGArithmetic> for NequickGArithmetic {
+    fn from(value: PyNequickGArithmetic) -> Self {
+        match value {
+            PyNequickGArithmetic::EXACT => Self::Exact,
+            PyNequickGArithmetic::FAST => Self::Fast,
+        }
+    }
+}
+
 /// Full Galileo NeQuick-G slant total electron content along a receiver-to-
 /// satellite ray, in TECU, evaluated from the European Commission Galileo Open
 /// Service NeQuick-G specification (Issue 1.2, September 2016).
@@ -3577,13 +3644,17 @@ fn nequick_g_error(err: sidereon_core::Error) -> PyErr {
 /// [`galileo_nequick_g_native`]. `ai0` / `ai1` / `ai2` are the three broadcast
 /// effective-ionisation coefficients. `month` is `1..=12` and `utc_hours` the
 /// UTC time of day in `[0, 24]`. Station and satellite longitudes/latitudes are
-/// in degrees and heights in metres above the reference sphere. Raises
-/// `ValueError` on out-of-range or non-finite input.
+/// in degrees and heights in metres above the reference sphere. The result is
+/// the exact value of the equations, rounded once, unless
+/// `nequick_g_arithmetic` is `NequickGArithmetic.FAST`. Raises `ValueError` on
+/// out-of-range or non-finite input.
 #[pyfunction]
 #[pyo3(signature = (
     ai0, ai1, ai2, month, utc_hours,
     station_lon_deg, station_lat_deg, station_height_m,
     satellite_lon_deg, satellite_lat_deg, satellite_height_m,
+    *,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn nequick_g_stec_tecu(
@@ -3598,6 +3669,7 @@ fn nequick_g_stec_tecu(
     satellite_lon_deg: f64,
     satellite_lat_deg: f64,
     satellite_height_m: f64,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<f64> {
     let coeffs = GalileoNequickCoeffs { ai0, ai1, ai2 };
     let ray = nequick_g_ray(
@@ -3610,7 +3682,8 @@ fn nequick_g_stec_tecu(
         satellite_lat_deg,
         satellite_height_m,
     );
-    core_nequick_g_stec_tecu(&coeffs, &ray).map_err(nequick_g_error)
+    nequick_g_stec_tecu_with_arithmetic(&coeffs, &ray, nequick_g_arithmetic.into())
+        .map_err(nequick_g_error)
 }
 
 /// Full Galileo NeQuick-G slant ionospheric group delay (positive metres) on
@@ -3619,12 +3692,15 @@ fn nequick_g_stec_tecu(
 /// The full three-dimensional slant TEC from [`nequick_g_stec_tecu`] is mapped to
 /// a group delay with the dispersive `40.3e16 / f^2` relation. Inputs match
 /// [`nequick_g_stec_tecu`]; `frequency_hz` is the carrier the delay is reported
-/// on. Raises `ValueError` on out-of-range or non-finite input.
+/// on. The exact delay is formed from the unrounded slant TEC. Raises
+/// `ValueError` on out-of-range or non-finite input.
 #[pyfunction]
 #[pyo3(signature = (
     ai0, ai1, ai2, month, utc_hours,
     station_lon_deg, station_lat_deg, station_height_m,
     satellite_lon_deg, satellite_lat_deg, satellite_height_m, frequency_hz,
+    *,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn nequick_g_delay_m(
@@ -3640,6 +3716,7 @@ fn nequick_g_delay_m(
     satellite_lat_deg: f64,
     satellite_height_m: f64,
     frequency_hz: f64,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<f64> {
     let coeffs = GalileoNequickCoeffs { ai0, ai1, ai2 };
     let ray = nequick_g_ray(
@@ -3652,7 +3729,8 @@ fn nequick_g_delay_m(
         satellite_lat_deg,
         satellite_height_m,
     );
-    core_nequick_g_delay_m(&coeffs, &ray, frequency_hz).map_err(nequick_g_error)
+    nequick_g_delay_m_with_arithmetic(&coeffs, &ray, frequency_hz, nequick_g_arithmetic.into())
+        .map_err(nequick_g_error)
 }
 
 /// Build the core split-Julian-date UTC [`Instant`] the ionosphere dispatcher
@@ -3833,6 +3911,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ionex_slant_delay_results_at_instants, m)?)?;
     m.add_function(wrap_pyfunction!(klobuchar_native, m)?)?;
     m.add_function(wrap_pyfunction!(galileo_nequick_g_native, m)?)?;
+    m.add_class::<PyNequickGArithmetic>()?;
     m.add_function(wrap_pyfunction!(nequick_g_stec_tecu, m)?)?;
     m.add_function(wrap_pyfunction!(nequick_g_delay_m, m)?)?;
     m.add_function(wrap_pyfunction!(ionosphere_delay_klobuchar, m)?)?;

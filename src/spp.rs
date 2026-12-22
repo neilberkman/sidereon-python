@@ -19,19 +19,20 @@ use sidereon::{
     GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
 };
 use sidereon_core::astro::time::ExactEpoch;
-use sidereon_core::ephemeris::Sp3;
 use sidereon_core::positioning::{
     residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
-    ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs, Observation, PseudorangeCode,
-    QzssClock, ReceiverSolution, RejectedSat, RejectionReason, RinexSppSource, RobustConfig,
-    RtklibFaultExclusion, RtklibSppError as CoreRtklibSppError, RtklibSppOptions,
-    RtklibSppSolution, SolveInputs, SolvePolicy, SurfaceMet, TroposphereModel,
+    EphemerisSource, ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs,
+    NequickGArithmeticSource, Observation, PseudorangeCode, QzssClock, ReceiverSolution,
+    RejectedSat, RejectionReason, RinexSppSource, RobustConfig, RtklibFaultExclusion,
+    RtklibSppError as CoreRtklibSppError, RtklibSppOptions, RtklibSppSolution, SolveInputs,
+    SolvePolicy, SurfaceMet, TroposphereModel,
 };
 use sidereon_core::GnssSatelliteId;
 
 use crate::events::PyDop;
 use crate::exact_time::{PyExactEpoch, PyRtklibEpoch};
 use crate::geometry_quality::PyGeometryQuality;
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexObs, PySignalPolicy};
 use crate::{binding_error, np_array, PySp3, SolveError};
@@ -1408,7 +1409,7 @@ fn spp_residual_rms_m(residuals_m: Vec<f64>) -> f64 {
 }
 
 fn solve_spp_config(
-    ephemeris: &Sp3,
+    ephemeris: &dyn EphemerisSource,
     inputs: SolveInputs,
     receive_epoch: Option<ExactEpoch>,
     with_geodetic: bool,
@@ -1471,18 +1472,21 @@ impl PySppPlacementOptions {
 
 /// Place satellites using the raw codes while fitting the configured observations.
 #[pyfunction]
+#[pyo3(signature = (source, config, placement, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_with_placement_pseudoranges(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     placement: &PySppPlacementOptions,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
     options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
     crate::ephemeris::with_ephemeris_source(py, source, |ephemeris| {
+        let ephemeris = NequickGArithmeticSource::new(ephemeris, nequick_g_arithmetic.into());
         sidereon_core::positioning::solve_with_placement_pseudoranges(
-            ephemeris,
+            &ephemeris,
             &config.to_inputs(),
             options,
             config.with_geodetic,
@@ -1513,8 +1517,10 @@ fn solve_with_placement_pseudoranges(
 /// receiver-solution gates (for example a wider radius band for a spaceborne
 /// receiver); `validation` supplies all five gates as one
 /// `SolutionValidationOptions`, and a gate given on its own replaces that field.
+/// `nequick_g_arithmetic` chooses how NeQuick-G is evaluated for a `config` with
+/// `galileo_nequick` coefficients.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp(
     py: Python<'_>,
@@ -1527,6 +1533,7 @@ fn solve_spp(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     let policy = build_policy(
         max_pdop,
@@ -1538,7 +1545,7 @@ fn solve_spp(
         validation,
     )?;
     let inner = solve_spp_config(
-        &sp3.inner,
+        &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
         config.to_inputs(),
         config.receive_epoch,
         config.with_geodetic,
@@ -1549,7 +1556,7 @@ fn solve_spp(
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_exact(
     py: Python<'_>,
@@ -1563,6 +1570,7 @@ fn solve_spp_exact(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     let policy = build_policy(
         max_pdop,
@@ -1574,7 +1582,7 @@ fn solve_spp_exact(
         validation,
     )?;
     let inner = solve_spp_config(
-        &sp3.inner,
+        &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
         config.to_inputs(),
         Some(receive_epoch.inner),
         config.with_geodetic,
@@ -1599,7 +1607,7 @@ fn solve_spp_exact(
 /// batch returns an empty list. Raises `SidereonError` (naming the epoch index)
 /// if an epoch fails to solve.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch(
     py: Python<'_>,
@@ -1613,6 +1621,7 @@ fn solve_spp_batch(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PySppSolution>> {
     let with_geodetic = configs.first().map(|c| c.with_geodetic).unwrap_or(false);
     let epochs: Vec<_> = configs
@@ -1628,12 +1637,12 @@ fn solve_spp_batch(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let eph = &sp3.inner;
+    let eph = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
 
     // GIL released for the whole batch: the closure owns plain Rust data (the
     // marshalled epochs) and borrows only the immutable ephemeris.
     let results = py.allow_threads(move || {
-        let solve = |(inputs, epoch)| solve_spp_config(eph, inputs, epoch, with_geodetic, policy);
+        let solve = |(inputs, epoch)| solve_spp_config(&eph, inputs, epoch, with_geodetic, policy);
         if parallel {
             epochs.into_par_iter().map(solve).collect::<Vec<_>>()
         } else {
@@ -1660,7 +1669,7 @@ fn solve_spp_batch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None))]
+#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch_exact(
     py: Python<'_>,
@@ -1674,6 +1683,7 @@ fn solve_spp_batch_exact(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PySppSolution>> {
     if configs.len() != receive_epochs.len() {
         return Err(PyValueError::new_err(
@@ -1701,13 +1711,13 @@ fn solve_spp_batch_exact(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let ephemeris = &sp3.inner;
+    let ephemeris = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     let results = py.allow_threads(move || {
         exact_inputs
             .iter()
             .map(|inputs| {
                 sidereon_core::positioning::solve_with_exact_epoch_and_policy(
-                    ephemeris,
+                    &ephemeris,
                     inputs,
                     with_geodetic,
                     policy,
@@ -1784,6 +1794,9 @@ fn rinex_spp_receive_time_scale(
 }
 
 /// Assemble RINEX OBS epochs into SPP solve inputs.
+///
+/// The inputs carry the NeQuick-G coefficients but no arithmetic: pass
+/// `nequick_g_arithmetic` to the solve that takes them, which is exact otherwise.
 #[pyfunction]
 #[pyo3(signature = (source, obs, options=None, *, broadcast_context=None))]
 fn spp_inputs_from_rinex_obs(
@@ -1838,7 +1851,9 @@ impl PyRtcmSppEpochInputs {
 
 /// Group MSM messages by receiver station, constellation and time in stream order.
 /// map_epoch(system, epoch_time) returns (J2000 seconds, ObsEpochTime)
-/// or None to skip a group.
+/// or None to skip a group. The inputs carry the NeQuick-G coefficients but no
+/// arithmetic: pass `nequick_g_arithmetic` to the solve that takes them, which is
+/// exact otherwise.
 #[pyfunction]
 #[pyo3(signature = (source, messages, options, map_epoch, *, broadcast_context=None))]
 fn spp_inputs_from_rtcm_msm(
@@ -1884,6 +1899,10 @@ fn spp_inputs_from_rtcm_msm(
 }
 
 /// Assemble RINEX OBS epochs and solve each epoch serially with SPP.
+///
+/// `nequick_g_arithmetic` applies when `options` select
+/// `GalileoIonosphereModel.NEQUICK_G`; with `GPS_KLOBUCHAR` NeQuick-G is not
+/// evaluated and the choice has no effect.
 #[pyfunction]
 #[pyo3(signature = (
     source,
@@ -1899,6 +1918,7 @@ fn spp_inputs_from_rtcm_msm(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_from_rinex_obs(
@@ -1915,8 +1935,14 @@ fn solve_spp_from_rinex_obs(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PyRinexSppEpochSolution>> {
-    let options = default_or_supplied_rinex_options(py, obs, options)?;
+    let mut options = default_or_supplied_rinex_options(py, obs, options)?;
+    if nequick_g_arithmetic == PyNequickGArithmetic::FAST
+        && options.galileo_ionosphere == GalileoIonosphereModel::NequickG
+    {
+        options.galileo_ionosphere = GalileoIonosphereModel::NequickGFast;
+    }
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,

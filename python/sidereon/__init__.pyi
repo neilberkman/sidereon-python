@@ -6020,6 +6020,21 @@ class SppConfig:
     @property
     def troposphere_model(self) -> TroposphereModel: ...
 
+class NequickGArithmetic:
+    """The arithmetic that evaluates NeQuick-G: `EXACT`, the default, or `FAST`.
+
+    `EXACT` is the exact value of the published equations, rounded once; a ray
+    takes 0.63 ms in the median. `FAST` is double arithmetic in a fifth of the
+    time, with errors of up to 1.1e-11 relative found, and of up to 7.0e-3 where
+    rounding decides a comparison of the equations the other way.
+    """
+
+    EXACT: NequickGArithmetic
+    FAST: NequickGArithmetic
+    @property
+    def label(self) -> str: ...
+    def __hash__(self) -> int: ...
+
 class GalileoIonosphereModel:
     GPS_KLOBUCHAR: GalileoIonosphereModel
     NEQUICK_G: GalileoIonosphereModel
@@ -10050,6 +10065,7 @@ def solve_spp(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution: ...
 def solve_spp_exact(
     sp3: Sp3,
@@ -10063,6 +10079,7 @@ def solve_spp_exact(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution: ...
 def spp_residual_rms_m(residuals_m: Sequence[float]) -> float: ...
 def solve_spp_batch(
@@ -10077,6 +10094,7 @@ def solve_spp_batch(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> list[SppSolution]: ...
 def solve_spp_batch_exact(
     sp3: Sp3,
@@ -10090,6 +10108,7 @@ def solve_spp_batch_exact(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> list[SppSolution]: ...
 def rinex_spp_receive_time_scale(
     source: Sp3 | BroadcastEphemeris,
@@ -10125,11 +10144,14 @@ def solve_spp_from_rinex_obs(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> list[RinexSppEpochSolution]: ...
 def solve_static(
     source: Sp3 | BroadcastEphemeris,
     epochs: Sequence[StaticEpoch],
     options: StaticSolveOptions | None = ...,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> StaticSolution: ...
 def solve_rtk_float(
     config: RtkFloatConfig,
@@ -12845,6 +12867,7 @@ def solve_spp_with_doppler_velocity(
     doppler_observations: Sequence[VelocityObservation],
     *,
     options: DopplerVelocityOptions | None = None,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppDopplerSolution: ...
 def ca_code(prn: int) -> npt.NDArray[np.int8]: ...
 def ca_chip(prn: int, index: int) -> int: ...
@@ -13389,6 +13412,7 @@ def qc_fde(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Fault detection and exclusion over an SPP solve.
 
@@ -13417,6 +13441,7 @@ def qc_fde_broadcast(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult: ...
 def fde_broadcast(
     broadcast: BroadcastEphemeris,
@@ -13433,6 +13458,7 @@ def fde_broadcast(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult: ...
 
 class RangeFdeRow:
@@ -14162,13 +14188,18 @@ def select_sp3_over_range(
     policy: StalenessPolicy | None = ...,
 ) -> Sp3Selection: ...
 def solve_broadcast(
-    broadcast: BroadcastEphemeris, config: SppConfig
+    broadcast: BroadcastEphemeris,
+    config: SppConfig,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution: ...
 def solve_with_fallback(
     precise: Sequence[Sp3],
     broadcast: BroadcastEphemeris,
     config: SppConfig,
     policy: StalenessPolicy | None = ...,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SourcedSolution: ...
 
 # --- Integer-ambiguity resolution (LAMBDA) --------------------------------
@@ -15623,6 +15654,8 @@ def nequick_g_stec_tecu(
     satellite_lon_deg: float,
     satellite_lat_deg: float,
     satellite_height_m: float,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> float: ...
 def nequick_g_delay_m(
     ai0: float,
@@ -15637,6 +15670,8 @@ def nequick_g_delay_m(
     satellite_lat_deg: float,
     satellite_height_m: float,
     frequency_hz: float,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> float: ...
 def ionosphere_delay_klobuchar(
     alpha: Sequence[float],
@@ -20342,6 +20377,7 @@ def solve_spp_robust_fde(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult: ...
 def spp_robust_fde_driver(
     sp3: Sp3,
@@ -20359,6 +20395,7 @@ def spp_robust_fde_driver(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult: ...
 
 class SbasPlError:
@@ -30437,6 +30474,8 @@ def solve_with_placement_pseudoranges(
     | SsrCorrectedEphemeris,
     config: SppConfig,
     placement: SppPlacementOptions,
+    *,
+    nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution: ...
 
 class TrustRegionSubproblem:

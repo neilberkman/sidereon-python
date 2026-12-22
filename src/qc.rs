@@ -17,7 +17,9 @@ use pyo3::ffi::c_str;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 
-use sidereon_core::positioning::{residual_rms as core_residual_rms, ReceiverSolution};
+use sidereon_core::positioning::{
+    residual_rms as core_residual_rms, NequickGArithmeticSource, ReceiverSolution,
+};
 use sidereon_core::qc_obs::{
     observation_qc_with_options as core_observation_qc_with_options,
     render_html as core_observation_qc_render_html, render_text as core_observation_qc_render_text,
@@ -34,6 +36,7 @@ use sidereon_core::quality::{
     DEFAULT_P_FA,
 };
 
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::PyGnssSystem;
 use crate::observables::PyRaimWeights;
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexLintSeverity, PyRinexObs};
@@ -670,7 +673,8 @@ fn fde_spp_options(
 /// test and the search on the remaining set. A full-set solve that fails as
 /// RTKLIB `estpos` can fail (no settling, singular geometry, a refused
 /// geometry) with at least six observations is searched the same way.
-/// `max_pdop` optionally caps the accepted geometry.
+/// `max_pdop` optionally caps the accepted geometry. `nequick_g_arithmetic`
+/// applies to every solve of the search.
 ///
 /// Returns an `FdeResult`. Raises `FdeFaultUnresolvedError` (a `SolveError`)
 /// when a fault is still detected when the loop stops, carrying the last
@@ -693,6 +697,7 @@ fn fde_spp_options(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde(
@@ -710,6 +715,7 @@ fn qc_fde(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     let options = fde_spp_options(
         p_fa,
@@ -727,7 +733,7 @@ fn qc_fde(
     fde_outcome(
         py,
         fde_spp(
-            &sp3.inner,
+            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
             &config.to_inputs(),
             config.with_geodetic_flag(),
             &options,
@@ -753,6 +759,7 @@ fn qc_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
@@ -770,6 +777,7 @@ fn qc_fde_broadcast(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     let options = fde_spp_options(
         p_fa,
@@ -787,7 +795,7 @@ fn qc_fde_broadcast(
     fde_outcome(
         py,
         fde_spp(
-            &broadcast.inner,
+            &NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into()),
             &config.to_inputs(),
             config.with_geodetic_flag(),
             &options,
@@ -812,6 +820,7 @@ fn qc_fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
@@ -829,6 +838,7 @@ fn fde_broadcast(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     qc_fde_broadcast(
         py,
@@ -845,6 +855,7 @@ fn fde_broadcast(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
+        nequick_g_arithmetic,
     )
 }
 
@@ -865,6 +876,7 @@ fn fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 /// Run robust SPP with RAIM fault detection and exclusion.
@@ -890,6 +902,7 @@ fn solve_spp_robust_fde(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     solve_spp_robust_fde_impl(
         py,
@@ -909,6 +922,7 @@ fn solve_spp_robust_fde(
             max_converged_residual_rms_m,
             validation,
         )?,
+        nequick_g_arithmetic,
     )
 }
 
@@ -929,6 +943,7 @@ fn solve_spp_robust_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
 ))]
 #[allow(clippy::too_many_arguments)]
 /// Deprecated alias for `solve_spp_robust_fde`.
@@ -948,6 +963,7 @@ fn spp_robust_fde_driver(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     let warning = py.get_type::<PyDeprecationWarning>();
     PyErr::warn(
@@ -974,6 +990,7 @@ fn spp_robust_fde_driver(
             max_converged_residual_rms_m,
             validation,
         )?,
+        nequick_g_arithmetic,
     )
 }
 
@@ -983,11 +1000,12 @@ fn solve_spp_robust_fde_impl(
     config: &PySppConfig,
     robust: &PySppRobustConfig,
     options: FdeSppOptions,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     fde_outcome(
         py,
         quality::spp_robust_fde_driver(
-            &sp3.inner,
+            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
             &config.to_inputs(),
             config.with_geodetic_flag(),
             robust.inner(),
