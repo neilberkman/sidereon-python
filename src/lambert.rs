@@ -1,9 +1,9 @@
 //! Lambert two-point boundary-value (orbit transfer) binding.
 //!
 //! Thin marshaling over [`sidereon_core::astro::lambert`]: numpy 3-vectors and
-//! scalars in, the two transfer velocity vectors out. All solver math (Battin's
-//! method) lives in the core engine; this layer only converts arrays and enum
-//! codes and maps the typed error onto `SolveError`.
+//! scalars in, the two transfer velocity vectors out. All solver math lives in
+//! the core engine; this layer only converts arrays and enum codes and maps the
+//! typed error onto `SolveError`.
 
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
@@ -140,21 +140,31 @@ fn extract_energy(obj: Option<&Bound<'_, PyAny>>) -> PyResult<PyDirectionOfEnerg
     PyDirectionOfEnergy::from_label(&obj.extract::<String>()?)
 }
 
-/// Solve Lambert's problem with Battin's method.
+/// Solve Lambert's problem: the velocities of the two-body orbit from `r1` to
+/// `r2` in `dtsec` seconds.
 ///
-/// Evaluated from Battin's published Lambert equations and compared with Orekit
-/// and high-precision arithmetic. Given two position vectors `r1`, `r2` (numpy
-/// `(3,)`, km) and a time of flight `dtsec` (seconds), return the transfer
-/// velocity vectors `(v1_transfer, v2_transfer)` at `r1` and `r2` (each numpy
-/// `(3,)`, km/s). `v1` (km/s) is only consulted for the degenerate 180-degree
-/// transfer where the transfer-plane normal is otherwise undefined.
-/// `direction_of_motion` is `"short"`/`"long"` (or a `DirectionOfMotion`),
-/// `direction_of_energy` is `"low"`/`"high"` (or a `DirectionOfEnergy`), and
-/// `nrev` is the number of complete revolutions. Position lengths are `1e-9` to
-/// `1e15` km with a ratio of at most `1e9`, the speed of `v1` is zero or `1e-9`
-/// to `1e9` km/s and `dtsec` is `1e-9` to `1e15` s. Raises `ValueError` on a
-/// malformed shape and `SolveError` on parallel positions, input outside these
-/// ranges or non-convergence.
+/// Given two position vectors `r1`, `r2` (numpy `(3,)`, km) and a time of flight
+/// `dtsec` (seconds), return the transfer velocity vectors
+/// `(v1_transfer, v2_transfer)` at `r1` and `r2` (each numpy `(3,)`, km/s). Each
+/// component is the exact solution for the given doubles, rounded once to the
+/// nearest double. The gravitational parameter is exactly `398600.4415` km^3/s^2.
+///
+/// `direction_of_motion` is `"short"`/`"long"` (or a `DirectionOfMotion`): a
+/// transfer angle below or above 180 degrees. `nrev` is the number of complete
+/// revolutions. `direction_of_energy` is `"low"`/`"high"` (or a
+/// `DirectionOfEnergy`) and selects between the two orbits that exist for
+/// `nrev > 0`: the low one has the smaller, the high one the larger semi-major
+/// axis. Without revolutions it is ignored. `v1` (km/s) is used only for a
+/// 180-degree transfer, where `r1 x v1` gives the direction of the orbit normal
+/// and `direction_of_motion` is ignored. For every other transfer any finite `v1`
+/// gives the same result.
+///
+/// Position lengths are `1e-9` to `1e15` km with a ratio of at most `1e9`, and
+/// `dtsec` is `1e-9` to `1e15` s. The speed of `v1` is `1e-9` to `1e9` km/s for a
+/// 180-degree transfer and not checked for others. Raises `ValueError` on a
+/// malformed shape and `SolveError` on positions in the same direction, a value
+/// that is not finite or outside these ranges, or a `dtsec` too short for any
+/// orbit with `nrev` revolutions.
 #[pyfunction]
 #[pyo3(signature = (r1, r2, v1, dtsec, direction_of_motion=None, direction_of_energy=None, nrev=0))]
 #[allow(clippy::too_many_arguments)]

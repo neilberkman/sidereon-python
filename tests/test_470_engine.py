@@ -2268,3 +2268,70 @@ def test_zero_column_linear_and_qp_reject_row_mismatch():
         )
     assert err.value.detail["kind"] == "invalid_argument"
     assert err.value.detail["argument"] == "ineq"
+
+
+def test_two_body_calls_take_the_documented_ranges():
+    mu, turn = 398600.4418, 2 * math.pi
+    for speed in (1.0 - 1e-10, 1.0 + 1e-10):
+        # Next to the escape speed the axis is longer than any accepted length.
+        r = np.array([1.0e7, 0.0, 0.0])
+        v = np.array([0.0, math.sqrt(2.0 * mu / r[0]) * speed, 0.0])
+        orbit = sidereon.rv2coe(r, v, mu)
+        assert 1e15 < abs(orbit.a) < 1e25
+        assert sidereon.propagate_kepler(orbit, mu, 1.0e6).a == orbit.a
+        back = sidereon.eq2coe(sidereon.coe2eq(orbit))
+        assert back.a == pytest.approx(orbit.a)
+    for axis, accepted in ((1e-21, True), (1e25, True), (1e-22, False), (1e26, False)):
+        elements = sidereon.EquinoctialElements(axis, 0.1, 0.1, 0.1, 0.1, 1.0)
+        if accepted:
+            assert sidereon.eq2coe(elements).a == axis
+        else:
+            with pytest.raises(ValueError):
+                sidereon.eq2coe(elements)
+    assert math.isfinite(sidereon.solve_kepler(1e60, 1.5).anomaly)
+    with pytest.raises(ValueError):
+        sidereon.solve_kepler(1e61, 1.5)
+    with pytest.raises(ValueError):
+        sidereon.true_to_mean(turn / 2, 1.5)
+
+
+def test_only_zero_energy_has_an_infinite_axis():
+    r = np.array([4.0, 0.0, 0.0])
+    parabola = sidereon.rv2coe(r, np.array([0.0, 2.0, 0.0]), 8.0)
+    assert parabola.a == math.inf
+    ellipse = sidereon.rv2coe(r, np.array([0.0, np.nextafter(2.0, 0.0), 0.0]), 8.0)
+    assert 1e15 < ellipse.a < math.inf
+    nearly_rectilinear = sidereon.CartesianState(
+        0.0, [7000.0, 0.0, 0.0], [0.0, 5e-5, 0.0]
+    )
+    assert sidereon.mean_motion_from_state(nearly_rectilinear) == pytest.approx(
+        0.003049065972831087
+    )
+
+
+def test_split_date_searches_without_a_kernel_end_two_centuries_from_j2000():
+    first, last = (sidereon.JulianDate(day, 0.0) for day in (2378495.0, 2524595.0))
+    for day in (first, last):
+        assert 0.0 <= sidereon.moon_phase_deg_jd(day) < 360.0
+    before, after = (sidereon.JulianDate(day, 0.0) for day in (2378494.0, 2524596.0))
+    for day in (before, after):
+        with pytest.raises(ValueError):
+            sidereon.moon_phase_deg_jd(day)
+    for search in (
+        sidereon.seasons_jd,
+        sidereon.moon_phases_jd,
+        sidereon.lunar_solar_eclipses_jd,
+    ):
+        with pytest.raises(ValueError):
+            search(before, sidereon.JulianDate(2378520.0, 0.0))
+
+
+def test_pass_searches_refuse_too_many_steps():
+    satellite = sidereon.Tle(
+        "1 25544U 98067A   18184.80969102  .00001614  00000-0  31745-4 0  9993",
+        "2 25544  51.6414 295.8524 0003435 262.6267 204.2868 15.54005638121106",
+    )
+    station, start = sidereon.GroundStation(55.0, 8.0, 0.0), 1_530_662_400_000_000
+    for search in (satellite.find_passes, satellite.find_exact_passes):
+        with pytest.raises(sidereon.SolveError, match="too many samples"):
+            search(station, start, start + 2 * 86_400_000_000, step_seconds=1e-3)

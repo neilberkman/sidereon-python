@@ -209,6 +209,8 @@ fn mean_motion_circular(radius_km: f64) -> PyResult<f64> {
 
 #[pyfunction]
 /// Estimate mean motion from a chief Cartesian state.
+///
+/// Raises `ValueError` when the orbital energy is zero or positive.
 fn mean_motion_from_state(chief: &PyCartesianState) -> PyResult<f64> {
     core::mean_motion_from_state(chief.inner()).map_err(to_relative_err)
 }

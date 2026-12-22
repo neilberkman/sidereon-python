@@ -683,6 +683,9 @@ fn almanac_source(spk: Option<&PySpk>) -> core::EphemerisSource<'_> {
 }
 
 /// Evaluate the geocentric Moon phase angle in degrees at a split Julian date.
+///
+/// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
+/// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (at, *, scale=PyAlmanacTimeScale::TT, spk=None))]
 fn moon_phase_deg_jd(
@@ -716,6 +719,9 @@ impl PySeasonEventJd {
 }
 
 /// Find events within a split Julian date interval in TT or TDB.
+///
+/// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
+/// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
 fn seasons_jd(
@@ -760,6 +766,9 @@ impl PyMoonPhaseEventJd {
 }
 
 /// Find events within a split Julian date interval in TT or TDB.
+///
+/// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
+/// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
 fn moon_phases_jd(
@@ -824,6 +833,9 @@ impl PyEclipseEventJd {
 }
 
 /// Find events within a split Julian date interval in TT or TDB.
+///
+/// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
+/// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
 fn lunar_solar_eclipses_jd(

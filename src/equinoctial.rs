@@ -256,10 +256,11 @@ impl PyModifiedEquinoctialElements {
 /// Convert classical orbital elements to equinoctial elements.
 ///
 /// The optional retrograde factor selects the singularity convention.
-/// Takes the input range of `coe2rv`.
+/// Takes the input range of `coe2rv` and a semi-major axis of `1e-21` to `1e25` km
+/// in magnitude.
 /// Raises `ValueError` at the singular inclination of the retrograde factor
-/// (`pi` for `PROGRADE`, zero for `RETROGRADE`) and for a
-/// parabolic orbit.
+/// (`pi` for `PROGRADE`, zero for `RETROGRADE`), for a parabolic orbit, and at or
+/// beyond the asymptote of a hyperbola.
 fn coe2eq(
     elements: &PyClassicalElements,
     retrograde: PyRetrogradeFactor,
@@ -272,8 +273,8 @@ fn coe2eq(
 #[pyfunction]
 /// Convert equinoctial elements to classical orbital elements.
 ///
-/// The semi-major axis is `1e-9` to `1e15` km in magnitude, the eccentricity at
-/// most `1e6`, and the mean longitude at most `1e9` rad (`1e24` for a
+/// The semi-major axis is `1e-21` to `1e25` km in magnitude, the eccentricity at
+/// most `1e6`, and the mean longitude at most `1e9` rad (`1e60` for a
 /// hyperbola).
 /// Raises `ValueError` at the singular inclination of the retrograde factor
 /// (`pi` for `PROGRADE`, zero for `RETROGRADE`), for a
@@ -308,7 +309,7 @@ fn coe2mee(
 /// and the true longitude at most `1e9` rad.
 /// Raises `ValueError` at the singular inclination of the retrograde factor
 /// (`pi` for `PROGRADE`, zero for `RETROGRADE`), at or
-/// beyond the asymptote of an open orbit and outside these ranges.
+/// beyond the asymptote of a parabola or hyperbola and outside these ranges.
 fn mee2coe(elements: &PyModifiedEquinoctialElements) -> PyResult<PyClassicalElements> {
     core::mee2coe(&elements.inner)
         .map(PyClassicalElements::from_inner)

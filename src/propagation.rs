@@ -2607,6 +2607,7 @@ impl PyTle {
     /// UTC unix microseconds with at least two samples. The azimuth/elevation
     /// geometry is evaluated exactly through the same core path as
     /// [`Tle.look_angles`]. The pass search spans the first through last epochs.
+    /// A search of more than `1e8` sampling steps raises `SolveError`.
     #[pyo3(signature = (
         station,
         epochs_unix_us,
@@ -2696,7 +2697,8 @@ impl PyTle {
     /// The default search samples by orbital period, capped by `step_seconds`.
     /// A positive `time_tolerance_s` selects crossing refinement by bisection.
     /// Returns a list of [`SatellitePass`]. Raises `ValueError` on a
-    /// non-positive step or an end at or before the start.
+    /// non-positive step or an end at or before the start, and `SolveError` on a
+    /// search of more than `1e8` sampling steps.
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -2740,6 +2742,8 @@ impl PyTle {
     }
 
     /// Find passes over `station` keeping full-precision event instants.
+    ///
+    /// A search of more than `1e8` sampling steps raises `SolveError`.
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -2772,7 +2776,8 @@ impl PyTle {
         Ok(passes.into_iter().map(PyExactSatellitePass::from).collect())
     }
 
-    /// [`Tle.find_exact_passes`] under an explicit UT1 [`ValidityMode`].
+    /// [`Tle.find_exact_passes`] under an explicit UT1 [`ValidityMode`], with the
+    /// same limit.
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -4563,6 +4568,8 @@ fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> 
 }
 
 /// Find full-precision satellite passes for a pre-parsed SGP4 [`ElementSet`].
+///
+/// A search of more than `1e8` sampling steps raises `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (
     elements,

@@ -34,7 +34,10 @@ All notable changes to the Sidereon Python interface are documented here.
   convention metadata and zonal-tide restoration.
 - IERS EOP, USNO and leap-second readers with data catalog entries and
   conversions into time tables and Earth-orientation providers.
-- Split TT and TDB Julian dates for eclipse maxima, Moon phases and seasons.
+- Split TT and TDB Julian dates for eclipse maxima, Moon phases and seasons
+  (`seasons_jd`, `moon_phases_jd`, `moon_phase_deg_jd` and
+  `lunar_solar_eclipses_jd`). Without a kernel they take dates within two
+  centuries of J2000.0 and raise `ValueError` for others.
 - Serial and parallel whole-catalog TCA screening with named satellite
   errors and per-stage counts.
 - Broadcast record selection policy, known navigation transmission times,
@@ -334,20 +337,32 @@ All notable changes to the Sidereon Python interface are documented here.
 - Site-wise VMF1 mapping (`MappingModel.vmf1`, `tropo_mapping_factors`,
   `tropo_mapping_at_rtklib_epoch`, `predict_with_media`,
   `predict_batch_with_media`, `emission_media_batch_at_j2000_s`, and PPP
-  troposphere paths using VMF1) evaluates the published VMF1 equations directly
-  in binary64. Across realistic site-wise inputs, hydrostatic mapping factors
-  change by up to `6e-10` relative (`9e-9` absolute) and wet mapping factors by
-  up to `2e-9` relative (`3e-8` absolute).
-- `shapiro_wilk` evaluates the published Shapiro-Wilk equations directly in
-  binary64 with power-of-two sample scaling and a cancellation-free residual
-  form. Across realistic residual samples of size 3 to 6000, `statistic` changes
-  by up to `8e-10` and `p_value` by up to `9e-7`.
-- `RtcmSsrVtecMessage.evaluate` computes RTCM 1264 and IGS SSR 4076 subtype 201
-  ionospheric corrections by exact ray-sphere intersection and forward-column
-  associated Legendre recursion. Across terrestrial cases up to degree 16,
-  pierce latitude changes by up to `6e-12` rad, pierce and sun-fixed longitude
-  by up to `2e-8` rad, and mapping factor, VTEC, STEC, pseudorange delay, and
-  phase advance by up to `3e-12` relative.
+  troposphere paths using VMF1) returns the exact value of the published VMF1
+  equations for the given doubles and epoch, rounded once. For `ah` up to
+  `0.0014`, `aw` up to `0.0012` and elevations from 3 to 90 degrees, hydrostatic
+  mapping factors change by up to `6e-10` relative (`9e-9` absolute) and wet
+  mapping factors by up to `2e-9` relative (`3e-8` absolute). Coefficients near
+  the end of the binary64 range give the finite value of the continued fraction
+  instead of `0.0`. A mapping takes about 0.4 microseconds instead of 0.05.
+- `shapiro_wilk` returns the exact `statistic` and `p_value` of the published
+  Shapiro-Wilk equations for the given sample, each rounded once. For ordinary
+  residual samples of size 3 to 6000, `statistic` changes by up to `7e-9` and
+  `p_value` by up to `2e-6`. Scaling a sample with a power of two, reversing it
+  or changing its sign does not change a bit. A sample of three with two equal
+  values gives exactly `0.75` and `0.0`. A call takes about 3.3 times as long as
+  before for three to five values, 1.7 times for 100 and 1.1 times from 500 on.
+- `RtcmSsrVtecMessage.evaluate` returns the exact value of the equations of IGS
+  SSR Format Version 1.00, section 4.5.1, for the given doubles, rounded once,
+  in every output. In 570,000 random cases with receivers on the ground,
+  satellites above 5 degrees of elevation, pierce points up to 85 degrees of
+  latitude and one layer of degree 4 to 16, 99.9% of the angles change by less
+  than `2e-13` rad. With coefficients other than the constant term up to 5 TECU,
+  99.9% of the changes are below `4e-10` TECU for VTEC, `7e-10` TECU for STEC
+  and `2e-10` m for the delay. Single cases change more: up to `1e-10` rad,
+  `4e-7` TECU and `1e-7` m were seen. Next to the poles, the horizon or a layer,
+  and for extreme inputs, the changes are larger. With positive STEC, a
+  frequency whose square overflows while the delay underflows to zero returns a
+  delay of `0.0` m instead of raising.
 - `nequick_g_stec_tecu` and `nequick_g_delay_m` (and SPP/positioning, FDE,
   static, Doppler, and loosely coupled fusion calls using
   `GalileoIonosphereModel.NEQUICK_G` or `SppConfig.galileo_nequick`) give the
@@ -356,8 +371,14 @@ All notable changes to the Sidereon Python interface are documented here.
   slant TEC changes by up to `4e-7` TECU, and 99% of them change by less than
   `7e-12` TECU (`2e-12` m on E1). Wrong delays for a receiver at a pole are
   fixed, by up to `500` TECU (`80` m on E1). One ray takes about 0.6 ms instead
-  of 0.1 ms; `NequickGArithmetic.FAST` keeps the speed. A ray from height 0 to a
-  satellite that is below the horizon only by rounding is now refused.
+  of 0.1 ms; `NequickGArithmetic.FAST` keeps the speed. A solve keeps its delays
+  until it ends and evaluates a ray that it needs again only once, as long as it
+  has at most 114,688 different rays; the two tables take at most 15 MB each.
+  Rays with very large finite longitudes and unobstructed limb rays between two
+  high points, which were refused, are accepted. A ray that dips below the
+  reference sphere between two points at its surface is refused, and so is a ray
+  from height 0 to a satellite that is below the horizon only by rounding, where
+  4.6.0 returned a slant TEC.
 - `atmosphere_density` and NRLMSISE-00 drag (`DragForce`, `SourcedDragForce`,
   `estimate_decay`, `estimate_decay_with_context`, and
   `estimate_decay_with_source_and_context`) give the results of the NRL Fortran
@@ -374,20 +395,31 @@ All notable changes to the Sidereon Python interface are documented here.
   it refused before.
 - `solve_kepler`, `mean_to_eccentric`, `mean_to_true`, `eccentric_to_mean`,
   `eccentric_to_true`, `true_to_eccentric`, `true_to_mean`, and
-  `propagate_kepler` no longer lose digits near the parabola, at large angles,
-  and near the asymptote of an open orbit. On realistic inputs `solve_kepler`
-  and `mean_to_eccentric` change by up to `2e-10` rad for ellipses and `2e-7`
-  relative for open orbits, the other conversions by up to `3e-14` rad, and
-  `propagate_kepler` by up to `2e-13` rad. `KeplerSolution.iterations` is `0`
-  for parabolic and exactly circular orbits. A hyperbolic true anomaly beyond
-  the asymptote raises `ValueError` in `true_to_eccentric` and `true_to_mean`.
+  `propagate_kepler` return the double nearest to the exact result, also near
+  the parabola, at large angles, and near the asymptote of an open orbit. On
+  realistic inputs `solve_kepler` and `mean_to_eccentric` change by up to
+  `2e-10` rad for ellipses and `2e-7` relative for open orbits, the other
+  conversions by up to `3e-14` rad, and `propagate_kepler` by up to `2e-13` rad.
+  `KeplerSolution.iterations` is still the count of iterations until
+  convergence, and `0` for parabolic and exactly circular orbits, but the count
+  itself can differ because the starting values and steps differ:
+  `solve_kepler(0.0, 1.5)` takes 1 iteration where it took 6. An orbit with an
+  eccentricity above zero and up to `1e-10`, which gave `0`, has a count. A
+  hyperbolic true anomaly beyond the asymptote raises `ValueError` in
+  `true_to_eccentric` and `true_to_mean`.
 - `rv2coe`, `coe2rv`, and `ClassicalElements` no longer lose digits on
   near-circular, near-equatorial, and near-parabolic orbits. On realistic orbits
   `rv2coe` changes by up to `2e-8` rad in angles, `3e-14` relative in `a`, and
   `2e-15` relative in `p`, `coe2rv` by up to `4e-15` relative in position, and
   `mean_motion_from_state` in the last bits. `coe2rv` refuses a true anomaly at
-  or beyond the asymptote of an open orbit, and `ClassicalElements.a` is `nan`
-  when `p` or `ecc` is outside the accepted range.
+  or beyond the asymptote of a parabola or hyperbola, and `ClassicalElements.a`
+  is `nan` when `p` or `ecc` is outside the accepted range.
+- `rv2coe` returns an infinite `a` only for an orbital energy of exactly zero,
+  where it did for every energy within `1e-10` km^2/s^2 of zero.
+  `mean_motion_from_state` therefore accepts the ellipses among these states.
+- Pass searches (`Tle.find_passes`, `Tle.visibility_series`, `find_exact_passes`,
+  and the constellation and batch forms) refuse more than `1e8` sampling steps
+  with `SolveError` "too many samples", where they could run without end.
 - `rv2eq`, `eq2rv`, `rv2mee`, `mee2rv`, `coe2eq`, `eq2coe`, `coe2mee`, and
   `mee2coe` keep their digits at large longitudes and on near-circular,
   near-parabolic, and hyperbolic orbits. On realistic orbits `rv2eq` and
@@ -399,17 +431,28 @@ All notable changes to the Sidereon Python interface are documented here.
   no longer has an offset of `2*pi` when `raan + argp >= 2*pi`. `eq2coe`,
   `eq2rv`, `mee2coe`, and `mee2rv` refuse elements at the singular inclination
   of their retrograde factor, as the other conversions do.
-- `gibbs` velocities change by up to `2e-15` relative, the angles of `gibbs` and
-  `hgibbs` by up to `1e-14` rad, and `gauss_angles` by up to `5e-11` relative on
-  nominal arcs and `2e-5` on short arcs. `gauss_angles` accepts orbits beyond
+- `gibbs`, `hgibbs`, and `gauss_angles` return, in every output, the double
+  nearest to the exact value of the published equations for the given inputs. On
+  arcs of 20 seconds to 50 minutes between orbits of 6,600 to 50,000 km, the
+  median change of the velocity is `6e-14` relative for `gibbs`, `8e-15` for
+  `hgibbs`, and `3e-11` for `gauss_angles`, and the median change of the
+  position of `gauss_angles` is `3e-13`. Short arcs change more: up to `4e-9`
+  relative was seen for `gibbs`. Inputs next to the 5 degree limit of `gibbs`
+  and `hgibbs` or to the line-of-sight limit of `gauss_angles` can change
+  between accepted and refused. `gauss_angles` accepts orbits beyond
   geostationary altitude, observations in any order, and arcs shorter than a
   kilometer. `gibbs` refuses two positions on the same ray and near-straight
   orbits with `SolveError` (`orbit_not_possible`).
-- `lambert_battin` changes by up to `2e-4` relative on elliptical transfers and
-  up to `4e-3` relative on strongly hyperbolic long-way transfers without a
-  complete revolution, closer to the high-precision two-body solution in every
-  measured case. Nearly parallel positions raise `SolveError`, and nearly
-  opposite positions take the transfer plane from `v1`.
+- `lambert_battin` returns the exact solution of the transfer: every velocity
+  component is the exact value for the given doubles, rounded once. On random
+  transfers between radii of 6,600 and 45,000 km, velocities change by up to 4%
+  without a complete revolution (by `2e-5` relative in the median) and by up to
+  `3e-8` relative with one to five. Fast hyperbolic transfers, which 4.6.0 could
+  get entirely wrong, change by more. Next to the least time for a revolution
+  count, some transfers that were refused are solved, and some that do not exist
+  are refused. Parallel positions raise `SolveError`, and a 180-degree transfer
+  takes its plane from `v1`. The size of `v1` is checked only for a 180-degree
+  transfer, the only one that uses it.
 - The two-body, initial-orbit, and Lambert calls above refuse inputs far beyond
   any physical orbit with the errors they already raise (`ValueError`, or
   `SolveError` for `gibbs`, `hgibbs`, `gauss_angles`, and `lambert_battin`). The

@@ -163,7 +163,8 @@ fn jarque_bera(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
 /// Royston, 1992, AS R94 for `n >= 4`).
 ///
 /// `statistic` is the `W` statistic in `(0, 1]`; closer to one is more Gaussian.
-/// Needs at least three residuals.
+/// `statistic` and `p_value` are the exact values of the published equations for
+/// the given sample, each rounded once. Needs at least three residuals.
 #[pyfunction]
 fn shapiro_wilk(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
     let test = core_shapiro_wilk(residual_slice(&x)?).map_err(to_normality_err)?;

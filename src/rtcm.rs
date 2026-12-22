@@ -3042,6 +3042,11 @@ impl PyRtcmSsrVtecMessage {
     fn trailing_bits(&self) -> Vec<bool> {
         self.inner.trailing_bits.clone()
     }
+    /// Evaluate the VTEC model along the ray from `receiver_ecef_m` to
+    /// `satellite_transmit_ecef_m`, the satellite at transmission time.
+    ///
+    /// Every output is the exact value of the equations of IGS SSR Format Version
+    /// 1.00, section 4.5.1, for the given doubles, rounded once.
     fn evaluate(
         &self,
         py: Python<'_>,
