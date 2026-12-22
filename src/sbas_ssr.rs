@@ -1745,7 +1745,8 @@ impl PySbasIonoGrid {
     /// Slant delay in metres at a receiver look direction, scaled from L1 to
     /// `frequency_hz`. `None` without covering grid points, for a receiver at or above
     /// the shell, for a frequency that is not positive and finite, or where the delay is
-    /// beyond the range of binary64.
+    /// beyond the range of binary64. A delay within it is given also where the squared
+    /// frequency ratio is beyond it.
     #[pyo3(signature = (latitude_deg, longitude_deg, height_m, elevation_rad, azimuth_rad, frequency_hz))]
     fn slant_delay_m(
         &self,

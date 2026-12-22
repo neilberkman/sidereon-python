@@ -2494,3 +2494,15 @@ def test_results_beyond_binary64_are_refused():
     assert out.filtered.tolist() == [1.5e308, 0.0, 0.0]
     with pytest.raises(ValueError, match="filtered samples must be finite"):
         sidereon.sidereal_filter(np.array([1.5e308, -1.5e308]), 1.0, options)
+
+    # Results in range where a step on the way is not.
+    largest = np.finfo(np.float64).max
+    scores = sidereon.periodicity_strength(
+        np.array([1.7e308, 0.0, 1e308, -1.7e308]), np.array([1.0])
+    )
+    assert scores == [(1.0, 0.0)]
+    assert sidereon.mad_spread(np.array([5e307, *[1e308] * 4, 0.0]), 0.0) == 0.0
+    with pytest.raises(sidereon.PrimitiveError, match="binary64"):
+        sidereon.mad_spread(np.array([1.7e308, -1.7e308]), 0.0)
+    assert sidereon.ewma_update(-largest, largest, 0.75) == largest / 2.0
+    assert sidereon.ewma_update_power_of_two(largest, -largest, 2) == largest / 2.0
