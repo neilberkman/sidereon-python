@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.7.0] - 2026-12-22
 
 ### Added
 
@@ -328,6 +328,10 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.7.0, `sidereon-core` 4.7.0, and
+  `trust-region-least-squares` 0.14.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.7.0 for identical inputs.
 - Long calls let other Python threads run while the engine works: position,
   static, PPP and RTK solves, FDE and ARAIM, orbit fits, SP3 merges, conjunction
   screening, almanac event searches, and reading or writing large files, long

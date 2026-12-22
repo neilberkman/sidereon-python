@@ -12,6 +12,6 @@ flate2 = "1"
 # Portable math for the generator's own synthetic inputs, so the fixture is identical on every platform.
 libm = "=0.2.16"
 sha2 = "0.10"
-sidereon = { version = "=4.6.0", git = "https://github.com/neilberkman/sidereon", rev = "78d6e131d72d2341f4e0813afcd3f7ecdf6aed85" }
-sidereon-core = { version = "=4.6.0", git = "https://github.com/neilberkman/sidereon", rev = "78d6e131d72d2341f4e0813afcd3f7ecdf6aed85" }
+sidereon = "=4.7.0"
+sidereon-core = "=4.7.0"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
