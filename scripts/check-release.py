@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "4ffa8c41f4f44da4548cddd043e8d7d4dcff51f7"
+CORE_SOURCE_REVISION = "78d6e131d72d2341f4e0813afcd3f7ecdf6aed85"
 
 
 def registry_version(name, value, package_version):
@@ -334,7 +334,7 @@ def main() -> None:
 
     tide_sources = {
         "tides/mod.rs": (
-            "d2b1ddc1677d68de51e4fdb3394e79ce1012cca7b5585f1818d7fe62a8ccff5b"
+            "4377e370aeadbfae99b4c78d6ab022a042dceddde4fb25821ac00e2ea1fa646f"
         ),
         "tides/ocean.rs": (
             "9462f56d6ce9d77abdd72f3e0a5eb0849f01c8d1801529380bb772e0db6cee53"

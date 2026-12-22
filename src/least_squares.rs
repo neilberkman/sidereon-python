@@ -38,7 +38,7 @@ use trust_region_least_squares::model::{solve_model_with_host_and_options, Resid
 use trust_region_least_squares::nnls::{nnls_with_options, NnlsOptions, NnlsResult};
 use trust_region_least_squares::numdiff::{DiffStep, FiniteDiffScaling};
 use trust_region_least_squares::qp::{
-    solve_dense_qp as core_solve_dense_qp, QpConstraint, QpError, QpOptions, QpResult,
+    solve_dense_qp as core_solve_dense_qp, QpConstraint, QpError, QpOptions, QpResult, QpStatus,
 };
 use trust_region_least_squares::trf::{
     BackendError, HostNumerics, TrfError, TrfResult, TrfSolveOptions, TrustRegionSubproblem, XScale,
@@ -739,6 +739,12 @@ fn linear_error(error: LinearLeastSquaresError) -> PyErr {
 }
 
 /// Fit a linear model with lower and upper parameter bounds.
+///
+/// The result is that of the exact minimizer for the given doubles, each number rounded
+/// once; dependent columns give the minimizer of least norm. If the steps reach a given
+/// `max_iter`, `success` is false and the values are those of the last step.
+/// `start` changes the work and not the minimum. A solve beyond a fixed limit of work, or
+/// a result beyond the range of binary64, raises `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (a, b, lower=None, upper=None, *, tol=1e-10, max_iter=None, start=None))]
 #[allow(clippy::too_many_arguments)]
@@ -770,6 +776,12 @@ fn lsq_linear_bvls(
 }
 
 /// Fit a linear model subject to nonnegative parameters.
+///
+/// The result is that of the exact minimizer for the given doubles, each number rounded
+/// once; dependent columns give the minimizer of least norm. A given `max_iter` that
+/// does not suffice raises `SolveError`.
+/// `start` changes the work and not the minimum. A solve beyond a fixed limit of work, or
+/// a result beyond the range of binary64, raises `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (a, b, *, max_iter=None, start=None))]
 fn nnls(
@@ -883,6 +895,25 @@ fn qp_error(error: QpError) -> PyErr {
 }
 
 /// Minimize a strictly convex quadratic objective with equalities, inequalities and bounds.
+///
+/// The solution, the objective and the multipliers are those of the exact minimizer for
+/// the given doubles, each rounded once.
+///
+/// If the equalities, inequalities and bounds have no common point, the right-hand sides
+/// of all equalities and inequalities are relaxed by `QpOptions.tolerance` (at least 0 and
+/// below 1, 64 eps by default). An equality `a @ x = b` becomes `b - d <= a @ x <= b + d`,
+/// and an inequality `a @ x >= b` becomes `a @ x >= b - d`, with
+/// `d = tolerance * (abs(b) + max(abs(a)) + sum(abs(a) * m))`, where `m` is the least size
+/// that the bounds of each variable admit. Bounds stay as they are, and the status is then
+/// `"relaxed"`. A tolerance of zero refuses every contradiction. It changes no result of a
+/// feasible problem.
+///
+/// Raises `SolveError`; its `detail["kind"]` is `"infeasible"`, `"unbounded"`,
+/// `"non_convex"` or `"semidefinite_hessian"` for such a problem, `"step_limit"` after
+/// `QpOptions.max_steps` changes of the active set (10000 by default), and
+/// `"numerical_failure"` where a result is beyond the range of binary64 or the exact solve
+/// exceeds a fixed limit of work, which takes one to two minutes. Invalid input raises
+/// `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (h, c, *, equalities=None, inequalities=None, lower=None, upper=None, options=None))]
 #[allow(clippy::too_many_arguments)]
@@ -1048,11 +1079,14 @@ impl PyQpResult {
         self.0.objective
     }
 
+    /// Changes of the active set, including those of attempts that had to be continued with
+    /// exact decisions.
     #[getter]
     fn steps(&self) -> usize {
         self.0.steps
     }
 
+    /// The constraints that hold as equations at the exact minimizer.
     #[getter]
     fn active_set(&self) -> PyResult<Vec<PyQpConstraint>> {
         self.0
@@ -1063,15 +1097,14 @@ impl PyQpResult {
             .collect()
     }
 
+    /// `"optimal"`, or `"relaxed"` when the constraints have no common point and the result
+    /// is optimal with all equalities and inequalities relaxed by `QpOptions.tolerance`.
     #[getter]
     fn status(&self) -> &'static str {
-        if matches!(
-            self.0.status,
-            trust_region_least_squares::qp::QpStatus::Optimal
-        ) {
-            "optimal"
-        } else {
-            "unknown"
+        match self.0.status {
+            QpStatus::Optimal => "optimal",
+            QpStatus::Relaxed => "relaxed",
+            _ => "unknown",
         }
     }
 }
