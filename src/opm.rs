@@ -20,6 +20,7 @@ use sidereon_core::astro::opm::{
     OpmUserDefined,
 };
 
+use crate::gil::PyErrExt;
 use crate::marshal::{
     covariance6_error, covariance6_to_array, fixed_array, EqualityHasher, FinitePolicy,
 };
@@ -121,7 +122,7 @@ fn to_opm_err(py: Python<'_>, err: OpmError) -> PyErr {
         Ok(value) => value,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err

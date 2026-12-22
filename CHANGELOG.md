@@ -225,6 +225,24 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Long calls let other Python threads run while the engine works: position,
+  static, PPP and RTK solves, FDE and ARAIM, orbit fits, SP3 merges, conjunction
+  screening, almanac event searches, and reading or writing large files, long
+  propagations and long pass searches. Shorter calls keep the GIL. A solve that
+  is running keeps the `BroadcastEphemeris`, `SsrCorrectionStore` or
+  `SbasCorrectionStore` it started with when another thread changes it; later
+  calls see the change. A change from a callback of a call that reads the
+  ephemeris raises `RuntimeError`, as before.
+- `os.fork` waits up to 0.3 s for the long calls of other threads to end, and
+  long calls that start meanwhile wait for the fork. The engine builds some
+  tables on first use, such as the index of an SP3 product, and a child that is
+  forked while another thread builds one hangs when it needs that table. This
+  remains possible when the first such call builds its table for longer than
+  that. Other Python threads keep running during the wait.
+- A daemon thread that is inside a long call, such as `solve_spp_batch`, or in a
+  call that raises, when the interpreter exits no longer crashes the process on
+  Linux with Python before 3.14. A crash is still possible while the call runs
+  Python code, such as a callback, or reports an argument of a wrong type.
 - Apparent-disc penumbra and annular occultation use the engine's revised
   two-disc overlap calculation. Lighting, shadow fractions and solar
   radiation pressure values can change in these geometries.

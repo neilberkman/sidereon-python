@@ -6,6 +6,8 @@ use pyo3::types::PyDict;
 use sidereon_core::observables::{ObservablesError, ObservablesInputErrorKind};
 use sidereon_core::Error as CoreError;
 
+use crate::gil::PyErrExt;
+
 fn float_bits(value: f64) -> String {
     format!("{:016x}", value.to_bits())
 }
@@ -435,7 +437,7 @@ pub(crate) fn attach_core_error_detail(error: PyErr, core: &CoreError) -> PyErr 
             Ok(detail) => detail,
             Err(error) => return error,
         };
-        if let Err(error) = error.value(py).setattr("detail", detail) {
+        if let Err(error) = error.exception(py).setattr("detail", detail) {
             return error;
         }
         error
@@ -451,7 +453,7 @@ pub(crate) fn attach_observables_error_detail(
             Ok(detail) => detail,
             Err(error) => return error,
         };
-        if let Err(error) = error.value(py).setattr("detail", detail) {
+        if let Err(error) = error.exception(py).setattr("detail", detail) {
             return error;
         }
         error
@@ -628,7 +630,7 @@ mod grouped1071_python_error_detail_contract {
                 pyo3::exceptions::PyValueError::new_err(error.to_string()),
                 error,
             )
-            .value(py)
+            .exception(py)
             .getattr("detail")
             .expect("exception detail")
         };

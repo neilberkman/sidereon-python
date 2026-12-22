@@ -47,6 +47,7 @@ use crate::ephemeris::{PyPreciseEphemerisSample, PyPreciseEphemerisStateSample, 
 use crate::forces::PyDragParameters;
 use crate::frames::PyTimeScale;
 use crate::geometry_quality::{PyGeometryQuality, PyGeometryQualityThresholds};
+use crate::gil::detached;
 use crate::marshal::{rows_to_array, PyGnssSystem};
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
@@ -749,7 +750,7 @@ fn fit_sp3_precise_orbit(
 ) -> PyResult<PyOrbitFitReport> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbit(&product.inner, satellite, &options)
+    detached(|| core_fit_sp3_precise_orbit(&product.inner, satellite, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -765,9 +766,11 @@ fn fit_sp3_precise_orbit_with_validity(
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbit_with_validity(&product.inner, satellite, &options, mode.into())
-        .map(validated_report)
-        .map_err(to_orbit_fit_err)
+    detached(|| {
+        core_fit_sp3_precise_orbit_with_validity(&product.inner, satellite, &options, mode.into())
+    })
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
 }
 
 /// Fit one satellite from a parsed SP3 product with an arc-start initial-state seed.
@@ -781,12 +784,14 @@ fn fit_sp3_precise_orbit_with_initial_state(
 ) -> PyResult<PyOrbitFitReport> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbit_with_initial_state(
-        &product.inner,
-        satellite,
-        *initial_state.inner(),
-        &options,
-    )
+    detached(|| {
+        core_fit_sp3_precise_orbit_with_initial_state(
+            &product.inner,
+            satellite,
+            *initial_state.inner(),
+            &options,
+        )
+    })
     .map(Into::into)
     .map_err(to_orbit_fit_err)
 }
@@ -803,13 +808,15 @@ fn fit_sp3_precise_orbit_with_initial_state_with_validity(
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbit_with_initial_state_with_validity(
-        &product.inner,
-        satellite,
-        *initial_state.inner(),
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_sp3_precise_orbit_with_initial_state_with_validity(
+            &product.inner,
+            satellite,
+            *initial_state.inner(),
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }
@@ -824,7 +831,7 @@ fn fit_sp3_precise_orbits(
 ) -> PyResult<PyOrbitFitReport> {
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbits(&product.inner, &satellites, &options)
+    detached(|| core_fit_sp3_precise_orbits(&product.inner, &satellites, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -840,9 +847,16 @@ fn fit_sp3_precise_orbits_with_validity(
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_sp3_precise_orbits_with_validity(&product.inner, &satellites, &options, mode.into())
-        .map(validated_report)
-        .map_err(to_orbit_fit_err)
+    detached(|| {
+        core_fit_sp3_precise_orbits_with_validity(
+            &product.inner,
+            &satellites,
+            &options,
+            mode.into(),
+        )
+    })
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
 }
 
 /// Fit every satellite in a parsed SP3 product.
@@ -853,7 +867,7 @@ fn fit_all_sp3_precise_orbits(
     options: Option<&PyOrbitFitOptions>,
 ) -> PyResult<PyOrbitFitReport> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_all_sp3_precise_orbits(&product.inner, &options)
+    detached(|| core_fit_all_sp3_precise_orbits(&product.inner, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -867,9 +881,11 @@ fn fit_all_sp3_precise_orbits_with_validity(
     mode: PyValidityMode,
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_all_sp3_precise_orbits_with_validity(&product.inner, &options, mode.into())
-        .map(validated_report)
-        .map_err(to_orbit_fit_err)
+    detached(|| {
+        core_fit_all_sp3_precise_orbits_with_validity(&product.inner, &options, mode.into())
+    })
+    .map(validated_report)
+    .map_err(to_orbit_fit_err)
 }
 
 /// Fit one satellite from a parsed ECEF SP3 product.
@@ -884,7 +900,7 @@ fn fit_sp3_ecef_precise_orbit(
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
-        core_fit_sp3_ecef_precise_orbit(&product.inner, satellite, provider, &options)
+        detached(|| core_fit_sp3_ecef_precise_orbit(&product.inner, satellite, provider, &options))
             .map(Into::into)
             .map_err(to_orbit_fit_err)
     })
@@ -903,13 +919,15 @@ fn fit_sp3_ecef_precise_orbit_with_validity(
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, mode, |provider| {
-        core_fit_sp3_ecef_precise_orbit_with_validity(
-            &product.inner,
-            satellite,
-            provider,
-            &options,
-            mode.into(),
-        )
+        detached(|| {
+            core_fit_sp3_ecef_precise_orbit_with_validity(
+                &product.inner,
+                satellite,
+                provider,
+                &options,
+                mode.into(),
+            )
+        })
         .map(validated_report)
         .map_err(to_orbit_fit_err)
     })
@@ -927,9 +945,11 @@ fn fit_sp3_ecef_precise_orbits(
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
-        core_fit_sp3_ecef_precise_orbits(&product.inner, &satellites, provider, &options)
-            .map(Into::into)
-            .map_err(to_orbit_fit_err)
+        detached(|| {
+            core_fit_sp3_ecef_precise_orbits(&product.inner, &satellites, provider, &options)
+        })
+        .map(Into::into)
+        .map_err(to_orbit_fit_err)
     })
 }
 
@@ -946,13 +966,15 @@ fn fit_sp3_ecef_precise_orbits_with_validity(
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, mode, |provider| {
-        core_fit_sp3_ecef_precise_orbits_with_validity(
-            &product.inner,
-            &satellites,
-            provider,
-            &options,
-            mode.into(),
-        )
+        detached(|| {
+            core_fit_sp3_ecef_precise_orbits_with_validity(
+                &product.inner,
+                &satellites,
+                provider,
+                &options,
+                mode.into(),
+            )
+        })
         .map(validated_report)
         .map_err(to_orbit_fit_err)
     })
@@ -968,7 +990,7 @@ fn fit_all_sp3_ecef_precise_orbits(
 ) -> PyResult<PyOrbitFitReport> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
-        core_fit_all_sp3_ecef_precise_orbits(&product.inner, provider, &options)
+        detached(|| core_fit_all_sp3_ecef_precise_orbits(&product.inner, provider, &options))
             .map(Into::into)
             .map_err(to_orbit_fit_err)
     })
@@ -985,12 +1007,14 @@ fn fit_all_sp3_ecef_precise_orbits_with_validity(
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, mode, |provider| {
-        core_fit_all_sp3_ecef_precise_orbits_with_validity(
-            &product.inner,
-            provider,
-            &options,
-            mode.into(),
-        )
+        detached(|| {
+            core_fit_all_sp3_ecef_precise_orbits_with_validity(
+                &product.inner,
+                provider,
+                &options,
+                mode.into(),
+            )
+        })
         .map(validated_report)
         .map_err(to_orbit_fit_err)
     })
@@ -1011,7 +1035,7 @@ fn fit_precise_ephemeris_sample_orbit(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbit(&samples, satellite, &options)
+    detached(|| core_fit_precise_ephemeris_sample_orbit(&samples, satellite, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -1032,12 +1056,14 @@ fn fit_precise_ephemeris_sample_orbit_with_validity(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbit_with_validity(
-        &samples,
-        satellite,
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_sample_orbit_with_validity(
+            &samples,
+            satellite,
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }
@@ -1058,12 +1084,14 @@ fn fit_precise_ephemeris_sample_orbit_with_initial_state(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbit_with_initial_state(
-        &samples,
-        satellite,
-        *initial_state.inner(),
-        &options,
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_sample_orbit_with_initial_state(
+            &samples,
+            satellite,
+            *initial_state.inner(),
+            &options,
+        )
+    })
     .map(Into::into)
     .map_err(to_orbit_fit_err)
 }
@@ -1085,13 +1113,15 @@ fn fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
-        &samples,
-        satellite,
-        *initial_state.inner(),
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
+            &samples,
+            satellite,
+            *initial_state.inner(),
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }
@@ -1111,7 +1141,7 @@ fn fit_precise_ephemeris_sample_orbits(
         .collect::<Vec<_>>();
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbits(&samples, &satellites, &options)
+    detached(|| core_fit_precise_ephemeris_sample_orbits(&samples, &satellites, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -1132,12 +1162,14 @@ fn fit_precise_ephemeris_sample_orbits_with_validity(
         .collect::<Vec<_>>();
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_sample_orbits_with_validity(
-        &samples,
-        &satellites,
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_sample_orbits_with_validity(
+            &samples,
+            &satellites,
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }
@@ -1157,7 +1189,7 @@ fn fit_precise_ephemeris_state_sample_orbit(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_state_sample_orbit(&samples, satellite, &options)
+    detached(|| core_fit_precise_ephemeris_state_sample_orbit(&samples, satellite, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -1178,12 +1210,14 @@ fn fit_precise_ephemeris_state_sample_orbit_with_validity(
         .collect::<Vec<_>>();
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_state_sample_orbit_with_validity(
-        &samples,
-        satellite,
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_state_sample_orbit_with_validity(
+            &samples,
+            satellite,
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }
@@ -1203,7 +1237,7 @@ fn fit_precise_ephemeris_state_sample_orbits(
         .collect::<Vec<_>>();
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_state_sample_orbits(&samples, &satellites, &options)
+    detached(|| core_fit_precise_ephemeris_state_sample_orbits(&samples, &satellites, &options))
         .map(Into::into)
         .map_err(to_orbit_fit_err)
 }
@@ -1224,12 +1258,14 @@ fn fit_precise_ephemeris_state_sample_orbits_with_validity(
         .collect::<Vec<_>>();
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
-    core_fit_precise_ephemeris_state_sample_orbits_with_validity(
-        &samples,
-        &satellites,
-        &options,
-        mode.into(),
-    )
+    detached(|| {
+        core_fit_precise_ephemeris_state_sample_orbits_with_validity(
+            &samples,
+            &satellites,
+            &options,
+            mode.into(),
+        )
+    })
     .map(validated_report)
     .map_err(to_orbit_fit_err)
 }

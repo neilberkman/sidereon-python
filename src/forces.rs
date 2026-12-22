@@ -29,6 +29,7 @@ use crate::earth_orientation::PyPropagationContext;
 use crate::force_models::{
     propagation_error, with_context, PyAccelerationPartials, PyForceParameter,
 };
+use crate::gil::PyErrExt;
 use crate::propagation::{
     extract_explicit_integrator, extract_force_model, PyForceModel, PyIntegrator,
 };
@@ -725,11 +726,13 @@ fn estimate_decay(
     ));
     if let Some(table) = space_weather_table {
         let source = table.source();
-        py.allow_threads(move || core_estimate_decay_with_source(initial, &config, &source))
-            .map(|inner| PyDecayEstimate { inner })
-            .map_err(decay_value_error)
+        crate::gil::release(py, move || {
+            core_estimate_decay_with_source(initial, &config, &source)
+        })
+        .map(|inner| PyDecayEstimate { inner })
+        .map_err(decay_value_error)
     } else {
-        py.allow_threads(move || core_estimate_decay(initial, &config))
+        crate::gil::release(py, move || core_estimate_decay(initial, &config))
             .map(|inner| PyDecayEstimate { inner })
             .map_err(decay_value_error)
     }
@@ -794,7 +797,7 @@ fn decay_error_detail(error: DecayError, exception: PyErr) -> PyErr {
             detail.set_item(
                 "source",
                 propagation_error(source)
-                    .value(detail.py())
+                    .exception(detail.py())
                     .getattr("detail")?,
             )
         }),
@@ -892,9 +895,11 @@ fn estimate_decay_with_context(
     ));
 
     let context = &context.inner;
-    py.allow_threads(move || core_estimate_decay_with_context(initial, &config, context))
-        .map(|inner| PyDecayEstimate { inner })
-        .map_err(decay_error)
+    crate::gil::release(py, move || {
+        core_estimate_decay_with_context(initial, &config, context)
+    })
+    .map(|inner| PyDecayEstimate { inner })
+    .map_err(decay_error)
 }
 
 /// Estimate reentry time using an explicit propagation context and per-epoch space weather.
@@ -975,7 +980,7 @@ fn estimate_decay_with_source_and_context(
     ));
     let weather = source.source();
     let context = &context.inner;
-    py.allow_threads(move || {
+    crate::gil::release(py, move || {
         core_estimate_decay_with_source_and_context(initial, &config, &weather, context)
     })
     .map(|inner| PyDecayEstimate { inner })

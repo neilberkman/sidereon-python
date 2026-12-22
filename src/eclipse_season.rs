@@ -20,6 +20,7 @@ use sidereon::eclipse_season::{
 };
 
 use crate::events::PyEarthShadowModel;
+use crate::gil::PyErrExt;
 use crate::gnss_attitude::{
     OwnedAttitudeTrajectory, PyAttitudeMode, PyAttitudeSample, PyGnssAttitudeLaw,
     PyOrbitAttitudeTrajectory,
@@ -938,7 +939,7 @@ fn outcome_list_to_py<'py>(
             Ok(seasons) => out.push(PySatelliteSeasons::from(seasons).into_py_any(py)?),
             Err(err) => {
                 let py_err = season_error(err);
-                out.push(py_err.value(py).clone().into_any().unbind());
+                out.push(py_err.exception(py).clone().into_any().unbind());
             }
         }
     }
@@ -987,9 +988,9 @@ fn eclipse_seasons(
     let opts = options.map(|o| o.inner).unwrap_or_default();
     if let Ok(traj) = trajectory.extract::<PyRef<'_, PyOrbitAttitudeTrajectory>>() {
         if let Some(owned) = traj.snapshot(py)? {
-            let seasons = py
-                .allow_threads(|| core_eclipse_seasons(&owned, start_s, end_s, &opts))
-                .map_err(season_error)?;
+            let seasons =
+                crate::gil::release(py, || core_eclipse_seasons(&owned, start_s, end_s, &opts))
+                    .map_err(season_error)?;
             return Ok(seasons.into_iter().map(PyEclipseSeason::from).collect());
         }
         return traj.with_core(py, |core_traj| {
@@ -1028,9 +1029,10 @@ fn gnss_turn_seasons(
     if let Ok(traj) = trajectory.extract::<PyRef<'_, PyOrbitAttitudeTrajectory>>() {
         if let Some(owned) = traj.snapshot(py)? {
             let law_core = law.0;
-            let turns = py
-                .allow_threads(|| core_gnss_turn_seasons(&law_core, &owned, start_s, end_s, &opts))
-                .map_err(season_error)?;
+            let turns = crate::gil::release(py, || {
+                core_gnss_turn_seasons(&law_core, &owned, start_s, end_s, &opts)
+            })
+            .map_err(season_error)?;
             return Ok(PyGnssTurnSeasons::from(turns));
         }
         return traj.with_core(py, |core_traj| {
@@ -1144,7 +1146,7 @@ fn constellation_seasons_parallel(
         }
     }
     let results = if all_owned {
-        py.allow_threads(|| {
+        crate::gil::release(py, || {
             core_constellation_seasons_parallel(
                 &core_laws,
                 |index| BorrowedOwnedTrajectory(&owned[index]),

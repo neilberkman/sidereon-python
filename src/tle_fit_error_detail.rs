@@ -10,6 +10,8 @@ use sidereon::sgp4::{TleFit, TleFitError};
 use sidereon::tle::TleError;
 use trust_region_least_squares::trf::{BackendError, TrfError};
 
+use crate::gil::PyErrExt;
+
 fn detail<'py>(
     py: Python<'py>,
     family: &str,
@@ -122,7 +124,9 @@ pub(crate) fn tle_detail<'py>(py: Python<'py>, error: &TleError) -> PyResult<Bou
 pub(crate) fn tle_parse_error(error: TleError) -> PyErr {
     Python::with_gil(|py| {
         let result = crate::TleParseError::new_err(error.to_string());
-        match tle_detail(py, &error).and_then(|detail| result.value(py).setattr("detail", detail)) {
+        match tle_detail(py, &error)
+            .and_then(|detail| result.exception(py).setattr("detail", detail))
+        {
             Ok(()) => result,
             Err(err) => err,
         }
@@ -285,7 +289,7 @@ pub(crate) fn tle_fit_error(py: Python<'_>, error: TleFitError) -> PyErr {
     match tle_fit_detail(py, &error) {
         Ok(payload) => {
             let python_error = crate::SolveError::new_err(message);
-            if let Err(error) = python_error.value(py).setattr("detail", payload) {
+            if let Err(error) = python_error.exception(py).setattr("detail", payload) {
                 return error;
             }
             python_error

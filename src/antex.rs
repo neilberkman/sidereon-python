@@ -22,6 +22,7 @@ use sidereon_core::antex::{
     SecondFraction, ZenithGrid,
 };
 
+use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::products::require_finite;
 use crate::AntexParseError;
 use crate::{antex_query_error_type, antex_write_error_type, np_array, to_antex_err};
@@ -37,7 +38,7 @@ fn antex_error(py: Python<'_>, ty: PyResult<Bound<'_, PyType>>, err: AntexError)
         Ok(detail) => detail,
         Err(e) => return e,
     };
-    if let Err(e) = py_err.value(py).setattr("detail", detail) {
+    if let Err(e) = py_err.exception(py).setattr("detail", detail) {
         return e;
     }
     py_err
@@ -62,7 +63,7 @@ fn to_antex_write_err(py: Python<'_>, err: AntexError) -> PyErr {
         _ => (None, None),
     };
     let py_err = antex_error(py, antex_write_error_type(py), err);
-    let value = py_err.value(py);
+    let value = py_err.exception(py);
     if let Err(e) = value.setattr("field", field) {
         return e;
     }
@@ -1010,8 +1011,7 @@ impl PyAntex {
     /// retained blocks are refused, raising `AntexWriteError` with the core
     /// error as `detail` and its `field` and `reason`.
     fn to_antex_string(&self, py: Python<'_>) -> PyResult<String> {
-        self.inner
-            .encode()
+        detached_if(self.inner.antennas.len() >= 4, || self.inner.encode())
             .map_err(|err| to_antex_write_err(py, err))
     }
 
@@ -1246,9 +1246,7 @@ fn load_antex(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<PyAntex> {
         return parse_antex_bytes(py, bytes.as_bytes());
     }
     if let Ok(buf) = source.downcast::<PyByteArray>() {
-        // SAFETY: the buffer is copied into the parser synchronously here; no
-        // Python code runs in between to mutate or free it.
-        return parse_antex_bytes(py, unsafe { buf.as_bytes() });
+        return parse_antex_bytes(py, &buf.to_vec());
     }
     let path: PathBuf = source.extract().map_err(|_| {
         PyValueError::new_err("load_antex expects bytes, bytearray, or a path (str/os.PathLike)")
@@ -1259,7 +1257,8 @@ fn load_antex(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<PyAntex> {
 
 fn parse_antex_bytes(py: Python<'_>, bytes: &[u8]) -> PyResult<PyAntex> {
     let text = std::str::from_utf8(bytes).map_err(to_antex_err)?;
-    let inner = Antex::parse(text).map_err(|err| to_antex_parse_err(py, err))?;
+    let inner = detached_if(bytes.len() >= LONG_TEXT, || Antex::parse(text))
+        .map_err(|err| to_antex_parse_err(py, err))?;
     Ok(PyAntex { inner })
 }
 

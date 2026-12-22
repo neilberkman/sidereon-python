@@ -34,6 +34,7 @@ use sidereon_core::rinex::clock::{
 };
 
 use crate::frames::PyTimeScale;
+use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::np_array;
 use crate::rinex::{text_from_source, RinexTextKind};
 use crate::{
@@ -64,7 +65,7 @@ fn clock_error(py: Python<'_>, ty: PyResult<Bound<'_, PyType>>, err: RinexClockE
         Ok(detail) => detail,
         Err(e) => return e,
     };
-    if let Err(e) = py_err.value(py).setattr("detail", detail) {
+    if let Err(e) = py_err.exception(py).setattr("detail", detail) {
         return e;
     }
     py_err
@@ -2902,13 +2903,16 @@ impl PyRinexClock {
 
 fn parse_clock_text(py: Python<'_>, text: &str) -> PyResult<PyRinexClock> {
     Ok(PyRinexClock {
-        inner: CoreRinexClock::parse(text).map_err(|err| to_clock_parse_err(py, err))?,
+        inner: detached_if(text.len() >= LONG_TEXT, || CoreRinexClock::parse(text))
+            .map_err(|err| to_clock_parse_err(py, err))?,
     })
 }
 
 fn parse_clock_text_lossy(text: &str) -> PyRinexClock {
     PyRinexClock {
-        inner: CoreRinexClock::parse_lossy(text),
+        inner: detached_if(text.len() >= LONG_TEXT, || {
+            CoreRinexClock::parse_lossy(text)
+        }),
     }
 }
 

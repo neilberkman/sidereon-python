@@ -13,6 +13,7 @@
 //! call.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyOSError, PyTypeError, PyValueError};
@@ -59,6 +60,7 @@ use crate::core_error_detail::{
 };
 use crate::exact_time::{PyExactEpochQuery, PyRtklibEpoch};
 use crate::frames::PyTimeScale;
+use crate::gil::{detached, detached_if, PyErrExt, LONG_TEXT};
 use crate::marshal::{rows3_to_array, PyGnssSystem};
 use crate::products::{continuity_cell_role, PySp3Coverage};
 use crate::rinex::PyBroadcastEphemeris;
@@ -798,7 +800,7 @@ fn precise_samples_error(py: Python<'_>, error: CorePreciseSamplesError) -> PyEr
         _ => (py.get_type::<PreciseSamplesError>(), "unknown", None),
     };
     let python_error = PyErr::from_type(error_type, error.to_string());
-    let value = python_error.value(py);
+    let value = python_error.exception(py);
     if let Err(set_error) = value.setattr("kind", kind) {
         return set_error;
     }
@@ -884,7 +886,7 @@ pub(crate) fn continuity_options(
 
 fn continuity_options_error(py: Python<'_>, error: ContinuityOptionsError) -> PyErr {
     let python_error = PyValueError::new_err(error.to_string());
-    let value = python_error.value(py);
+    let value = python_error.exception(py);
     let _ = value.setattr("kind", "continuity_options");
     let _ = value.setattr("field", error.field);
     // A string retains NaN/infinity without introducing non-JSON numeric values.
@@ -1117,6 +1119,13 @@ pub(crate) fn continuity_verdict_to_py(
     Ok(out.into())
 }
 
+impl PySp3 {
+    /// Whether work on every record takes about a millisecond or more.
+    fn is_long(&self) -> bool {
+        self.inner.epoch_count() * self.inner.satellites().len() >= 1000
+    }
+}
+
 #[pymethods]
 impl PySp3 {
     /// Number of epochs in the product.
@@ -1221,8 +1230,10 @@ impl PySp3 {
             residual_tolerance_m,
             gap_threshold_factor,
         )?;
-        let report = check_continuity(&self.inner.precise_ephemeris_samples(), &options)
-            .map_err(|error| continuity_options_error(py, error))?;
+        let report = detached_if(self.is_long(), || {
+            check_continuity(&self.inner.precise_ephemeris_samples(), &options)
+        })
+        .map_err(|error| continuity_options_error(py, error))?;
 
         let defects = continuity_defects_to_list(py, &report.defects)?;
 
@@ -1618,8 +1629,7 @@ impl PySp3 {
     /// to make the write succeed. The exception's `detail` is an
     /// [`Sp3WriteErrorDetail`] naming the core refusal and its fields.
     fn to_sp3_string(&self, py: Python<'_>) -> PyResult<String> {
-        self.inner
-            .to_sp3_string()
+        detached_if(self.is_long(), || self.inner.to_sp3_string())
             .map_err(|err| to_sp3_write_err(py, err))
     }
 
@@ -1631,8 +1641,7 @@ impl PySp3 {
         &self,
         py: Python<'_>,
     ) -> PyResult<(String, PySp3RoundingReport)> {
-        self.inner
-            .to_sp3_string_with_rounding()
+        detached_if(self.is_long(), || self.inner.to_sp3_string_with_rounding())
             .map(|(text, report)| (text, PySp3RoundingReport::from(report)))
             .map_err(|err| to_sp3_write_err(py, err))
     }
@@ -1654,10 +1663,11 @@ impl PySp3 {
                 ))
             }
         };
-        self.inner
-            .to_sp3_string_with_accuracy_rounding(policy)
-            .map(|(text, report)| (text, PySp3DetailedRoundingReport::from(report)))
-            .map_err(|err| to_sp3_write_err(py, err))
+        detached_if(self.is_long(), || {
+            self.inner.to_sp3_string_with_accuracy_rounding(policy)
+        })
+        .map(|(text, report)| (text, PySp3DetailedRoundingReport::from(report)))
+        .map_err(|err| to_sp3_write_err(py, err))
     }
 
     /// Extract this product as the canonical precise-ephemeris samples, in SI
@@ -1710,15 +1720,19 @@ impl PySp3 {
         py: Python<'py>,
         gap_threshold_factor: Option<f64>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let mut product = self.inner.clone();
-        if let Some(factor) = gap_threshold_factor {
-            let options = Sp3InterpolationOptions::new(factor)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
-            product = product.with_interpolation_options(options);
-        }
-        let bytes = product
-            .precise_interpolant_store_bytes()
-            .map_err(precise_artifact_error_without_bytes)?;
+        let options = gap_threshold_factor
+            .map(Sp3InterpolationOptions::new)
+            .transpose()
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let bytes = detached_if(self.is_long(), || match options {
+            Some(options) => self
+                .inner
+                .clone()
+                .with_interpolation_options(options)
+                .precise_interpolant_store_bytes(),
+            None => self.inner.precise_interpolant_store_bytes(),
+        })
+        .map_err(precise_artifact_error_without_bytes)?;
         Ok(PyBytes::new(py, &bytes))
     }
 
@@ -3043,7 +3057,7 @@ pub(crate) fn to_sp3_write_err(py: Python<'_>, err: Sp3WriteError) -> PyErr {
         Ok(detail) => detail,
         Err(e) => return e,
     };
-    if let Err(e) = py_err.value(py).setattr("detail", detail) {
+    if let Err(e) = py_err.exception(py).setattr("detail", detail) {
         return e;
     }
     py_err
@@ -3063,7 +3077,7 @@ fn record_lookup_error(err: CoreError, epoch_index: usize, what: &str) -> PyErr 
     };
     let python_error = attach_core_error_detail(python_error, &err);
     Python::with_gil(|py| {
-        let value = python_error.value(py);
+        let value = python_error.exception(py);
         if let Ok(detail) = value.getattr("detail") {
             if let Ok(detail) = detail.downcast::<PyDict>() {
                 if let Err(error) = detail.set_item("epoch_index", epoch_index) {
@@ -4091,18 +4105,18 @@ fn precise_artifact_error(err: PreciseInterpolantStoreError, truncated: bool) ->
 fn load_sp3(source: &Bound<'_, PyAny>, gap_threshold_factor: Option<f64>) -> PyResult<PySp3> {
     // bytes-like first, so a `bytes` argument keeps the prior "content" meaning.
     let mut inner = if let Ok(bytes) = source.downcast::<PyBytes>() {
-        sidereon::load_sp3(bytes.as_bytes()).map_err(to_sp3_err)?
+        let bytes = bytes.as_bytes();
+        detached_if(bytes.len() >= LONG_TEXT, || sidereon::load_sp3(bytes)).map_err(to_sp3_err)?
     } else if let Ok(buf) = source.downcast::<PyByteArray>() {
-        // SAFETY: the buffer is copied into the parser synchronously here; no
-        // Python code runs in between to mutate or free it.
-        sidereon::load_sp3(unsafe { buf.as_bytes() }).map_err(to_sp3_err)?
+        let bytes = buf.to_vec();
+        detached_if(bytes.len() >= LONG_TEXT, || sidereon::load_sp3(&bytes)).map_err(to_sp3_err)?
     } else {
         // Otherwise treat it as a path (str / os.PathLike via PyO3's fspath support).
         let path: PathBuf = source.extract().map_err(|_| {
             PyValueError::new_err("load_sp3 expects bytes, bytearray, or a path (str/os.PathLike)")
         })?;
         let data = std::fs::read(&path)?;
-        sidereon::load_sp3(&data).map_err(to_sp3_err)?
+        detached_if(data.len() >= LONG_TEXT, || sidereon::load_sp3(&data)).map_err(to_sp3_err)?
     };
     if let Some(factor) = gap_threshold_factor {
         let options = Sp3InterpolationOptions::new(factor)
@@ -4347,7 +4361,7 @@ fn exact_validation_detail<'py>(
 
 fn exact_validation_error(py: Python<'_>, error: ExactSp3ValidationError) -> PyErr {
     let python_error = PyValueError::new_err(error.to_string());
-    let object = python_error.value(py);
+    let object = python_error.exception(py);
     let (kind, detail) = exact_validation_detail(py, &error);
     let _ = object.setattr("detail", detail);
     let _ = object.setattr("kind", kind);
@@ -4545,7 +4559,7 @@ pub(crate) fn with_ephemeris_source<R>(
     } else if let Ok(selection) = source.extract::<PyRef<'_, crate::staleness::PySp3Selection>>() {
         f(&selection.sp3)
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&broadcast.inner)
+        f(&*broadcast.inner)
     } else if let Ok(sbas) =
         source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
     {
@@ -4566,6 +4580,38 @@ pub(crate) fn with_ephemeris_source<R>(
     }
 }
 
+/// As [`with_ephemeris_source`], with the GIL released for SP3, broadcast and
+/// corrected broadcast sources.
+pub(crate) fn with_detached_ephemeris_source<R: Send>(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    f: impl FnOnce(&dyn EphemerisSource) -> R + Send,
+) -> PyResult<R> {
+    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
+        let sp3 = &sp3.inner;
+        Ok(detached(|| f(sp3)))
+    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        let store = Arc::clone(&broadcast.inner);
+        drop(broadcast);
+        Ok(detached(|| f(&*store)))
+    } else if let Ok(sbas) =
+        source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
+    {
+        let broadcast = Arc::clone(&sbas.broadcast.borrow(py).inner);
+        let store = Arc::clone(&sbas.store.borrow(py).inner);
+        let sbas = &*sbas;
+        Ok(detached(|| f(&sbas.source_from(&broadcast, &store))))
+    } else if let Ok(ssr) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
+    {
+        let broadcast = Arc::clone(&ssr.broadcast.borrow(py).inner);
+        let store = Arc::clone(&ssr.store.borrow(py).inner);
+        let ssr = &*ssr;
+        Ok(detached(|| f(&ssr.source_from(&broadcast, &store))))
+    } else {
+        with_ephemeris_source(py, source, |source| Ok(f(source)))
+    }
+}
+
 pub(crate) fn with_observable_source<R>(
     source: &Bound<'_, PyAny>,
     f: impl FnOnce(&dyn ObservableEphemerisSource) -> PyResult<R>,
@@ -4579,7 +4625,7 @@ pub(crate) fn with_observable_source<R>(
     } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
         f(&artifact.inner)
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&broadcast.inner)
+        f(&*broadcast.inner)
     } else {
         Err(PyTypeError::new_err(
             "source must be Sp3, PreciseEphemerisSamples, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, or BroadcastEphemeris",
@@ -4670,7 +4716,7 @@ fn ephemeris_sample(
         )
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
         core_sample(
-            &broadcast.inner,
+            &*broadcast.inner,
             &satellites,
             start_j2000_s,
             stop_j2000_s,
@@ -5584,8 +5630,10 @@ mod precise_samples_error_tests {
             .unwrap_err();
         Python::with_gil(|py| {
             let python_error = precise_samples_error(py, error);
-            assert!(python_error.is_instance_of::<InvalidAccuracyValueError>(py));
-            let value = python_error.value(py);
+            assert!(python_error
+                .exception(py)
+                .is_instance_of::<InvalidAccuracyValueError>());
+            let value = python_error.exception(py);
             assert_eq!(
                 value.getattr("kind").unwrap().extract::<String>().unwrap(),
                 "invalid_accuracy_value"

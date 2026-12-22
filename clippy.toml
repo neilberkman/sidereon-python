@@ -1,0 +1,17 @@
+# These calls of PyO3 release the GIL. A daemon thread that the interpreter ends there
+# at exit crashes the process, so `src/gil.rs` wraps the ones in use.
+disallowed-methods = [
+    { path = "pyo3::err::PyErr::value", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::into_value", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::get_type", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::traceback", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::is_instance", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::is_instance_of", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::matches", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::clone_ref", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::cause", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::set_cause", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::display", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::err::PyErr::print", reason = "use `crate::gil::PyErrExt::exception`" },
+    { path = "pyo3::marker::Python::allow_threads", reason = "use `crate::gil::release` or `crate::gil::detached`" },
+]

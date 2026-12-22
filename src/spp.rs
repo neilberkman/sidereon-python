@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use numpy::{PyArray1, PyArray2};
 use pyo3::create_exception;
@@ -14,6 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 use rayon::prelude::*;
 
+use crate::gil::detached;
 use crate::qc::{resolve_validation_options, PySolutionValidationOptions};
 use sidereon::{
     GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
@@ -1488,23 +1490,25 @@ fn solve_with_placement_pseudoranges(
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
     options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
-    crate::ephemeris::with_ephemeris_source(py, source, |ephemeris| {
+    let inputs = config.to_inputs();
+    let with_geodetic = config.with_geodetic;
+    crate::ephemeris::with_detached_ephemeris_source(py, source, |ephemeris| {
         let ephemeris = NequickGArithmeticSource::new(ephemeris, nequick_g_arithmetic.into());
         sidereon_core::positioning::solve_with_placement_pseudoranges(
             &ephemeris,
-            &config.to_inputs(),
+            &inputs,
             options,
-            config.with_geodetic,
+            with_geodetic,
         )
-        .map(|inner| PySppSolution { inner })
-        .map_err(|error| {
-            crate::spp_error_detail::facade_spp_error(
-                py,
-                sidereon::Error::Spp(sidereon_core::positioning::SolvePolicyError::Solve(error)),
-                "",
-                None,
-            )
-        })
+    })?
+    .map(|inner| PySppSolution { inner })
+    .map_err(|error| {
+        crate::spp_error_detail::facade_spp_error(
+            py,
+            sidereon::Error::Spp(sidereon_core::positioning::SolvePolicyError::Solve(error)),
+            "",
+            None,
+        )
     })
 }
 
@@ -1551,13 +1555,15 @@ fn solve_spp(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let inner = solve_spp_config(
-        &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-        config.to_inputs(),
-        config.receive_epoch,
-        config.with_geodetic,
-        policy,
-    )
+    let inner = detached(|| {
+        solve_spp_config(
+            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
+            config.to_inputs(),
+            config.receive_epoch,
+            config.with_geodetic,
+            policy,
+        )
+    })
     .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
     Ok(PySppSolution { inner })
 }
@@ -1598,13 +1604,15 @@ fn solve_spp_exact(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let inner = solve_spp_config(
-        &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-        config.to_inputs(),
-        Some(receive_epoch.inner),
-        config.with_geodetic,
-        policy,
-    )
+    let inner = detached(|| {
+        solve_spp_config(
+            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
+            config.to_inputs(),
+            Some(receive_epoch.inner),
+            config.with_geodetic,
+            policy,
+        )
+    })
     .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
     Ok(PySppSolution { inner })
 }
@@ -1663,7 +1671,7 @@ fn solve_spp_batch(
 
     // GIL released for the whole batch: the closure owns plain Rust data (the
     // marshalled epochs) and borrows only the immutable ephemeris.
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         let solve = |(inputs, epoch)| solve_spp_config(&eph, inputs, epoch, with_geodetic, policy);
         if parallel {
             epochs.into_par_iter().map(solve).collect::<Vec<_>>()
@@ -1744,7 +1752,7 @@ fn solve_spp_batch_exact(
         validation,
     )?;
     let ephemeris = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         exact_inputs
             .iter()
             .map(|inputs| {
@@ -1961,7 +1969,7 @@ fn solve_spp_from_rinex_obs(
     with_geodetic: bool,
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
-    broadcast_context: Option<&PyBroadcastEphemeris>,
+    broadcast_context: Option<PyRef<'_, PyBroadcastEphemeris>>,
     max_gdop: Option<f64>,
     min_plausible_radius_m: Option<f64>,
     max_plausible_radius_m: Option<f64>,
@@ -1984,32 +1992,44 @@ fn solve_spp_from_rinex_obs(
         max_converged_residual_rms_m,
         validation,
     )?;
-    with_source(
-        source,
-        broadcast_context,
-        |source| {
+    let solved = if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
+        let sp3 = &sp3.inner;
+        let context = broadcast_context.map(|broadcast| Arc::clone(&broadcast.inner));
+        detached(|| {
+            let source = match context.as_deref() {
+                Some(broadcast) => RinexSppSource::with_broadcast_context(sp3, broadcast),
+                None => RinexSppSource::new(sp3),
+            };
             sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                source,
+                &source,
                 obs.inner(),
                 &options,
                 with_geodetic,
                 policy,
             )
-            .map(|epochs| epochs.into_iter().map(Into::into).collect())
-            .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
-        },
-        |source| {
+        })
+    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        let store = Arc::clone(&broadcast.inner);
+        drop(broadcast);
+        // Unused with a broadcast source; its borrow ends before the solve too.
+        drop(broadcast_context);
+        detached(|| {
             sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                source,
+                &*store,
                 obs.inner(),
                 &options,
                 with_geodetic,
                 policy,
             )
-            .map(|epochs| epochs.into_iter().map(Into::into).collect())
-            .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
-        },
-    )
+        })
+    } else {
+        return Err(PyValueError::new_err(
+            "source must be a Sp3 or BroadcastEphemeris",
+        ));
+    };
+    solved
+        .map(|epochs| epochs.into_iter().map(Into::into).collect())
+        .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
 }
 
 create_exception!(

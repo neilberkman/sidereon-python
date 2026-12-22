@@ -22,6 +22,7 @@ use sidereon_core::terrain_store::{
 use sidereon_core::DigestProvenance;
 use sidereon_core::Error as CoreError;
 
+use crate::gil::PyErrExt;
 use crate::terrain::{
     heights_with_validity, terrain_error, to_lookup_err, HeightsWithValidity, PyDtedLookupOptions,
     TerrainFailure,
@@ -327,7 +328,7 @@ fn to_store_err(py: Python<'_>, err: TerrainStoreError) -> PyErr {
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err
@@ -352,7 +353,7 @@ fn to_datum_err(py: Python<'_>, err: TerrainDatumError) -> PyErr {
                 Err(error) => return error,
             };
             let py_err = terrain_error(py, TerrainFailure::Lookup(lookup), message, None);
-            if let Err(error) = py_err.value(py).setattr("datum_error", detail) {
+            if let Err(error) = py_err.exception(py).setattr("datum_error", detail) {
                 return error;
             }
             py_err
@@ -367,7 +368,7 @@ fn to_datum_err(py: Python<'_>, err: TerrainDatumError) -> PyErr {
                 Ok(detail) => detail,
                 Err(error) => return error,
             };
-            if let Err(error) = py_err.value(py).setattr("detail", detail) {
+            if let Err(error) = py_err.exception(py).setattr("detail", detail) {
                 return error;
             }
             py_err

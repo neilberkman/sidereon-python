@@ -49,6 +49,7 @@ use sidereon_core::astro::body_frames::{
 };
 use sidereon_core::astro::spk::{DafByteOrder, DafFileRecord};
 
+use crate::gil::PyErrExt;
 use crate::marshal::{fixed_array_from_any, FinitePolicy};
 use crate::spk::{spk_detail, PySpk, PySpkKernels};
 use crate::{np_array, SidereonError};
@@ -175,7 +176,7 @@ fn to_body_frame_err(py: Python<'_>, err: BodyFrameError) -> PyErr {
     let py_err = PyErr::from_type(ty, err.to_string());
     match body_frame_detail(py, &err) {
         Ok(detail) => {
-            if let Err(error) = py_err.value(py).setattr("detail", detail) {
+            if let Err(error) = py_err.exception(py).setattr("detail", detail) {
                 return error;
             }
             py_err
@@ -273,7 +274,7 @@ fn to_pck_err(py: Python<'_>, err: CorePckError) -> PyErr {
     let py_err = PckError::new_err(err.to_string());
     match pck_detail(py, &err) {
         Ok(detail) => {
-            if let Err(error) = py_err.value(py).setattr("detail", detail) {
+            if let Err(error) = py_err.exception(py).setattr("detail", detail) {
                 return error;
             }
             py_err
@@ -323,7 +324,7 @@ fn to_body_observe_err(py: Python<'_>, err: CoreBodyObserveError) -> PyErr {
     let py_err = BodyObserveError::new_err(err.to_string());
     match body_observe_detail(py, &err) {
         Ok(detail) => {
-            if let Err(error) = py_err.value(py).setattr("detail", detail) {
+            if let Err(error) = py_err.exception(py).setattr("detail", detail) {
                 return error;
             }
             py_err

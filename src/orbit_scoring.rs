@@ -19,6 +19,7 @@ use crate::earth_orientation::{PyEarthOrientation, PyIers2010EarthOrientationPro
 use crate::ephemeris::{parse_sat, parse_satellites, PySp3};
 use crate::frame_catalog::PyTerrestrialFrame;
 use crate::frames::PyTimeScale;
+use crate::gil::PyErrExt;
 use crate::marshal::PyGnssSystem;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::rinex_clock::PyClockInstant;
@@ -161,7 +162,7 @@ pub(crate) fn orbit_score_error(error: scoring::OrbitScoreError) -> PyErr {
                 detail.set_item(
                     "error",
                     crate::earth_orientation::frame_error(error)
-                        .value(detail.py())
+                        .exception(detail.py())
                         .getattr("detail")?,
                 )
             })
@@ -1566,8 +1567,8 @@ fn score_orbit_with_hermite_reference(
                             }
                         },
                         Err(err) => {
-                            if err.is_instance_of::<SolveError>(py) {
-                                if let Ok(detail_obj) = err.value(py).getattr("detail") {
+                            if err.exception(py).is_instance_of::<SolveError>() {
+                                if let Ok(detail_obj) = err.exception(py).getattr("detail") {
                                     if let Ok(detail) = detail_obj.downcast::<PyDict>() {
                                         if let Ok(Some(kind_obj)) = detail.get_item("kind") {
                                             if let Ok(kind) = kind_obj.extract::<String>() {
@@ -1598,7 +1599,7 @@ fn score_orbit_with_hermite_reference(
                                                     }
                                                 } else if kind == "invalid_input" {
                                                     *frame_detail.borrow_mut() = Some((
-                                                        err.value(py).to_string(),
+                                                        err.exception(py).to_string(),
                                                         detail_obj.unbind(),
                                                     ));
                                                     return Err(FrameTransformError::InvalidInput {

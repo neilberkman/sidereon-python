@@ -8,6 +8,8 @@ use sidereon_core::positioning::{RinexSppError, SolvePolicyError, SppError, SppI
 use sidereon_core::quality::SolutionValidationError;
 use sidereon_core::static_positioning::StaticSolveError;
 
+use crate::gil::PyErrExt;
+
 fn bits(value: f64) -> String {
     format!("{:016x}", value.to_bits())
 }
@@ -253,7 +255,7 @@ pub(crate) fn rinex_spp_detail<'py>(
 }
 
 fn attach_detail<'py>(py: Python<'py>, error: PyErr, detail: Bound<'py, PyDict>) -> PyErr {
-    if let Err(error) = error.value(py).setattr("detail", detail) {
+    if let Err(error) = error.exception(py).setattr("detail", detail) {
         return error;
     }
     error
@@ -272,7 +274,7 @@ pub(crate) fn spp_error(py: Python<'_>, error: SppError, prefix: &str) -> PyErr 
                 Err(error) => return error,
             };
             let error = PyErr::from_type(error_type, message);
-            if let Err(error) = error.value(py).setattr("passes", *passes) {
+            if let Err(error) = error.exception(py).setattr("passes", *passes) {
                 return error;
             }
             error
@@ -312,7 +314,7 @@ pub(crate) fn policy_error(
                 Err(error) => return error,
             };
             let error = PyErr::from_type(error_type, message);
-            if let Err(error) = error.value(py).setattr("passes", *passes) {
+            if let Err(error) = error.exception(py).setattr("passes", *passes) {
                 return error;
             }
             error
@@ -334,7 +336,7 @@ pub(crate) fn static_error(py: Python<'_>, error: StaticSolveError) -> PyErr {
                 Err(error) => return error,
             };
             let error = PyErr::from_type(error_type, error.to_string());
-            if let Err(error) = error.value(py).setattr("passes", *passes) {
+            if let Err(error) = error.exception(py).setattr("passes", *passes) {
                 return error;
             }
             error

@@ -11,6 +11,7 @@ use sidereon_core::astro::frames::transforms::GeodeticStationKm;
 use sidereon_core::astro::time::JulianDateSplit;
 
 use crate::frames::PyJulianDate;
+use crate::gil::detached;
 use crate::spk::PySpk;
 use crate::SidereonError;
 
@@ -454,13 +455,15 @@ fn seasons(
     let source = spk
         .map(|spk| core::EphemerisSource::Spk(&spk.inner))
         .unwrap_or(core::EphemerisSource::Analytic);
-    core::seasons(
-        source,
-        instant(start_unix_us),
-        instant(end_unix_us),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::seasons(
+            source,
+            instant(start_unix_us),
+            instant(end_unix_us),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| {
         events
             .into_iter()
@@ -485,13 +488,15 @@ fn moon_phases(
     let source = spk
         .map(|spk| core::EphemerisSource::Spk(&spk.inner))
         .unwrap_or(core::EphemerisSource::Analytic);
-    core::moon_phases(
-        source,
-        instant(start_unix_us),
-        instant(end_unix_us),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::moon_phases(
+            source,
+            instant(start_unix_us),
+            instant(end_unix_us),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| {
         events
             .into_iter()
@@ -515,15 +520,19 @@ fn planetary_events(
     step_seconds: f64,
     time_tolerance_seconds: f64,
 ) -> PyResult<Vec<PyPlanetaryEvent>> {
-    core::planetary_events(
-        core::EphemerisSource::Spk(&spk.inner),
-        planet.to_core()?,
-        kind.to_core()?,
-        instant(start_unix_us),
-        instant(end_unix_us),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    let planet = planet.to_core()?;
+    let kind = kind.to_core()?;
+    detached(|| {
+        core::planetary_events(
+            core::EphemerisSource::Spk(&spk.inner),
+            planet,
+            kind,
+            instant(start_unix_us),
+            instant(end_unix_us),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| {
         events
             .into_iter()
@@ -554,15 +563,18 @@ fn meridian_transits(
         .map(|spk| core::EphemerisSource::Spk(&spk.inner))
         .unwrap_or(core::EphemerisSource::Analytic);
     let station = station(latitude_deg, longitude_deg, altitude_km);
-    core::meridian_transits(
-        source,
-        body.to_core()?,
-        &station,
-        instant(start_unix_us),
-        instant(end_unix_us),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    let body = body.to_core()?;
+    detached(|| {
+        core::meridian_transits(
+            source,
+            body,
+            &station,
+            instant(start_unix_us),
+            instant(end_unix_us),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| {
         events
             .into_iter()
@@ -587,13 +599,15 @@ fn lunar_solar_eclipses(
     let source = spk
         .map(|spk| core::EphemerisSource::Spk(&spk.inner))
         .unwrap_or(core::EphemerisSource::Analytic);
-    core::lunar_solar_eclipses(
-        source,
-        instant(start_unix_us),
-        instant(end_unix_us),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::lunar_solar_eclipses(
+            source,
+            instant(start_unix_us),
+            instant(end_unix_us),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| {
         events
             .into_iter()
@@ -732,14 +746,16 @@ fn seasons_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PySeasonEventJd>> {
-    core::seasons_jd(
-        almanac_source(spk),
-        scale.into(),
-        almanac_jd(start),
-        almanac_jd(end),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::seasons_jd(
+            almanac_source(spk),
+            scale.into(),
+            almanac_jd(start),
+            almanac_jd(end),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| events.into_iter().map(PySeasonEventJd).collect())
     .map_err(to_almanac_err)
 }
@@ -779,14 +795,16 @@ fn moon_phases_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PyMoonPhaseEventJd>> {
-    core::moon_phases_jd(
-        almanac_source(spk),
-        scale.into(),
-        almanac_jd(start),
-        almanac_jd(end),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::moon_phases_jd(
+            almanac_source(spk),
+            scale.into(),
+            almanac_jd(start),
+            almanac_jd(end),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| events.into_iter().map(PyMoonPhaseEventJd).collect())
     .map_err(to_almanac_err)
 }
@@ -846,14 +864,16 @@ fn lunar_solar_eclipses_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PyEclipseEventJd>> {
-    core::lunar_solar_eclipses_jd(
-        almanac_source(spk),
-        scale.into(),
-        almanac_jd(start),
-        almanac_jd(end),
-        step_seconds,
-        time_tolerance_seconds,
-    )
+    detached(|| {
+        core::lunar_solar_eclipses_jd(
+            almanac_source(spk),
+            scale.into(),
+            almanac_jd(start),
+            almanac_jd(end),
+            step_seconds,
+            time_tolerance_seconds,
+        )
+    })
     .map(|events| events.into_iter().map(PyEclipseEventJd).collect())
     .map_err(to_almanac_err)
 }

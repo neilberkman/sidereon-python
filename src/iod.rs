@@ -16,6 +16,7 @@ use sidereon_core::astro::iod::{
     gauss_angles as core_gauss, gibbs as core_gibbs, hgibbs as core_hgibbs, IodError,
 };
 
+use crate::gil::PyErrExt;
 use crate::marshal::{fixed_array, matrix3_from_array, ArrayPairF64, FinitePolicy};
 use crate::{np_array, SolveError};
 
@@ -40,7 +41,7 @@ fn iod_error(py: Python<'_>, error: IodError) -> PyErr {
         return error;
     }
     let python_error = SolveError::new_err(message);
-    if let Err(error) = python_error.value(py).setattr("detail", detail) {
+    if let Err(error) = python_error.exception(py).setattr("detail", detail) {
         return error;
     }
     python_error

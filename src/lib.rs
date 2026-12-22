@@ -20,6 +20,8 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyAny, PyDict, PyModule, PyTuple, PyType};
 
+use gil::PyErrExt;
+
 mod almanac;
 mod analytic;
 mod angles;
@@ -72,6 +74,7 @@ mod geofence;
 mod geoid;
 mod geometry;
 mod geometry_quality;
+mod gil;
 mod gnss_almanac;
 mod gnss_attitude;
 mod gravity_field;
@@ -613,7 +616,7 @@ pub(crate) fn to_rinex_nav_write_err(
                 detail.set_item("reason", reason)?;
             }
         }
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match attach {
@@ -705,7 +708,7 @@ pub(crate) fn quality_err(err: sidereon_core::quality::QualityError) -> PyErr {
             Err(error) => return error,
         };
         let error = PyErr::from_type(ty, message);
-        if let Err(error) = error.value(py).setattr("kind", kind) {
+        if let Err(error) = error.exception(py).setattr("kind", kind) {
             return error;
         }
         error
@@ -798,7 +801,7 @@ pub(crate) fn ut1_outside_coverage_err(
         };
         let err = PyErr::from_type(ty, message);
         if let Err(e) = err
-            .value(py)
+            .exception(py)
             .setattr("reason", degrade_reason_label(reason))
         {
             return e;
@@ -1022,7 +1025,7 @@ pub(crate) fn binding_error(
 ) -> PyErr {
     Python::with_gil(|py| {
         match binding_error_detail(py, kind, set_fields)
-            .and_then(|detail| error.value(py).setattr("detail", detail))
+            .and_then(|detail| error.exception(py).setattr("detail", detail))
         {
             Ok(()) => error,
             Err(attachment_error) => attachment_error,
@@ -1158,6 +1161,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("TdmParseError", &tdm_parse_error)?;
     m.add("TdmWriteError", py.get_type::<TdmWriteError>())?;
     m.add("TdmValidationError", py.get_type::<TdmValidationError>())?;
+    gil::register(m)?;
     geodesic::register(m)?;
     geofence::register(m)?;
     frame_catalog::register(m)?;

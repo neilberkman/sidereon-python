@@ -22,6 +22,7 @@ use sidereon_core::scenario::{
     SyntheticObservationSet, SyntheticTermArrays, SCENARIO_ENGINE_VERSION, SCENARIO_SCHEMA_VERSION,
 };
 
+use crate::gil::{park_if_ended, PyErrExt};
 use crate::marshal::rows3_to_array;
 use crate::np_array;
 
@@ -37,7 +38,7 @@ fn scenario_core_err(py: Python<'_>, err: sidereon_core::scenario::ScenarioError
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err
@@ -54,7 +55,8 @@ fn scenario_from_py(source: &Bound<'_, PyAny>) -> PyResult<Scenario> {
         // SAFETY: the bytearray is copied by serde before Python can mutate it.
         return serde_json::from_slice(unsafe { bytes.as_bytes() }).map_err(scenario_parse_err);
     }
-    pythonize::depythonize(source).map_err(scenario_parse_err)
+    pythonize::depythonize(source)
+        .map_err(|error| scenario_parse_err(park_if_ended(|| error.to_string())))
 }
 
 fn usize_array<'py>(py: Python<'py>, values: &[usize]) -> Bound<'py, PyArray1<usize>> {
@@ -343,7 +345,7 @@ fn dispatch_external_source(
         return run_with_external_source(py, scenario, &source.inner, identity, media, operation);
     }
     if let Ok(source) = source.extract::<PyRef<'_, crate::rinex::PyBroadcastEphemeris>>() {
-        return run_with_external_source(py, scenario, &source.inner, identity, media, operation);
+        return run_with_external_source(py, scenario, &*source.inner, identity, media, operation);
     }
     if let Ok(source) =
         source.extract::<PyRef<'_, crate::ephemeris::PyPreciseEphemerisInterpolant>>()
@@ -360,7 +362,7 @@ fn dispatch_external_source(
         let broadcast = source.broadcast.try_borrow(py)?;
         let store = source.store.try_borrow(py)?;
         let inner = sidereon_core::sbas::SbasCorrectedEphemeris::new(
-            &broadcast.inner,
+            &*broadcast.inner,
             &store.inner,
             source.geo,
         )

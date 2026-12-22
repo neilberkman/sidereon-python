@@ -22,6 +22,7 @@ use sidereon_core::astro::spk::{
     SpkSegmentDescriptor, SpkState,
 };
 
+use crate::gil::PyErrExt;
 use crate::{np_array, to_solve_err};
 
 pub(crate) fn spk_detail<'py>(py: Python<'py>, err: &SpkError) -> PyResult<Bound<'py, PyDict>> {
@@ -121,7 +122,7 @@ pub(crate) fn spk_detail<'py>(py: Python<'py>, err: &SpkError) -> PyResult<Bound
 }
 
 fn attach_spk_detail(py: Python<'_>, py_err: &PyErr, err: &SpkError) -> PyResult<()> {
-    py_err.value(py).setattr("detail", spk_detail(py, err)?)
+    py_err.exception(py).setattr("detail", spk_detail(py, err)?)
 }
 
 /// Map an SPK/DAF parse failure into [`SpkParseError`](crate::SpkParseError),

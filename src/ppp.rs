@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
@@ -39,6 +40,7 @@ use sidereon_core::ssr::{
     SignalCode, SsrCodeBiasQueryResult, SsrPhaseBiasQueryResult, SsrSolution,
 };
 
+use crate::gil::{detached, park_if_ended};
 use crate::marshal::{debug_variant_snake, mat3_to_array, option_py_or_default};
 use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
@@ -3308,12 +3310,14 @@ fn solve_ppp_float(
         .iter()
         .map(|epoch| epoch.borrow(py).to_core())
         .collect();
-    let inner = sidereon_core::precise_positioning::solve_float_epochs(
-        &sp3.inner,
-        &epochs,
-        initial_state.inner.clone(),
-        config.inner.clone(),
-    )
+    let inner = detached(|| {
+        sidereon_core::precise_positioning::solve_float_epochs(
+            &sp3.inner,
+            &epochs,
+            initial_state.inner.clone(),
+            config.inner.clone(),
+        )
+    })
     .map_err(|error| crate::solve_error_detail::ppp_float_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
 }
@@ -3351,12 +3355,14 @@ fn solve_ppp_fixed(
         .iter()
         .map(|epoch| epoch.borrow(py).to_core())
         .collect();
-    let inner = sidereon_core::precise_positioning::solve_fixed_from_float(
-        &sp3.inner,
-        &epochs,
-        float_solution.inner.clone(),
-        config.inner.clone(),
-    )
+    let inner = detached(|| {
+        sidereon_core::precise_positioning::solve_fixed_from_float(
+            &sp3.inner,
+            &epochs,
+            float_solution.inner.clone(),
+            config.inner.clone(),
+        )
+    })
     .map_err(|error| crate::solve_error_detail::ppp_fixed_error(py, error))?;
     Ok(PyPppFixedSolution { inner })
 }
@@ -3371,38 +3377,44 @@ macro_rules! dispatch_ppp_auto_init_source {
     ($py:expr, $source:expr, |$src:ident| $body:expr) => {{
         if let Ok(sp3) = $source.extract::<PyRef<'_, PySp3>>() {
             let $src = &sp3.inner;
-            $body
+            Ok(detached(|| $body))
         } else if let Ok(interpolant) =
             $source.extract::<PyRef<'_, crate::ephemeris::PyPreciseEphemerisInterpolant>>()
         {
             let $src = &interpolant.inner;
-            $body
+            Ok($body)
         } else if let Ok(artifact) =
             $source.extract::<PyRef<'_, crate::ephemeris::PyPreciseInterpolantArtifact>>()
         {
             let $src = &artifact.inner;
-            $body
+            Ok($body)
         } else if let Ok(broadcast) =
             $source.extract::<PyRef<'_, crate::rinex::PyBroadcastEphemeris>>()
         {
-            let $src = &broadcast.inner;
-            $body
+            let store = Arc::clone(&broadcast.inner);
+            drop(broadcast);
+            let $src = &*store;
+            Ok(detached(|| $body))
         } else if let Ok(sbas) =
             $source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
         {
-            let broadcast = sbas.broadcast.borrow($py);
-            let store = sbas.store.borrow($py);
-            let $src = sbas.source(&broadcast, &store);
-            let $src = &$src;
-            $body
+            let broadcast = Arc::clone(&sbas.broadcast.borrow($py).inner);
+            let store = Arc::clone(&sbas.store.borrow($py).inner);
+            let sbas = &*sbas;
+            Ok(detached(|| {
+                let $src = &sbas.source_from(&broadcast, &store);
+                $body
+            }))
         } else if let Ok(ssr) =
             $source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
         {
-            let broadcast = ssr.broadcast.borrow($py);
-            let store = ssr.store.borrow($py);
-            let $src = ssr.source(&broadcast, &store);
-            let $src = &$src;
-            $body
+            let broadcast = Arc::clone(&ssr.broadcast.borrow($py).inner);
+            let store = Arc::clone(&ssr.store.borrow($py).inner);
+            let ssr = &*ssr;
+            Ok(detached(|| {
+                let $src = &ssr.source_from(&broadcast, &store);
+                $body
+            }))
         } else {
             Err(pyo3::exceptions::PyTypeError::new_err(
                 "sp3 must be Sp3, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
@@ -3434,8 +3446,8 @@ fn solve_ppp_auto_init_float(
     );
     let inner = dispatch_ppp_auto_init_source!(py, sp3, |src| {
         core_solve_ppp_auto_init_float(src, &epochs, options, config.inner.clone())
-            .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))
-    })?;
+    })?
+    .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
 }
 
@@ -3474,8 +3486,8 @@ fn solve_ppp_auto_init_fixed(
             float_config.inner.clone(),
             fixed_config.inner.clone(),
         )
-        .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))
-    })?;
+    })?
+    .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
     Ok(PyPppFixedSolution { inner })
 }
 
@@ -3508,8 +3520,8 @@ fn solve_ppp_auto_init_float_with_strategy(
             config.inner.clone(),
             strategy.into(),
         )
-        .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))
-    })?;
+    })?
+    .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
 }
 
@@ -3544,8 +3556,8 @@ fn solve_ppp_auto_init_fixed_with_strategy(
             fixed_config.inner.clone(),
             strategy.into(),
         )
-        .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))
-    })?;
+    })?
+    .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
     Ok(PyPppFixedSolution { inner })
 }
 
@@ -3587,7 +3599,9 @@ fn measurement(array: &Bound<'_, numpy::PyArrayDyn<f64>>) -> PyResult<Vec<f64>> 
     let array = if array.getattr("flags")?.getattr("aligned")?.is_truthy()? {
         array
     } else {
-        aligned = array.cast::<f64>(true).map_err(buffer_error)?;
+        aligned = array
+            .cast::<f64>(true)
+            .map_err(|error| buffer_error(park_if_ended(|| error.to_string())))?;
         &aligned
     };
     let view = array.try_readonly().map_err(buffer_error)?;

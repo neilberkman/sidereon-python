@@ -70,6 +70,7 @@ use crate::force_models::{
     propagation_error, with_context, PyAccelerationPartials, PyForceParameter,
 };
 use crate::forces::PyDragParameters;
+use crate::gil::{detached_if, PyErrExt};
 use crate::marshal::{
     aligned_f64_copy, fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array,
     scalar_rows_to_array2, unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
@@ -85,6 +86,19 @@ use crate::{
 };
 use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::forces::ForceModel as CoreForceModel;
+
+/// SGP4 states (satellites times epochs) that take about a millisecond.
+const LONG_SGP4_EPOCHS: usize = 4000;
+
+/// Look angles that take about a millisecond.
+const LONG_LOOK_EPOCHS: usize = 100;
+
+/// Whether a pass search takes about a millisecond or more: over a day of one
+/// satellite, or many steps when the caller asks for short ones.
+fn pass_search_is_long(satellites: usize, start_us: i64, end_us: i64, step_seconds: f64) -> bool {
+    let seconds = (end_us as f64 - start_us as f64) * 1.0e-6 * satellites as f64;
+    seconds > 86_400.0 || seconds / step_seconds >= 2_000.0
+}
 
 /// The split Julian date `Tle.propagate` propagates at for a unix-microsecond
 /// instant: the core's, Skyfield 1.54's split for that UTC instant.
@@ -195,7 +209,10 @@ impl PyOmmSatellite {
     /// empty `(0, 3)` arrays. Propagation refusals raise `SolveError`.
     fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyTlePropagation> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let predictions = propagate_teme_arc(&self.satellite, &instants).map_err(to_solve_err)?;
+        let predictions = detached_if(instants.len() >= LONG_SGP4_EPOCHS, || {
+            propagate_teme_arc(&self.satellite, &instants)
+        })
+        .map_err(to_solve_err)?;
         Ok(PyTlePropagation {
             positions_km: predictions.iter().map(|p| p.position).collect(),
             velocities_km_s: predictions.iter().map(|p| p.velocity).collect(),
@@ -2359,8 +2376,7 @@ fn fit_tle(
     config.omm_header = omm_header
         .as_ref()
         .map(|value| value.borrow(py).inner.clone());
-    let inner = py
-        .allow_threads(move || core_fit_tle(&samples, &config))
+    let inner = crate::gil::release(py, move || core_fit_tle(&samples, &config))
         .map_err(|error| crate::tle_fit_error_detail::tle_fit_error(py, error))?;
     Ok(PyTleFit { inner })
 }
@@ -2477,7 +2493,10 @@ impl PyTle {
     /// `(n_epochs, 3)` numpy arrays in the TEME frame.
     fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyTlePropagation> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let predictions = propagate_teme_arc(&self.satellite, &instants).map_err(to_solve_err)?;
+        let predictions = detached_if(instants.len() >= LONG_SGP4_EPOCHS, || {
+            propagate_teme_arc(&self.satellite, &instants)
+        })
+        .map_err(to_solve_err)?;
         Ok(PyTlePropagation {
             positions_km: predictions.iter().map(|p| p.position).collect(),
             velocities_km_s: predictions.iter().map(|p| p.velocity).collect(),
@@ -2519,8 +2538,10 @@ impl PyTle {
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
     ) -> PyResult<PyLookAngles> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let looks =
-            look_angle_arc(&self.satellite, station.inner, &instants).map_err(to_solve_err)?;
+        let looks = detached_if(instants.len() >= LONG_LOOK_EPOCHS, || {
+            look_angle_arc(&self.satellite, station.inner, &instants)
+        })
+        .map_err(to_solve_err)?;
         Ok(PyLookAngles {
             azimuth_deg: looks.iter().map(|l| l.azimuth_deg).collect(),
             elevation_deg: looks.iter().map(|l| l.elevation_deg).collect(),
@@ -2649,27 +2670,34 @@ impl PyTle {
         }
 
         let ground_station = station.inner;
-        let looks =
-            look_angle_arc(&self.satellite, ground_station, &instants).map_err(to_solve_err)?;
+        let long = instants.len() >= LONG_LOOK_EPOCHS;
+        let looks = detached_if(long, || {
+            look_angle_arc(&self.satellite, ground_station, &instants)
+        })
+        .map_err(to_solve_err)?;
         let mut options = PassFinderOptions::default();
         options.elevation_mask_deg = elevation_mask_deg;
         options.coarse_step_seconds = step_seconds;
         options.time_tolerance_seconds = time_tolerance_s;
-        let passes = find_passes_for_satellite(
-            &self.satellite,
-            ground_station,
-            instants[0],
-            *instants.last().expect("non-empty instants checked"),
-            options,
-        )
+        let passes = detached_if(long, || {
+            find_passes_for_satellite(
+                &self.satellite,
+                ground_station,
+                instants[0],
+                *instants.last().expect("non-empty instants checked"),
+                options,
+            )
+        })
         .map_err(to_solve_err)?;
-        let exact_passes = find_exact_passes_for_satellite(
-            &self.satellite,
-            ground_station,
-            instants[0],
-            *instants.last().expect("non-empty instants checked"),
-            options,
-        )
+        let exact_passes = detached_if(long, || {
+            find_exact_passes_for_satellite(
+                &self.satellite,
+                ground_station,
+                instants[0],
+                *instants.last().expect("non-empty instants checked"),
+                options,
+            )
+        })
         .map_err(to_solve_err)?;
 
         Ok(PyVisibilitySeries {
@@ -2730,12 +2758,17 @@ impl PyTle {
         options.elevation_mask_deg = elevation_mask_deg;
         options.coarse_step_seconds = step_seconds;
         options.time_tolerance_seconds = time_tolerance_s;
-        let passes = find_passes_for_satellite(
-            &self.satellite,
-            station.inner,
-            UtcInstant::from_unix_microseconds(start_unix_us),
-            UtcInstant::from_unix_microseconds(end_unix_us),
-            options,
+        let passes = detached_if(
+            pass_search_is_long(1, start_unix_us, end_unix_us, step_seconds),
+            || {
+                find_passes_for_satellite(
+                    &self.satellite,
+                    station.inner,
+                    UtcInstant::from_unix_microseconds(start_unix_us),
+                    UtcInstant::from_unix_microseconds(end_unix_us),
+                    options,
+                )
+            },
         )
         .map_err(to_solve_err)?;
         Ok(passes.iter().map(to_py_pass).collect())
@@ -3317,13 +3350,12 @@ fn propagate_state(
         .iter()
         .map(|force| force_object(force.bind(py)))
         .collect::<PyResult<_>>()?;
-    let states = py
-        .allow_threads(|| {
-            with_context(None, |context| {
-                propagator.ephemeris_with_additional_forces(&times_vec, &additional_forces, context)
-            })
+    let states = crate::gil::release(py, || {
+        with_context(None, |context| {
+            propagator.ephemeris_with_additional_forces(&times_vec, &additional_forces, context)
         })
-        .map_err(propagation_error)?;
+    })
+    .map_err(propagation_error)?;
     Ok(PyEphemeris {
         times_s: times_vec,
         positions_km: states.iter().map(|s| s.position_array()).collect(),
@@ -3560,7 +3592,7 @@ fn propagate_batch(
 
     // GIL released for the entire propagation: the closure owns plain Rust data
     // (satellites + instants) and touches no Python object.
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             propagate_teme_batch_parallel(&satellites, &instants)
         } else {
@@ -3606,7 +3638,7 @@ fn look_angles_batch(
     let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
     let epoch_count = instants.len();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             look_angle_batch_parallel(&satellites, ground_station, &instants)
         } else {
@@ -3656,7 +3688,7 @@ fn ground_tracks_batch(
     let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
     let epoch_count = instants.len();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             ground_track_batch_parallel(&satellites, &instants)
         } else {
@@ -3967,7 +3999,10 @@ impl PyConstellation {
     fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyBatchPropagation> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
         let epoch_count = instants.len();
-        let results = propagate_teme_batch_serial(&self.satellites, &instants);
+        let results = detached_if(
+            self.satellites.len() * epoch_count >= LONG_SGP4_EPOCHS,
+            || propagate_teme_batch_serial(&self.satellites, &instants),
+        );
         let arcs = unwrap_batch(results)?;
         Ok(PyBatchPropagation {
             epoch_count,
@@ -4027,8 +4062,9 @@ impl PyConstellation {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
         let ground_station = station.inner;
         let satellites = &self.satellites;
-        let results =
-            py.allow_threads(|| look_angle_batch_parallel(satellites, ground_station, &instants));
+        let results = crate::gil::release(py, || {
+            look_angle_batch_parallel(satellites, ground_station, &instants)
+        });
         Ok(results
             .into_iter()
             .map(|arc| match arc {
@@ -4059,41 +4095,43 @@ impl PyConstellation {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
         let ground_station = station.inner;
         let satellites = &self.satellites;
-        py.allow_threads(|| look_angle_batch_parallel(satellites, ground_station, &instants))
-            .into_iter()
-            .enumerate()
-            .map(|(satellite_index, result)| {
-                let outcome = PyDict::new(py);
-                outcome.set_item("satellite_index", satellite_index)?;
-                match result {
-                    Ok(looks) => {
-                        let value = PyDict::new(py);
-                        value.set_item(
-                            "azimuth_deg",
-                            looks.iter().map(|l| l.azimuth_deg).collect::<Vec<_>>(),
-                        )?;
-                        value.set_item(
-                            "elevation_deg",
-                            looks.iter().map(|l| l.elevation_deg).collect::<Vec<_>>(),
-                        )?;
-                        value.set_item(
-                            "range_km",
-                            looks.iter().map(|l| l.range_km).collect::<Vec<_>>(),
-                        )?;
-                        outcome.set_item("value", value)?;
-                        outcome.set_item("error", py.None())?;
-                    }
-                    Err(error) => {
-                        outcome.set_item("value", py.None())?;
-                        outcome.set_item(
-                            "error",
-                            crate::coverage::look_angle_error_value(py, &error)?,
-                        )?;
-                    }
+        crate::gil::release(py, || {
+            look_angle_batch_parallel(satellites, ground_station, &instants)
+        })
+        .into_iter()
+        .enumerate()
+        .map(|(satellite_index, result)| {
+            let outcome = PyDict::new(py);
+            outcome.set_item("satellite_index", satellite_index)?;
+            match result {
+                Ok(looks) => {
+                    let value = PyDict::new(py);
+                    value.set_item(
+                        "azimuth_deg",
+                        looks.iter().map(|l| l.azimuth_deg).collect::<Vec<_>>(),
+                    )?;
+                    value.set_item(
+                        "elevation_deg",
+                        looks.iter().map(|l| l.elevation_deg).collect::<Vec<_>>(),
+                    )?;
+                    value.set_item(
+                        "range_km",
+                        looks.iter().map(|l| l.range_km).collect::<Vec<_>>(),
+                    )?;
+                    outcome.set_item("value", value)?;
+                    outcome.set_item("error", py.None())?;
                 }
-                Ok(outcome)
-            })
-            .collect()
+                Err(error) => {
+                    outcome.set_item("value", py.None())?;
+                    outcome.set_item(
+                        "error",
+                        crate::coverage::look_angle_error_value(py, &error)?,
+                    )?;
+                }
+            }
+            Ok(outcome)
+        })
+        .collect()
     }
 
     /// Topocentric look-angle arcs from `station` over full-precision
@@ -4107,7 +4145,7 @@ impl PyConstellation {
         let core_instants = extract_clock_instants(py, &instants);
         let ground_station = station.inner;
         let satellites = &self.satellites;
-        let results = py.allow_threads(|| {
+        let results = crate::gil::release(py, || {
             look_angle_batch_at_instants_parallel(satellites, ground_station, &core_instants)
         });
         Ok(results
@@ -4136,7 +4174,7 @@ impl PyConstellation {
         let ground_station = station.inner;
         let satellites = &self.satellites;
         let mode = validity.into();
-        py.allow_threads(|| {
+        crate::gil::release(py, || {
             look_angle_batch_at_instants_parallel_with_validity(
                 satellites,
                 ground_station,
@@ -4183,7 +4221,8 @@ impl PyConstellation {
     ) -> PyResult<Vec<PyGroundTrack>> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
         let satellites = &self.satellites;
-        let results = py.allow_threads(|| ground_track_batch_parallel(satellites, &instants));
+        let results =
+            crate::gil::release(py, || ground_track_batch_parallel(satellites, &instants));
         Ok(results
             .into_iter()
             .map(|track| match track {
@@ -4210,7 +4249,7 @@ impl PyConstellation {
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
         let satellites = &self.satellites;
-        py.allow_threads(|| ground_track_batch_parallel(satellites, &instants))
+        crate::gil::release(py, || ground_track_batch_parallel(satellites, &instants))
             .into_iter()
             .enumerate()
             .map(|(satellite_index, result)| {
@@ -4298,13 +4337,25 @@ impl PyConstellation {
         options.coarse_step_seconds = step_seconds;
         options.time_tolerance_seconds = time_tolerance_s;
 
+        let results = detached_if(
+            pass_search_is_long(
+                self.satellites.len(),
+                start_unix_us,
+                end_unix_us,
+                step_seconds,
+            ),
+            || {
+                self.satellites
+                    .iter()
+                    .map(|satellite| {
+                        find_passes_for_satellite(satellite, station.inner, start, end, options)
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
         let mut out = Vec::new();
-        for (index, satellite) in self.satellites.iter().enumerate() {
-            let passes =
-                match find_passes_for_satellite(satellite, station.inner, start, end, options) {
-                    Ok(passes) => passes,
-                    Err(_) => continue,
-                };
+        for (index, passes) in results.into_iter().enumerate() {
+            let Ok(passes) = passes else { continue };
             for pass in &passes {
                 out.push(PyFleetPass {
                     satellite_index: index,
@@ -4352,13 +4403,29 @@ impl PyConstellation {
         options.elevation_mask_deg = elevation_mask_deg;
         options.coarse_step_seconds = step_seconds;
         options.time_tolerance_seconds = time_tolerance_s;
-        self.satellites
-            .iter()
+        let results = detached_if(
+            pass_search_is_long(
+                self.satellites.len(),
+                start_unix_us,
+                end_unix_us,
+                step_seconds,
+            ),
+            || {
+                self.satellites
+                    .iter()
+                    .map(|satellite| {
+                        find_passes_for_satellite(satellite, station.inner, start, end, options)
+                    })
+                    .collect::<Vec<_>>()
+            },
+        );
+        results
+            .into_iter()
             .enumerate()
-            .map(|(satellite_index, satellite)| {
+            .map(|(satellite_index, passes)| {
                 let outcome = PyDict::new(py);
                 outcome.set_item("satellite_index", satellite_index)?;
-                match find_passes_for_satellite(satellite, station.inner, start, end, options) {
+                match passes {
                     Ok(passes) => {
                         let values = passes
                             .iter()
@@ -4530,7 +4597,7 @@ fn looks_to_py_arc(looks: &[CoreLookAngle]) -> PyLookAngles {
 fn pass_solve_error(py: Python<'_>, error: CorePassError) -> PyErr {
     let py_err = SolveError::new_err(error.to_string());
     if let Ok(detail) = pass_error_detail(py, &error) {
-        let _ = py_err.value(py).setattr("detail", detail);
+        let _ = py_err.exception(py).setattr("detail", detail);
     }
     py_err
 }
@@ -4539,7 +4606,7 @@ fn batch_pass_solve_error(py: Python<'_>, idx: usize, error: CorePassError) -> P
     let py_err = SolveError::new_err(format!("satellite {idx}: {error}"));
     if let Ok(detail) = pass_error_detail(py, &error) {
         let _ = detail.set_item("satellite_index", idx);
-        let _ = py_err.value(py).setattr("detail", detail);
+        let _ = py_err.exception(py).setattr("detail", detail);
     }
     py_err
 }
@@ -4547,7 +4614,7 @@ fn batch_pass_solve_error(py: Python<'_>, idx: usize, error: CorePassError) -> P
 fn look_angle_solve_error(py: Python<'_>, error: CoreLookAngleError) -> PyErr {
     let py_err = SolveError::new_err(error.to_string());
     if let Ok(detail) = crate::coverage::look_angle_error_value(py, &error) {
-        let _ = py_err.value(py).setattr("detail", detail);
+        let _ = py_err.exception(py).setattr("detail", detail);
     }
     py_err
 }
@@ -4556,7 +4623,7 @@ fn batch_look_angle_solve_error(py: Python<'_>, idx: usize, error: CoreLookAngle
     let py_err = SolveError::new_err(format!("satellite {idx}: {error}"));
     if let Ok(detail) = crate::coverage::look_angle_error_value(py, &error) {
         let _ = detail.set_item("satellite_index", idx);
-        let _ = py_err.value(py).setattr("detail", detail);
+        let _ = py_err.exception(py).setattr("detail", detail);
     }
     py_err
 }
@@ -4692,7 +4759,7 @@ fn find_exact_passes_batch(
     let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
     let mode = opsmode.into();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             find_exact_passes_batch_parallel_with_opsmode(
                 &core_elements,
@@ -4764,7 +4831,7 @@ fn find_exact_passes_batch_with_validity(
     let mode = opsmode.into();
     let validity_mode = validity.into();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             find_exact_passes_batch_parallel_with_validity(
                 &core_elements,
@@ -4890,7 +4957,7 @@ fn look_angles_batch_at_instants(
     let core_instants = extract_clock_instants(py, &instants);
     let epoch_count = core_instants.len();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             look_angle_batch_at_instants_parallel(&satellites, ground_station, &core_instants)
         } else {
@@ -4941,7 +5008,7 @@ fn look_angles_batch_at_instants_with_validity(
     let epoch_count = core_instants.len();
     let validity_mode = validity.into();
 
-    let results = py.allow_threads(move || {
+    let results = crate::gil::release(py, move || {
         if parallel {
             look_angle_batch_at_instants_parallel_with_validity(
                 &satellites,

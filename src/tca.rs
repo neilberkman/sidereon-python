@@ -35,6 +35,7 @@ use sidereon_core::astro::tca::{
 use crate::conjunction::PyPcMethod;
 use crate::covariance::PyProcessNoise;
 use crate::frames::PyJulianDate;
+use crate::gil::{detached, PyErrExt};
 use crate::marshal::{
     covariance6_from_array, mat3_to_array, matrix3_from_array, option_py_or_default, FinitePolicy,
 };
@@ -105,7 +106,7 @@ fn tca_solve_error(py: Python<'_>, error: TcaError) -> PyErr {
                 detail.set_item("source", cause.to_string())?;
             }
         }
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match populated {
@@ -376,15 +377,17 @@ fn find_tca_candidates(
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
 ) -> PyResult<Vec<PyTcaCandidate>> {
-    let candidates = core_find_tca_candidates_from_tles(
-        primary_line1,
-        primary_line2,
-        secondary_line1,
-        secondary_line2,
-        julian_date(window_start_jd),
-        julian_date(window_end_jd),
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-    )
+    let candidates = detached(|| {
+        core_find_tca_candidates_from_tles(
+            primary_line1,
+            primary_line2,
+            secondary_line1,
+            secondary_line2,
+            julian_date(window_start_jd),
+            julian_date(window_end_jd),
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(candidates
         .into_iter()
@@ -439,14 +442,16 @@ fn find_tca_conjunctions(
         secondary_covariance_km2,
         FinitePolicy::RequireFinite,
     )?;
-    let conjunctions = core_find_tca_conjunctions_from_tles(
-        TcaTle::new(primary_line1, primary_line2),
-        TcaTle::new(secondary_line1, secondary_line2),
-        julian_date(window_start_jd),
-        julian_date(window_end_jd),
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-        pc,
-    )
+    let conjunctions = detached(|| {
+        core_find_tca_conjunctions_from_tles(
+            TcaTle::new(primary_line1, primary_line2),
+            TcaTle::new(secondary_line1, secondary_line2),
+            julian_date(window_start_jd),
+            julian_date(window_end_jd),
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+            pc,
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(conjunctions
         .into_iter()
@@ -553,14 +558,16 @@ fn find_tca_conjunctions_with_propagated_covariance(
     )
     .with_process_noise(process_noise);
 
-    let conjunctions = core_find_tca_conjunctions_with_propagated_covariance_from_tles(
-        TcaTle::new(primary_line1, primary_line2),
-        TcaTle::new(secondary_line1, secondary_line2),
-        julian_date(window_start_jd),
-        julian_date(window_end_jd),
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-        pc_options,
-    )
+    let conjunctions = detached(|| {
+        core_find_tca_conjunctions_with_propagated_covariance_from_tles(
+            TcaTle::new(primary_line1, primary_line2),
+            TcaTle::new(secondary_line1, secondary_line2),
+            julian_date(window_start_jd),
+            julian_date(window_end_jd),
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+            pc_options,
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(conjunctions
         .into_iter()
@@ -600,13 +607,15 @@ fn screen_tca_candidates(
         .iter()
         .map(|(line1, line2)| TcaTle::new(line1, line2))
         .collect();
-    let hits = core_screen_candidates(
-        TcaTle::new(primary_line1, primary_line2),
-        &secondary_tles,
-        TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
-        miss_distance_threshold_km,
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-    )
+    let hits = detached(|| {
+        core_screen_candidates(
+            TcaTle::new(primary_line1, primary_line2),
+            &secondary_tles,
+            TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
+            miss_distance_threshold_km,
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(hits
         .into_iter()
@@ -665,14 +674,16 @@ fn screen_tca_conjunctions(
         .iter()
         .map(|(line1, line2)| TcaTle::new(line1, line2))
         .collect();
-    let hits = core_screen_conjunctions(
-        TcaTle::new(primary_line1, primary_line2),
-        &secondary_tles,
-        TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
-        miss_distance_threshold_km,
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-        pc,
-    )
+    let hits = detached(|| {
+        core_screen_conjunctions(
+            TcaTle::new(primary_line1, primary_line2),
+            &secondary_tles,
+            TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
+            miss_distance_threshold_km,
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+            pc,
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(hits
         .into_iter()
@@ -774,14 +785,16 @@ fn screen_tca_conjunctions_with_propagated_covariance(
             integrator_options,
         )
         .with_process_noise(process_noise);
-    let hits = core_screen_conjunctions_with_propagated_covariance(
-        TcaTleWithCovariance::new(primary_line1, primary_line2, primary_covariance0),
-        &secondary_tles,
-        TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
-        miss_distance_threshold_km,
-        finder_options(coarse_step_seconds, time_tolerance_seconds),
-        pc_options,
-    )
+    let hits = detached(|| {
+        core_screen_conjunctions_with_propagated_covariance(
+            TcaTleWithCovariance::new(primary_line1, primary_line2, primary_covariance0),
+            &secondary_tles,
+            TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
+            miss_distance_threshold_km,
+            finder_options(coarse_step_seconds, time_tolerance_seconds),
+            pc_options,
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(hits
         .into_iter()
@@ -1147,9 +1160,11 @@ fn screen_catalog(
     let entries: Vec<_> = catalog.iter().map(|entry| entry.0.clone()).collect();
     let window = TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd));
     let options = options.map_or_else(TcaCatalogScreeningOptions::default, |options| options.0);
-    py.allow_threads(|| screen(&entries, window, miss_distance_threshold_km, options))
-        .map(PyTcaCatalogScreeningReport)
-        .map_err(to_solve_err)
+    crate::gil::release(py, || {
+        screen(&entries, window, miss_distance_threshold_km, options)
+    })
+    .map(PyTcaCatalogScreeningReport)
+    .map_err(to_solve_err)
 }
 
 /// Screen every unordered pair for close approaches within the threshold.

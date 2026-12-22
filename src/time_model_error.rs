@@ -6,6 +6,8 @@ use pyo3::types::PyDict;
 
 use sidereon_core::astro::time::model::TimeModelError;
 
+use crate::gil::PyErrExt;
+
 pub(crate) fn py_error(error: TimeModelError, message: String) -> PyErr {
     match error {
         TimeModelError::InvalidInput { field, reason } => Python::with_gil(|py| {
@@ -17,7 +19,7 @@ pub(crate) fn py_error(error: TimeModelError, message: String) -> PyErr {
                 detail.set_item("message", error.to_string())?;
                 detail.set_item("field", field)?;
                 detail.set_item("reason", reason)?;
-                value_error.value(py).setattr("detail", detail)?;
+                value_error.exception(py).setattr("detail", detail)?;
                 Ok(())
             })();
             match result {

@@ -42,6 +42,7 @@ use sidereon::rtcm::{
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use sidereon_core::GnssSystem;
 
+use crate::gil::PyErrExt;
 use crate::{rinex::PyGlonassRecord, RtcmParseError};
 
 type PyNetworkCorrectionSatellite = (u8, u8, u8, Option<i32>, Option<u8>, Option<i32>);
@@ -817,7 +818,7 @@ fn to_rtcm_encode_detail(py: Python<'_>, error: CoreRtcmEncodeError) -> PyErr {
         Ok(error_type) => PyErr::from_type(error_type, error.to_string()),
         Err(type_error) => return type_error,
     };
-    let exception_value = exception.value(py);
+    let exception_value = exception.exception(py);
     let _ = exception_value.setattr("kind", kind);
     let _ = exception_value.setattr("details", fields);
     exception
@@ -826,6 +827,7 @@ fn to_rtcm_encode_detail(py: Python<'_>, error: CoreRtcmEncodeError) -> PyErr {
 #[cfg(test)]
 mod rtcm_encode_error_contract_tests {
     use super::to_rtcm_encode_detail;
+    use crate::gil::PyErrExt;
     use pyo3::prelude::*;
     use sidereon_core::rtcm::{
         MsmKind, MsmMaskProblem, MsmOptionalField, MsmOptionalProblem, RtcmDeparture,
@@ -1064,7 +1066,7 @@ mod rtcm_encode_error_contract_tests {
             for (error, expected_kind, expected_details) in cases {
                 let expected_message = error.to_string();
                 let exception = to_rtcm_encode_detail(py, error);
-                let value = exception.value(py);
+                let value = exception.exception(py);
                 let kind: String = value
                     .getattr("kind")
                     .expect("kind attribute")
@@ -1192,7 +1194,7 @@ fn to_sbas_encode_detail(py: Python<'_>, error: sidereon_core::sbas::SbasEncodeE
         Ok(error_type) => PyErr::from_type(error_type, error.to_string()),
         Err(type_error) => return type_error,
     };
-    let value = exception.value(py);
+    let value = exception.exception(py);
     if let Err(attribute_error) = value
         .setattr("kind", kind)
         .and_then(|()| value.setattr("details", fields))
@@ -1457,7 +1459,7 @@ fn to_rtcm_conversion_err(py: Python<'_>, error: sidereon_core::Error) -> PyErr 
         }
         _ => {}
     }
-    let exception = py_error.value(py);
+    let exception = py_error.exception(py);
     let _ = exception.setattr("kind", kind);
     let _ = exception.setattr("details", fields);
     py_error
@@ -1480,7 +1482,7 @@ pub(crate) fn core_error_nested_fields<'py>(
             ));
         }
     };
-    let value = exception.value(py);
+    let value = exception.exception(py);
     let kind = value.getattr("kind")?.extract::<String>()?;
     let detail_value = value.getattr("details")?;
     let detail_fields = detail_value

@@ -17,6 +17,7 @@ use sidereon_core::astro::time::model::Instant;
 use sidereon_core::GnssSatelliteId;
 
 use crate::frames::PyTimeScale;
+use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::marshal::{debug_variant_snake, PyGnssSystem};
 
 create_exception!(
@@ -232,7 +233,7 @@ fn bias_notice_details(py: Python<'_>, notice: &BiasNotice) -> PyResult<Py<PyDic
 fn to_bias_err(error: CoreBiasError) -> PyErr {
     Python::with_gil(|py| {
         let exception = PyErr::from_type(py.get_type::<BiasError>(), error.to_string());
-        let value = exception.value(py);
+        let value = exception.exception(py);
         let _ = value.setattr("kind", bias_error_kind(&error));
         if let Ok(details) = bias_error_details_value(py, &error) {
             let _ = value.setattr("details", details);
@@ -846,9 +847,11 @@ fn lossy(parsed: sidereon::bias::Parsed<BiasSet>) -> PyBiasParsed {
 /// or states another version, raises `ValueError`; `LENIENT` reads it and
 /// reports each departure in `BiasSet.notices`.
 fn parse_bias_sinex(bytes: Vec<u8>, policy: PyBiasReadPolicy) -> PyResult<PyBiasSet> {
-    sidereon::parse_bias_sinex_with_policy(&bytes, policy.into())
-        .map(|inner| PyBiasSet { inner })
-        .map_err(to_bias_facade_err)
+    detached_if(bytes.len() >= LONG_TEXT, || {
+        sidereon::parse_bias_sinex_with_policy(&bytes, policy.into())
+    })
+    .map(|inner| PyBiasSet { inner })
+    .map_err(to_bias_facade_err)
 }
 
 #[pyfunction]
@@ -857,27 +860,37 @@ fn parse_bias_sinex(bytes: Vec<u8>, policy: PyBiasReadPolicy) -> PyResult<PyBias
 ///
 /// The parsed value is available as `result.value`.
 fn parse_bias_sinex_lossy(bytes: Vec<u8>, policy: PyBiasReadPolicy) -> PyResult<PyBiasParsed> {
-    sidereon::parse_bias_sinex_lossy_with_policy(&bytes, policy.into())
-        .map(lossy)
-        .map_err(to_bias_facade_err)
+    detached_if(bytes.len() >= LONG_TEXT, || {
+        sidereon::parse_bias_sinex_lossy_with_policy(&bytes, policy.into())
+    })
+    .map(lossy)
+    .map_err(to_bias_facade_err)
+}
+
+fn is_long_file(path: &std::path::Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| file.len() >= LONG_TEXT as u64)
 }
 
 #[pyfunction]
 #[pyo3(signature = (path, policy=PyBiasReadPolicy::STRICT))]
 /// Load a Bias-SINEX file from a filesystem path.
 fn load_bias_sinex(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<PyBiasSet> {
-    sidereon::load_bias_sinex_with_policy(path, policy.into())
-        .map(|inner| PyBiasSet { inner })
-        .map_err(to_bias_facade_err)
+    detached_if(is_long_file(&path), || {
+        sidereon::load_bias_sinex_with_policy(path, policy.into())
+    })
+    .map(|inner| PyBiasSet { inner })
+    .map_err(to_bias_facade_err)
 }
 
 #[pyfunction]
 #[pyo3(signature = (path, policy=PyBiasReadPolicy::STRICT))]
 /// Load a Bias-SINEX file and return diagnostics for skipped records.
 fn load_bias_sinex_lossy(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<PyBiasParsed> {
-    sidereon::load_bias_sinex_lossy_with_policy(path, policy.into())
-        .map(lossy)
-        .map_err(to_bias_facade_err)
+    detached_if(is_long_file(&path), || {
+        sidereon::load_bias_sinex_lossy_with_policy(path, policy.into())
+    })
+    .map(lossy)
+    .map_err(to_bias_facade_err)
 }
 
 #[pyfunction]

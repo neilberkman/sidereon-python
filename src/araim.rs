@@ -16,6 +16,7 @@ use sidereon_core::geometry::LineOfSight;
 use sidereon_core::{GnssSatelliteId, GnssSystem, Wgs84Geodetic};
 
 use crate::events::PyWgs84Geodetic;
+use crate::gil::{detached, PyErrExt};
 use crate::marshal::{fixed_array_from_any, FinitePolicy, PyGnssSystem};
 use crate::np_array;
 
@@ -38,7 +39,7 @@ pub(crate) fn to_araim_err(err: sidereon_core::araim::AraimError) -> PyErr {
         if let E::UnsupportedConstellation(system) = err {
             let _ = detail.set_item("system", PyGnssSystem::from(system));
         }
-        let _ = exception.value(py).setattr("detail", detail);
+        let _ = exception.exception(py).setattr("detail", detail);
     });
     exception
 }
@@ -1016,7 +1017,7 @@ fn araim(
     ism: &PyIsm,
     allocation: &PyIntegrityAllocation,
 ) -> PyResult<PyAraimResult> {
-    core_araim(&geometry.inner, &ism.inner, &allocation.inner)
+    detached(|| core_araim(&geometry.inner, &ism.inner, &allocation.inner))
         .map(Into::into)
         .map_err(to_araim_err)
 }
@@ -1033,12 +1034,14 @@ fn araim_with_algorithm(
     allocation: &PyIntegrityAllocation,
     algorithm: PyAraimAlgorithm,
 ) -> PyResult<PyAraimResult> {
-    core_araim_with_algorithm(
-        &geometry.inner,
-        &ism.inner,
-        &allocation.inner,
-        algorithm.into(),
-    )
+    detached(|| {
+        core_araim_with_algorithm(
+            &geometry.inner,
+            &ism.inner,
+            &allocation.inner,
+            algorithm.into(),
+        )
+    })
     .map(Into::into)
     .map_err(to_araim_err)
 }
@@ -1056,12 +1059,14 @@ fn araim_detailed(
     allocation: &PyIntegrityAllocation,
     algorithm: PyAraimAlgorithm,
 ) -> PyResult<PyAraimDetailedResult> {
-    core_araim_detailed(
-        &geometry.inner,
-        &ism.inner,
-        &allocation.inner,
-        algorithm.into(),
-    )
+    detached(|| {
+        core_araim_detailed(
+            &geometry.inner,
+            &ism.inner,
+            &allocation.inner,
+            algorithm.into(),
+        )
+    })
     .map(Into::into)
     .map_err(to_araim_err)
 }

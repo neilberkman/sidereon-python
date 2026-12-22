@@ -15,11 +15,12 @@ use sidereon_core::astro::tdm::{
     TdmSegment, TdmUnit, TdmWarning, TdmWritePolicy,
 };
 
+use crate::gil::PyErrExt;
 use crate::{TdmParseError, TdmValidationError, TdmWriteError};
 
 fn attach_detail(py: Python<'_>, py_err: &PyErr, err: TdmError) -> PyResult<()> {
     let py_detail = PyTdmErrorDetail { inner: err }.into_pyobject(py)?;
-    py_err.value(py).setattr("detail", py_detail)?;
+    py_err.exception(py).setattr("detail", py_detail)?;
     Ok(())
 }
 

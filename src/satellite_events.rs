@@ -1568,12 +1568,11 @@ fn sp3_orbit_events(
             ));
         }
     }
-    let report = py
-        .allow_threads(move || {
-            let refs: Vec<&Sp3> = owned.iter().collect();
-            core_sp3_orbit_events(&refs, &opts)
-        })
-        .map_err(satellite_event_error)?;
+    let report = crate::gil::release(py, move || {
+        let refs: Vec<&Sp3> = owned.iter().collect();
+        core_sp3_orbit_events(&refs, &opts)
+    })
+    .map_err(satellite_event_error)?;
     Ok(PySatelliteEventReport::from(report))
 }
 
@@ -1587,12 +1586,11 @@ fn sp3_clock_events(
 ) -> PyResult<PySatelliteEventReport> {
     let owned: Vec<Sp3> = products.iter().map(|p| p.inner.clone()).collect();
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
-    let report = py
-        .allow_threads(move || {
-            let refs: Vec<&Sp3> = owned.iter().collect();
-            core_sp3_clock_events(&refs, &opts)
-        })
-        .map_err(satellite_event_error)?;
+    let report = crate::gil::release(py, move || {
+        let refs: Vec<&Sp3> = owned.iter().collect();
+        core_sp3_clock_events(&refs, &opts)
+    })
+    .map_err(satellite_event_error)?;
     Ok(PySatelliteEventReport::from(report))
 }
 
@@ -1674,6 +1672,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(all(test, feature = "test-harness"))]
 mod error_detail_tests {
     use super::*;
+    use crate::gil::PyErrExt;
     use sidereon_core::astro::time::model::TimeScale;
     use sidereon_core::ephemeris::{ContinuityOptionRejection, ContinuityOptionsError};
     use sidereon_core::{GnssSatelliteId, GnssSystem};
@@ -1763,10 +1762,10 @@ mod error_detail_tests {
         Python::with_gil(|py| {
             for (core_err, expected_kind) in cases {
                 let py_err = satellite_event_error(core_err);
-                assert!(py_err.is_instance_of::<SatelliteEventError>(py));
-                assert!(py_err.is_instance_of::<SolveError>(py));
+                assert!(py_err.exception(py).is_instance_of::<SatelliteEventError>());
+                assert!(py_err.exception(py).is_instance_of::<SolveError>());
                 let detail = py_err
-                    .value(py)
+                    .exception(py)
                     .getattr("detail")
                     .expect("detail attr")
                     .downcast_into::<PyDict>()

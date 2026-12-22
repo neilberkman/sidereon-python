@@ -26,6 +26,8 @@ use sidereon_core::rtk_filter::{
 };
 use sidereon_core::sbas_pl::SbasPlError;
 
+use crate::gil::PyErrExt;
+
 fn detail<'py>(py: Python<'py>, family: &str, message: &str) -> PyResult<Bound<'py, PyDict>> {
     let result = family_detail(py, family)?;
     result.set_item("message", message)?;
@@ -44,7 +46,7 @@ fn set_float(dict: &Bound<'_, PyDict>, field: &str, value: f64) -> PyResult<()> 
 }
 
 fn attach(py: Python<'_>, error: PyErr, payload: Bound<'_, PyDict>) -> PyErr {
-    if let Err(error) = error.value(py).setattr("detail", payload) {
+    if let Err(error) = error.exception(py).setattr("detail", payload) {
         return error;
     }
     error
@@ -1152,7 +1154,7 @@ mod missing_ambiguity_mapping_test {
     fn update_missing_ambiguity_column_retains_id() {
         Python::with_gil(|py| {
             let error = rtk_update_error(py, UpdateError::MissingAmbiguityColumn("G04".into()));
-            let detail = error.value(py).getattr("detail").unwrap();
+            let detail = error.exception(py).getattr("detail").unwrap();
             assert_eq!(
                 detail
                     .get_item("kind")

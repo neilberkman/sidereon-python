@@ -15,6 +15,7 @@ use sidereon_core::astro::cdm::{
 };
 use sidereon_core::astro::ndm::TextIssue;
 
+use crate::gil::PyErrExt;
 use crate::marshal::{fixed_array, FinitePolicy};
 use crate::{np_array, CdmParseError};
 
@@ -130,7 +131,7 @@ fn to_cdm_err(py: Python<'_>, err: CdmError) -> PyErr {
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err

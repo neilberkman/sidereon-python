@@ -26,6 +26,7 @@ use sidereon_core::geometry::{
 };
 use sidereon_core::GnssSystem;
 
+use crate::gil::detached;
 use crate::marshal::{fixed_array, FinitePolicy};
 use crate::{binding_error, to_solve_err, PySp3};
 
@@ -296,14 +297,16 @@ fn passes(
         FinitePolicy::RequireFinite,
     )?;
     let options = visibility_options(elevation_mask_deg, systems)?;
-    let found = core_passes(
-        &sp3.inner,
-        sp3.inner.satellites(),
-        receiver_ecef_m,
-        (start_j2000_s, end_j2000_s),
-        step_seconds,
-        &options,
-    )
+    let found = detached(|| {
+        core_passes(
+            &sp3.inner,
+            sp3.inner.satellites(),
+            receiver_ecef_m,
+            (start_j2000_s, end_j2000_s),
+            step_seconds,
+            &options,
+        )
+    })
     .map_err(to_solve_err)?;
     Ok(found
         .into_iter()

@@ -9,6 +9,7 @@ use sidereon_core::astro::events::eclipse::{
 };
 
 use crate::events::{PyEarthShadowModel, PyEclipseStatus};
+use crate::gil::PyErrExt;
 use crate::SolveError;
 
 /// Solar lighting model used by radiation pressure.
@@ -68,7 +69,7 @@ fn gradient_error(error: CoreShadowGradientError) -> PyErr {
         CoreShadowGradientError::Eclipse(source) => {
             crate::binding_error(exception, "eclipse", |detail| {
                 let source = eclipse_error(source);
-                detail.set_item("source", source.value(detail.py()).getattr("detail")?)
+                detail.set_item("source", source.exception(detail.py()).getattr("detail")?)
             })
         }
         CoreShadowGradientError::NumericalFailure => {

@@ -9,6 +9,7 @@ use sidereon_core::astro::time::scales;
 
 use crate::earth_orientation::frame_error;
 use crate::frames::PyInstant;
+use crate::gil::PyErrExt;
 use crate::marshal::rows3_to_array;
 use crate::{binding_error, SolveError};
 
@@ -28,7 +29,9 @@ fn sun_moon_error(error: SunMoonError) -> PyErr {
             |detail| {
                 detail.set_item(
                     "source",
-                    frame_error(source).value(detail.py()).getattr("detail")?,
+                    frame_error(source)
+                        .exception(detail.py())
+                        .getattr("detail")?,
                 )
             },
         ),

@@ -4,6 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyModule};
 
+use crate::gil::PyErrExt;
 use crate::sgp4_elements::{PyElementSet, PyTleElements};
 
 use sidereon_core::data as core;
@@ -66,7 +67,7 @@ fn gp_boundary_error(kind: &str, selector: &str, value: &str) -> PyErr {
             detail.set_item("selector", selector)?;
             detail.set_item("value", value)?;
             detail.set_item("message", message)?;
-            error.value(py).setattr("detail", detail)
+            error.exception(py).setattr("detail", detail)
         })();
         match result {
             Ok(()) => error,
@@ -371,7 +372,7 @@ fn data_catalog_err(err: core::DataCatalogError) -> PyErr {
             detail.set_item("kind", kind)?;
             detail.set_item("message", err.to_string())?;
             let error = PyValueError::new_err(err.to_string());
-            error.value(py).setattr("detail", detail)?;
+            error.exception(py).setattr("detail", detail)?;
             Ok(error)
         })();
         match result {
@@ -916,7 +917,7 @@ fn data_parse_archive_listing(
     py: Python<'_>,
     body: &str,
 ) -> PyResult<Vec<(String, Option<String>)>> {
-    py.allow_threads(|| {
+    crate::gil::release(py, || {
         core::parse_archive_listing(body)
             .map(|objects| {
                 objects
@@ -1652,14 +1653,14 @@ mod data_catalog_error_detail_tests {
                 assert_eq!(message, display, "{kind} literal Display");
                 let python_error = data_catalog_err(error.clone());
                 let error_text: String = python_error
-                    .value(py)
+                    .exception(py)
                     .str()
                     .expect("catalog exception display")
                     .extract()
                     .expect("display text");
                 assert_eq!(error_text, message, "{kind} display");
                 let detail = python_error
-                    .value(py)
+                    .exception(py)
                     .getattr("detail")
                     .expect("catalog error detail attribute");
                 let actual: Value = pythonize::depythonize(&detail).expect("detail dictionary");
@@ -1673,7 +1674,7 @@ mod data_catalog_error_detail_tests {
                     .expect("expected object")
                     .extend(fields.as_object().expect("field object").clone());
                 let repeated_detail = data_catalog_err(error)
-                    .value(py)
+                    .exception(py)
                     .getattr("detail")
                     .expect("repeated catalog error detail");
                 let repeated: Value =

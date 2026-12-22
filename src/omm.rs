@@ -20,6 +20,7 @@ use sidereon_core::astro::omm::{
     OmmInputErrorKind, OmmSpacecraft, OmmUserDefined,
 };
 
+use crate::gil::PyErrExt;
 use crate::OmmParseError;
 
 fn omm_input_kind(kind: OmmInputErrorKind) -> &'static str {
@@ -176,7 +177,7 @@ pub(crate) fn to_omm_err(py: Python<'_>, err: OmmError) -> PyErr {
         Ok(value) => value,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err
