@@ -233,12 +233,23 @@ All notable changes to the Sidereon Python interface are documented here.
   `SbasCorrectionStore` it started with when another thread changes it; later
   calls see the change. A change from a callback of a call that reads the
   ephemeris raises `RuntimeError`, as before.
-- `os.fork` waits up to 0.3 s for the long calls of other threads to end, and
-  long calls that start meanwhile wait for the fork. The engine builds some
-  tables on first use, such as the index of an SP3 product, and a child that is
-  forked while another thread builds one hangs when it needs that table. This
-  remains possible when the first such call builds its table for longer than
-  that. Other Python threads keep running during the wait.
+- Each `os.fork` waits up to 0.3 s for the long calls of other threads to end, so
+  starting a pool of four processes by forking can take 1.2 s longer beside a
+  longer call. Long calls that start meanwhile wait up to 0.3 s for the fork.
+  Other Python threads keep running. Signal handlers run during the wait; an
+  exception from one, such as `KeyboardInterrupt`, ends the wait and is raised
+  when `os.fork` has returned. As before, Python ignores an exception that
+  reaches a hook of `os.register_at_fork` written in Python, such as that of
+  `logging`, during the fork itself.
+- The wait is there because the engine builds some tables on first use, such as
+  the index of an SP3 product, and a child that is forked while another thread
+  builds one hangs when it needs that table. A child can still hang this way when
+  a long call builds a table at the moment of the fork: after the 0.3 s, after an
+  exception from a signal handler has ended the wait, or when C code forks
+  without `os.fork`. As in 4.6.0, a child also hangs in a call that works in
+  parallel, such as `propagate_batch` or `solve_spp_batch` with `parallel=True`,
+  when the parent made such a call before the fork. The `spawn` start method of
+  `multiprocessing` avoids both.
 - A daemon thread that is inside a long call, such as `solve_spp_batch`, or in a
   call that raises, when the interpreter exits no longer crashes the process on
   Linux with Python before 3.14. A crash is still possible while the call runs

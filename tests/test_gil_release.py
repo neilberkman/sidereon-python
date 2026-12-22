@@ -734,9 +734,8 @@ for _ in range(8):
 
 # A call that takes about 3 s and lets other threads run.
 LONG_CALL = """
-import ctypes, warnings
+import ctypes
 
-warnings.simplefilter("ignore")
 config, product = t.precise(GAL), s.load_sp3(t.SP3)
 
 def solves(n):
@@ -791,8 +790,14 @@ os._exit(0)
 INTERRUPT_DURING_FORK = (
     LONG_CALL
     + """
+hits = []
+
+def hook():
+    hits.append(1)
+
+os.register_at_fork(after_in_parent=hook)
 signal.signal(signal.SIGINT, signal.default_int_handler)
-for _ in range(3):
+for count in range(3):
     first = start_long()
     threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGINT)).start()
     try:
@@ -802,10 +807,91 @@ for _ in range(3):
         sys.exit("no KeyboardInterrupt")
     except KeyboardInterrupt:
         assert first.is_alive()
+    assert len(hits) == count + 1
     first.join()
 print("still usable")
 """
 )
+
+# The child of the handler goes on in the outer fork as its parent.
+FORK_IN_A_SIGNAL_HANDLER = (
+    LONG_CALL
+    + """
+inner = []
+
+def handler(*_):
+    if not inner:
+        inner.append(os.fork())
+        if inner[0] == 0:
+            os.close(2)  # the hook of `logging` complains about the outer fork
+
+def shortest():
+    times = []
+    for _ in range(5):
+        start = time.monotonic()
+        solves(1)
+        times.append(time.monotonic() - start)
+    return min(times)
+
+signal.signal(signal.SIGUSR1, handler)
+first = start_long()
+threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGUSR1)).start()
+outer = os.fork()
+if outer == 0:
+    os._exit(0)
+assert os.waitpid(outer, 0)[1] == 0
+assert inner
+late = shortest() > 0.25
+if inner[0] == 0:
+    os._exit(late)
+assert os.waitpid(inner[0], 0)[1] == 0
+assert not late
+os._exit(0)
+"""
+)
+
+# Without `logging`, whose hook runs Python code after a fork: Python ignores what a
+# signal raises there.
+INTERRUPTS_AT_ANY_TIME_OF_A_FORK = """
+import os, random, signal, sys, threading, time, warnings
+import sidereon as s
+
+assert "logging" not in sys.modules
+warnings.simplefilter("ignore")
+text = "x\\n" * 130_000  # refused after about 3 ms
+
+class Alarm(Exception):
+    pass
+
+def alarm(*_):
+    raise Alarm
+
+def parse():
+    while True:
+        try:
+            s.parse_rinex_nav(text)
+        except s.SidereonError:
+            pass
+
+signal.signal(signal.SIGALRM, alarm)
+threading.Thread(target=parse, daemon=True).start()
+lost = 0
+for _ in range(200):
+    try:
+        signal.setitimer(signal.ITIMER_REAL, random.uniform(0.001, 0.012))
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            child = os.fork()
+            if child == 0:
+                os._exit(0)
+            os.waitpid(child, 0)
+        lost += 1
+    except Alarm:
+        pass
+print("lost", lost)
+sys.stdout.flush()
+os._exit(lost > 0)
+"""
 
 FORK_IN_C_THEN_FORK = (
     LONG_CALL
@@ -828,6 +914,7 @@ PROGRAMS = {
     "fork_beside_long_calls": FORK_BESIDE_LONG_CALLS,
     "fork_interrupted": INTERRUPT_DURING_FORK,
     "fork_in_c_then_fork": FORK_IN_C_THEN_FORK,
+    "fork_in_a_signal_handler": FORK_IN_A_SIGNAL_HANDLER,
     "fork_during_first_solve": FORK_DURING_FIRST_SOLVE,
     "daemon_threads_raising_at_exit": DAEMON_THREADS_RAISING_AT_EXIT,
     "daemon_threads_at_exit": DAEMON_THREADS_AT_EXIT,
@@ -841,19 +928,28 @@ PROGRAMS = {
 }
 
 
+def run_program(program):
+    path = os.pathsep.join([str(Path(__file__).parent), *filter(None, sys.path)])
+    done = subprocess.run(
+        [sys.executable, "-c", textwrap.dedent(program)],
+        env={**os.environ, "PYTHONPATH": path},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Exception ignored" not in done.stderr
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_no_exception_of_a_signal_handler_is_lost_during_a_fork():
+    run_program(INTERRUPTS_AT_ANY_TIME_OF_A_FORK)
+
+
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_threads_do_not_stop_the_process(name):
     if name.startswith("fork_") and not hasattr(os, "fork"):
         pytest.skip("needs os.fork")
     if name == "fork_in_c_then_fork" and sys.version_info >= (3, 13):
         pytest.skip("PyOS_AfterFork_Child needs PyOS_BeforeFork")
-    path = os.pathsep.join([str(Path(__file__).parent), *filter(None, sys.path)])
-    done = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(PROGRAM_START + PROGRAMS[name])],
-        env={**os.environ, "PYTHONPATH": path},
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert done.returncode == 0, done.stderr
-    assert "Exception ignored" not in done.stderr
+    run_program(PROGRAM_START + PROGRAMS[name])
