@@ -3704,6 +3704,9 @@ fn nequick_g_stec_tecu(
 /// [`nequick_g_stec_tecu`]; `frequency_hz` is the carrier the delay is reported
 /// on. The exact delay is formed from the unrounded slant TEC. Raises
 /// `ValueError` on out-of-range or non-finite input.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated; it is exact by default and always has an effect here.
 #[pyfunction]
 #[pyo3(signature = (
     ai0, ai1, ai2, month, utc_hours,

@@ -1471,6 +1471,11 @@ impl PySppPlacementOptions {
 }
 
 /// Place satellites using the raw codes while fitting the configured observations.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (source, config, placement, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_with_placement_pseudoranges(
@@ -1517,8 +1522,10 @@ fn solve_with_placement_pseudoranges(
 /// receiver-solution gates (for example a wider radius band for a spaceborne
 /// receiver); `validation` supplies all five gates as one
 /// `SolutionValidationOptions`, and a gate given on its own replaces that field.
-/// `nequick_g_arithmetic` chooses how NeQuick-G is evaluated for a `config` with
-/// `galileo_nequick` coefficients.
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
@@ -1555,6 +1562,16 @@ fn solve_spp(
     Ok(PySppSolution { inner })
 }
 
+/// Run single-point positioning at an exact receive epoch.
+///
+/// `receive_epoch` is the exact receive time of `config`, an `ExactEpoch`; the
+/// seconds of `config` must be the nearest `float` to it. The other arguments,
+/// the result and the errors are those of `solve_spp`.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
@@ -1606,6 +1623,11 @@ fn solve_spp_exact(
 /// `with_geodetic` is shared by the batch (taken from the first config); an empty
 /// batch returns an empty list. Raises `SidereonError` (naming the epoch index)
 /// if an epoch fails to solve.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless a config corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]
@@ -1668,6 +1690,16 @@ fn solve_spp_batch(
         .collect()
 }
 
+/// Solve a batch of independent epochs, each at its exact receive epoch.
+///
+/// `receive_epochs` holds one `ExactEpoch` per config, as in `solve_spp_exact`.
+/// The other arguments, the order of the results and the errors are those of
+/// `solve_spp_batch`.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless a config corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 #[allow(clippy::too_many_arguments)]

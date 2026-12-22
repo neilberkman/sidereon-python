@@ -2166,6 +2166,11 @@ impl PyDopplerVelocityOptions {
 }
 
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_spp_with_doppler_velocity(
