@@ -71,6 +71,11 @@ jobs:
         run: cargo fmt --check
       - name: cargo clippy -D warnings
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo clippy -D warnings (fixture generators)
+        run: |
+          for name in core_goldens ppp_esbc_expected; do
+            cargo clippy --locked --all-targets --manifest-path "scripts/$name/Cargo.toml" -- -D warnings
+          done
 
   python:
     name: ruff + build + pytest
