@@ -32,17 +32,22 @@ pub(crate) const LONG_TEXT: usize = 128 * 1024;
 /// Longest time that `os.fork` waits for calls, and a call for `os.fork`.
 const FORK_WAIT: Duration = Duration::from_millis(300);
 
+/// Longest time that an exception waits for the hooks that follow in `os.fork`.
+const HOOK_WAIT: Duration = Duration::from_millis(200);
+
 /// Calls that run without the GIL.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// Calls of `os.fork` that have not returned. Written with the GIL held.
 static FORKING: AtomicUsize = AtomicUsize::new(0);
 
-/// An exception of a signal handler that ran in `os.fork`, and the frame that called
-/// `os.fork`.
+/// An exception of a signal handler that ran in `os.fork`.
 struct Raised {
     error: PyErr,
-    caller: Option<Py<PyAny>>,
+    /// The frame that called `os.fork`, and its instruction.
+    caller: Option<(Py<PyAny>, Option<isize>)>,
+    /// When the exception is raised in any frame.
+    limit: Option<Instant>,
 }
 
 /// Exceptions to raise after `os.fork`. Used with the GIL held, and never locked while
@@ -89,6 +94,10 @@ fn frame(py: Python<'_>) -> Option<Bound<'_, PyAny>> {
     unsafe { Bound::from_borrowed_ptr_or_opt(py, ffi::PyEval_GetFrame().cast()) }
 }
 
+fn instruction(frame: &Bound<'_, PyAny>) -> Option<isize> {
+    frame.getattr("f_lasti").ok()?.extract().ok()
+}
+
 /// Runs the handlers of the signals that have arrived. True where one raised.
 ///
 /// Python ignores what is raised in its fork hooks and, from 3.13, in the warning about
@@ -98,8 +107,12 @@ fn keep_what_signals_raise(py: Python<'_>) -> bool {
     let Err(error) = py.check_signals() else {
         return false;
     };
-    let caller = frame(py).map(Bound::unbind);
-    raised().push(Raised { error, caller });
+    let caller = frame(py).map(|frame| (frame.clone().unbind(), instruction(&frame)));
+    raised().push(Raised {
+        error,
+        caller,
+        limit: None,
+    });
     true
 }
 
@@ -123,42 +136,37 @@ fn raise_soon() {
     unsafe { ffi::Py_AddPendingCall(Some(raise), null_mut()) };
 }
 
-/// True in code that runs inside the call of `os.fork` by `caller`, such as a hook.
-fn inside_fork(py: Python<'_>, caller: &Py<PyAny>) -> bool {
-    let back = |frame: Bound<'_, PyAny>| {
-        let back = frame.getattr("f_back").ok()?;
-        (!back.is_none()).then(|| back.unbind())
-    };
-    let mut outer = frame(py).and_then(back);
-    while let Some(frame) = outer {
-        if frame.is(caller) {
+impl Raised {
+    /// Whether `os.fork` has returned or failed. While another frame runs and the caller
+    /// is at the same instruction, that frame is a hook, the warning, or Python code that
+    /// C code calls after its `os.fork`. Nothing tells these apart, hence the limit.
+    fn is_due(&mut self, py: Python<'_>) -> bool {
+        let Some((caller, at)) = &self.caller else {
             return true;
-        }
-        outer = back(frame.into_bound(py));
+        };
+        let limit = *self.limit.get_or_insert_with(|| Instant::now() + HOOK_WAIT);
+        frame(py).is_some_and(|frame| frame.is(caller))
+            || instruction(caller.bind(py)) != *at
+            || Instant::now() >= limit
     }
-    false
 }
 
-/// Raises the first of [`RAISED`] whose `os.fork` has returned.
+/// Raises the first of [`RAISED`] that is due.
 extern "C" fn raise(_: *mut c_void) -> c_int {
-    // SAFETY: Python runs pending calls with the GIL held.
-    let py = unsafe { Python::assume_gil_acquired() };
-    let mut waiting = take(&mut *raised());
-    let ready = waiting.iter().position(|raised| {
-        let caller = raised.caller.as_ref();
-        !caller.is_some_and(|caller| inside_fork(py, caller))
-    });
-    let ready = ready.map(|index| waiting.remove(index));
-    if !waiting.is_empty() {
-        raised().splice(..0, waiting);
-        raise_soon();
-    }
-    let Some(ready) = ready else {
-        return 0;
-    };
-    drop(ready.caller);
-    ready.error.restore(py);
-    -1
+    Python::with_gil(|py| {
+        let mut waiting = take(&mut *raised());
+        let due = waiting.iter_mut().position(|raised| raised.is_due(py));
+        let due = due.map(|index| waiting.remove(index));
+        if !waiting.is_empty() {
+            raised().splice(..0, waiting);
+            raise_soon();
+        }
+        let Some(Raised { error, .. }) = due else {
+            return 0;
+        };
+        error.restore(py);
+        -1
+    })
 }
 
 #[pyfunction]

@@ -236,11 +236,13 @@ All notable changes to the Sidereon Python interface are documented here.
 - Each `os.fork` waits up to 0.3 s for the long calls of other threads to end, so
   starting a pool of four processes by forking can take 1.2 s longer beside a
   longer call. Long calls that start meanwhile wait up to 0.3 s for the fork.
-  Other Python threads keep running. Signal handlers run during the wait; an
+  Other Python threads keep running, except those that need a lock that another
+  fork hook holds, such as that of `logging` in `logging.getLogger` when `logging`
+  was imported after `sidereon`. Signal handlers run during the wait; an
   exception from one, such as `KeyboardInterrupt`, ends the wait and is raised
   when `os.fork` has returned. As before, Python ignores an exception that
   reaches a hook of `os.register_at_fork` written in Python, such as that of
-  `logging`, during the fork itself.
+  `logging`, during the fork itself, or 0.2 s after it when the hook runs that long.
 - The wait is there because the engine builds some tables on first use, such as
   the index of an SP3 product, and a child that is forked while another thread
   builds one hangs when it needs that table. A child can still hang this way when

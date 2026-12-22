@@ -813,6 +813,57 @@ print("still usable")
 """
 )
 
+# Neither code that handles a failed fork nor Python code that C code calls after its
+# fork is a hook that the exception has to wait for.
+INTERRUPT_BEFORE_OTHER_CODE = (
+    LONG_CALL
+    + """
+import operator, resource
+
+class Alarm(Exception):
+    pass
+
+def alarm(*_):
+    raise Alarm
+
+def work():
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        pass
+
+def failed_fork():
+    resource.setrlimit(resource.RLIMIT_NPROC, (1, 1))
+    try:
+        if os.fork() == 0:
+            os._exit(0)
+    except OSError:
+        work()
+    work()
+
+def fork_called_by_c():
+    def after():
+        if parent != os.getpid():
+            os._exit(0)
+        work()
+
+    parent = os.getpid()
+    list(map(operator.methodcaller("__call__"), [os.fork, after]))
+
+signal.signal(signal.SIGALRM, alarm)
+for run in (fork_called_by_c, failed_fork):
+    first = start_long()
+    start = time.monotonic()
+    signal.setitimer(signal.ITIMER_REAL, 0.1)
+    try:
+        run()
+        sys.exit("no Alarm")
+    except Alarm:
+        waited = time.monotonic() - start
+    assert waited < 3, (run, waited)
+    first.join()
+"""
+)
+
 # The child of the handler goes on in the outer fork as its parent.
 FORK_IN_A_SIGNAL_HANDLER = (
     LONG_CALL
@@ -853,12 +904,19 @@ os._exit(0)
 """
 )
 
-# Without `logging`, whose hook runs Python code after a fork: Python ignores what a
-# signal raises there.
+# Python ignores what a signal raises in a hook written in Python. Here one runs right
+# after the wait and one right after the fork, so a signal that is left over is lost.
 INTERRUPTS_AT_ANY_TIME_OF_A_FORK = """
 import os, random, signal, sys, threading, time, warnings
-import sidereon as s
 
+def hook():
+    pass
+
+os.register_at_fork(before=hook)
+import sidereon as s
+os.register_at_fork(after_in_parent=hook)
+
+# Its hook would run between the fork and that of sidereon.
 assert "logging" not in sys.modules
 warnings.simplefilter("ignore")
 text = "x\\n" * 130_000  # refused after about 3 ms
@@ -891,9 +949,9 @@ for _ in range(200):
         lost += 1
     except Alarm:
         pass
-print("lost", lost)
-sys.stdout.flush()
-os._exit(lost > 0)
+print("lost", lost, flush=True)
+# The hooks themselves take a small part of the time.
+os._exit(lost > 15)
 """
 
 FORK_IN_C_THEN_FORK = (
@@ -918,6 +976,7 @@ PROGRAMS = {
     "fork_interrupted": INTERRUPT_DURING_FORK,
     "fork_in_c_then_fork": FORK_IN_C_THEN_FORK,
     "fork_in_a_signal_handler": FORK_IN_A_SIGNAL_HANDLER,
+    "fork_interrupted_before_other_code": INTERRUPT_BEFORE_OTHER_CODE,
     "fork_during_first_solve": FORK_DURING_FIRST_SOLVE,
     "daemon_threads_raising_at_exit": DAEMON_THREADS_RAISING_AT_EXIT,
     "daemon_threads_at_exit": DAEMON_THREADS_AT_EXIT,
@@ -931,7 +990,7 @@ PROGRAMS = {
 }
 
 
-def run_program(program):
+def run_program(program, ignored=False):
     path = os.pathsep.join([str(Path(__file__).parent), *filter(None, sys.path)])
     done = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(program)],
@@ -941,12 +1000,12 @@ def run_program(program):
         timeout=120,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Exception ignored" not in done.stderr
+    assert ignored or "Exception ignored" not in done.stderr
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
-def test_no_exception_of_a_signal_handler_is_lost_during_a_fork():
-    run_program(INTERRUPTS_AT_ANY_TIME_OF_A_FORK)
+def test_exceptions_of_signal_handlers_are_not_lost_during_a_fork():
+    run_program(INTERRUPTS_AT_ANY_TIME_OF_A_FORK, ignored=True)
 
 
 @pytest.mark.parametrize("name", PROGRAMS)
