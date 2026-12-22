@@ -169,7 +169,7 @@ fn float_config(
     let corrections = RangeCorrections::disabled();
     let mut config = FloatSolveConfig::new(
         weights,
-        tropo.clone(),
+        tropo,
         corrections.clone(),
         opts,
         elevation_cutoff_deg,
@@ -209,7 +209,7 @@ fn fixed_config(fx: &Value) -> FixedSolveConfig {
     let corrections = RangeCorrections::disabled();
     let mut config = FixedSolveConfig::new(
         weights,
-        tropo.clone(),
+        tropo,
         corrections.clone(),
         opts,
         None,
@@ -242,6 +242,8 @@ fn temporal(summary: &TemporalCorrelationSummary) -> Value {
     })
 }
 
+type Covariance2 = [[f64; 2]; 2];
+
 #[allow(clippy::too_many_arguments)]
 fn metadata(
     covariance: &PositionCovariance,
@@ -252,7 +254,7 @@ fn metadata(
     temporal_position_covariance_scale_factor: f64,
     correlation: &TemporalCorrelationSummary,
     gradients: (Option<f64>, Option<f64>),
-    gradient_covariances: (Option<[[f64; 2]; 2]>, Option<[[f64; 2]; 2]>),
+    gradient_covariances: (Option<Covariance2>, Option<Covariance2>),
     residual_ionosphere_m: &BTreeMap<String, f64>,
 ) -> Map<String, Value> {
     let mut out = Map::new();
