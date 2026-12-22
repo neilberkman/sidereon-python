@@ -6,6 +6,24 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Added
 
+- `NequickGArithmetic` chooses how NeQuick-G is evaluated: `EXACT`, the default,
+  or `FAST`, which is double arithmetic. The keyword `nequick_g_arithmetic`
+  takes it in `nequick_g_stec_tecu`, `nequick_g_delay_m`, `solve_spp`,
+  `solve_spp_exact`, `solve_spp_batch`, `solve_spp_batch_exact`,
+  `solve_with_placement_pseudoranges`, `solve_spp_from_rinex_obs`,
+  `solve_spp_with_doppler_velocity`, `solve_broadcast`, `solve_with_fallback`,
+  `solve_static`, `qc_fde`, `qc_fde_broadcast`, `fde_broadcast`,
+  `solve_spp_robust_fde` and `spp_robust_fde_driver`. A ray from the ground to a
+  navigation satellite takes about 0.6 ms with `EXACT` and 0.1 ms with `FAST` on
+  an Apple M4 core. The largest errors of `FAST` found are `1.7e-12` relative and
+  `3.0e-11` TECU in 750,000 random rays from the ground to navigation satellites
+  at ordinary activity, and `1.1e-11` relative and `3.3e-11` TECU in 56,600 rays
+  of all kinds. Where rounding decides a comparison of the equations the other
+  way, which none of these rays met, errors of up to `7.0e-3` relative and 0.52
+  TECU were found. In a solve the choice has no effect when Galileo pseudoranges
+  are not corrected with NeQuick-G. The inputs that `spp_inputs_from_rinex_obs`
+  and `spp_inputs_from_rtcm_msm` assemble do not carry it, so it is passed to the
+  solve that takes them.
 - Terrain horizon masks from DTED directories and mapped terrain stores, with
   explicit unknown coverage, geoid gaps and direction verdicts.
 - Regional GTX, NOAA NGS and ISG geoid grids with interpolation options,
@@ -335,11 +353,13 @@ All notable changes to the Sidereon Python interface are documented here.
   phase advance by up to `3e-12` relative.
 - `nequick_g_stec_tecu` and `nequick_g_delay_m` (and SPP/positioning, FDE,
   static, Doppler, and loosely coupled fusion calls using
-  `GalileoIonosphereModel.NEQUICK_G` or `SppConfig.galileo_nequick`) follow the
-  published Galileo Open Service NeQuick-G specification with an orthonormal 3D
-  ray frame, fixing wrong delays for a receiver at a pole by up to `500` TECU
-  (`80` m on E1). On non-polar rays at realistic solar activity, slant TEC
-  changes by up to `6e-12` TECU (`9e-13` m on E1, `1e-13` relative).
+  `GalileoIonosphereModel.NEQUICK_G` or `SppConfig.galileo_nequick`) give the
+  exact value of the published Galileo Open Service NeQuick-G equations for the
+  given doubles, rounded once. Across 12,000 rays from the ground to satellites
+  slant TEC changes by up to `4e-7` TECU, and 99% of them change by less than
+  `7e-12` TECU (`2e-12` m on E1). Wrong delays for a receiver at a pole are
+  fixed, by up to `500` TECU (`80` m on E1). A ray takes about six times as long
+  as in 4.6.0; `NequickGArithmetic.FAST` takes a fifth of that time.
 - `atmosphere_density` and NRLMSISE-00 drag (`DragForce`, `SourcedDragForce`,
   `estimate_decay`, `estimate_decay_with_context`, and
   `estimate_decay_with_source_and_context`) give the results of the NRL Fortran

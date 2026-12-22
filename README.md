@@ -742,6 +742,12 @@ independently.
   `GalileoIonosphereModel.GPS_KLOBUCHAR`. Select `NEQUICK_G` with
   `galileo_ionosphere` or `with_galileo_ionosphere` to use broadcast
   `GAL` coefficients. Missing coefficients identify the affected epoch.
+  NeQuick-G is evaluated exactly by default, at about 0.6 ms a ray. Pass
+  `nequick_g_arithmetic=NequickGArithmetic.FAST` to the solve, or to
+  `nequick_g_stec_tecu` and `nequick_g_delay_m`, for double arithmetic at about
+  0.1 ms. Its relative errors were at most `1.1e-11` in random rays, and up to
+  `7.0e-3` in rays where rounding decides a comparison of the equations. The
+  choice has no effect with `GPS_KLOBUCHAR` or an SBAS grid.
   Both `spp_inputs_from_rinex_obs` and `spp_inputs_from_rtcm_msm` return
   epochs whose `inputs` are ready for an SPP solve. `solve_spp` and
   `solve_spp_batch` retain fractional receive times from RINEX. For RTCM, supply a
