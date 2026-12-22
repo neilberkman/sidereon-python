@@ -3576,6 +3576,14 @@ fn nequick_g_error(err: sidereon_core::Error) -> PyErr {
 /// default. A solve evaluates NeQuick-G for Galileo pseudoranges when the
 /// ionosphere is corrected and its inputs carry `galileo_nequick` coefficients
 /// and no `sbas_iono` grid; otherwise the choice has no effect.
+///
+/// `EXACT` is the exact value of the published equations for the given inputs,
+/// rounded once to the nearest double. One ray takes about 0.6 ms on an Apple M4
+/// core. `FAST` is double arithmetic, about 0.1 ms per ray. In a million random
+/// rays from the ground to navigation satellites the largest error found was
+/// about 2e-12 relative and 3e-11 TECU. Rare special rays have larger errors, up
+/// to 7e-3 relative and 0.5 TECU, where rounding makes the adaptive integration
+/// choose other panels. These are the largest errors found, not bounds.
 #[pyclass(
     module = "sidereon._sidereon",
     name = "NequickGArithmetic",
@@ -3586,26 +3594,28 @@ fn nequick_g_error(err: sidereon_core::Error) -> PyErr {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::upper_case_acronyms)]
 pub(crate) enum PyNequickGArithmetic {
-    /// The exact value of the published equations for the given doubles,
-    /// rounded once to the nearest double. A ray from the ground to a
-    /// navigation satellite takes 0.1 to 1 ms, 0.63 ms in the median, on an
-    /// Apple M4 core.
+    /// The exact value of the published equations for the given inputs, rounded
+    /// once to the nearest double. One ray takes about 0.6 ms on an Apple M4
+    /// core.
     EXACT,
-    /// Double arithmetic throughout, in a fifth of the time: 0.12 ms in the
-    /// median.
+    /// Double arithmetic, about 0.1 ms per ray.
     ///
-    /// The errors here are the largest ones found, not bounds. For 750,000
-    /// random rays from the ground to navigation satellites at ordinary
-    /// activity they are `1.7e-12` relative and `3.0e-11` TECU, and for 56,600
-    /// rays of all kinds `1.1e-11` relative and `3.3e-11` TECU.
+    /// Largest errors found, by kind of ray. They show the order of magnitude
+    /// and are not bounds.
     ///
-    /// They are larger where rounding decides a comparison of the equations
-    /// the other way, which none of these rays met: `7.0e-3` relative and 0.52
-    /// TECU where the two sums of an integration panel differ by almost exactly
-    /// the tolerance, `6.7e-10` relative and `3.9e-8` TECU at a point `5e-6`
-    /// degrees above a row of the MODIP grid, and `1.2e-10` relative for a ray
-    /// that touches a height of 1000 km or 2000 km without crossing it. A ray
-    /// that touches the reference sphere can be refused.
+    /// - random, from the ground to navigation satellites, ordinary activity:
+    ///   `2e-12` relative, `3e-11` TECU
+    /// - with a point just above a row of the MODIP grid: `4e-7` relative,
+    ///   `4e-6` TECU
+    /// - with an effective ionization level that cancels to nearly 0: `1e-7` to
+    ///   `1e-4` relative, `3e-7` to `5e-5` TECU
+    /// - touching a height of 1000 km or 2000 km: `3e-10` relative, `5e-7` TECU
+    /// - next to the acceptance limit of an integration panel: `7e-3` relative,
+    ///   0.52 TECU
+    ///
+    /// None of the million random rays met one of the other cases. A ray that
+    /// touches the reference sphere can be refused by one arithmetic and
+    /// accepted by the other.
     FAST,
 }
 
