@@ -256,9 +256,9 @@ impl PyModifiedEquinoctialElements {
 /// Convert classical orbital elements to equinoctial elements.
 ///
 /// The optional retrograde factor selects the singularity convention.
-/// Takes the input range of `coe2rv` and a semi-major axis of `1e-21` to `1e25` km
-/// in magnitude.
-/// Raises `ValueError` at the singular inclination of the retrograde factor
+/// Takes the input range of `coe2rv`, an inclination in `[0, pi]` that fits the orbit
+/// type, and a semi-major axis of `1e-21` to `1e25` km in magnitude whose sign fits
+/// the eccentricity. Raises `ValueError` outside these ranges, at the singular inclination of the retrograde factor
 /// (`pi` for `PROGRADE`, zero for `RETROGRADE`), for a parabolic orbit, and at or
 /// beyond the asymptote of a hyperbola.
 fn coe2eq(
@@ -290,9 +290,10 @@ fn eq2coe(elements: &PyEquinoctialElements) -> PyResult<PyClassicalElements> {
 /// Convert classical orbital elements to modified equinoctial elements.
 ///
 /// The optional retrograde factor selects the singularity convention.
-/// Takes the input range of `coe2rv`.
-/// Raises `ValueError` at the singular inclination of the retrograde factor
-/// (`pi` for `PROGRADE`, zero for `RETROGRADE`).
+/// Takes the input range of `coe2rv` and an inclination in `[0, pi]` that fits the
+/// orbit type; the semi-major axis is not read. Raises `ValueError` outside these
+/// ranges, at the singular inclination of the retrograde factor (`pi` for `PROGRADE`,
+/// zero for `RETROGRADE`), and at or beyond the asymptote of a parabola or hyperbola.
 fn coe2mee(
     elements: &PyClassicalElements,
     retrograde: PyRetrogradeFactor,
@@ -377,7 +378,7 @@ fn rv2mee(
 /// Convert modified equinoctial elements to position and velocity vectors.
 ///
 /// Returns `(r_km, v_km_s)` as numpy arrays. Takes the input range of `mee2coe`
-/// and refuses the same input.
+/// and refuses the same input, and a parabola within `1e-15` rad of its asymptote.
 fn mee2rv<'py>(
     py: Python<'py>,
     elements: &PyModifiedEquinoctialElements,

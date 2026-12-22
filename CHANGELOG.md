@@ -422,26 +422,51 @@ All notable changes to the Sidereon Python interface are documented here.
   convergence, and `0` for parabolic and exactly circular orbits, but the count
   itself can differ because the starting values and steps differ:
   `solve_kepler(0.0, 1.5)` takes 1 iteration where it took 6. An orbit with an
-  eccentricity above zero and up to `1e-10`, which gave `0`, has a count. A
-  hyperbolic true anomaly beyond the asymptote raises `ValueError` in
-  `true_to_eccentric` and `true_to_mean`.
+  eccentricity above zero and up to `1e-10`, which gave `0`, has a count.
+- `true_to_eccentric`, `true_to_mean`, `propagate_kepler`, and `coe2eq` accept
+  every true anomaly of an open orbit up to the last double before the
+  asymptote, where 4.6.0 lost digits and refused the last few doubles. At or
+  beyond the asymptote they raise `ValueError`; the double nearest to `pi`
+  counts as the asymptote of a parabola.
 - `rv2coe`, `coe2rv`, and `ClassicalElements` no longer lose digits on
   near-circular, near-equatorial, and near-parabolic orbits. On realistic orbits
   `rv2coe` changes by up to `2e-8` rad in angles, `3e-14` relative in `a`, and
   `2e-15` relative in `p`, `coe2rv` by up to `4e-15` relative in position, and
-  `mean_motion_from_state` in the last bits. `coe2rv` refuses a true anomaly at
-  or beyond the asymptote of a parabola or hyperbola, and `ClassicalElements.a`
-  is `nan` when `p` or `ecc` is outside the accepted range.
+  `mean_motion_from_state` in the last bits. `ClassicalElements.a` is `nan` when
+  `p` or `ecc` is outside the accepted range.
 - `rv2coe` returns an infinite `a` only for an orbital energy of exactly zero,
   where it did for every energy within `1e-10` km^2/s^2 of zero.
   `mean_motion_from_state` therefore accepts the ellipses among these states.
-- Pass searches (`Tle.find_passes`, `Tle.visibility_series`, `find_exact_passes`,
-  and the constellation and batch forms) refuse more than `1e8` sampling steps
-  with `SolveError` "too many samples", where they could run without end.
+- Two-body conversions accept some inputs that 4.6.0 refused:
+  - `rv2coe`, `rv2eq`, `rv2mee`, and `mean_motion_from_state` accept positions
+    from `1e-9` km, where the limit was `1e-8` km, and every angular momentum of
+    vectors that are not on one line, where it had to reach `1e-8` km^2/s.
+  - `rv2eq` and `rv2mee` accept states for which 4.6.0 lost `a` or `raan` on the
+    way. `rv2eq` accepts open orbits next to the asymptote.
+  - `coe2mee` no longer reads `a`. `propagate_kepler` accepts circular and
+    equatorial elements built with `ClassicalElements(...)`.
+- Two-body conversions refuse some inputs that 4.6.0 accepted, with `ValueError`:
+  - `coe2rv`, `coe2eq`, and `coe2mee` refuse a circular orbit type with an
+    eccentricity of `1e-10` or more.
+  - `coe2rv` and `coe2mee` refuse a negative eccentricity. `coe2eq` refused it
+    already, and does so for circular orbit types too.
+  - `coe2eq` and `coe2mee` refuse an inclination that does not fit the orbit type
+    or lies outside `[0, pi]`, and `propagate_kepler` one that lies `1e-10` rad or
+    more outside `[0, pi]`. `coe2eq` refuses an `a` whose sign does not fit the
+    eccentricity.
+  - `coe2mee` and `mee2coe` refuse open orbits at or beyond the asymptote.
+    `coe2rv` and `mee2rv` refuse them too, and parabolas within `1e-15` rad of
+    it, where `1 + ecc * cos(nu)` is below `5e-31`; 4.6.0 returned `nan`.
+- Pass searches refuse more than `1e8` sampling steps with "too many samples",
+  where they could run without end: `Tle.find_passes`, `Tle.visibility_series`,
+  and `find_exact_passes` raise `SolveError`, `Constellation.passes` returns no
+  pass for the satellite, and the `*_detailed` forms report the error in the row
+  of the satellite. `Tle.find_passes` accepts searches below that limit that it
+  refused before, such as 9 days in steps of 0.7 s.
 - `rv2eq`, `eq2rv`, `rv2mee`, `mee2rv`, `coe2eq`, `eq2coe`, `coe2mee`, and
   `mee2coe` keep their digits at large longitudes and on near-circular,
   near-parabolic, and hyperbolic orbits. On realistic orbits `rv2eq` and
-  `rv2mee` change by up to `5e-13` rad in longitude and `7e-9` in the
+  `rv2mee` change by up to `6e-10` rad in longitude and `7e-9` in the
   inclination components, `eq2rv` and `mee2rv` by up to `2e-10` relative, and
   the conversions between element sets by up to `2e-10` rad. `eq2coe` takes
   `arglat` and `truelon` of a circular orbit from the true longitude instead of
