@@ -79,7 +79,7 @@ def _transmitted_subframe(words):
         parity_bits = 0
         for index, mask in enumerate(PARITY_MASKS):
             previous = previous_d29 if index in (0, 2, 5) else previous_d30
-            check = (source_word & mask).bit_count() % 2
+            check = bin(source_word & mask).count("1") % 2
             parity_bits = parity_bits * 2 + (check ^ previous)
         transmitted_data = source_word ^ (0xFFFFFF if previous_d30 else 0)
         transmitted_word = transmitted_data * 64 + parity_bits

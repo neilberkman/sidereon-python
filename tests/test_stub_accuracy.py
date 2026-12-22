@@ -43,6 +43,12 @@ INSTANCE_ONLY_STUB_ATTRIBUTES = {
 }
 
 
+# inspect reads no signature of these classes before Python 3.10.
+needs_class_signatures = pytest.mark.skipif(
+    sys.version_info < (3, 10), reason="needs signatures of extension classes"
+)
+
+
 def _stub_module():
     return ast.parse(STUB.read_text(encoding="utf-8"), filename=str(STUB))
 
@@ -143,6 +149,7 @@ def test_stubbed_class_attributes_exist_at_runtime():
     assert missing == []
 
 
+@needs_class_signatures
 def test_engine_option_constructor_parameters_match_stubs():
     options = {
         "AlmanacParseOptions",
@@ -831,6 +838,7 @@ def test_error_subclasses_and_detail_match_stub():
     assert ev_err.value.detail["kind"] == "no_products"
 
 
+@needs_class_signatures
 def test_method_and_constructor_parameter_names_match_stub():
     classes = {
         node.name: node

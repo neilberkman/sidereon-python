@@ -59,17 +59,24 @@ fn extract_ap_array(value: &Bound<'_, PyAny>) -> PyResult<ApArray> {
         }
         return Ok(out);
     }
-    let seq = value.downcast::<PySequence>().map_err(|_| {
-        PyTypeError::new_err("ap_array must be a length-7 numeric sequence or ApHistorySample")
-    })?;
-    if seq.len()? != AP_ARRAY_LENGTH {
+    // Python 3.9 does not register array.array as a sequence.
+    let is_array = || {
+        let array = value.py().import("array")?.getattr("array")?;
+        value.is_instance(&array)
+    };
+    if value.downcast::<PySequence>().is_err() && !is_array()? {
+        return Err(PyTypeError::new_err(
+            "ap_array must be a length-7 numeric sequence or ApHistorySample",
+        ));
+    }
+    if value.len()? != AP_ARRAY_LENGTH {
         return Err(PyValueError::new_err(
             "ap_array must be a length-7 numeric vector (7,)",
         ));
     }
     let mut out = [0.0; AP_ARRAY_LENGTH];
     for (index, slot) in out.iter_mut().enumerate() {
-        *slot = seq.get_item(index)?.extract::<f64>()?;
+        *slot = value.get_item(index)?.extract::<f64>()?;
     }
     Ok(out)
 }
