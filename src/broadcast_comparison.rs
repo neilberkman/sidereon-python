@@ -16,6 +16,7 @@
 //! scale, exactly as the other bindings marshal it.
 
 use std::str::FromStr;
+use std::sync::Arc;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -29,6 +30,7 @@ use sidereon_core::broadcast_comparison::{
 use sidereon_core::constants::{J2000_JD, SECONDS_PER_DAY};
 use sidereon_core::GnssSatelliteId;
 
+use crate::gil::detached;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::PySp3;
 
@@ -202,7 +204,7 @@ impl PyCompareReport {
 #[pyfunction]
 #[pyo3(signature = (broadcast, sp3, satellites, epochs_j2000_s, step_s))]
 fn broadcast_comparison(
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     sp3: &PySp3,
     satellites: Vec<String>,
     epochs_j2000_s: Vec<f64>,
@@ -222,7 +224,10 @@ fn broadcast_comparison(
         .map(|&t| epoch_inputs(t, half_s))
         .collect::<PyResult<_>>()?;
 
-    let report = compare(&broadcast.inner, &sp3.inner, &sats, &epochs, half_s).map_err(invalid)?;
+    let store = Arc::clone(&broadcast.inner);
+    drop(broadcast);
+    let report =
+        detached(|| compare(&store, &sp3.inner, &sats, &epochs, half_s)).map_err(invalid)?;
     Ok(PyCompareReport { inner: report })
 }
 
@@ -256,7 +261,7 @@ fn broadcast_comparison(
 ))]
 #[allow(clippy::too_many_arguments)]
 fn broadcast_comparison_window(
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     sp3: &PySp3,
     satellites: Vec<String>,
     t0_j2000_s: f64,
@@ -284,8 +289,10 @@ fn broadcast_comparison_window(
         velocity_half_s,
     };
 
+    let store = Arc::clone(&broadcast.inner);
+    drop(broadcast);
     let report =
-        core_compare_window(&broadcast.inner, &sp3.inner, &sats, &window).map_err(invalid)?;
+        detached(|| core_compare_window(&store, &sp3.inner, &sats, &window)).map_err(invalid)?;
     Ok(PyCompareReport { inner: report })
 }
 

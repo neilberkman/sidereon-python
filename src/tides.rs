@@ -31,6 +31,7 @@ use sidereon::tides::{
 };
 
 use crate::blq_error_type;
+use crate::gil::PyErrExt;
 use crate::marshal::{fixed_array, fixed_array_from_any, FinitePolicy};
 use crate::ppp_corrections::PyOceanLoadingBlq;
 
@@ -388,7 +389,7 @@ fn tide_err(py: Python<'_>, err: TideError) -> PyErr {
         Err(error) => return error,
     };
     let exception = PyErr::from_type(error_type, err.to_string());
-    let value = exception.value(py);
+    let value = exception.exception(py);
     let _ = value.setattr("kind", kind);
     let _ = value.setattr("details", details);
     exception
@@ -1243,7 +1244,7 @@ fn to_blq_err(py: Python<'_>, err: TideError) -> PyErr {
         Ok(detail) => detail,
         Err(e) => return e,
     };
-    if let Err(e) = py_err.value(py).setattr("detail", detail) {
+    if let Err(e) = py_err.exception(py).setattr("detail", detail) {
         return e;
     }
     py_err

@@ -214,10 +214,7 @@ fn data_exact_cache_open_single_flight<'py>(
         source(distribution_source)?,
     )
     .map_err(cache_error)?;
-    match py
-        .allow_threads(|| cache.open_single_flight(options))
-        .map_err(cache_error)?
-    {
+    match crate::gil::release(py, || cache.open_single_flight(options)).map_err(cache_error)? {
         ExactCacheOpen::Hit(entry) => Ok((Some(entry_to_python(py, entry)), None)),
         ExactCacheOpen::Owner(owner) => Ok((
             None,
@@ -249,9 +246,7 @@ impl PyExactProductCache {
             source(distribution_source)?,
         )
         .map_err(cache_error)?;
-        let guard = py
-            .allow_threads(|| cache.lock(timeout))
-            .map_err(cache_error)?;
+        let guard = crate::gil::release(py, || cache.lock(timeout)).map_err(cache_error)?;
         Ok(Self {
             cache,
             guard: Some(guard),
@@ -295,7 +290,7 @@ impl PyExactProductCache {
 impl PyExactCacheOwner {
     fn heartbeat(&self, py: Python<'_>) -> PyResult<()> {
         let owner = self.require_open()?;
-        py.allow_threads(|| owner.heartbeat()).map_err(cache_error)
+        crate::gil::release(py, || owner.heartbeat()).map_err(cache_error)
     }
 
     fn publish<'py>(
@@ -309,8 +304,7 @@ impl PyExactCacheOwner {
             .owner
             .take()
             .ok_or_else(|| PyOSError::new_err("exact-cache single-flight owner is closed"))?;
-        let entry = py
-            .allow_threads(|| owner.publish(product, archive, provenance))
+        let entry = crate::gil::release(py, || owner.publish(product, archive, provenance))
             .map_err(cache_error)?;
         Ok(entry_to_python(py, entry))
     }

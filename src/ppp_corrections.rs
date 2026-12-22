@@ -28,6 +28,7 @@ use sidereon_core::{GnssSatelliteId, GnssSystem};
 const NUM_OCEAN_CONSTITUENTS: usize = 11;
 
 use crate::bias::PyBiasSet;
+use crate::gil::PyErrExt;
 use crate::marshal::PyGnssSystem;
 use crate::tides::PyStationTideConstants;
 use crate::PySp3;
@@ -559,7 +560,7 @@ pub(crate) fn ppp_corrections_error(py: Python<'_>, error: PppCorrectionsError) 
         Err(py_error) => return py_error,
     };
     let exception = PyErr::from_type(error_type, error.to_string());
-    let value = exception.value(py);
+    let value = exception.exception(py);
     let _ = value.setattr("kind", kind);
     let _ = value.setattr("epoch_index", epoch_index);
     let _ = value.setattr("details", details);

@@ -31,6 +31,7 @@ use sidereon_core::GnssSystem;
 use crate::ephemeris::{
     continuity_options, continuity_verdict_to_py, parse_sat, OrbitClassArgument,
 };
+use crate::gil::{detached, PyErrExt};
 use crate::marshal::option_py_or_default;
 use crate::rinex_clock::PyClockInstant;
 use crate::PySp3;
@@ -2768,7 +2769,8 @@ fn merge_sp3(
         PySp3MergeOptions::to_core,
         MergeOptions::default,
     );
-    let (merged, report) = merge(&core_sources, &opts).map_err(|err| core_sp3_error(py, err))?;
+    let (merged, report) =
+        detached(|| merge(&core_sources, &opts)).map_err(|err| core_sp3_error(py, err))?;
 
     Ok((PySp3 { inner: merged }, report.into()))
 }
@@ -2828,7 +2830,7 @@ fn validation_error(
     message: String,
 ) -> PyErr {
     let error = PyValueError::new_err(message);
-    let object = error.value(py);
+    let object = error.exception(py);
     let _ = object.setattr("kind", kind);
     let _ = object.setattr("field", field);
     // Keep NaN and infinities as text so error payloads remain JSON-safe.
@@ -2891,7 +2893,9 @@ fn merge_identity_error(py: Python<'_>, error: Sp3MergeInputIdentityError) -> Py
         }
         other => {
             let error = PyValueError::new_err(other.to_string());
-            let _ = error.value(py).setattr("kind", "sp3_merge_input_identity");
+            let _ = error
+                .exception(py)
+                .setattr("kind", "sp3_merge_input_identity");
             error
         }
     }

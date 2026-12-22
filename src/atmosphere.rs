@@ -22,6 +22,7 @@ use sidereon_core::astro::atmosphere::{
     gtd7d, local_solar_time, nrlmsise00_with_lst, ApArray, AtmosphereError, Flags, NrlmsiseInput,
 };
 
+use crate::gil::PyErrExt;
 use crate::marshal::{fixed_array, FinitePolicy};
 use crate::space_weather::PyApHistorySample;
 use crate::to_solve_err;
@@ -90,7 +91,7 @@ fn to_atmosphere_err(py: Python<'_>, err: AtmosphereError) -> PyErr {
             let _ = detail.set_item("field", field);
         }
     }
-    let _ = py_err.value(py).setattr("detail", detail);
+    let _ = py_err.exception(py).setattr("detail", detail);
     py_err
 }
 
@@ -248,9 +249,9 @@ mod error_detail_tests {
     fn atmosphere_error_maps_all_variants_with_structured_detail() {
         Python::with_gil(|py| {
             let missing = to_atmosphere_err(py, AtmosphereError::MissingApArray);
-            assert!(missing.is_instance_of::<crate::SolveError>(py));
+            assert!(missing.exception(py).is_instance_of::<crate::SolveError>());
             let detail = missing
-                .value(py)
+                .exception(py)
                 .getattr("detail")
                 .expect("detail attribute");
             assert_eq!(
@@ -271,7 +272,10 @@ mod error_detail_tests {
             );
 
             let out = to_atmosphere_err(py, AtmosphereError::OutOfDomain("doy"));
-            let out_detail = out.value(py).getattr("detail").expect("detail attribute");
+            let out_detail = out
+                .exception(py)
+                .getattr("detail")
+                .expect("detail attribute");
             assert_eq!(
                 out_detail
                     .get_item("kind")
@@ -291,7 +295,7 @@ mod error_detail_tests {
 
             let non_finite = to_atmosphere_err(py, AtmosphereError::NonFiniteInput("g_lat"));
             let nf_detail = non_finite
-                .value(py)
+                .exception(py)
                 .getattr("detail")
                 .expect("detail attribute");
             assert_eq!(

@@ -4,6 +4,7 @@
 //! corrected ephemeris wrappers call the core corrected-source implementations.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -1906,7 +1907,9 @@ impl From<SbasGeoState> for PySbasGeoState {
 #[pyclass(module = "sidereon._sidereon", name = "SbasCorrectionStore")]
 /// Mutable SBAS correction store.
 pub struct PySbasCorrectionStore {
-    pub(crate) inner: SbasCorrectionStore,
+    /// Shared with the calls that read it with the GIL released. A change made
+    /// meanwhile goes to a copy, and those calls keep the state they started with.
+    pub(crate) inner: Arc<SbasCorrectionStore>,
 }
 
 #[pymethods]
@@ -1915,7 +1918,7 @@ impl PySbasCorrectionStore {
     #[new]
     fn new() -> Self {
         Self {
-            inner: SbasCorrectionStore::new(),
+            inner: Arc::new(SbasCorrectionStore::new()),
         }
     }
 
@@ -1931,7 +1934,7 @@ impl PySbasCorrectionStore {
     ) -> PyResult<()> {
         let geo = parse_satellite(geo_satellite_id)?;
         let epoch = gnss_week_tow(time_scale, week, tow_s)?;
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .ingest(&block.inner.message, geo, epoch)
             .map_err(to_rtcm_err)
     }
@@ -2031,7 +2034,7 @@ impl PySbasCorrectedEphemeris {
         let sat = parse_satellite(satellite_id)?;
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         Ok(source.position_clock_at_j2000_s(sat, t_j2000_s))
     }
@@ -2045,7 +2048,7 @@ impl PySbasCorrectedEphemeris {
     ) -> PyResult<Option<crate::ephemeris::PyEphemerisQueryState>> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_state_at_epoch_query(&source, satellite_id, epoch, selection_epoch)
     }
@@ -2059,7 +2062,7 @@ impl PySbasCorrectedEphemeris {
     ) -> PyResult<Option<(f64, Option<&'static str>)>> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_transmit_clock_at_epoch_query(
             &source,
@@ -2078,7 +2081,7 @@ impl PySbasCorrectedEphemeris {
     ) -> PyResult<f64> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_variance_at_epoch_query(
             &source,
@@ -2097,7 +2100,7 @@ impl PySbasCorrectedEphemeris {
     ) -> PyResult<crate::ephemeris::PyClockRelativity> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_clock_relativity_at_epoch_query(
             &source,
@@ -2110,7 +2113,7 @@ impl PySbasCorrectedEphemeris {
     fn query_time_scale(&self, py: Python<'_>) -> Option<PyTimeScale> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_query_time_scale(&source)
     }
@@ -2143,7 +2146,7 @@ impl PySbasCorrectedEphemeris {
     ) -> PyResult<[f64; 3]> {
         let broadcast = self.broadcast.borrow(py);
         let store = self.store.borrow(py);
-        let source = SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo)
+        let source = SbasCorrectedEphemeris::new(&*broadcast.inner, &store.inner, self.geo)
             .with_mode(self.mode);
         crate::ephemeris::source_velocity_selected_at_epoch_query(
             &source,
@@ -2168,7 +2171,16 @@ impl PySbasCorrectedEphemeris {
         broadcast: &'a PyBroadcastEphemeris,
         store: &'a PySbasCorrectionStore,
     ) -> SbasCorrectedEphemeris<'a> {
-        SbasCorrectedEphemeris::new(&broadcast.inner, &store.inner, self.geo).with_mode(self.mode)
+        self.source_from(&broadcast.inner, &store.inner)
+    }
+
+    /// The source over stores that the caller holds instead of their Python objects.
+    pub(crate) fn source_from<'a>(
+        &self,
+        broadcast: &'a sidereon_core::ephemeris::BroadcastEphemeris,
+        store: &'a SbasCorrectionStore,
+    ) -> SbasCorrectedEphemeris<'a> {
+        SbasCorrectedEphemeris::new(broadcast, store, self.geo).with_mode(self.mode)
     }
 }
 
@@ -3007,7 +3019,9 @@ impl PyHasIngestionReport {
 #[pyclass(module = "sidereon._sidereon", name = "SsrCorrectionStore")]
 /// Mutable RTCM SSR correction store.
 pub struct PySsrCorrectionStore {
-    pub(crate) inner: SsrCorrectionStore,
+    /// Shared with the calls that read it with the GIL released. A change made
+    /// meanwhile goes to a copy, and those calls keep the state they started with.
+    pub(crate) inner: Arc<SsrCorrectionStore>,
 }
 
 #[pymethods]
@@ -3017,7 +3031,7 @@ impl PySsrCorrectionStore {
     #[pyo3(signature = (reference_point=PyOrbitReferencePoint::CENTER_OF_MASS))]
     fn new(reference_point: PyOrbitReferencePoint) -> Self {
         Self {
-            inner: SsrCorrectionStore::new().with_reference_point(reference_point.into()),
+            inner: Arc::new(SsrCorrectionStore::new().with_reference_point(reference_point.into())),
         }
     }
 
@@ -3031,7 +3045,7 @@ impl PySsrCorrectionStore {
         time_scale: PyTimeScale,
     ) -> PyResult<()> {
         let epoch = gnss_week_tow(time_scale, week, tow_s)?;
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .ingest_ssr(&message.inner, epoch)
             .map_err(to_rtcm_err)
     }
@@ -3046,7 +3060,7 @@ impl PySsrCorrectionStore {
         time_scale: PyTimeScale,
     ) -> PyResult<()> {
         let epoch = gnss_week_tow(time_scale, week, tow_s)?;
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .ingest(&message.inner, epoch)
             .map_err(to_rtcm_err)
     }
@@ -3058,7 +3072,7 @@ impl PySsrCorrectionStore {
         message: &PyHasMt1Message,
         reception_gst: &PyGnssWeekTow,
     ) -> PyResult<()> {
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .ingest_has_mt1(&message.inner, reception_gst.inner)
             .map_err(to_rtcm_err)
     }
@@ -3070,7 +3084,7 @@ impl PySsrCorrectionStore {
         message: &PyHasMt1Message,
         reception_gst: &PyGnssWeekTow,
     ) -> PyResult<PyHasIngestionReport> {
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .ingest_has_mt1_with_report(&message.inner, reception_gst.inner)
             .map(|inner| PyHasIngestionReport { inner })
             .map_err(to_rtcm_err)
@@ -3472,7 +3486,16 @@ impl PySsrCorrectedEphemeris {
         broadcast: &'a PyBroadcastEphemeris,
         store: &'a PySsrCorrectionStore,
     ) -> SsrCorrectedEphemeris<'a> {
-        let mut source = SsrCorrectedEphemeris::new(&broadcast.inner, &store.inner)
+        self.source_from(&broadcast.inner, &store.inner)
+    }
+
+    /// The source over stores that the caller holds instead of their Python objects.
+    pub(crate) fn source_from<'a>(
+        &'a self,
+        broadcast: &'a sidereon_core::ephemeris::BroadcastEphemeris,
+        store: &'a SsrCorrectionStore,
+    ) -> SsrCorrectedEphemeris<'a> {
+        let mut source = SsrCorrectedEphemeris::new(broadcast, store)
             .with_fallback(self.fallback.clone())
             .with_validity(self.ut1_validity.into())
             .with_correction_size_policy(self.correction_size_policy.into())
@@ -3714,7 +3737,7 @@ fn ssr_store_from_rtcm(
             store: Py::new(
                 py,
                 PySsrCorrectionStore {
-                    inner: ingest.store,
+                    inner: Arc::new(ingest.store),
                 },
             )?,
             diagnostics: ingest.diagnostics,
@@ -3744,7 +3767,12 @@ fn ssr_store_from_rtcm(
         }
     }
     Ok(PySsrRtcmIngest {
-        store: Py::new(py, PySsrCorrectionStore { inner: store })?,
+        store: Py::new(
+            py,
+            PySsrCorrectionStore {
+                inner: Arc::new(store),
+            },
+        )?,
         diagnostics: assembler.diagnostics().clone(),
         trailing_partial_frame_len,
         ingest_refusals,
@@ -3768,7 +3796,9 @@ fn ssr_store_from_rtcm_strict(
     let epoch = gnss_week_tow(time_scale, week, tow_s)?;
     if reference_point == PyOrbitReferencePoint::ANTENNA_PHASE_CENTER {
         return sidereon::ssr_store_from_rtcm_strict(bytes, epoch)
-            .map(|inner| PySsrCorrectionStore { inner })
+            .map(|inner| PySsrCorrectionStore {
+                inner: Arc::new(inner),
+            })
             .map_err(to_rtcm_err);
     }
     let mut store = SsrCorrectionStore::new().with_reference_point(reference_point.into());
@@ -3790,7 +3820,9 @@ fn ssr_store_from_rtcm_strict(
             diagnostics.resync_bytes, diagnostics.crc_failures
         )));
     }
-    Ok(PySsrCorrectionStore { inner: store })
+    Ok(PySsrCorrectionStore {
+        inner: Arc::new(store),
+    })
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

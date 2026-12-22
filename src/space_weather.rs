@@ -20,6 +20,7 @@ use sidereon_core::astro::space_weather::{
 use sidereon_core::nmea::Diagnostics;
 
 use crate::forces::PySpaceWeather;
+use crate::gil::PyErrExt;
 use crate::SpaceWeatherError;
 
 fn to_space_weather_err(py: Python<'_>, err: CoreSpaceWeatherError) -> PyErr {
@@ -28,7 +29,7 @@ fn to_space_weather_err(py: Python<'_>, err: CoreSpaceWeatherError) -> PyErr {
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_err.value(py).setattr("detail", detail) {
+    if let Err(error) = py_err.exception(py).setattr("detail", detail) {
         return error;
     }
     py_err

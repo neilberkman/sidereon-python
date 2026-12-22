@@ -25,6 +25,7 @@ use sidereon_core::{GnssSatelliteId, Wgs84Geodetic};
 
 use crate::ephemeris::{PySp3, PySp3State};
 use crate::exact_time::PyExactEpochQuery;
+use crate::gil::PyErrExt;
 use crate::ionex::PyIonex;
 use crate::marshal::option_py_or_default;
 use crate::rinex_clock::PyClockInstant;
@@ -43,14 +44,14 @@ pub(crate) fn to_selection_err(py: Python<'_>, err: SelectionError) -> PyErr {
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_error.value(py).setattr("detail", detail) {
+    if let Err(error) = py_error.exception(py).setattr("detail", detail) {
         return error;
     }
     let detail = match crate::selection_error_detail(py, &err) {
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = py_error.value(py).setattr("selection_detail", detail) {
+    if let Err(error) = py_error.exception(py).setattr("selection_detail", detail) {
         return error;
     }
     py_error
@@ -70,7 +71,7 @@ fn to_selection_instant_err(py: Python<'_>, err: SelectionError) -> PyErr {
         ),
         _ => PySelectionError::new_err(message),
     };
-    if let Err(error) = py_error.value(py).setattr("selection_detail", detail) {
+    if let Err(error) = py_error.exception(py).setattr("selection_detail", detail) {
         return error;
     }
     py_error

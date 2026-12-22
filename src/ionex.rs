@@ -51,6 +51,7 @@ use sidereon_core::Wgs84Geodetic;
 
 use crate::exact_time::PyRtklibEpoch;
 use crate::frames::PyTimeScale;
+use crate::gil::PyErrExt;
 use crate::rinex_clock::PyClockInstant;
 use crate::{np_array, to_solve_err};
 
@@ -114,7 +115,7 @@ pub(crate) fn attach_ionex_epoch_detail(
         Ok(detail) => detail,
         Err(error) => return error,
     };
-    if let Err(error) = error.value(py).setattr("detail", detail) {
+    if let Err(error) = error.exception(py).setattr("detail", detail) {
         return error;
     }
     error
@@ -176,7 +177,7 @@ fn to_ionex_write_err(py: Python<'_>, err: sidereon_core::Error) -> PyErr {
     };
     let detail = err.to_string();
     let py_error = PyErr::from_type(error_type, detail.clone());
-    let _ = py_error.value(py).setattr("detail", detail);
+    let _ = py_error.exception(py).setattr("detail", detail);
     py_error
 }
 

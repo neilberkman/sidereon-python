@@ -10,6 +10,8 @@
 //! has already parsed. Collecting the navigation message or fetching SP3 products
 //! is the binding's separate `data` surface.
 
+use std::sync::Arc;
+
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
@@ -21,6 +23,7 @@ use sidereon_core::positioning::{
 use sidereon_core::staleness::SelectionError;
 
 use crate::ephemeris::PySp3;
+use crate::gil::{detached, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{PySppConfig, PySppSolution};
@@ -40,7 +43,7 @@ fn fallback_error(py: Python<'_>, error: FallbackError) -> PyErr {
         detail.set_item("kind", kind)?;
         detail.set_item("message", &message)?;
         detail.set_item("cause", crate::spp_error_detail::spp_detail(py, &cause)?)?;
-        py_error.value(py).setattr("detail", detail)?;
+        py_error.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match result {
@@ -381,18 +384,22 @@ fn staleness_detail<'py>(
 #[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_broadcast(
     py: Python<'_>,
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     let inputs = config.to_inputs();
-    let source = NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into());
-    let inner = match solve(&source, &inputs, config.with_geodetic_flag()) {
+    let store = Arc::clone(&broadcast.inner);
+    drop(broadcast);
+    let inner = match detached(|| {
+        let source = NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into());
+        solve(&source, &inputs, config.with_geodetic_flag())
+    }) {
         Ok(inner) => inner,
         Err(error) => {
             let py_error = to_solve_err(error.to_string());
             let detail = crate::spp_error_detail::spp_detail(py, &error)?;
-            py_error.value(py).setattr("detail", detail)?;
+            py_error.exception(py).setattr("detail", detail)?;
             return Err(py_error);
         }
     };
@@ -419,7 +426,7 @@ fn solve_broadcast(
 fn solve_with_fallback(
     py: Python<'_>,
     precise: Vec<PyRef<'_, PySp3>>,
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     policy: Option<Py<PyStalenessPolicy>>,
     nequick_g_arithmetic: PyNequickGArithmetic,
@@ -430,13 +437,17 @@ fn solve_with_fallback(
         Some(policy) => policy.borrow(py).inner,
         None => sidereon_core::staleness::StalenessPolicy::default(),
     };
-    let inner = core_solve_with_fallback(
-        &owned,
-        &NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into()),
-        &inputs,
-        resolved,
-        config.with_geodetic_flag(),
-    )
+    let store = Arc::clone(&broadcast.inner);
+    drop(broadcast);
+    let inner = detached(|| {
+        core_solve_with_fallback(
+            &owned,
+            &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
+            &inputs,
+            resolved,
+            config.with_geodetic_flag(),
+        )
+    })
     .map_err(|err| fallback_error(py, err))?;
     Ok(PySourcedSolution { inner })
 }

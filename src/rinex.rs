@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use numpy::PyArray1;
 use pyo3::exceptions::PyValueError;
@@ -52,6 +53,7 @@ use sidereon_core::rinex::qc::{
 };
 
 use crate::exact_time::PyExactEpochQuery;
+use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use sidereon_core::positioning::RinexSppAssemblySource;
 use sidereon_core::sbas::IssueAwareBroadcast;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
@@ -99,7 +101,7 @@ fn to_nav_err(err: NavParseError) -> PyErr {
                     detail.set_item("satellite", satellite)?;
                 }
             }
-            py_err.value(py).setattr("detail", detail)?;
+            py_err.exception(py).setattr("detail", detail)?;
             Ok(())
         })();
         match attach {
@@ -159,10 +161,13 @@ pub(crate) fn text_from_source(
 }
 
 fn parse_store_text(text: &str) -> PyResult<PyBroadcastEphemeris> {
-    let inner = CoreBroadcastEphemeris::from_nav(text).map_err(to_nav_err)?;
+    let (inner, leap_seconds) = detached_if(text.len() >= LONG_TEXT, || {
+        CoreBroadcastEphemeris::from_nav(text).map(|inner| (inner, parse_leap_seconds(text)))
+    })
+    .map_err(to_nav_err)?;
     Ok(PyBroadcastEphemeris {
-        inner,
-        leap_seconds: parse_leap_seconds(text).map_err(to_nav_err)?,
+        inner: Arc::new(inner),
+        leap_seconds: leap_seconds.map_err(to_nav_err)?,
     })
 }
 
@@ -180,7 +185,8 @@ fn to_crinex_err<E: std::fmt::Display>(err: E) -> PyErr {
 
 fn parse_obs_text(text: &str) -> PyResult<PyRinexObs> {
     Ok(PyRinexObs {
-        inner: CoreRinexObs::parse(text).map_err(to_obs_err)?,
+        inner: detached_if(text.len() >= LONG_TEXT, || CoreRinexObs::parse(text))
+            .map_err(to_obs_err)?,
     })
 }
 
@@ -857,7 +863,10 @@ impl PyObsEpochTime {
 // Keep integer range errors in the same exception family as calendar errors.
 fn civil_number<'py, T: FromPyObject<'py>>(value: &Bound<'py, PyAny>) -> PyResult<T> {
     value.extract().map_err(|err| {
-        if err.is_instance_of::<pyo3::exceptions::PyOverflowError>(value.py()) {
+        if err
+            .exception(value.py())
+            .is_instance_of::<pyo3::exceptions::PyOverflowError>()
+        {
             PyValueError::new_err("invalid civil observation epoch")
         } else {
             err
@@ -2735,7 +2744,7 @@ fn attach_obs_write_detail(
     err: CoreRinexObsWriteError,
 ) -> PyResult<()> {
     let py_detail = PyRinexObsWriteErrorDetail { inner: err }.into_pyobject(py)?;
-    py_err.value(py).setattr("detail", py_detail)?;
+    py_err.exception(py).setattr("detail", py_detail)?;
     Ok(())
 }
 
@@ -2768,6 +2777,13 @@ impl PyRinexObs {
 
     pub(crate) fn inner(&self) -> &CoreRinexObs {
         &self.inner
+    }
+}
+
+impl PyRinexObs {
+    /// Whether work on every epoch takes about a millisecond or more.
+    pub(crate) fn is_long(&self) -> bool {
+        self.inner.epochs().len() >= 10
     }
 }
 
@@ -2952,8 +2968,7 @@ impl PyRinexObs {
     /// has to lose something to become a version 2 file goes through
     /// `downgrade_to_rinex2`, which reports every change it made.
     fn to_rinex_string(&self, py: Python<'_>) -> PyResult<String> {
-        self.inner
-            .to_rinex_string()
+        detached_if(self.is_long(), || self.inner.to_rinex_string())
             .map_err(|err| to_obs_write_err(py, err))
     }
 
@@ -3779,7 +3794,9 @@ impl PyIonoCorrections {
 /// GLONASS state-vector records. Epochs are J2000 seconds where named.
 #[pyclass(module = "sidereon._sidereon", name = "BroadcastEphemeris")]
 pub struct PyBroadcastEphemeris {
-    pub(crate) inner: CoreBroadcastEphemeris,
+    /// Shared with the calls that read it with the GIL released. A change made
+    /// meanwhile goes to a copy, and those calls keep the state they started with.
+    pub(crate) inner: Arc<CoreBroadcastEphemeris>,
     leap_seconds: Option<f64>,
 }
 
@@ -3826,7 +3843,7 @@ impl PyBroadcastEphemeris {
         selection_epoch: &PyExactEpochQuery,
     ) -> PyResult<Option<crate::ephemeris::PyEphemerisQueryState>> {
         crate::ephemeris::source_state_at_epoch_query(
-            &self.inner,
+            &*self.inner,
             satellite,
             epoch,
             selection_epoch,
@@ -3840,7 +3857,7 @@ impl PyBroadcastEphemeris {
         selection_epoch: &PyExactEpochQuery,
     ) -> PyResult<Option<(f64, Option<&'static str>)>> {
         crate::ephemeris::source_transmit_clock_at_epoch_query(
-            &self.inner,
+            &*self.inner,
             satellite,
             epoch,
             selection_epoch,
@@ -3854,7 +3871,7 @@ impl PyBroadcastEphemeris {
         selection_epoch: &PyExactEpochQuery,
     ) -> PyResult<f64> {
         crate::ephemeris::source_variance_at_epoch_query(
-            &self.inner,
+            &*self.inner,
             satellite,
             state_epoch,
             selection_epoch,
@@ -3868,7 +3885,7 @@ impl PyBroadcastEphemeris {
         position_ecef_m: [f64; 3],
     ) -> PyResult<crate::ephemeris::PyClockRelativity> {
         crate::ephemeris::source_clock_relativity_at_epoch_query(
-            &self.inner,
+            &*self.inner,
             satellite,
             epoch,
             position_ecef_m,
@@ -3876,7 +3893,7 @@ impl PyBroadcastEphemeris {
     }
 
     fn query_time_scale(&self) -> Option<PyTimeScale> {
-        crate::ephemeris::source_query_time_scale(&self.inner)
+        crate::ephemeris::source_query_time_scale(&*self.inner)
     }
 
     #[pyo3(signature = (satellite, t_j2000_s, selection_j2000_s=None))]
@@ -3887,7 +3904,7 @@ impl PyBroadcastEphemeris {
         selection_j2000_s: Option<f64>,
     ) -> PyResult<Option<crate::ephemeris::PyPositionOptionalClock>> {
         crate::ephemeris::source_position_optional_clock_selected_at_j2000_s(
-            &self.inner,
+            &*self.inner,
             satellite,
             t_j2000_s,
             selection_j2000_s,
@@ -3905,7 +3922,7 @@ impl PyBroadcastEphemeris {
         selection_j2000_s: f64,
     ) -> PyResult<[f64; 3]> {
         crate::ephemeris::source_velocity_selected_at_epoch_query(
-            &self.inner,
+            &*self.inner,
             satellite,
             epoch,
             selection_j2000_s,
@@ -3933,7 +3950,7 @@ impl PyBroadcastEphemeris {
 
     /// Set the GPS/QZSS legacy-vs-CNAV selection preference.
     fn set_message_preference(&mut self, preference: PyNavMessagePreference) {
-        self.inner.set_message_preference(preference.into());
+        Arc::make_mut(&mut self.inner).set_message_preference(preference.into());
     }
 
     /// Record selection policy used when querying this ephemeris.
@@ -3953,7 +3970,7 @@ impl PyBroadcastEphemeris {
 
     fn set_selection_policy(&mut self, policy: PyBroadcastSelectionPolicy) {
         use sidereon_core::rinex::nav::BroadcastSelectionPolicy as Policy;
-        self.inner.set_selection_policy(match policy {
+        Arc::make_mut(&mut self.inner).set_selection_policy(match policy {
             PyBroadcastSelectionPolicy::RTKLIB_NEAREST_REFERENCE => Policy::RtklibNearestReference,
             PyBroadcastSelectionPolicy::LATEST_USABLE => Policy::LatestUsable,
         });
@@ -3964,7 +3981,7 @@ impl PyBroadcastEphemeris {
         first: PyBeidouSppSignal,
         second: PyBeidouSppSignal,
     ) -> PyResult<()> {
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .set_beidou_spp_signals(first.into(), second.into())
             .map_err(|error| PyValueError::new_err(error.to_string()))
     }
@@ -4014,7 +4031,7 @@ impl PyBroadcastEphemeris {
                 .map_err(core_rinex_err)?;
         }
         Ok(Self {
-            inner,
+            inner: Arc::new(inner),
             leap_seconds: None,
         })
     }
@@ -4038,7 +4055,7 @@ impl PyBroadcastEphemeris {
 
     /// Validate and append modern BeiDou CNAV or NavIC L1 records to this store.
     fn extend_modern_records(&mut self, records: Vec<PyModernBroadcastRecord>) -> PyResult<()> {
-        self.inner
+        Arc::make_mut(&mut self.inner)
             .extend_modern_records(records.into_iter().map(|r| r.inner))
             .map_err(core_rinex_err)
     }
@@ -4870,7 +4887,7 @@ impl PyRinexObsRepair {
             .repaired
             .to_rinex_string()
             .map_err(|err| to_obs_write_err(py, err))?;
-        core_encode_crinex(&text).map_err(to_crinex_err)
+        detached_if(text.len() >= LONG_TEXT, || core_encode_crinex(&text)).map_err(to_crinex_err)
     }
 }
 
@@ -4933,7 +4950,7 @@ fn load_rinex_nav(source: &Bound<'_, PyAny>) -> PyResult<PyBroadcastEphemeris> {
 /// health and message-policy filter.
 #[pyfunction]
 fn parse_rinex_nav_records(text: &str) -> PyResult<Vec<PyBroadcastRecord>> {
-    Ok(parse_nav(text)
+    Ok(detached_if(text.len() >= LONG_TEXT, || parse_nav(text))
         .map_err(to_nav_err)?
         .into_iter()
         .map(Into::into)
@@ -4975,13 +4992,13 @@ fn repair_options_from_optional(
 /// Lint RINEX observation text, including CRINEX input.
 #[pyfunction]
 fn lint_rinex_obs(text: &str) -> PyRinexLintReport {
-    core_lint_obs_text(text).into()
+    detached_if(text.len() >= LONG_TEXT, || core_lint_obs_text(text)).into()
 }
 
 /// Lint RINEX navigation text.
 #[pyfunction]
 fn lint_rinex_nav(text: &str) -> PyRinexLintReport {
-    core_lint_nav_text(text).into()
+    detached_if(text.len() >= LONG_TEXT, || core_lint_nav_text(text)).into()
 }
 
 /// Repair RINEX observation text, including CRINEX input.
@@ -4994,7 +5011,10 @@ fn repair_rinex_obs(
 ) -> PyResult<PyRinexObsRepair> {
     let options = repair_options_from_optional(py, options);
     Ok(PyRinexObsRepair {
-        inner: core_repair_obs_text(text, &options).map_err(to_obs_err)?,
+        inner: detached_if(text.len() >= LONG_TEXT, || {
+            core_repair_obs_text(text, &options)
+        })
+        .map_err(to_obs_err)?,
     })
 }
 
@@ -5008,7 +5028,10 @@ fn repair_rinex_nav(
 ) -> PyResult<PyRinexNavRepair> {
     let options = repair_options_from_optional(py, options);
     Ok(PyRinexNavRepair {
-        inner: core_repair_nav_text(text, &options).map_err(to_nav_err)?,
+        inner: detached_if(text.len() >= LONG_TEXT, || {
+            core_repair_nav_text(text, &options)
+        })
+        .map_err(to_nav_err)?,
     })
 }
 
@@ -5070,7 +5093,7 @@ fn load_rinex_obs(source: &Bound<'_, PyAny>) -> PyResult<PyRinexObs> {
 /// Decode Compact RINEX (Hatanaka) OBS text into plain RINEX OBS text.
 #[pyfunction]
 fn decode_crinex(text: &str) -> PyResult<String> {
-    core_decode_crinex(text).map_err(to_crinex_err)
+    detached_if(text.len() >= LONG_TEXT, || core_decode_crinex(text)).map_err(to_crinex_err)
 }
 
 /// Decode Compact RINEX (Hatanaka) OBS text into plain RINEX OBS lines.
@@ -5092,7 +5115,7 @@ fn decode_crinex_lines(text: &str) -> PyResult<Vec<String>> {
 /// on malformed input.
 #[pyfunction]
 fn encode_crinex(text: &str) -> PyResult<String> {
-    core_encode_crinex(text).map_err(to_crinex_err)
+    detached_if(text.len() >= LONG_TEXT, || core_encode_crinex(text)).map_err(to_crinex_err)
 }
 
 /// Load and decode a Compact RINEX OBS file from bytes, bytearray, or a path.
@@ -6367,7 +6390,7 @@ impl PyRinexNavFrames {
 /// Parse SBAS ephemerides and RINEX 4 system-time and Earth orientation records.
 #[pyfunction]
 fn parse_rinex_nav_frames(text: &str) -> PyResult<PyRinexNavFrames> {
-    let file = parse_nav_file(text).map_err(to_nav_err)?;
+    let file = detached_if(text.len() >= LONG_TEXT, || parse_nav_file(text)).map_err(to_nav_err)?;
     let mut frames = PyRinexNavFrames {
         sbas_records: Vec::new(),
         system_time_offsets: Vec::new(),

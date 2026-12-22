@@ -57,6 +57,7 @@ use sidereon_core::rtk_filter::{
 use crate::ephemeris::with_observable_source;
 use crate::exact_time::PyExactEpoch;
 use crate::geometry_quality::PyGeometryQuality;
+use crate::gil::detached;
 use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::PyRinexObs;
 use crate::{np_array, PySp3};
@@ -1011,15 +1012,17 @@ impl PyRtkFixedSolution {
 #[pyfunction]
 #[pyo3(signature = (config))]
 fn solve_rtk_float(py: Python<'_>, config: &PyRtkFloatConfig) -> PyResult<PyRtkFloatSolution> {
-    let inner = sidereon_core::rtk_filter::solve_float_baseline(
-        &config.epochs,
-        config.base,
-        &config.ambiguity_ids,
-        config.initial_baseline_m,
-        &config.model,
-        config.opts,
-        None,
-    )
+    let inner = detached(|| {
+        sidereon_core::rtk_filter::solve_float_baseline(
+            &config.epochs,
+            config.base,
+            &config.ambiguity_ids,
+            config.initial_baseline_m,
+            &config.model,
+            config.opts,
+            None,
+        )
+    })
     .map_err(|error| crate::solve_error_detail::rtk_float_error(py, error))?;
     Ok(PyRtkFloatSolution { inner })
 }
@@ -1037,15 +1040,17 @@ fn solve_rtk_fixed(py: Python<'_>, config: &PyRtkFixedConfig) -> PyResult<PyRtkF
         float_only_systems: &config.float_only_systems,
     };
 
-    let inner = sidereon_core::rtk_filter::solve_fixed_baseline_validated(
-        &config.epochs,
-        config.base,
-        ambiguities,
-        config.initial_baseline_m,
-        &config.model,
-        config.opts,
-        None,
-    )
+    let inner = detached(|| {
+        sidereon_core::rtk_filter::solve_fixed_baseline_validated(
+            &config.epochs,
+            config.base,
+            ambiguities,
+            config.initial_baseline_m,
+            &config.model,
+            config.opts,
+            None,
+        )
+    })
     .map_err(|error| crate::solve_error_detail::rtk_fixed_error(py, error))?;
     Ok(PyRtkFixedSolution { inner })
 }
@@ -1261,7 +1266,7 @@ fn solve_moving_baseline(
         })
         .collect();
 
-    let solutions = core_solve_moving_baseline(&mb_epochs, opts, None)
+    let solutions = detached(|| core_solve_moving_baseline(&mb_epochs, opts, None))
         .map_err(|error| crate::solve_error_detail::moving_sequence_error(py, error))?;
     Ok(solutions
         .into_iter()
@@ -2469,7 +2474,7 @@ fn solve_rtk_arc(
         .iter()
         .map(|epoch| epoch.borrow(py).inner.clone())
         .collect();
-    let inner = core_solve_rtk_arc(&epochs, &config.inner)
+    let inner = detached(|| core_solve_rtk_arc(&epochs, &config.inner))
         .map_err(|error| crate::solve_error_detail::rtk_arc_error(py, error))?;
     Ok(PyRtkArcSolution { inner })
 }
@@ -2636,7 +2641,7 @@ fn solve_static_rtk_arc(
         .iter()
         .map(|epoch| epoch.borrow(py).inner.clone())
         .collect();
-    let inner = core_solve_static_rtk_arc(&epochs, &config.inner)
+    let inner = detached(|| core_solve_static_rtk_arc(&epochs, &config.inner))
         .map_err(|error| crate::solve_error_detail::rtk_static_arc_error(py, error))?;
     Ok(PyRtkStaticArcSolution::from_arc_records(inner))
 }
@@ -3301,32 +3306,31 @@ fn solve_static_rinex_rtk_baseline(
 ) -> PyResult<PyRtkStaticArcSolution> {
     let arc_options = rinex_arc_options_from_py(py, arc_options);
     let model = model_from_optional(py, model);
-    with_observable_source(ephemeris, |source| {
-        let arc =
-            core_build_rinex_rtk_arc(source, base_obs.inner(), rover_obs.inner(), &arc_options)
-                .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))?;
-        let config = static_arc_config_from_parts(
-            py,
-            base,
-            model,
-            arc.wavelengths_m.clone(),
-            arc.offsets_m.clone(),
-            initial_baseline_m,
-            baseline_prior_sigma_m,
-            ambiguity_prior_sigma_m,
-            update_options,
-            preprocessing,
-            float_options,
-            fixed_options,
-            residual_options,
-        );
-        core_solve_static_rtk_arc(&arc.epochs, &config)
-            .map(|inner| PyRtkStaticArcSolution {
-                inner,
-                unresolved_carriers: Some(arc.unresolved_carriers.clone()),
-            })
-            .map_err(|error| crate::solve_error_detail::rtk_static_arc_error(py, error))
-    })
+    let arc = with_observable_source(ephemeris, |source| {
+        core_build_rinex_rtk_arc(source, base_obs.inner(), rover_obs.inner(), &arc_options)
+            .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
+    })?;
+    let config = static_arc_config_from_parts(
+        py,
+        base,
+        model,
+        arc.wavelengths_m.clone(),
+        arc.offsets_m.clone(),
+        initial_baseline_m,
+        baseline_prior_sigma_m,
+        ambiguity_prior_sigma_m,
+        update_options,
+        preprocessing,
+        float_options,
+        fixed_options,
+        residual_options,
+    );
+    detached(|| core_solve_static_rtk_arc(&arc.epochs, &config))
+        .map(|inner| PyRtkStaticArcSolution {
+            inner,
+            unresolved_carriers: Some(arc.unresolved_carriers.clone()),
+        })
+        .map_err(|error| crate::solve_error_detail::rtk_static_arc_error(py, error))
 }
 
 fn reference_station_mode_label(mode: StaticReferenceStationMode) -> &'static str {
@@ -3934,13 +3938,15 @@ fn solve_static_reference_station_rinex(
     options.code_options = code_options;
     options.carrier_options = carrier_options;
     options.with_geodetic = with_geodetic;
-    let inner = core_solve_static_reference_station_rinex(
-        &sp3.inner,
-        reference_obs.inner(),
-        rover_obs.inner(),
-        reference_position_m,
-        &options,
-    )
+    let inner = detached(|| {
+        core_solve_static_reference_station_rinex(
+            &sp3.inner,
+            reference_obs.inner(),
+            rover_obs.inner(),
+            reference_position_m,
+            &options,
+        )
+    })
     .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(PyStaticReferenceStationSolution { inner })
 }
@@ -4099,82 +4105,79 @@ fn solve_wide_lane_fixed_rinex_rtk_baseline(
 ) -> PyResult<PyRinexWideLaneFixedRtkSolution> {
     let arc_options = rinex_dual_arc_options_from_py(py, arc_options);
     let model = model_from_optional(py, model);
-    with_observable_source(ephemeris, |source| {
-        let arc = core_build_dual_frequency_rinex_rtk_arc(
+    let arc = with_observable_source(ephemeris, |source| {
+        core_build_dual_frequency_rinex_rtk_arc(
             source,
             base_obs.inner(),
             rover_obs.inner(),
             &arc_options,
         )
-        .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))?;
-        let static_config = static_arc_config_from_parts(
-            py,
-            base,
-            model,
-            BTreeMap::new(),
-            BTreeMap::new(),
-            initial_baseline_m,
-            baseline_prior_sigma_m,
-            ambiguity_prior_sigma_m,
-            update_options,
-            None,
-            float_options,
-            fixed_options,
-            residual_options,
-        );
-        let mut wl_options = WideLaneOptions::new(2, 0.5);
-        wl_options.min_epochs = 2;
-        wl_options.tolerance_cycles = 0.5;
-        wl_options.skip_short_fragments = false;
+        .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
+    })?;
+    let static_config = static_arc_config_from_parts(
+        py,
+        base,
+        model,
+        BTreeMap::new(),
+        BTreeMap::new(),
+        initial_baseline_m,
+        baseline_prior_sigma_m,
+        ambiguity_prior_sigma_m,
+        update_options,
+        None,
+        float_options,
+        fixed_options,
+        residual_options,
+    );
+    let mut wl_options = WideLaneOptions::new(2, 0.5);
+    wl_options.min_epochs = 2;
+    wl_options.tolerance_cycles = 0.5;
+    wl_options.skip_short_fragments = false;
 
-        let cs_options = CycleSlipOptions::default();
-        let mut cs_config = RtkDualCycleSlipConfig::new(CycleSlipPolicy::DropSatellite, cs_options);
-        cs_config.policy = CycleSlipPolicy::DropSatellite;
-        cs_config.options = cs_options;
+    let cs_options = CycleSlipOptions::default();
+    let mut cs_config = RtkDualCycleSlipConfig::new(CycleSlipPolicy::DropSatellite, cs_options);
+    cs_config.policy = CycleSlipPolicy::DropSatellite;
+    cs_config.options = cs_options;
 
-        let mut wide_lane = RtkWideLaneArcConfig::new(
-            base,
-            BaselineReferenceSelection::Auto,
-            wl_options,
-            Some(cs_config),
-        );
-        wide_lane.base_m = base;
-        wide_lane.reference = BaselineReferenceSelection::Auto;
-        wide_lane.options = wl_options;
-        wide_lane.cycle_slip = Some(cs_config);
+    let mut wide_lane = RtkWideLaneArcConfig::new(
+        base,
+        BaselineReferenceSelection::Auto,
+        wl_options,
+        Some(cs_config),
+    );
+    wide_lane.base_m = base;
+    wide_lane.reference = BaselineReferenceSelection::Auto;
+    wide_lane.options = wl_options;
+    wide_lane.cycle_slip = Some(cs_config);
 
-        let mut ionosphere_free = RtkIonosphereFreeArcConfig::new(
-            base,
-            initial_baseline_m,
-            BaselineReferenceSelection::Auto,
-            apply_troposphere,
-        );
-        ionosphere_free.base_m = base;
-        ionosphere_free.initial_baseline_m = initial_baseline_m;
-        ionosphere_free.reference = BaselineReferenceSelection::Auto;
-        ionosphere_free.apply_troposphere = apply_troposphere;
+    let mut ionosphere_free = RtkIonosphereFreeArcConfig::new(
+        base,
+        initial_baseline_m,
+        BaselineReferenceSelection::Auto,
+        apply_troposphere,
+    );
+    ionosphere_free.base_m = base;
+    ionosphere_free.initial_baseline_m = initial_baseline_m;
+    ionosphere_free.reference = BaselineReferenceSelection::Auto;
+    ionosphere_free.apply_troposphere = apply_troposphere;
 
-        let solve = RtkWideLaneFixedArcSolveConfig::Static(static_config);
-        let mut config = RtkWideLaneFixedArcConfig::new(
-            wide_lane.clone(),
-            ionosphere_free.clone(),
-            solve.clone(),
-        );
-        config.wide_lane = wide_lane;
-        config.ionosphere_free = ionosphere_free;
-        config.solve = solve;
-        let inner = core_solve_wide_lane_fixed_rtk_arc(&arc.epochs, &config)
-            .map_err(|error| crate::solve_error_detail::rtk_wide_lane_fixed_arc_error(py, error))?;
-        match inner {
-            RtkWideLaneFixedArcSolution::Static(inner) => Ok(PyRinexWideLaneFixedRtkSolution {
-                inner,
-                unresolved_carriers: arc.unresolved_carriers.clone(),
-            }),
-            RtkWideLaneFixedArcSolution::Sequential(_) => Err(PyTypeError::new_err(
-                "wide-lane RINEX convenience expected a static solution",
-            )),
-        }
-    })
+    let solve = RtkWideLaneFixedArcSolveConfig::Static(static_config);
+    let mut config =
+        RtkWideLaneFixedArcConfig::new(wide_lane.clone(), ionosphere_free.clone(), solve.clone());
+    config.wide_lane = wide_lane;
+    config.ionosphere_free = ionosphere_free;
+    config.solve = solve;
+    let inner = detached(|| core_solve_wide_lane_fixed_rtk_arc(&arc.epochs, &config))
+        .map_err(|error| crate::solve_error_detail::rtk_wide_lane_fixed_arc_error(py, error))?;
+    match inner {
+        RtkWideLaneFixedArcSolution::Static(inner) => Ok(PyRinexWideLaneFixedRtkSolution {
+            inner,
+            unresolved_carriers: arc.unresolved_carriers.clone(),
+        }),
+        RtkWideLaneFixedArcSolution::Sequential(_) => Err(PyTypeError::new_err(
+            "wide-lane RINEX convenience expected a static solution",
+        )),
+    }
 }
 
 /// One dual-frequency observation at a receiver.
@@ -4933,7 +4936,7 @@ fn solve_wide_lane_fixed_rtk_arc(
         ionosphere_free.inner.clone(),
         solve,
     );
-    match core_solve_wide_lane_fixed_rtk_arc(&epochs, &config)
+    match detached(|| core_solve_wide_lane_fixed_rtk_arc(&epochs, &config))
         .map_err(|e| crate::solve_error_detail::rtk_wide_lane_fixed_arc_error(py, e))?
     {
         RtkWideLaneFixedArcSolution::Sequential(inner) => {

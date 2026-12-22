@@ -11,6 +11,7 @@ use sidereon_core::carrier_phase::SlipReason;
 use crate::ephemeris::PySp3;
 use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
+use crate::gil::PyErrExt;
 use crate::observables::{carrier_phase_error, PyCycleSlipOptions};
 use crate::ppp::{
     PppUnplacedObservationRow, PyPppEpoch, PyPppFloatConfig, PyPppFloatResidual,
@@ -34,14 +35,14 @@ fn detailed_error(
                 return exception;
             }
         }
-        let _ = exception.value(py).setattr("detail", detail);
+        let _ = exception.exception(py).setattr("detail", detail);
     }
     exception
 }
 
 fn attach_detail(py: Python<'_>, message: String, detail: &Bound<'_, PyDict>) -> PyErr {
     let exception = SolveError::new_err(message);
-    let _ = exception.value(py).setattr("detail", detail);
+    let _ = exception.exception(py).setattr("detail", detail);
     exception
 }
 

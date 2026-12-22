@@ -10,6 +10,7 @@
 //! here; the numbers are exactly what `sidereon-core` produces.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use numpy::PyArray1;
 use pyo3::exceptions::{PyDeprecationWarning, PyValueError};
@@ -36,6 +37,7 @@ use sidereon_core::quality::{
     DEFAULT_P_FA,
 };
 
+use crate::gil::{detached, detached_if, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::PyGnssSystem;
 use crate::observables::PyRaimWeights;
@@ -479,7 +481,7 @@ fn set_fde_unresolved_fields(
     excluded: Vec<String>,
     raim: PyRaimResult,
 ) -> PyResult<()> {
-    let value = err.value(py);
+    let value = err.exception(py);
     value.setattr("reason", reason)?;
     value.setattr("solution", Py::new(py, solution)?)?;
     value.setattr("excluded", excluded)?;
@@ -734,12 +736,14 @@ fn qc_fde(
     )?;
     fde_outcome(
         py,
-        fde_spp(
-            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-            &config.to_inputs(),
-            config.with_geodetic_flag(),
-            &options,
-        ),
+        detached(|| {
+            fde_spp(
+                &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
+                &config.to_inputs(),
+                config.with_geodetic_flag(),
+                &options,
+            )
+        }),
     )
 }
 
@@ -771,7 +775,7 @@ fn qc_fde(
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
     py: Python<'_>,
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     p_fa: f64,
     max_exclusions: Option<usize>,
@@ -799,14 +803,18 @@ fn qc_fde_broadcast(
         max_converged_residual_rms_m,
         validation,
     )?;
+    let store = Arc::clone(&broadcast.inner);
+    drop(broadcast);
     fde_outcome(
         py,
-        fde_spp(
-            &NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into()),
-            &config.to_inputs(),
-            config.with_geodetic_flag(),
-            &options,
-        ),
+        detached(|| {
+            fde_spp(
+                &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
+                &config.to_inputs(),
+                config.with_geodetic_flag(),
+                &options,
+            )
+        }),
     )
 }
 
@@ -837,7 +845,7 @@ fn qc_fde_broadcast(
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
     py: Python<'_>,
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     p_fa: f64,
     max_exclusions: Option<usize>,
@@ -1024,13 +1032,15 @@ fn solve_spp_robust_fde_impl(
 ) -> PyResult<PyFdeResult> {
     fde_outcome(
         py,
-        quality::spp_robust_fde_driver(
-            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-            &config.to_inputs(),
-            config.with_geodetic_flag(),
-            robust.inner(),
-            &options,
-        ),
+        detached(|| {
+            quality::spp_robust_fde_driver(
+                &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
+                &config.to_inputs(),
+                config.with_geodetic_flag(),
+                robust.inner(),
+                &options,
+            )
+        }),
     )
 }
 
@@ -2045,8 +2055,10 @@ fn observation_qc(
     let mut options = ObservationQcOptions::default();
     options.interval_override_s = interval_override_s;
     options.gap_factor = gap_factor;
-    let report = core_observation_qc_with_options(obs.inner(), options)
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    let report = detached_if(obs.is_long(), || {
+        core_observation_qc_with_options(obs.inner(), options)
+    })
+    .map_err(|err| PyValueError::new_err(err.to_string()))?;
     Ok(report.into())
 }
 

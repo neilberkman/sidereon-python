@@ -27,6 +27,7 @@ use sidereon_core::atmosphere::troposphere::{
 use sidereon_core::{Error as CoreError, FrameValueError, Wgs84Geodetic};
 
 use crate::exact_time::PyRtklibEpoch;
+use crate::gil::PyErrExt;
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const TT_MINUS_GPST_S: f64 = 51.184;
@@ -63,7 +64,7 @@ fn attach_typed_input_detail(
             if let Some(reason) = reason {
                 detail.set_item("reason", reason)?;
             }
-            error.value(py).setattr("detail", detail)?;
+            error.exception(py).setattr("detail", detail)?;
             Ok(())
         })();
         match result {

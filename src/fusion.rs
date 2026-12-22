@@ -49,6 +49,7 @@ use sidereon_core::inertial::{
 use sidereon_core::GnssSatelliteId;
 
 use crate::ephemeris::with_observable_source;
+use crate::gil::PyErrExt;
 use crate::marshal::{mat3_to_array, matrix3_from_array, FinitePolicy};
 use crate::np_array;
 
@@ -160,7 +161,7 @@ fn fusion_err(err: impl FusionBindingError) -> PyErr {
         if let Err(error) = result {
             return error;
         }
-        if let Err(error) = py_error.value(py).setattr("detail", detail) {
+        if let Err(error) = py_error.exception(py).setattr("detail", detail) {
             return error;
         }
         py_error
@@ -188,7 +189,7 @@ fn inertial_err(py: Python<'_>, err: CoreInertialError) -> PyErr {
     if let Some(reason) = reason {
         let _ = details.set_item("reason", reason);
     }
-    let value = exception.value(py);
+    let value = exception.exception(py);
     let _ = value.setattr("kind", kind);
     let _ = value.setattr("field", field);
     let _ = value.setattr("reason", reason);

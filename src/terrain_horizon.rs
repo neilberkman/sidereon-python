@@ -515,11 +515,11 @@ fn horizon_mask(
     let result = if let Ok(mmap) = terrain.downcast::<PyMmapTerrain>() {
         let mmap = mmap.try_borrow()?;
         let source = &mmap.inner;
-        py.allow_threads(|| core::horizon_mask(source, station.0, &core_options))
+        crate::gil::release(py, || core::horizon_mask(source, station.0, &core_options))
     } else if let Ok(dted) = terrain.downcast::<PyDtedTerrain>() {
         let mut dted = dted.try_borrow_mut()?;
         let source = &mut dted.inner;
-        py.allow_threads(|| core::horizon_mask(source, station.0, &core_options))
+        crate::gil::release(py, || core::horizon_mask(source, station.0, &core_options))
     } else {
         return Err(PyTypeError::new_err(
             "terrain must be MmapTerrain or DtedTerrain",

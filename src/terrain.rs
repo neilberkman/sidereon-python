@@ -17,6 +17,7 @@ use sidereon_core::terrain::{
 };
 use sidereon_core::Error as CoreError;
 
+use crate::gil::PyErrExt;
 use crate::{np_array, terrain_error_type};
 
 /// The variant name at the head of a derived `Debug` rendering, for the
@@ -54,7 +55,7 @@ pub(crate) fn terrain_error(
         Ok(detail) => detail,
         Err(e) => return e,
     };
-    let value = py_err.value(py);
+    let value = py_err.exception(py);
     if let Err(e) = value.setattr("detail", detail) {
         return e;
     }

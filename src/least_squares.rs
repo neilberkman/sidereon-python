@@ -441,18 +441,17 @@ fn least_squares(
         solve_model_with_host_and_options(&problem.kind, &problem.x0, host, &options)
     };
     let result = match backend {
-        "native" if extended => py
-            .allow_threads(|| solve(&NetlibNumerics))
-            .map_err(to_trf_err)?,
-        "lapack" if extended => py
-            .allow_threads(|| solve(&LapackSvd::from_env()))
-            .map_err(to_trf_err)?,
-        "native" => py
-            .allow_threads(|| solve_data_problem(&problem))
-            .map_err(to_trf_err)?,
-        "lapack" => py
-            .allow_threads(|| solve_data_problem_with(&problem, &LapackSvd::from_env()))
-            .map_err(to_trf_err)?,
+        "native" if extended => {
+            crate::gil::release(py, || solve(&NetlibNumerics)).map_err(to_trf_err)?
+        }
+        "lapack" if extended => {
+            crate::gil::release(py, || solve(&LapackSvd::from_env())).map_err(to_trf_err)?
+        }
+        "native" => crate::gil::release(py, || solve_data_problem(&problem)).map_err(to_trf_err)?,
+        "lapack" => crate::gil::release(py, || {
+            solve_data_problem_with(&problem, &LapackSvd::from_env())
+        })
+        .map_err(to_trf_err)?,
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown backend {other:?}; expected 'native' or 'lapack'"
@@ -525,18 +524,21 @@ fn least_squares_drop_one(
         || !matches!(options.diff_step, DiffStep::Default)
         || !matches!(options.diff_step_scaling, FiniteDiffScaling::Unscaled);
     let report = match backend {
-        "native" if extended => py
-            .allow_threads(|| drop_one_with_options(&problem, &NetlibNumerics, &options))
-            .map_err(to_trf_err)?,
-        "lapack" if extended => py
-            .allow_threads(|| drop_one_with_options(&problem, &LapackSvd::from_env(), &options))
-            .map_err(to_trf_err)?,
-        "native" => py
-            .allow_threads(|| solve_data_problem_drop_one(&problem))
-            .map_err(to_trf_err)?,
-        "lapack" => py
-            .allow_threads(|| solve_data_problem_drop_one_with(&problem, &LapackSvd::from_env()))
-            .map_err(to_trf_err)?,
+        "native" if extended => crate::gil::release(py, || {
+            drop_one_with_options(&problem, &NetlibNumerics, &options)
+        })
+        .map_err(to_trf_err)?,
+        "lapack" if extended => crate::gil::release(py, || {
+            drop_one_with_options(&problem, &LapackSvd::from_env(), &options)
+        })
+        .map_err(to_trf_err)?,
+        "native" => {
+            crate::gil::release(py, || solve_data_problem_drop_one(&problem)).map_err(to_trf_err)?
+        }
+        "lapack" => crate::gil::release(py, || {
+            solve_data_problem_drop_one_with(&problem, &LapackSvd::from_env())
+        })
+        .map_err(to_trf_err)?,
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown backend {other:?}; expected 'native' or 'lapack'"
@@ -760,9 +762,11 @@ fn lsq_linear_bvls(
     let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
     let mut options = BvlsOptions::new(tol, max_iter);
     options.start = start.map(|start| start.0.clone());
-    py.allow_threads(|| core_lsq_linear_bvls(&matrix, &rhs, m, n, &lower, &upper, &options))
-        .map(PyBvlsResult)
-        .map_err(linear_error)
+    crate::gil::release(py, || {
+        core_lsq_linear_bvls(&matrix, &rhs, m, n, &lower, &upper, &options)
+    })
+    .map(PyBvlsResult)
+    .map_err(linear_error)
 }
 
 /// Fit a linear model subject to nonnegative parameters.
@@ -779,7 +783,7 @@ fn nnls(
     let matrix = dense_rows(&a);
     let rhs = b.as_array().to_vec();
     let options = NnlsOptions::new(max_iter, start.map(|start| start.0.clone()));
-    py.allow_threads(|| nnls_with_options(&matrix, &rhs, m, n, &options))
+    crate::gil::release(py, || nnls_with_options(&matrix, &rhs, m, n, &options))
         .map(PyNnlsResult)
         .map_err(linear_error)
 }
@@ -913,7 +917,7 @@ fn solve_dense_qp(
     );
     let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
     let options = options.map_or_else(QpOptions::default, |options| options.0);
-    py.allow_threads(|| {
+    crate::gil::release(py, || {
         core_solve_dense_qp(
             &h,
             &c,

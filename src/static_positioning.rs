@@ -4,6 +4,8 @@
 //! then forwarded to [`sidereon_core::positioning::solve_static`]. The binding
 //! does no measurement modeling of its own.
 
+use std::sync::Arc;
+
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2};
 use pyo3::exceptions::PyTypeError;
@@ -18,6 +20,7 @@ use sidereon_core::positioning::{
 
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
+use crate::gil::detached;
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
@@ -106,14 +109,18 @@ fn vec_matrix_to_array<'py>(py: Python<'py>, rows: &[Vec<f64>]) -> Bound<'py, Py
     PyArray2::from_owned_array(py, array)
 }
 
-fn with_static_ephemeris_source<R>(
+/// Run `f` on the source with the GIL released.
+fn with_static_ephemeris_source<R: Send>(
     source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&dyn EphemerisSource) -> PyResult<R>,
+    f: impl FnOnce(&dyn EphemerisSource) -> R + Send,
 ) -> PyResult<R> {
     if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        f(&sp3.inner)
+        let sp3 = &sp3.inner;
+        Ok(detached(|| f(sp3)))
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&broadcast.inner)
+        let store = Arc::clone(&broadcast.inner);
+        drop(broadcast);
+        Ok(detached(|| f(&*store)))
     } else {
         Err(PyTypeError::new_err(
             "source must be Sp3 or BroadcastEphemeris",
@@ -618,8 +625,9 @@ fn solve_static(
         .unwrap_or_default();
     let inner = with_static_ephemeris_source(source, |source| {
         let source = NequickGArithmeticSource::new(source, nequick_g_arithmetic.into());
-        core_solve_static(&source, &epochs, options).map_err(crate::static_solve_err)
-    })?;
+        core_solve_static(&source, &epochs, options)
+    })?
+    .map_err(crate::static_solve_err)?;
     Ok(PyStaticSolution { inner })
 }
 

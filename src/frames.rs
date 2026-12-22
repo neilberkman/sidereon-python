@@ -46,6 +46,7 @@ use sidereon_core::astro::time::{GnssWeekTow, TimeScale, TimeScales};
 use sidereon_core::constants::{MICROSECONDS_PER_SECOND, SECONDS_PER_DAY};
 
 use crate::events::PyWgs84Geodetic;
+use crate::gil::PyErrExt;
 use crate::marshal::{
     mat3_to_array, rows3_from_array, rows3_to_array, time_scales_from_unix_micros, EmptyPolicy,
     FinitePolicy,
@@ -933,8 +934,8 @@ fn time_offset_err(py: Python<'_>, err: TimeOffsetError) -> PyErr {
         detail.set_item("kind", kind)?;
         detail.set_item("message", message)?;
         detail.set_item("scale", scale)?;
-        exc.value(py).setattr("code", code)?;
-        exc.value(py).setattr("detail", detail)?;
+        exc.exception(py).setattr("code", code)?;
+        exc.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match result {

@@ -23,6 +23,7 @@ use sidereon_core::signal::analysis::{
     MultipathOptions, SignalModulation, BETZ_L1_RECEIVER_BANDWIDTH_HZ, REFERENCE_CHIP_RATE_HZ,
 };
 
+use crate::gil::detached;
 use crate::np_array;
 
 fn analysis_err(err: impl std::fmt::Display) -> PyErr {
@@ -679,8 +680,9 @@ fn signal_multipath_error_envelope(
 ) -> PyResult<PyMultipathEnvelope> {
     let delay_chips = delay_chips
         .as_slice()
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
-    core_multipath_error_envelope(modulation.inner(), options.inner(), delay_chips)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?
+        .to_vec();
+    detached(|| core_multipath_error_envelope(modulation.inner(), options.inner(), &delay_chips))
         .map(Into::into)
         .map_err(analysis_err)
 }

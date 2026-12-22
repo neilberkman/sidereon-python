@@ -55,6 +55,7 @@ use sidereon_core::GnssSatelliteId;
 
 use crate::core_error_detail::attach_observables_error_detail;
 use crate::exact_time::PyExactEpoch;
+use crate::gil::{detached, PyErrExt};
 use crate::ionex::{PyIonex, PyIonexSlantPolicy, PyNequickGArithmetic};
 use crate::marshal::{
     aligned_f64_copy, fixed_array, mat3_to_array, option_py_or_default, rows3_from_array,
@@ -1992,7 +1993,7 @@ fn velocity_error(py: Python<'_>, error: VelocityError) -> PyErr {
         Ok(payload) => payload,
         Err(error) => return error,
     };
-    if let Err(error) = result.value(py).setattr("detail", payload) {
+    if let Err(error) = result.exception(py).setattr("detail", payload) {
         return error;
     }
     result
@@ -2044,7 +2045,7 @@ fn spp_solve_error(py: Python<'_>, error: sidereon_core::positioning::SppError) 
         Err(error) => return error,
     };
     let python_error = crate::SolveError::new_err(message);
-    if let Err(error) = python_error.value(py).setattr("detail", detail) {
+    if let Err(error) = python_error.exception(py).setattr("detail", detail) {
         return error;
     }
     python_error
@@ -2117,7 +2118,7 @@ fn solve_velocity_broadcast(
         VelocitySolveOptions::default,
     );
     let inner = velocity::solve(
-        &broadcast.inner,
+        &*broadcast.inner,
         &observations,
         receiver_ecef_m,
         t_rx_j2000_s,
@@ -2184,8 +2185,9 @@ fn solve_spp_with_doppler_velocity(
     let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {
         if let Some(inputs) = config.exact_inputs() {
-            let receiver = solve_with_exact_epoch(&source, &inputs, config.with_geodetic_flag())
-                .map_err(|error| spp_solve_error(py, error))?;
+            let receiver =
+                detached(|| solve_with_exact_epoch(&source, &inputs, config.with_geodetic_flag()))
+                    .map_err(|error| spp_solve_error(py, error))?;
             return Ok(PySppDopplerSolution {
                 receiver,
                 velocity: None,
@@ -2201,13 +2203,15 @@ fn solve_spp_with_doppler_velocity(
     let options = options.map_or_else(DopplerVelocityOptions::default, |options| {
         DopplerVelocityOptions::default().with_earth_rotation(options.earth_rotation.into())
     });
-    let result = core_solve_with_doppler_velocity(
-        &source,
-        &config.to_inputs(),
-        &observations,
-        config.with_geodetic_flag(),
-        options,
-    )
+    let result = detached(|| {
+        core_solve_with_doppler_velocity(
+            &source,
+            &config.to_inputs(),
+            &observations,
+            config.with_geodetic_flag(),
+            options,
+        )
+    })
     .map_err(|error| spp_solve_error(py, error))?;
     Ok(PySppDopplerSolution {
         receiver: result.receiver,
@@ -2379,7 +2383,7 @@ fn observe_broadcast(
     options.light_time = light_time;
     options.sagnac = sagnac;
     let inner = predict(
-        &broadcast.inner,
+        &*broadcast.inner,
         sat,
         receiver_ecef_m,
         t_rx_j2000_s,
@@ -2562,8 +2566,10 @@ fn predict_ranges_py(
     // The source, requests, and output buffer are all fully owned, so the
     // pure-Rust batch runs with the GIL released and reacquires it only to build
     // the Python result list. Releasing the GIL does not change results.
-    py.allow_threads(|| core_predict_ranges(source.as_source(), &requests, options, &mut out))
-        .map_err(observables_error)?;
+    crate::gil::release(py, || {
+        core_predict_ranges(source.as_source(), &requests, options, &mut out)
+    })
+    .map_err(observables_error)?;
 
     Ok(out.into_iter().map(PyRangePrediction::from).collect())
 }
@@ -2975,7 +2981,7 @@ fn with_sync_observable_source<R>(
     {
         f(&artifact.inner)
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&broadcast.inner)
+        f(&*broadcast.inner)
     } else if let Ok(sbas) =
         source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
     {
@@ -3186,7 +3192,7 @@ fn predict_batch_py(
     options.sagnac = sagnac;
     let results = with_sync_observable_source(py, source, |src| {
         Ok(if parallel {
-            py.allow_threads(|| core_predict_batch_parallel(src, &requests, options))
+            crate::gil::release(py, || core_predict_batch_parallel(src, &requests, options))
         } else {
             core_predict_batch(src, &requests, options)
         })
@@ -3240,7 +3246,9 @@ fn predict_batch_with_media_py(
     let results = with_sync_observable_source(py, source, |src| {
         with_media_options(py, prediction, troposphere, ionosphere, |options| {
             Ok(if parallel {
-                py.allow_threads(|| core_predict_batch_with_media_parallel(src, &requests, options))
+                crate::gil::release(py, || {
+                    core_predict_batch_with_media_parallel(src, &requests, options)
+                })
             } else {
                 core_predict_batch_with_media(src, &requests, options)
             })
@@ -3367,7 +3375,7 @@ fn acquire_py(
         |options| options.inner,
         AcquisitionOptions::default,
     );
-    signal::acquire(&samples, prn, options)
+    detached(|| signal::acquire(&samples, prn, options))
         .map(Into::into)
         .map_err(signal_error)
 }
@@ -3561,7 +3569,7 @@ fn typed_value_error(
             return error;
         }
         let error = PyValueError::new_err(message);
-        if let Err(error) = error.value(py).setattr("detail", payload) {
+        if let Err(error) = error.exception(py).setattr("detail", payload) {
             return error;
         }
         error

@@ -20,6 +20,7 @@ use crate::ephemeris::{parse_sat, PySp3};
 use crate::force_models::force_object;
 use crate::forces::PyDragParameters;
 use crate::geometry_quality::PyGeometryQuality;
+use crate::gil::{detached, PyErrExt};
 use crate::orbit_determination::PyOrbitResidualStats;
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
@@ -94,7 +95,7 @@ fn orbit_parameter_fit_error(error: core::OrbitParameterFitError) -> PyErr {
 
 fn propagation_source(py: Python<'_>, source: PropagationError) -> PyResult<Bound<'_, PyAny>> {
     crate::force_models::propagation_error(source)
-        .value(py)
+        .exception(py)
         .getattr("detail")
 }
 
@@ -214,7 +215,7 @@ fn orbit_fit_error(exception: PyErr, source: OrbitFitError) -> PyErr {
             detail.set_item(
                 "source",
                 crate::earth_orientation::frame_error(source)
-                    .value(detail.py())
+                    .exception(detail.py())
                     .getattr("detail")?,
             )
         }),
@@ -974,9 +975,11 @@ fn fit_inertial_orbit_parameters(
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
     let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
-    core::fit_inertial_orbit_parameters(&samples, satellite, initial_state, &options.inner)
-        .map(PyOrbitParameterFit)
-        .map_err(orbit_parameter_fit_error)
+    detached(|| {
+        core::fit_inertial_orbit_parameters(&samples, satellite, initial_state, &options.inner)
+    })
+    .map(PyOrbitParameterFit)
+    .map_err(orbit_parameter_fit_error)
 }
 
 /// Fit initial state and selected force parameters with an explicit UT1 coverage policy.
@@ -992,13 +995,15 @@ fn fit_inertial_orbit_parameters_with_validity(
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
     let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
-    core::fit_inertial_orbit_parameters_with_validity(
-        &samples,
-        satellite,
-        initial_state,
-        &options.inner,
-        mode.into(),
-    )
+    detached(|| {
+        core::fit_inertial_orbit_parameters_with_validity(
+            &samples,
+            satellite,
+            initial_state,
+            &options.inner,
+            mode.into(),
+        )
+    })
     .map(|result| {
         (
             PyOrbitParameterFit(result.value),
@@ -1020,13 +1025,15 @@ fn fit_sp3_ecef_orbit_parameters(
 ) -> PyResult<PyOrbitParameterFit> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    core::fit_sp3_ecef_orbit_parameters(
-        &product.inner,
-        satellite,
-        orientation_provider.0.as_ref(),
-        initial_state,
-        &options.inner,
-    )
+    detached(|| {
+        core::fit_sp3_ecef_orbit_parameters(
+            &product.inner,
+            satellite,
+            orientation_provider.0.as_ref(),
+            initial_state,
+            &options.inner,
+        )
+    })
     .map(PyOrbitParameterFit)
     .map_err(orbit_parameter_fit_error)
 }
@@ -1044,14 +1051,16 @@ fn fit_sp3_ecef_orbit_parameters_with_validity(
 ) -> PyResult<(PyOrbitParameterFit, Option<&'static str>)> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    core::fit_sp3_ecef_orbit_parameters_with_validity(
-        &product.inner,
-        satellite,
-        orientation_provider.0.as_ref(),
-        initial_state,
-        &options.inner,
-        mode.into(),
-    )
+    detached(|| {
+        core::fit_sp3_ecef_orbit_parameters_with_validity(
+            &product.inner,
+            satellite,
+            orientation_provider.0.as_ref(),
+            initial_state,
+            &options.inner,
+            mode.into(),
+        )
+    })
     .map(|result| {
         (
             PyOrbitParameterFit(result.value),
@@ -1073,12 +1082,14 @@ fn fit_inertial_orbit_parameters_with_formal_covariance(
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
     let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
-    core::fit_inertial_orbit_parameters_with_formal_covariance(
-        &samples,
-        satellite,
-        initial_state,
-        &options.inner,
-    )
+    detached(|| {
+        core::fit_inertial_orbit_parameters_with_formal_covariance(
+            &samples,
+            satellite,
+            initial_state,
+            &options.inner,
+        )
+    })
     .map(PyFormalOrbitParameterFit)
     .map_err(orbit_parameter_fit_error)
 }
@@ -1096,13 +1107,15 @@ fn fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
     let samples: Vec<_> = samples.into_iter().map(|sample| sample.0).collect();
-    core::fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
-        &samples,
-        satellite,
-        initial_state,
-        &options.inner,
-        mode.into(),
-    )
+    detached(|| {
+        core::fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
+            &samples,
+            satellite,
+            initial_state,
+            &options.inner,
+            mode.into(),
+        )
+    })
     .map(|result| {
         (
             PyFormalOrbitParameterFit(result.value),
@@ -1124,13 +1137,15 @@ fn fit_sp3_ecef_orbit_parameters_with_formal_covariance(
 ) -> PyResult<PyFormalOrbitParameterFit> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    core::fit_sp3_ecef_orbit_parameters_with_formal_covariance(
-        &product.inner,
-        satellite,
-        orientation_provider.0.as_ref(),
-        initial_state,
-        &options.inner,
-    )
+    detached(|| {
+        core::fit_sp3_ecef_orbit_parameters_with_formal_covariance(
+            &product.inner,
+            satellite,
+            orientation_provider.0.as_ref(),
+            initial_state,
+            &options.inner,
+        )
+    })
     .map(PyFormalOrbitParameterFit)
     .map_err(orbit_parameter_fit_error)
 }
@@ -1148,14 +1163,16 @@ fn fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
 ) -> PyResult<(PyFormalOrbitParameterFit, Option<&'static str>)> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    core::fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
-        &product.inner,
-        satellite,
-        orientation_provider.0.as_ref(),
-        initial_state,
-        &options.inner,
-        mode.into(),
-    )
+    detached(|| {
+        core::fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
+            &product.inner,
+            satellite,
+            orientation_provider.0.as_ref(),
+            initial_state,
+            &options.inner,
+            mode.into(),
+        )
+    })
     .map(|result| {
         (
             PyFormalOrbitParameterFit(result.value),

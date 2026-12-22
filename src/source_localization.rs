@@ -689,7 +689,7 @@ fn locate_source(
         .as_ref()
         .map(|options| options.borrow(py).inner.clone())
         .unwrap_or_default();
-    py.allow_threads(|| {
+    crate::gil::release(py, || {
         core_locate_source(&sensors, &arrival_times_s, propagation_speed_m_s, &options)
     })
     .map(Into::into)

@@ -714,13 +714,13 @@ fn propagate_covariance(
     let inner = if let Some(table) = space_weather_table {
         let source = table.borrow(py).source();
         let propagator = config.to_propagator().with_space_weather(source);
-        py.allow_threads(move || {
+        crate::gil::release(py, move || {
             propagator.propagate_covariance(initial_covariance, &epochs, &options)
         })
         .map_err(crate::to_solve_err)?
     } else {
         let propagator = config.to_propagator();
-        py.allow_threads(move || {
+        crate::gil::release(py, move || {
             propagator.propagate_covariance(initial_covariance, &epochs, &options)
         })
         .map_err(crate::to_solve_err)?

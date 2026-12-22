@@ -25,6 +25,7 @@ use sidereon_core::astro::time::{
 
 use crate::eop::PyResolvedTimeScales;
 use crate::frames::PyTimeScale;
+use crate::gil::PyErrExt;
 use crate::rinex_clock::PyClockInstant;
 
 create_exception!(
@@ -97,8 +98,8 @@ pub(crate) fn iso8601_error(py: Python<'_>, error: CoreIso8601Error) -> PyErr {
                 detail.set_item("kind", "unknown")?;
             }
         }
-        py_err.value(py).setattr("position", position)?;
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("position", position)?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match populated {
@@ -118,8 +119,8 @@ pub(crate) fn iso8601_invalid_precision_i64(py: Python<'_>, digits: i64) -> PyEr
         detail.set_item("digits", digits)?;
         detail.set_item("max", max)?;
         detail.set_item("message", &message)?;
-        py_err.value(py).setattr("position", py.None())?;
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("position", py.None())?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match populated {
@@ -192,7 +193,7 @@ pub(crate) fn ccsds_error(py: Python<'_>, error: CoreCcsdsError) -> PyErr {
                 detail.set_item("kind", "unknown")?;
             }
         }
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match populated {
@@ -217,7 +218,7 @@ fn ccsds_counter_out_of_range(
         detail.set_item("value", value)?;
         detail.set_item("max", max)?;
         detail.set_item("message", &message)?;
-        py_err.value(py).setattr("detail", detail)?;
+        py_err.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
     match populated {
