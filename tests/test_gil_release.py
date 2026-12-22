@@ -829,7 +829,10 @@ def shortest():
     times = []
     for _ in range(5):
         start = time.monotonic()
-        solves(1)
+        try:
+            s.parse_rinex_nav("x" * 200_000)  # long text, refused at once
+        except s.SidereonError:
+            pass
         times.append(time.monotonic() - start)
     return min(times)
 
