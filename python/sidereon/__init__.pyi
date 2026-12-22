@@ -6023,10 +6023,13 @@ class SppConfig:
 class NequickGArithmetic:
     """The arithmetic that evaluates NeQuick-G: `EXACT`, the default, or `FAST`.
 
-    `EXACT` is the exact value of the published equations, rounded once; a ray
-    takes 0.63 ms in the median. `FAST` is double arithmetic in a fifth of the
-    time, with errors of up to 1.1e-11 relative found, and of up to 7.0e-3 where
-    rounding decides a comparison of the equations the other way.
+    `EXACT` is the exact value of the published equations for the given inputs,
+    rounded once to the nearest double. One ray takes about 0.6 ms on an Apple M4
+    core. `FAST` is double arithmetic, about 0.1 ms per ray. In a million random
+    rays from the ground to navigation satellites the largest error found was
+    about 2e-12 relative and 3e-11 TECU. Rare special rays have larger errors, up
+    to 7e-3 relative and 0.5 TECU, where rounding makes the adaptive integration
+    choose other panels. These are the largest errors found, not bounds.
     """
 
     EXACT: NequickGArithmetic
