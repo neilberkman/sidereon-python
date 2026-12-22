@@ -1,11 +1,11 @@
 //! Kepler anomaly conversion binding.
 //!
-//! Two-body anomaly conversions and Kepler propagation are evaluated from the
-//! published equations and compared with Orekit and high-precision arithmetic.
+//! Two-body anomaly conversions and Kepler propagation return the double nearest
+//! to the exact value of the published equations.
 //!
 //! Accepted inputs, refused with `ValueError` outside: eccentricities up to
-//! `1e6`, angles up to `1e9` rad, open-orbit mean anomalies up to `1e24`,
-//! Barker anomalies up to `1e12` and hyperbolic anomalies up to `56`.
+//! `1e6`, angles up to `1e9` rad, open-orbit mean anomalies up to `1e60`,
+//! Barker anomalies up to `1e20` and hyperbolic anomalies up to `140`.
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -50,9 +50,10 @@ impl PyKeplerSolution {
 #[pyfunction]
 /// Solve Kepler's equation for eccentric anomaly in radians.
 ///
-/// The result includes the anomaly and iteration count. `iterations` is `0`
-/// for parabolic and exactly circular orbits. The eccentricity is at most `1e6`
-/// and the mean anomaly at most `1e9` rad for an ellipse and `1e24` for an open
+/// The anomaly is the double nearest to the exact solution. `iterations` is the
+/// count of iterations until convergence, `0` for parabolic and exactly circular
+/// orbits. The eccentricity is at most `1e6`
+/// and the mean anomaly at most `1e9` rad for an ellipse and `1e60` for an open
 /// orbit.
 fn solve_kepler(mean_anomaly_rad: f64, eccentricity: f64) -> PyResult<PyKeplerSolution> {
     core::solve_kepler(mean_anomaly_rad, eccentricity)
@@ -75,7 +76,7 @@ fn mean_to_eccentric(mean_anomaly_rad: f64, eccentricity: f64) -> PyResult<f64> 
 /// Convert eccentric anomaly to mean anomaly, in radians.
 ///
 /// The eccentricity is at most `1e6` and the anomaly at most `1e9` rad for an
-/// ellipse, `1e12` for a parabola and `56` for a hyperbola.
+/// ellipse, `1e20` for a parabola and `140` for a hyperbola.
 fn eccentric_to_mean(eccentric_anomaly_rad: f64, eccentricity: f64) -> PyResult<f64> {
     core::eccentric_to_mean(eccentric_anomaly_rad, eccentricity).map_err(to_anomaly_err)
 }
@@ -117,10 +118,12 @@ fn true_to_mean(true_anomaly_rad: f64, eccentricity: f64) -> PyResult<f64> {
 /// Propagate classical elements through a two-body Kepler step.
 ///
 /// `mu_km3_s2` is the gravitational parameter (`1e-9` to `1e15` km^3/s^2) and
-/// `dt_s` is the time step (zero, or `1e-9` to `1e15` s in magnitude). Lengths
-/// from `1e-9` to `1e15` km, eccentricities up to `1e6`, angles up to `1e9` rad
-/// and a swept elliptic mean anomaly up to `1e9` rad are accepted; other input
-/// raises `ValueError`.
+/// `dt_s` is the time step (zero, or `1e-9` to `1e15` s in magnitude). A
+/// semi-latus rectum from `1e-9` to `1e15` km, a semi-major axis from `1e-21` to
+/// `1e25` km in magnitude (any for a parabola), eccentricities up to `1e6`,
+/// angles up to `1e9` rad and a swept elliptic mean anomaly up to `1e9` rad are
+/// accepted; other input raises `ValueError`, as does a true anomaly at or beyond
+/// the asymptote of an open orbit.
 fn propagate_kepler(
     elements: &PyClassicalElements,
     mu_km3_s2: f64,

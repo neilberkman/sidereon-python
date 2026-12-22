@@ -119,7 +119,11 @@ impl PyClassicalElements {
         self.inner.p
     }
 
-    /// Semi-major axis `a` (km). `inf` for a parabolic orbit.
+    /// Semi-major axis `a` (km), negative for a hyperbola.
+    ///
+    /// `rv2coe` takes it from the orbital energy and returns `inf` only where that is
+    /// exactly zero. Elements built from `p` and `ecc` have `inf` for an eccentricity
+    /// within `1e-10` of 1.
     #[getter]
     fn a(&self) -> f64 {
         self.inner.a
@@ -219,7 +223,7 @@ fn rv2coe(
 /// gravitational parameter (`1e-9` to `1e15` km^3/s^2). The semi-latus rectum is
 /// `1e-9` to `1e15` km, the eccentricity at most `1e6` and each angle at most
 /// `1e9` rad. Raises `ValueError` on input outside these ranges and on a true
-/// anomaly at or beyond the asymptote of an open orbit.
+/// anomaly at or beyond the asymptote of a parabola or hyperbola.
 #[pyfunction]
 #[pyo3(signature = (elements, mu))]
 fn coe2rv<'py>(

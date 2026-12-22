@@ -189,7 +189,7 @@ V = np.array([0.0, 7.5, 1.0])
     [
         lambda: sidereon.solve_kepler(0.5, 2.0e6),
         lambda: sidereon.solve_kepler(2.0e9, 0.5),
-        lambda: sidereon.eccentric_to_mean(57.0, 1.5),
+        lambda: sidereon.eccentric_to_mean(141.0, 1.5),
         lambda: sidereon.true_to_eccentric(math.acos(-1.0 / 1.5) + 0.01, 1.5),
         lambda: sidereon.true_to_mean(math.pi, 1.0),
         lambda: sidereon.rv2coe(R * 1.0e12, V, MU),
