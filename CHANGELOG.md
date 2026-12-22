@@ -476,7 +476,8 @@ All notable changes to the Sidereon Python interface are documented here.
 - Two-body conversions accept some inputs that 4.6.0 refused:
   - `rv2coe`, `rv2eq`, `rv2mee`, and `mean_motion_from_state` accept positions
     from `1e-9` km, where the limit was `1e-8` km, and every angular momentum of
-    vectors that are not on one line, where it had to reach `1e-8` km^2/s.
+    position and velocity more than `1e-15` rad away from one line, where it had to
+    reach `1e-8` km^2/s.
   - `rv2eq` and `rv2mee` accept states for which 4.6.0 lost `a` or `raan` on the
     way. `rv2eq` accepts open orbits next to the asymptote.
   - `coe2mee` no longer reads `a`. `propagate_kepler` accepts circular and
@@ -495,8 +496,8 @@ All notable changes to the Sidereon Python interface are documented here.
     it, where `1 + ecc * cos(nu)` is below `5e-31`; 4.6.0 returned `nan`.
 - Pass searches refuse more than `1e8` sampling steps with "too many samples",
   where they could run without end: `Tle.find_passes`, `Tle.visibility_series`,
-  and `find_exact_passes` raise `SolveError`, `Constellation.passes` returns no
-  pass for the satellite, and the `*_detailed` forms report the error in the row
+  `find_exact_passes`, and `Constellation.exact_passes` raise `SolveError`,
+  `Constellation.passes` returns no pass for the satellite, and the `*_detailed` forms report the error in the row
   of the satellite. `Tle.find_passes` accepts searches below that limit that it
   refused before, such as 9 days in steps of 0.7 s.
 - `rv2eq`, `eq2rv`, `rv2mee`, `mee2rv`, `coe2eq`, `eq2coe`, `coe2mee`, and
@@ -621,7 +622,7 @@ All notable changes to the Sidereon Python interface are documented here.
   wrong score or an error there. All other scores are unchanged.
 - `sidereal_filter` refuses a period of more than `2^32` sample intervals, and one
   for whose phase bins the allocator refuses the memory, with `ValueError`, where
-  4.6.0 ended the process. Where the system grants more memory than it can provide,
+  4.6.0 raised `PanicException` or ended the process. Where the system grants more memory than it can provide,
   a long period below that limit can still end the process. The mean of samples
   whose sum is beyond the range of binary64 is the exact mean rounded once.
   `SiderealTemplateMethod.robust_mad` rejects outliers, and
@@ -636,10 +637,10 @@ All notable changes to the Sidereon Python interface are documented here.
   where the difference of their arguments is beyond the range, where 4.6.0 returned
   an infinite or NaN value.
 - `SbasIonoGrid.slant_delay_m` returns `None` for a delay beyond the range of
-  binary64, where 4.6.0 returned an infinite one. A delay or a variance within that
-  range is returned also where a squared frequency ratio or a sum is beyond it, such
-  as a zero delay at `4e-148` Hz, where 4.6.0 returned a NaN or infinite delay and no
-  variance.
+  binary64, where 4.6.0 returned an infinite one. A delay within that range is
+  returned also where a squared frequency ratio or a sum is beyond it, such as a zero
+  delay at `4e-148` Hz, where 4.6.0 returned a NaN or infinite delay. The new
+  `slant_variance_m2` and `slant_variance_do229_m2` do the same for the variance.
 - `spp_inputs_from_rinex_obs` and `solve_spp_from_rinex_obs` roll receive-time
   civil labels whose exact second rounds to `60.0` onto the start of the next
   minute instead of refusing them with `undefined_receive_time`.
