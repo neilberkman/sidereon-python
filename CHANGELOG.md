@@ -22,44 +22,131 @@ All notable changes to the Sidereon Python interface are documented here.
   `spp_inputs_from_rtcm_msm` assemble do not carry it: state it again in the
   call that solves them; otherwise the solve is exact.
 - Terrain horizon masks from DTED directories and mapped terrain stores, with
-  explicit unknown coverage, geoid gaps and direction verdicts.
-- Regional GTX, NOAA NGS and ISG geoid grids with interpolation options,
-  no-data results and frame-checked height conversion.
+  explicit unknown coverage, geoid gaps and direction verdicts: `horizon_mask`,
+  `HorizonStation`, `HorizonMaskOptions`, `HorizonEarthModel`,
+  `HorizonCoveragePolicy`, `HorizonMask`, `HorizonSector`, `HorizonSectorStatus`,
+  `HorizonLimitingPoint`, `HorizonVerdict`, `UnknownHorizonReason` and
+  `HorizonMaskError`.
+- Regional GTX, NOAA NGS and ISG geoid grids with interpolation options, no-data
+  results and frame-checked height conversion. `GeoidGrid` is now also built by
+  `from_proj_gtx`, `from_ngs_bin`, `from_isg`, `from_samples` and
+  `new_cell_centered` (`GeoidGridSpec`, `GridRowOrder`, `GridRegistration`,
+  `GeoidLengthUnit`). New lookups in degrees and radians:
+  `undulation_checked_deg`, `undulation_checked_rad`, `undulation_or_gap_deg`,
+  `undulation_or_gap_rad`, `undulation_biquadratic_deg`,
+  `undulation_biquadratic_rad`, `undulation_ngs_intg_deg`,
+  `undulation_ngs_intg_rad`, `orthometric_height_checked_deg`,
+  `orthometric_height_checked_rad`, `orthometric_height_or_gap_deg`,
+  `orthometric_height_or_gap_rad`, `ellipsoidal_height_checked_deg`,
+  `ellipsoidal_height_checked_rad`, `ellipsoidal_height_or_gap_deg` and
+  `ellipsoidal_height_or_gap_rad`, with `GeoidInterpolation` and
+  `GeoidLookupError`. The frame of a grid is a `GeoidReference` of
+  `GeoidReferenceFrame` and `GeoidVerticalDatum`: `reference`, `set_reference`,
+  `with_reference` and `check_frame_compatibility`. The grid describes itself by
+  `registration`, `n_lat`, `n_lon`, `lat_min_deg`, `lon_min_deg`, `dlat_deg`,
+  `dlon_deg`, `node_lat_min_deg`, `node_lat_max_deg`, `node_lon_min_deg`,
+  `node_lon_max_deg`, `sample_m`, `is_nodata`, `has_nodata` and `nodata_count`.
 - Configurable geodesic ellipsoids, polygons with holes and open polylines,
-  including tentative vertices and edges. Published ITRF2014 and ITRF2020
-  plate-motion models provide velocities and epoch transforms.
+  including tentative vertices and edges: `GeodesicEllipsoid`, `GeodesicPolygon`,
+  `GeodesicPolygonOptions`, `GeodesicPolygonResult`,
+  `GeodesicPolygonWithHolesResult`, `geodesic_polygon_area_perimeter`,
+  `geodesic_polygon_with_holes_area_perimeter` and `geodesic_polyline_length`.
+  Published ITRF2014 and ITRF2020 plate-motion models provide velocities and epoch
+  transforms: `PlateMotionModel`, `TectonicPlate`, `PlateRotationPole`,
+  `OriginRateBias`, `ITRF2014_PMM_POLES`, `ITRF2020_PMM_POLES`,
+  `ITRF2020_PMM_ORIGIN_RATE_BIAS`, `plate_motion_poles`, `plate_rotation_pole`,
+  `plate_motion_origin_rate_bias`, `plate_velocity`, `plate_velocity_enu`,
+  `plate_displacement`, `propagate_position_on_plate` and
+  `transform_between_epochs`.
 - Extended NMEA GNS, HDT, THS and ROT messages, VTG and GST writers, and
-  proprietary sentence passthrough.
-- SEM and YUMA GNSS almanacs and IGS ERP files, including evaluation,
-  convention metadata and zonal-tide restoration.
-- IERS EOP, USNO and leap-second readers with data catalog entries and
-  conversions into time tables and Earth-orientation providers.
+  proprietary sentence passthrough: `parse_nmea_message`, `parse_nmea_messages`,
+  `NmeaMessage`, `NmeaMessageLog`, `NmeaParseOptions`, `NmeaChecksumState`,
+  `NmeaGns`, `NmeaHdt`, `NmeaThs`, `NmeaRot`, `NmeaVtg`, `NmeaGst`,
+  `ProprietarySentence`, `write_gns`, `write_hdt`, `write_ths`, `write_rot`,
+  `write_vtg`, `write_gst` and `write_proprietary`.
+- SEM and YUMA GNSS almanacs (`GnssAlmanac`, `AlmanacFormat`, `AlmanacRecord`,
+  `AlmanacState`, `AlmanacParseOptions`, `AlmanacWriteOptions`, `AlmanacHealth`,
+  `GpsAlmanacHealth`, `QzssAlmanacHealth`, `AlmanacError`,
+  `resolve_week_rollover`) and IGS ERP files (`IgsErpFile`, `IgsErpHeader`,
+  `IgsErpRecord`, `ErpValue`, `ErpCorrelations`, `ErpNutationOffset`,
+  `ErpEvalOptions`, `ErpOutOfRangePolicy`, `ErpZonalTidePolicy`,
+  `ErpUt1Convention`, `ErpLodConvention`, `ErpError`), including evaluation,
+  convention metadata and zonal-tide restoration (`ZonalTideCorrection`,
+  `zonal_tide_ut1r_correction`, `zonal_tide_ut1s_correction`,
+  `lunisolar_fundamental_arguments`).
+- IERS EOP, USNO and leap-second readers (`parse_eop_14_c04`, `parse_eop_20_c04`,
+  `C04Table`, `C04Row`, `C04Series`, `C04ConversionOptions`, `parse_finals2000a`,
+  `parse_finals_iau1980`, `FinalsTable`, `FinalsRow`, `FinalsValueSource`,
+  `FinalsConversionOptions`, `EopFlag`, `CelestialPoleConvention`,
+  `MissingFieldPolicy`, `EopFileError`, `parse_leap_seconds_list`,
+  `parse_iers_leap_second_dat`, `parse_tai_utc_dat`, `LeapSecondFile`,
+  `LeapSecondFileEntry`, `LeapSecondFileFormat`, `LeapSecondExpirationStatus`)
+  with data catalog entries (`sidereon.data.EarthOrientationProduct`,
+  `sidereon.data.earth_orientation_filename`,
+  `sidereon.data.earth_orientation_archive_url`,
+  `sidereon.data.earth_orientation_cache_relpath`) and conversions into time
+  tables and Earth-orientation providers (`Ut1Entry`, `LeapSecondEntry`,
+  `PolarMotionSample`, `PolarMotionSeriesEarthOrientationProvider`,
+  `PropagationContext.with_polar_motion_provider`,
+  `Instant.time_scales_with_tables`,
+  `Iers2010EarthOrientationProvider.new_with_leap_seconds`,
+  `Iau2006Rotation.from_utc_with_leap_seconds`,
+  `Iau2006Rotation.interpolate_eop_utc`,
+  `Iau2006Rotation.interpolate_eop_utc_with_leap_seconds`).
 - Split TT and TDB Julian dates for eclipse maxima, Moon phases and seasons
   (`seasons_jd`, `moon_phases_jd`, `moon_phase_deg_jd` and
-  `lunar_solar_eclipses_jd`). Without a kernel they take dates within two
-  centuries of J2000.0 and raise `ValueError` for others.
-- Serial and parallel whole-catalog TCA screening with named satellite
-  errors and per-stage counts.
-- Broadcast record selection policy, known navigation transmission times,
-  BeiDou signal selection and group delays, raw SPP placement codes,
-  Doppler Earth-rotation conventions and SBAS ionosphere variance models.
-- LAMBDA iteration limits, optional hydrostatic troposphere in relative
-  positioning and published Eckstein–Hechler terms.
-- Bounded-variable and nonnegative linear least squares with starting points,
-  dense quadratic programming, nonlinear trust-region and finite-difference
-  options, and standard meteorology through `Met.standard`. `lsq_linear_bvls`,
-  `nnls`, and `solve_dense_qp` return the results of the exact minimizer for the
-  given doubles, each rounded once. Dependent columns give the minimizer of least
-  norm, multipliers that are not unique have the least norm, and a `start` changes
-  the work and not the result, except where `max_iter` or the limit of work ends a
+  `lunar_solar_eclipses_jd`, with `AlmanacTimeScale`, `SeasonEventJd`,
+  `MoonPhaseEventJd` and `EclipseEventJd`), and a constructor
+  `JulianDate(whole, fraction)`. Without a kernel the four functions take dates
+  within two centuries of J2000.0 and raise `ValueError` for others.
+- Serial and parallel whole-catalog TCA screening with named satellite errors and
+  per-stage counts: `screen_tca_catalog_serial`, `screen_tca_catalog_parallel`,
+  `TcaCatalogEntry`, `TcaCatalogScreeningOptions`, `TcaCatalogScreeningReport`,
+  `TcaCatalogHit`, `TcaCatalogSatelliteError`, `TcaCatalogStageCounts` and
+  `DEFAULT_CATALOG_GRID_MEMORY_BYTES`.
+- Broadcast record selection policy (`BroadcastSelectionPolicy`,
+  `BroadcastEphemeris.selection_policy`,
+  `BroadcastEphemeris.set_selection_policy`), known navigation transmission times
+  (`known_message_frame_time_s` on `GlonassRecord` and `SbasRecord`), BeiDou
+  signal selection and group delays (`BroadcastEphemeris.set_beidou_spp_signals`,
+  `BroadcastEphemeris.beidou_ionosphere_free_code_at`,
+  `BroadcastGroupDelays.beidou_ionosphere_free_code_m`,
+  `BroadcastGroupDelays.beidou_ionosphere_free_delay_m`), raw SPP placement codes
+  (`SppPlacementOptions`), Doppler Earth-rotation conventions
+  (`DopplerEarthRotation` and `DopplerVelocityOptions`, the new `options` of
+  `solve_spp_with_doppler_velocity`) and SBAS ionosphere variance models
+  (`SbasIonoVarianceModel`, `SbasIonoGrid.variance_model`,
+  `SbasIonoGrid.set_variance_model`, `SbasIonoGrid.with_variance_model`).
+- SBAS navigation records and the system time offset and Earth orientation
+  messages of RINEX 4 navigation files: `parse_rinex_nav_frames`,
+  `RinexNavFrames`, `SbasRecord`, `SystemTimeOffset`, `RinexNavEarthOrientation`
+  and `BroadcastEphemeris.sbas_records`.
+- LAMBDA iteration limits (`lambda_ils_search_with_options`,
+  `LambdaSearchOptions`, `LambdaSearchLimitError`,
+  `MAX_LAMBDA_SEARCH_ITERATIONS`), optional hydrostatic troposphere in relative
+  positioning (keyword and getter `hydrostatic_troposphere` of `RelposOptions`)
+  and published Eckstein–Hechler terms (`EcksteinHechlerTerms`,
+  `eckstein_hechler_mean_elements_with_terms`,
+  `eckstein_hechler_osculating_elements_with_terms`, and `terms` on
+  `EcksteinHechlerPropagator` and `EcksteinHechlerPropagator.from_mean_elements`).
+- Bounded-variable and nonnegative linear least squares with starting points
+  (`lsq_linear_bvls`, `nnls`, `LeastSquaresStart`, `BvlsResult`, `NnlsResult`),
+  dense quadratic programming (`solve_dense_qp`, `QpConstraint`, `QpOptions`,
+  `QpResult`), nonlinear trust-region and finite-difference options
+  (`TrustRegionSubproblem`, `DiffStep`, `FiniteDiffScaling`), and standard
+  meteorology through `Met.standard`. `lsq_linear_bvls`, `nnls`, and
+  `solve_dense_qp` return the results of the exact minimizer for the given
+  doubles, each rounded once. Dependent columns give the minimizer of least norm,
+  multipliers that are not unique have the least norm, and a `start` changes the
+  work and not the result, except where `max_iter` or the limit of work ends a
   solve. `solve_dense_qp` decides infeasible, unbounded and nonconvex problems
   exactly. If the constraints have no common point, often by rounding as with
-  `x = 0.1`, `y = 0.2` and `x + y = 0.3`, all equalities and inequalities are relaxed
-  by `QpOptions.tolerance`, bounds stay as they are, and the result has the `status`
-  `"relaxed"`. Fits of `least_squares` with a `subproblem`, `diff_step` or
-  `diff_step_scaling` other than the default return finite numbers only and raise
-  `SolveError` for a cost out of range; the default options report it as `inf`, as
-  before.
+  `x = 0.1`, `y = 0.2` and `x + y = 0.3`, all equalities and inequalities are
+  relaxed by `QpOptions.tolerance`, bounds stay as they are, and the result has
+  the `status` `"relaxed"`. Fits of `least_squares` with a `subproblem`,
+  `diff_step` or `diff_step_scaling` other than the default return finite numbers
+  only and raise `SolveError` for a cost out of range; the default options report
+  it as `inf`, as before.
 - Full-precision satellite pass search (`ExactSatellitePass`, `ExactFleetPass`,
   `Tle.find_exact_passes`, `Tle.find_exact_passes_with_validity`,
   `VisibilitySeries.exact_passes`, `Constellation.exact_passes`,
@@ -87,8 +174,8 @@ All notable changes to the Sidereon Python interface are documented here.
   `tca_collision_probability`.
 - Time format codecs and split-TT scale resolution: ISO 8601 / RFC 3339 parsing
   and formatting (`Iso8601DateTime`, `Iso8601Options`, `Iso8601FormatOptions`,
-  `Iso8601DateFormat`, `Iso8601Separator`, `Iso8601UtcSuffix`,
-  `Iso8601Precision`, `Iso8601Error` with byte `position` and `detail`,
+  `Iso8601DateFormat`, `Iso8601Separator`, `Iso8601UtcSuffix`, `Iso8601Precision`,
+  `Iso8601Error` with byte `position` and `detail`,
   `ISO8601_GUARANTEED_FRACTIONAL_DIGITS`,
   `ISO8601_LEAP_SECOND_GUARANTEED_FRACTIONAL_DIGITS`,
   `ISO8601_MAX_FIXED_FRACTIONAL_DIGITS`, `ClockInstant.parse_iso8601`,
@@ -97,19 +184,23 @@ All notable changes to the Sidereon Python interface are documented here.
   `ClockInstant.to_iso8601_with_options`), scale-dependent GPS coordinates and
   split Modified Julian Dates (`GpsCoordSeconds`, `GpsCoordDays`,
   `ModifiedJulianDateSplit`, `GPS_EPOCH_JD`, `GPS_EPOCH_MJD`, `GPS_EPOCH_JDN`,
-  and corresponding `ClockInstant` methods), CCSDS 301.0-B-4 Day Segmented and
-  Unsegmented codecs (`CdsEpoch`, `CdsDayWidth`, `CdsSubmillisResolution`,
-  `CdsSubmillis`, `CcsdsCdsPField`, `CcsdsCdsTime`, `CucEpoch`,
-  `CcsdsCucPField`, `CcsdsCucTime`, `CcsdsTimeError`, `CCSDS_EPOCH_MJD`,
-  `CCSDS_EPOCH_JD`, `CCSDS_AGENCY_1950_EPOCH_MJD`, `decode_ccsds_cds`,
-  `encode_ccsds_cds`, `decode_ccsds_cuc`, `encode_ccsds_cuc`, and
-  `ClockInstant` conversions), and split Terrestrial Time resolution
-  (`ResolvedTimeScales.from_tt_split`,
+  `ClockInstant.from_gps_coord_days`, `ClockInstant.from_gps_coord_seconds`,
+  `ClockInstant.from_gps_coord_seconds_split`, `ClockInstant.gps_coord_days`,
+  `ClockInstant.gps_coord_seconds`, `ClockInstant.gps_coord_seconds_split`,
+  `ClockInstant.from_mjd_split`, `ClockInstant.mjd_split`), CCSDS 301.0-B-4 Day
+  Segmented and Unsegmented codecs (`CdsEpoch`, `CdsDayWidth`,
+  `CdsSubmillisResolution`, `CdsSubmillis`, `CcsdsCdsPField`, `CcsdsCdsTime`,
+  `CucEpoch`, `CcsdsCucPField`, `CcsdsCucTime`, `CcsdsTimeError`,
+  `CCSDS_EPOCH_MJD`, `CCSDS_EPOCH_JD`, `CCSDS_AGENCY_1950_EPOCH_MJD`,
+  `decode_ccsds_cds`, `encode_ccsds_cds`, `decode_ccsds_cuc`, `encode_ccsds_cuc`,
+  `ClockInstant.from_ccsds_cds`, `ClockInstant.to_ccsds_cds`,
+  `ClockInstant.from_ccsds_cuc`, `ClockInstant.to_ccsds_cuc`), and split
+  Terrestrial Time resolution (`ResolvedTimeScales.from_tt_split`,
   `ResolvedTimeScales.from_tt_split_validated`, `time_scales_from_tt_split`,
   `time_scales_from_tt_split_validated`, plus `jd_whole`, `tt_fraction`,
   `ut1_fraction`, `tdb_fraction`, `jd_tt`, `jd_ut1`, `jd_tdb`, `jd_tcg`,
-  `tcg_fraction`, `jd_tcb`, `tcb_fraction`, `ut1_degraded`, and
-  `gmst_radians` on `ResolvedTimeScales`).
+  `tcg_fraction`, `jd_tcb`, `tcb_fraction`, `ut1_degraded`, and `gmst_radians` on
+  `ResolvedTimeScales`).
 - Multi-source batch observable prediction and optional media delays
   (`predict_with_media`, `predict_batch`, `predict_batch_with_media`,
   `ObservableTroposphereCorrection`, `ObservableIonosphereCorrection`,
@@ -515,9 +606,10 @@ All notable changes to the Sidereon Python interface are documented here.
 - Pass searches refuse more than `1e8` sampling steps with "too many samples",
   where they could run without end: `Tle.find_passes`, `Tle.visibility_series`,
   `find_exact_passes`, and `Constellation.exact_passes` raise `SolveError`,
-  `Constellation.passes` returns no pass for the satellite, and the `*_detailed` forms report the error in the row
-  of the satellite. `Tle.find_passes` accepts searches below that limit that it
-  refused before, such as 9 days in steps of 0.7 s.
+  `Constellation.passes` returns no pass for the satellite, and the `*_detailed`
+  forms report the error in the row of the satellite. `Tle.find_passes` accepts
+  searches below that limit that it refused before, such as 9 days in steps of 0.7
+  s.
 - `rv2eq`, `eq2rv`, `rv2mee`, `mee2rv`, `coe2eq`, `eq2coe`, `coe2mee`, and
   `mee2coe` keep their digits at large longitudes and on near-circular,
   near-parabolic, and hyperbolic orbits. On realistic orbits `rv2eq` and
@@ -640,14 +732,14 @@ All notable changes to the Sidereon Python interface are documented here.
   wrong score or an error there. All other scores are unchanged.
 - `sidereal_filter` refuses a period of more than `2^32` sample intervals, and one
   for whose phase bins the allocator refuses the memory, with `ValueError`, where
-  4.6.0 raised `PanicException` or ended the process. Where the system grants more memory than it can provide,
-  a long period below that limit can still end the process. The mean of samples
-  whose sum is beyond the range of binary64 is the exact mean rounded once.
-  `SiderealTemplateMethod.robust_mad` rejects outliers, and
-  `SiderealTemplateMethod.ewma` forms its template, also where a difference of two
-  samples is beyond that range. A series with a filtered sample beyond it is refused.
-  4.6.0 returned infinite, NaN or, with `robust_mad`, wrong finite values in such
-  cases.
+  4.6.0 raised `PanicException` or ended the process. Where the system grants more
+  memory than it can provide, a long period below that limit can still end the
+  process. The mean of samples whose sum is beyond the range of binary64 is the
+  exact mean rounded once. `SiderealTemplateMethod.robust_mad` rejects outliers,
+  and `SiderealTemplateMethod.ewma` forms its template, also where a difference of
+  two samples is beyond that range. A series with a filtered sample beyond it is
+  refused. 4.6.0 returned infinite, NaN or, with `robust_mad`, wrong finite values
+  in such cases.
 - `mad_spread` gives the spread of samples of about `1e307` and more also where a sum
   or a deviation is beyond the range of binary64, and refuses a spread that is itself
   beyond it with `PrimitiveError`, where 4.6.0 could return infinity.
