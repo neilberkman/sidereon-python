@@ -942,22 +942,17 @@ for count in (1, 2):
 """
 )
 
-# Python ignores what a signal raises in a hook written in Python. Here one runs right
-# after the wait and one right after the fork, so a signal that is left over is lost.
-INTERRUPTS_AT_ANY_TIME_OF_A_FORK = """
-import os, random, signal, sys, threading, time, warnings
+# Python ignores what a signal raises in a hook written in Python, so a signal that is
+# still pending in one is lost. The hooks written in C handle no signal.
+LATE_INTERRUPTS = """
+import functools, os, signal, sys, threading, time, warnings
 
 def hook():
-    pass
+    for _ in range(100_000):
+        pass
 
-os.register_at_fork(before=hook)
-import sidereon as s
-os.register_at_fork(after_in_parent=hook)
-
-# Its hook would run between the fork and that of sidereon.
-assert "logging" not in sys.modules
-warnings.simplefilter("ignore")
-text = "x\\n" * 130_000  # refused after about 3 ms
+def start_timer(delay):
+    return functools.partial(signal.setitimer, signal.ITIMER_REAL, delay)
 
 class Alarm(Exception):
     pass
@@ -965,32 +960,87 @@ class Alarm(Exception):
 def alarm(*_):
     raise Alarm
 
-def parse():
-    while True:
-        try:
-            s.parse_rinex_nav(text)
-        except s.SidereonError:
-            pass
-
-signal.signal(signal.SIGALRM, alarm)
-threading.Thread(target=parse, daemon=True).start()
-lost = 0
-for _ in range(200):
+def fork():
     try:
-        signal.setitimer(signal.ITIMER_REAL, random.uniform(0.001, 0.012))
-        end = time.monotonic() + 0.5
-        while time.monotonic() < end:
-            child = os.fork()
-            if child == 0:
-                os._exit(0)
-            os.waitpid(child, 0)
-        lost += 1
+        if os.fork() == 0:
+            os._exit(0)
+        time.sleep(1)
+        return "lost"
     except Alarm:
-        pass
-print("lost", lost, flush=True)
-# The hooks themselves take a small part of the time.
-os._exit(lost > 15)
+        return "raised"
+
+warnings.simplefilter("ignore")
+signal.signal(signal.SIGALRM, alarm)
 """
+
+# The hooks before a fork run in the reverse order: that of sidereon, the timer, `sum`.
+INTERRUPT_IN_THE_FORK_ITSELF = (
+    LATE_INTERRUPTS
+    + """
+os.register_at_fork(before=functools.partial(sum, range(2_000_000)))
+os.register_at_fork(before=start_timer(0.001))
+import sidereon
+os.register_at_fork(after_in_parent=hook)
+
+results = [fork() for _ in range(20)]
+assert results == ["raised"] * 20, results
+"""
+)
+
+# The hooks before a fork: `free.release`, that of sidereon, `hook`. The other thread
+# gets the GIL in a pause of the wait, in which it sends the signal and ends the last
+# call. That call reads the marker of a cache entry from a pipe.
+INTERRUPT_IN_THE_LAST_PAUSE = (
+    LATE_INTERRUPTS
+    + """
+import datetime, pathlib, tempfile
+
+os.register_at_fork(before=hook)
+import sidereon
+from sidereon import data, distribution, exact_cache
+
+identity = distribution.identity(data.mgex_sp3("cod", datetime.date(2026, 7, 12)))
+free = threading.Lock()
+free.acquire()
+os.register_at_fork(before=free.release)
+sys.setswitchinterval(10)
+
+def call(path):
+    try:
+        with exact_cache.open_single_flight(
+            path, identity, distribution.DistributionSource.IN_MEMORY
+        ):
+            pass
+    except OSError:
+        # The marker is empty.
+        pass
+
+def interrupt(pipe):
+    free.acquire()
+    os.kill(os.getpid(), signal.SIGALRM)
+    os.close(pipe)
+
+results = []
+with tempfile.TemporaryDirectory() as folder:
+    for count in range(20):
+        path = pathlib.Path(folder, str(count), identity.official_filename)
+        marker = path.parent / exact_cache.CONTROL_DIRECTORY / "current.json"
+        marker.parent.mkdir(parents=True)
+        os.mkfifo(marker)
+        reader = threading.Thread(target=call, args=(path,))
+        reader.start()
+        # Returns when the call reads.
+        pipe = os.open(marker, os.O_WRONLY)
+        marker.unlink()
+        marker.touch()
+        thread = threading.Thread(target=interrupt, args=(pipe,))
+        thread.start()
+        results.append(fork())
+        thread.join()
+        reader.join()
+assert results == ["raised"] * 20, results
+"""
+)
 
 FORK_IN_C_THEN_FORK = (
     LONG_CALL
@@ -1029,7 +1079,7 @@ PROGRAMS = {
 }
 
 
-def run_program(program, ignored=False):
+def run_program(program):
     path = os.pathsep.join([str(Path(__file__).parent), *filter(None, sys.path)])
     done = subprocess.run(
         [sys.executable, "-c", textwrap.dedent(program)],
@@ -1039,12 +1089,17 @@ def run_program(program, ignored=False):
         timeout=120,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert ignored or "Exception ignored" not in done.stderr
+    assert "Exception ignored" not in done.stderr
 
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
-def test_exceptions_of_signal_handlers_are_not_lost_during_a_fork():
-    run_program(INTERRUPTS_AT_ANY_TIME_OF_A_FORK, ignored=True)
+@pytest.mark.parametrize(
+    "program",
+    [INTERRUPT_IN_THE_FORK_ITSELF, INTERRUPT_IN_THE_LAST_PAUSE],
+    ids=["in_the_fork_itself", "in_the_last_pause"],
+)
+def test_late_interrupts_of_a_fork_are_raised(program):
+    run_program(program)
 
 
 @pytest.mark.parametrize("name", PROGRAMS)
