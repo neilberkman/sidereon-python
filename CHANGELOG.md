@@ -597,6 +597,19 @@ All notable changes to the Sidereon Python interface are documented here.
 - `closed_form_initial_guess` and `locate_source` scale ToA/TDOA residual sums
   by a power of two when `sse / count` is not normal and compute overflow-safe
   scaled travel times for extreme sensor coordinates.
+- `locate_source` refuses a solution whose cost, optimality, condition number, or
+  GDOP is beyond the range of binary64 with `SourceLocalizationError`.
+- `periodicity_strength` and `periodicity_strength_with_sample_interval` take
+  memory only for the phase bins that hold samples. 4.6.0 allocated every bin of a
+  period, so a period of very many sample intervals raised `PanicException` or
+  ended the process.
+- `sidereal_filter` refuses a period of more than `2^32` sample intervals, or with
+  more phase bins than memory can be allocated for, with `ValueError`, where 4.6.0
+  ended the process. It takes the mean of samples whose sum is beyond the range of
+  binary64, and refuses a series with a filtered sample beyond it, where 4.6.0
+  returned an infinite or NaN value.
+- `SbasIonoGrid.slant_delay_m` returns `None` for a delay beyond the range of
+  binary64, where 4.6.0 returned an infinite one.
 - `spp_inputs_from_rinex_obs` and `solve_spp_from_rinex_obs` roll receive-time
   civil labels whose exact second rounds to `60.0` onto the start of the next
   minute instead of refusing them with `undefined_receive_time`.

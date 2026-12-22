@@ -671,6 +671,9 @@ impl PySourceCrlb {
 /// Sensor and source positions are in a caller-chosen 2D or 3D Cartesian frame,
 /// metres. Arrival times and origin time are seconds. The call-level
 /// propagation speed is metres per second.
+///
+/// A solution whose cost or another result is beyond the range of binary64, such as
+/// residuals above about `1e154` s, raises `SourceLocalizationError`.
 #[pyfunction]
 #[pyo3(signature = (sensors, arrival_times_s, propagation_speed_m_s, options=None))]
 fn locate_source(
