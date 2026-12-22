@@ -541,6 +541,8 @@ def test_sbas_variance_model_defaults_and_override():
             assert bits(result) == bits(expected)
         tested += 1
     assert tested > 0
+    assert grid.slant_delay_m(*args) > 0.0
+    assert grid.slant_delay_m(*args[:-1], 1e-160) is None
 
 
 def test_lambda_limit_and_hydrostatic_option():
@@ -2457,3 +2459,38 @@ def test_araim_refuses_satellites_at_one_elevation():
     assert not detailed.result.fault_modes[index].monitorable
     assert not detailed.result.available
     assert detailed.result.hpl_m == detailed.result.vpl_m == math.inf
+
+
+def test_results_beyond_binary64_are_refused():
+    sensors = [
+        sidereon.Sensor(np.array(position))
+        for position in ([0.0, 0.0], [1000.0, 0.0], [0.0, 800.0], [900.0, 900.0])
+    ]
+    times = np.array([5.167613720075248, 180.0, 1e155, 6.580201435230742])
+    options = sidereon.SourceLocateOptions(
+        timing_sigma_s=0.001, mode=sidereon.SourceSolveMode.tdoa(0)
+    )
+    with pytest.raises(sidereon.SourceLocalizationError, match="cost"):
+        sidereon.locate_source(sensors, times, 1e-160, options)
+
+    # 1e18 phase bins, five of them with a sample.
+    series = np.array([0.5, -1.0, 2.0, 0.25, 1.0])
+    assert sidereon.periodicity_strength_with_sample_interval(
+        series, np.array([1e9]), 1e-9
+    ) == [(1e9, 0.0)]
+    with pytest.raises(ValueError, match="too many phase bins"):
+        sidereon.sidereal_filter(
+            series, 1e9, sidereon.SiderealFilterOptions(sample_interval_s=1e-9)
+        )
+
+    options = sidereon.SiderealFilterOptions(
+        sample_interval_s=1.0,
+        prior_periods=2,
+        min_coverage=1,
+        template_method=sidereon.SiderealTemplateMethod.mean(),
+    )
+    # The sum of two samples is beyond binary64, their mean is not.
+    out = sidereon.sidereal_filter(np.full(3, 1.5e308), 1.0, options)
+    assert out.filtered.tolist() == [1.5e308, 0.0, 0.0]
+    with pytest.raises(ValueError, match="filtered samples must be finite"):
+        sidereon.sidereal_filter(np.array([1.5e308, -1.5e308]), 1.0, options)
