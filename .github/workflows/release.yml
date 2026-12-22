@@ -184,6 +184,17 @@ jobs:
             cmp "$RUNNER_TEMP/sdist-$(basename "$source")" \
               "third_party_source/sidereon-core/$source"
           done
+      # Another linker, such as zig, brings its own unwinder, with which a daemon
+      # thread that ends at interpreter exit crashes the process.
+      - name: Verify that the Linux wheels use the system unwinder
+        shell: bash
+        run: |
+          wheels=(dist/*manylinux*.whl)
+          test "${#wheels[@]}" -eq 2
+          for wheel in "${wheels[@]}"; do
+            unzip -p "$wheel" 'sidereon/_sidereon*.so' >"$RUNNER_TEMP/extension.so"
+            readelf -d "$RUNNER_TEMP/extension.so" | grep -F 'libgcc_s.so.1'
+          done
       - name: Smoke-test installed x86_64 Linux wheel
         shell: bash
         run: |
