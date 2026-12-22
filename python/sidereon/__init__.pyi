@@ -10069,7 +10069,15 @@ def solve_spp(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SppSolution: ...
+) -> SppSolution:
+    """Run single-point positioning.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def solve_spp_exact(
     sp3: Sp3,
     config: SppConfig,
@@ -10083,7 +10091,15 @@ def solve_spp_exact(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SppSolution: ...
+) -> SppSolution:
+    """Run single-point positioning at an exact receive epoch.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def spp_residual_rms_m(residuals_m: Sequence[float]) -> float: ...
 def solve_spp_batch(
     sp3: Sp3,
@@ -10098,7 +10114,15 @@ def solve_spp_batch(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> list[SppSolution]: ...
+) -> list[SppSolution]:
+    """Solve a batch of independent epochs.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless a config corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def solve_spp_batch_exact(
     sp3: Sp3,
     configs: Sequence[SppConfig],
@@ -10112,7 +10136,15 @@ def solve_spp_batch_exact(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> list[SppSolution]: ...
+) -> list[SppSolution]:
+    """Solve a batch of independent epochs, each at its exact receive epoch.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless a config corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def rinex_spp_receive_time_scale(
     source: Sp3 | BroadcastEphemeris,
     *,
@@ -10148,14 +10180,29 @@ def solve_spp_from_rinex_obs(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> list[RinexSppEpochSolution]: ...
+) -> list[RinexSppEpochSolution]:
+    """Assemble RINEX observation epochs and solve each of them.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `options` select
+    `GalileoIonosphereModel.NEQUICK_G`.
+    """
+
 def solve_static(
     source: Sp3 | BroadcastEphemeris,
     epochs: Sequence[StaticEpoch],
     options: StaticSolveOptions | None = ...,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> StaticSolution: ...
+) -> StaticSolution:
+    """Solve one static receiver position from several pseudorange epochs.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless the config of an epoch corrects the
+    ionosphere of Galileo satellites with `galileo_nequick` coefficients and has
+    no `sbas_iono` grid.
+    """
+
 def solve_rtk_float(
     config: RtkFloatConfig,
 ) -> RtkFloatSolution: ...
@@ -12871,7 +12918,15 @@ def solve_spp_with_doppler_velocity(
     *,
     options: DopplerVelocityOptions | None = None,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SppDopplerSolution: ...
+) -> SppDopplerSolution:
+    """Solve the position and attach the Doppler velocity when its rows are usable.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def ca_code(prn: int) -> npt.NDArray[np.int8]: ...
 def ca_chip(prn: int, index: int) -> int: ...
 def autocorrelation(code: Sequence[int] | bytes) -> npt.NDArray[np.int32]: ...
@@ -13426,6 +13481,11 @@ def qc_fde(
     `max_exclusion_rms_m` (default 100 m). `max_exclusions` (default 1, RTKLIB's
     single exclusion) bounds the exclusions. Raises `FdeFaultUnresolvedError`
     when a fault remains when the loop stops.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
     """
     ...
 
@@ -13445,7 +13505,15 @@ def qc_fde_broadcast(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> FdeResult: ...
+) -> FdeResult:
+    """Fault detection and exclusion over a solve using broadcast ephemeris.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def fde_broadcast(
     broadcast: BroadcastEphemeris,
     config: SppConfig,
@@ -13462,7 +13530,14 @@ def fde_broadcast(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> FdeResult: ...
+) -> FdeResult:
+    """Alias for `qc_fde_broadcast`.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
 
 class RangeFdeRow:
     """One linearized range measurement for ``qc_raim_fde_design``."""
@@ -14195,7 +14270,15 @@ def solve_broadcast(
     config: SppConfig,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SppSolution: ...
+) -> SppSolution:
+    """Solve a receiver position from broadcast ephemeris alone.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def solve_with_fallback(
     precise: Sequence[Sp3],
     broadcast: BroadcastEphemeris,
@@ -14203,7 +14286,14 @@ def solve_with_fallback(
     policy: StalenessPolicy | None = ...,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SourcedSolution: ...
+) -> SourcedSolution:
+    """Solve with precise products, or with broadcast ephemeris when none is usable.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
 
 # --- Integer-ambiguity resolution (LAMBDA) --------------------------------
 
@@ -15659,7 +15749,13 @@ def nequick_g_stec_tecu(
     satellite_height_m: float,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> float: ...
+) -> float:
+    """NeQuick-G slant total electron content along a ray, in TECU.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated; it is exact by default and always has an effect here.
+    """
+
 def nequick_g_delay_m(
     ai0: float,
     ai1: float,
@@ -15675,7 +15771,13 @@ def nequick_g_delay_m(
     frequency_hz: float,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> float: ...
+) -> float:
+    """NeQuick-G slant group delay on `frequency_hz`, in metres.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated; it is exact by default and always has an effect here.
+    """
+
 def ionosphere_delay_klobuchar(
     alpha: Sequence[float],
     beta: Sequence[float],
@@ -20381,7 +20483,15 @@ def solve_spp_robust_fde(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> FdeResult: ...
+) -> FdeResult:
+    """Run robust SPP with RAIM fault detection and exclusion.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
+
 def spp_robust_fde_driver(
     sp3: Sp3,
     config: SppConfig,
@@ -20399,7 +20509,14 @@ def spp_robust_fde_driver(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> FdeResult: ...
+) -> FdeResult:
+    """Deprecated alias for `solve_spp_robust_fde`.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
 
 class SbasPlError:
     INSUFFICIENT_GEOMETRY = ...
@@ -30479,7 +30596,14 @@ def solve_with_placement_pseudoranges(
     placement: SppPlacementOptions,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
-) -> SppSolution: ...
+) -> SppSolution:
+    """Place satellites using the raw codes while fitting the configured observations.
+
+    `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+    evaluated. It has no effect unless `config` corrects the ionosphere of
+    Galileo satellites with `galileo_nequick` coefficients and has no
+    `sbas_iono` grid.
+    """
 
 class TrustRegionSubproblem:
     SCIPY: TrustRegionSubproblem

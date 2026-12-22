@@ -673,8 +673,10 @@ fn fde_spp_options(
 /// test and the search on the remaining set. A full-set solve that fails as
 /// RTKLIB `estpos` can fail (no settling, singular geometry, a refused
 /// geometry) with at least six observations is searched the same way.
-/// `max_pdop` optionally caps the accepted geometry. `nequick_g_arithmetic`
-/// applies to every solve of the search.
+/// `max_pdop` optionally caps the accepted geometry. `nequick_g_arithmetic`, a
+/// `NequickGArithmetic`, chooses how NeQuick-G is evaluated in every solve of the
+/// search. It has no effect unless `config` corrects the ionosphere of Galileo
+/// satellites with `galileo_nequick` coefficients and has no `sbas_iono` grid.
 ///
 /// Returns an `FdeResult`. Raises `FdeFaultUnresolvedError` (a `SolveError`)
 /// when a fault is still detected when the loop stops, carrying the last
@@ -743,6 +745,11 @@ fn qc_fde(
 
 /// Fault detection and exclusion over an SPP solve using broadcast ephemeris;
 /// the arguments, result and errors are those of `qc_fde`.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -804,6 +811,11 @@ fn qc_fde_broadcast(
 }
 
 /// Alias for `qc_fde_broadcast`.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -859,6 +871,10 @@ fn fde_broadcast(
     )
 }
 
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -926,6 +942,10 @@ fn solve_spp_robust_fde(
     )
 }
 
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,

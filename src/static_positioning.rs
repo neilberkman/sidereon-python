@@ -596,6 +596,11 @@ impl PyStaticSolution {
 }
 
 /// Solve one static receiver position from multiple pseudorange epochs.
+///
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
+/// evaluated. It has no effect unless the config of an epoch corrects the
+/// ionosphere of Galileo satellites with `galileo_nequick` coefficients and has
+/// no `sbas_iono` grid.
 #[pyfunction]
 #[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_static(
