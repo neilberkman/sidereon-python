@@ -904,6 +904,44 @@ os._exit(0)
 """
 )
 
+# An exception that waits for the end of `os.fork` neither slows a hook nor ends it.
+# One hook is there at the first fork, one is not.
+INTERRUPT_BEFORE_SLOW_HOOKS = (
+    LONG_CALL
+    + """
+class Alarm(Exception):
+    pass
+
+def alarm(*_):
+    raise Alarm
+
+def hook():
+    start = time.monotonic()
+    for _ in range(passes):
+        pass
+    times.append(time.monotonic() - start)
+
+passes, times = 0, []
+signal.signal(signal.SIGALRM, alarm)
+for count in (1, 2):
+    os.register_at_fork(after_in_parent=hook)
+    reap(os.fork())
+    # About 0.1, 1 and 10 ms.
+    for passes in (10_000, 100_000, 1_000_000):
+        first = start_long()
+        times.clear()
+        signal.setitimer(signal.ITIMER_REAL, 0.05)
+        try:
+            if os.fork() == 0:
+                os._exit(0)
+            time.sleep(2)
+            sys.exit("no Alarm")
+        except Alarm:
+            assert len(times) == count, (passes, times)
+        first.join()
+"""
+)
+
 # Python ignores what a signal raises in a hook written in Python. Here one runs right
 # after the wait and one right after the fork, so a signal that is left over is lost.
 INTERRUPTS_AT_ANY_TIME_OF_A_FORK = """
@@ -977,6 +1015,7 @@ PROGRAMS = {
     "fork_in_c_then_fork": FORK_IN_C_THEN_FORK,
     "fork_in_a_signal_handler": FORK_IN_A_SIGNAL_HANDLER,
     "fork_interrupted_before_other_code": INTERRUPT_BEFORE_OTHER_CODE,
+    "fork_interrupted_before_slow_hooks": INTERRUPT_BEFORE_SLOW_HOOKS,
     "fork_during_first_solve": FORK_DURING_FIRST_SOLVE,
     "daemon_threads_raising_at_exit": DAEMON_THREADS_RAISING_AT_EXIT,
     "daemon_threads_at_exit": DAEMON_THREADS_AT_EXIT,
