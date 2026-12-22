@@ -32,8 +32,8 @@ pub(crate) const LONG_TEXT: usize = 128 * 1024;
 /// Longest time that `os.fork` waits for calls, and a call for `os.fork`.
 const FORK_WAIT: Duration = Duration::from_millis(300);
 
-/// Longest time that an exception waits for the hooks that follow in `os.fork`.
-const HOOK_WAIT: Duration = Duration::from_millis(200);
+/// Longest time that an exception waits for its frame after the hooks of `os.fork`.
+const RAISE_WAIT: Duration = Duration::from_millis(200);
 
 /// Calls that run without the GIL.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
@@ -53,6 +53,11 @@ struct Raised {
 /// Exceptions to raise after `os.fork`. Used with the GIL held, and never locked while
 /// Python code can run.
 static RAISED: Mutex<Vec<Raised>> = Mutex::new(Vec::new());
+
+/// How often [`last_hook`] is registered, and how many of these hooks are still to run in
+/// this fork. Used with the GIL held.
+static LAST_HOOKS: AtomicUsize = AtomicUsize::new(0);
+static LAST_HOOKS_LEFT: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// The calls of `os.fork` this thread is in: a signal handler can call it inside
@@ -124,9 +129,39 @@ fn before_fork(py: Python<'_>) {
     let idle = || RUNNING.load(SeqCst) == 0;
     let deadline = Instant::now() + FORK_WAIT;
     // Signals come first, so that none that arrived in a pause is left to a hook.
-    while !keep_what_signals_raise(py) && !idle() && Instant::now() < deadline {
+    let mut kept = keep_what_signals_raise(py);
+    while !kept && !idle() && Instant::now() < deadline {
         let pause = deadline.min(Instant::now() + Duration::from_millis(5));
         give_up(py, move || wait(idle, pause));
+        kept = keep_what_signals_raise(py);
+    }
+    // At the first fork most programs have registered their hooks. For an exception that
+    // is kept already, the hook has to be the last one for certain.
+    if kept || LAST_HOOKS.load(SeqCst) == 0 {
+        // Without it, `after_fork_in_parent` starts `raise`.
+        let _ = register_last_hook(py);
+    }
+}
+
+/// Registers [`last_hook`]. Python takes the hooks that run after a fork from the list
+/// when it has forked, so this one is the last of them in a fork that has yet to come.
+fn register_last_hook(py: Python<'_>) -> PyResult<()> {
+    let hooks = PyDict::new(py);
+    hooks.set_item("after_in_parent", wrap_pyfunction!(last_hook, py)?)?;
+    let os = py.import("os")?;
+    os.call_method("register_at_fork", (), Some(&hooks))?;
+    LAST_HOOKS.fetch_add(1, SeqCst);
+    Ok(())
+}
+
+/// Starts [`raise`] after the hooks of others. While an exception waits, Python calls
+/// `raise` at every step, and the code of a hook would take several hundred times as long.
+#[pyfunction]
+fn last_hook() {
+    let left = LAST_HOOKS_LEFT.load(SeqCst).saturating_sub(1);
+    LAST_HOOKS_LEFT.store(left, SeqCst);
+    if left == 0 && !raised().is_empty() {
+        raise_soon();
     }
 }
 
@@ -138,13 +173,16 @@ fn raise_soon() {
 
 impl Raised {
     /// Whether `os.fork` has returned or failed. While another frame runs and the caller
-    /// is at the same instruction, that frame is a hook, the warning, or Python code that
-    /// C code calls after its `os.fork`. Nothing tells these apart, hence the limit.
+    /// is at the same instruction, that frame is the warning, a hook registered after
+    /// [`last_hook`], or Python code that C code calls after its `os.fork`. Nothing tells
+    /// these apart, hence the limit.
     fn is_due(&mut self, py: Python<'_>) -> bool {
         let Some((caller, at)) = &self.caller else {
             return true;
         };
-        let limit = *self.limit.get_or_insert_with(|| Instant::now() + HOOK_WAIT);
+        let limit = *self
+            .limit
+            .get_or_insert_with(|| Instant::now() + RAISE_WAIT);
         frame(py).is_some_and(|frame| frame.is(caller))
             || instruction(caller.bind(py)) != *at
             || Instant::now() >= limit
@@ -176,7 +214,8 @@ fn after_fork_in_parent(py: Python<'_>) {
     let _ = FORKING.fetch_update(SeqCst, SeqCst, |threads| threads.checked_sub(1));
     // Signals that arrived during the fork.
     keep_what_signals_raise(py);
-    if !raised().is_empty() {
+    LAST_HOOKS_LEFT.store(LAST_HOOKS.load(SeqCst), SeqCst);
+    if LAST_HOOKS.load(SeqCst) == 0 && !raised().is_empty() {
         raise_soon();
     }
 }

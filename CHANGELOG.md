@@ -242,7 +242,8 @@ All notable changes to the Sidereon Python interface are documented here.
   exception from one, such as `KeyboardInterrupt`, ends the wait and is raised
   when `os.fork` has returned. As before, Python ignores an exception that
   reaches a hook of `os.register_at_fork` written in Python, such as that of
-  `logging`, during the fork itself, or 0.2 s after it when the hook runs that long.
+  `logging`, during the fork itself. The exception of a signal that arrives in the
+  wait is raised after all hooks, which run to their end.
 - The wait is there because the engine builds some tables on first use, such as
   the index of an SP3 product, and a child that is forked while another thread
   builds one hangs when it needs that table. A child can still hang this way when
