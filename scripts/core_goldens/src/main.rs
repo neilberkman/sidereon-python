@@ -23,6 +23,7 @@ mod diagnostics;
 mod field;
 mod geometry;
 mod measurements;
+mod nequick_arithmetic;
 mod orbital_dynamics;
 mod parity_v3;
 mod reference_models;
@@ -903,6 +904,7 @@ fn main() {
         "core_revision": core_revision(&core),
         "geometry": geometry::section(&core, &fixtures),
         "measurements": measurements::section(&core, &fixtures),
+        "nequick_g_arithmetic": nequick_arithmetic::section(&core),
         "orbital_dynamics": orbital_dynamics::section(&core, &fixtures),
         "reference_models": reference_models::section(&core, &fixtures),
         "spp_trace_default": trace_default(&sp3, &trace),
