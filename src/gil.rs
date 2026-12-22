@@ -7,16 +7,18 @@
 //!
 //! `os.fork` waits for the calls that run without the GIL, for at most [`FORK_WAIT`]. The
 //! engine builds some tables on first use, mostly at the start of a call, and a child that
-//! is forked while another thread builds one would wait for that thread forever. A call
-//! that starts during that wait lets the fork go first, without holding the GIL.
+//! is forked while another thread builds one would wait for that thread forever when it
+//! needs the table. After the limit the fork can meet a call that builds one. A call that
+//! starts during the wait lets the fork go first, for at most the same time and without
+//! holding the GIL.
 
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 use std::hint::black_box;
-use std::mem::{forget, MaybeUninit};
+use std::mem::{forget, take, MaybeUninit};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use pyo3::exceptions::PyBaseException;
@@ -33,15 +35,24 @@ const FORK_WAIT: Duration = Duration::from_millis(300);
 /// Calls that run without the GIL.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-/// Threads that are in `os.fork`. Written with the GIL held.
+/// Calls of `os.fork` that have not returned. Written with the GIL held.
 static FORKING: AtomicUsize = AtomicUsize::new(0);
 
-/// What a signal handler raised while `os.fork` waited. Used with the GIL held.
-static RAISED: Mutex<Option<PyErr>> = Mutex::new(None);
+/// An exception of a signal handler that ran in `os.fork`, and the frame that called
+/// `os.fork`.
+struct Raised {
+    error: PyErr,
+    caller: Option<Py<PyAny>>,
+}
+
+/// Exceptions to raise after `os.fork`. Used with the GIL held, and never locked while
+/// Python code can run.
+static RAISED: Mutex<Vec<Raised>> = Mutex::new(Vec::new());
 
 thread_local! {
-    /// This thread is in `os.fork`.
-    static FORKS: Cell<bool> = const { Cell::new(false) };
+    /// The calls of `os.fork` this thread is in: a signal handler can call it inside
+    /// another one.
+    static FORKS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Counts a call in [`RUNNING`] until it is dropped.
@@ -68,61 +79,108 @@ fn wait(done: impl Fn() -> bool, deadline: Instant) {
     }
 }
 
-/// Runs before `os.fork`.
+fn raised() -> MutexGuard<'static, Vec<Raised>> {
+    RAISED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The Python frame that runs now.
+fn frame(py: Python<'_>) -> Option<Bound<'_, PyAny>> {
+    // SAFETY: the GIL is held, and the frame is a borrowed reference or null.
+    unsafe { Bound::from_borrowed_ptr_or_opt(py, ffi::PyEval_GetFrame().cast()) }
+}
+
+/// Runs the handlers of the signals that have arrived. True where one raised.
 ///
-/// Python ignores what its fork hooks raise, so an exception of a signal handler, such
-/// as `KeyboardInterrupt`, ends the wait and is raised after the fork.
+/// Python ignores what is raised in its fork hooks and, from 3.13, in the warning about
+/// threads that follows them. So the exception is kept for [`raise`]. One that reaches a
+/// hook written in Python during the fork itself is lost, as without this module.
+fn keep_what_signals_raise(py: Python<'_>) -> bool {
+    let Err(error) = py.check_signals() else {
+        return false;
+    };
+    let caller = frame(py).map(Bound::unbind);
+    raised().push(Raised { error, caller });
+    true
+}
+
+/// Runs before `os.fork`. An exception of a signal handler ends the wait.
 #[pyfunction]
 fn before_fork(py: Python<'_>) {
-    FORKS.set(true);
+    FORKS.set(FORKS.get() + 1);
     FORKING.fetch_add(1, SeqCst);
     let idle = || RUNNING.load(SeqCst) == 0;
     let deadline = Instant::now() + FORK_WAIT;
-    while !idle() && Instant::now() < deadline {
-        if let Err(error) = py.check_signals() {
-            *RAISED.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
-            break;
-        }
+    // Signals come first, so that none that arrived in a pause is left to a hook.
+    while !keep_what_signals_raise(py) && !idle() && Instant::now() < deadline {
         let pause = deadline.min(Instant::now() + Duration::from_millis(5));
         give_up(py, move || wait(idle, pause));
     }
 }
 
-fn take_raised() -> Option<PyErr> {
-    RAISED.lock().unwrap_or_else(PoisonError::into_inner).take()
+/// Has Python call [`raise`] in the main thread, where signal handlers run.
+fn raise_soon() {
+    // SAFETY: `raise` uses no argument and is never unloaded.
+    unsafe { ffi::Py_AddPendingCall(Some(raise), null_mut()) };
 }
 
-/// Raises [`RAISED`] in the main thread, where signal handlers run.
+/// True in code that runs inside the call of `os.fork` by `caller`, such as a hook.
+fn inside_fork(py: Python<'_>, caller: &Py<PyAny>) -> bool {
+    let back = |frame: Bound<'_, PyAny>| {
+        let back = frame.getattr("f_back").ok()?;
+        (!back.is_none()).then(|| back.unbind())
+    };
+    let mut outer = frame(py).and_then(back);
+    while let Some(frame) = outer {
+        if frame.is(caller) {
+            return true;
+        }
+        outer = back(frame.into_bound(py));
+    }
+    false
+}
+
+/// Raises the first of [`RAISED`] whose `os.fork` has returned.
 extern "C" fn raise(_: *mut c_void) -> c_int {
-    let Some(error) = take_raised() else {
+    // SAFETY: Python runs pending calls with the GIL held.
+    let py = unsafe { Python::assume_gil_acquired() };
+    let mut waiting = take(&mut *raised());
+    let ready = waiting.iter().position(|raised| {
+        let caller = raised.caller.as_ref();
+        !caller.is_some_and(|caller| inside_fork(py, caller))
+    });
+    let ready = ready.map(|index| waiting.remove(index));
+    if !waiting.is_empty() {
+        raised().splice(..0, waiting);
+        raise_soon();
+    }
+    let Some(ready) = ready else {
         return 0;
     };
-    // SAFETY: Python runs pending calls with the GIL held.
-    error.restore(unsafe { Python::assume_gil_acquired() });
+    drop(ready.caller);
+    ready.error.restore(py);
     -1
 }
 
 #[pyfunction]
-fn after_fork_in_parent() {
-    FORKS.set(false);
-    FORKING.fetch_sub(1, SeqCst);
-    if RAISED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some()
-    {
-        // SAFETY: `raise` uses no argument and is never unloaded.
-        unsafe { ffi::Py_AddPendingCall(Some(raise), null_mut()) };
+fn after_fork_in_parent(py: Python<'_>) {
+    // Both are zero in a child of a signal handler that forked inside this fork.
+    FORKS.set(FORKS.get().saturating_sub(1));
+    let _ = FORKING.fetch_update(SeqCst, SeqCst, |threads| threads.checked_sub(1));
+    // Signals that arrived during the fork.
+    keep_what_signals_raise(py);
+    if !raised().is_empty() {
+        raise_soon();
     }
 }
 
 /// The child has only the thread that forked.
 #[pyfunction]
 fn after_fork_in_child() {
-    FORKS.set(false);
+    FORKS.set(0);
     FORKING.store(0, SeqCst);
     RUNNING.store(0, SeqCst);
-    drop(take_raised());
+    let dropped = take(&mut *raised());
+    drop(dropped);
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -130,9 +188,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let os = py.import("os")?;
     // Windows has no fork.
     if os.hasattr("register_at_fork")? {
-        // Its hook that runs after a fork has to run before the one below, since an
-        // exception that is raised in it is lost.
-        py.import("logging")?;
         let hooks = PyDict::new(py);
         hooks.set_item("before", wrap_pyfunction!(before_fork, m)?)?;
         hooks.set_item(
@@ -193,7 +248,7 @@ pub(crate) fn park_if_ended<R>(call: impl FnOnce() -> R) -> R {
 /// Run `work` with the GIL released, safe for daemon threads at interpreter exit and
 /// for `os.fork` in another thread.
 pub(crate) fn release<T: Send>(py: Python<'_>, work: impl FnOnce() -> T + Send) -> T {
-    let forks = FORKS.get();
+    let forks = FORKS.get() != 0;
     give_up(py, move || {
         let mut running = Running::new();
         if !forks && FORKING.load(SeqCst) != 0 {
