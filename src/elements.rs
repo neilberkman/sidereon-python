@@ -223,7 +223,8 @@ fn rv2coe(
 /// gravitational parameter (`1e-9` to `1e15` km^3/s^2). The semi-latus rectum is
 /// `1e-9` to `1e15` km, the eccentricity at most `1e6` and each angle at most
 /// `1e9` rad. Raises `ValueError` on input outside these ranges and on a true
-/// anomaly at or beyond the asymptote of a parabola or hyperbola.
+/// anomaly at or beyond the asymptote of a parabola or hyperbola, or within `1e-15`
+/// rad of that of a parabola.
 #[pyfunction]
 #[pyo3(signature = (elements, mu))]
 fn coe2rv<'py>(

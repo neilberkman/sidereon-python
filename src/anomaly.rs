@@ -93,7 +93,8 @@ fn eccentric_to_true(eccentric_anomaly_rad: f64, eccentricity: f64) -> PyResult<
 /// Convert true anomaly to eccentric anomaly, in radians.
 ///
 /// The eccentricity is at most `1e6` and the angle at most `1e9` rad. On an
-/// open orbit a true anomaly at or beyond the asymptote raises `ValueError`.
+/// open orbit a true anomaly at or beyond the asymptote raises `ValueError`; the
+/// double nearest to `pi` counts as the asymptote of a parabola.
 fn true_to_eccentric(true_anomaly_rad: f64, eccentricity: f64) -> PyResult<f64> {
     core::true_to_eccentric(true_anomaly_rad, eccentricity).map_err(to_anomaly_err)
 }
@@ -122,8 +123,10 @@ fn true_to_mean(true_anomaly_rad: f64, eccentricity: f64) -> PyResult<f64> {
 /// semi-latus rectum from `1e-9` to `1e15` km, a semi-major axis from `1e-21` to
 /// `1e25` km in magnitude (any for a parabola), eccentricities up to `1e6`,
 /// angles up to `1e9` rad and a swept elliptic mean anomaly up to `1e9` rad are
-/// accepted; other input raises `ValueError`, as does a true anomaly at or beyond
-/// the asymptote of an open orbit.
+/// accepted. The inclination is returned unchanged and may lie outside `[0, pi]` by
+/// less than `1e-10` rad. Other input raises `ValueError`, as does a true anomaly at
+/// or beyond the asymptote of an open orbit; the double nearest to `pi` counts as the
+/// asymptote of a parabola.
 fn propagate_kepler(
     elements: &PyClassicalElements,
     mu_km3_s2: f64,

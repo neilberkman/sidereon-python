@@ -235,3 +235,27 @@ def test_initial_orbit_input_outside_the_range_raises_solve_error():
         sidereon.lambert_battin(R, 2.0 * R, V, 1000.0)
     with pytest.raises(sidereon.SolveError):
         sidereon.lambert_battin(R, np.array([0.0, 7000.0, 0.0]), V, 2.0e15)
+
+
+def test_two_body_limits_of_inclination_and_eccentricity():
+    def elements(ecc=0.1, incl=0.5, p=7000.0, nu=0.4):
+        return sidereon.ClassicalElements(p, ecc, incl, 0.1, 0.2, nu)
+
+    for incl in (-5e-11, math.pi + 5e-11):
+        assert sidereon.propagate_kepler(elements(incl=incl), MU, 60.0).incl == incl
+    for ecc, incl in ((0.0, 0.5), (0.1, 0.0), (0.0, 0.0)):
+        sidereon.propagate_kepler(elements(ecc, incl), MU, 60.0)
+    for incl in (-0.2, 3.5):
+        sidereon.coe2rv(elements(incl=incl), MU)
+        for call in (
+            lambda e: sidereon.propagate_kepler(e, MU, 60.0),
+            sidereon.coe2eq,
+            sidereon.coe2mee,
+        ):
+            with pytest.raises(ValueError):
+                call(elements(incl=incl))
+    for call in (lambda e: sidereon.coe2rv(e, MU), sidereon.coe2eq, sidereon.coe2mee):
+        with pytest.raises(ValueError):
+            call(elements(ecc=-0.1))
+        with pytest.raises(ValueError):
+            call(elements(ecc=1.5, nu=2.5))
