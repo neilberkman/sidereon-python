@@ -797,7 +797,8 @@ independently.
   ARAIM ADD v3.1 algorithm using the caller's `max_fault_order`),
   `AraimAlgorithm.MAAST_AUTOMATIC` (the same two-pass algorithm with fault
   order derived from event probabilities and the unmonitored-risk threshold),
-  or `AraimAlgorithm.ADD_FIRST_PASS`. `araim_detailed` returns an
+  or `AraimAlgorithm.ADD_FIRST_PASS`. Protection levels and all other numbers are
+  exact for the given doubles, rounded once. `araim_detailed` returns an
   `AraimDetailedResult` with per-mode `FaultModeStatus` values. `chi2_inv_accurate`,
   `chi2_isf_accurate`, `chi2_inv_cephes`, and `chi2_isf_cephes` expose the
   compensated extreme-tail and Cephes chi-square quantile routines directly.

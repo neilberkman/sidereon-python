@@ -2350,3 +2350,110 @@ def test_pass_searches_refuse_too_many_steps():
     for search in (satellite.find_passes, satellite.find_exact_passes):
         with pytest.raises(sidereon.SolveError, match="too many samples"):
             search(station, start, start + 2 * 86_400_000_000, step_seconds=1e-3)
+
+
+ARAIM_SYSTEMS = {
+    "G": sidereon.GnssSystem.GPS,
+    "E": sidereon.GnssSystem.GALILEO,
+    "R": sidereon.GnssSystem.GLONASS,
+    "C": sidereon.GnssSystem.BEIDOU,
+}
+
+
+def araim_case(case):
+    receiver = floats(case["receiver"].split())
+    rows, satellites = [], []
+    for line in case["satellites"]:
+        name, *fields = line.split()
+        x, y, z, elevation, *model = (
+            None if field == "-" else hex_to_f64(field) for field in fields
+        )
+        rows.append(sidereon.AraimRow(name, [x, y, z], elevation))
+        sigma_int, sigma_acc, ura, ure, bias, prior = model
+        satellites.append(
+            sidereon.SatelliteIsm(name, ura, ure, bias, prior, sigma_int, sigma_acc)
+        )
+    default = sidereon.SatelliteIsmModel(1.0, 0.5, 0.0, 0.0)
+    constellations = [
+        sidereon.ConstellationIsm(
+            ARAIM_SYSTEMS[entry[0]], hex_to_f64(entry[2:]), default
+        )
+        for entry in case["p_const"].split()
+    ]
+    *budgets, p_emt = floats(case["allocation"].split())
+    return (
+        sidereon.AraimGeometry(
+            rows,
+            sidereon.Wgs84Geodetic(*receiver, 0.0),
+            [ARAIM_SYSTEMS[letter] for letter in case["clocks"]],
+        ),
+        sidereon.Ism(constellations, satellites),
+        sidereon.IntegrityAllocation(*budgets, case["max_fault_order"], p_emt),
+    )
+
+
+def test_araim_matches_values_from_many_digits():
+    cases = load("araim_exact_bits.json")["cases"]
+    letters = {
+        sidereon.FaultModeStatus.MONITORED: "M",
+        sidereon.FaultModeStatus.UNMONITORABLE: "U",
+        sidereon.FaultModeStatus.REMOVED_IN_ALLOCATION: "R",
+    }
+
+    def digits(values):
+        return "".join(bits(value).hex() for value in values)
+
+    for case in cases:
+        inputs = araim_case(case)
+        for key, algorithm in (
+            ("first_pass", sidereon.AraimAlgorithm.ADD_FIRST_PASS),
+            ("conservative", sidereon.AraimAlgorithm.CONSERVATIVE),
+            ("automatic", sidereon.AraimAlgorithm.MAAST_AUTOMATIC),
+        ):
+            expected = case[key]
+            while isinstance(expected, str):
+                expected = case[expected]
+            detailed = sidereon.araim_detailed(*inputs, algorithm)
+            result = detailed.result
+            where = (case["name"], key)
+            assert result.available is expected["available"], where
+            values = (
+                result.hpl_m,
+                result.vpl_m,
+                result.emt_m,
+                result.sigma_acc_h_m,
+                result.sigma_acc_v_m,
+                result.p_unmonitored,
+            )
+            assert digits(values) == expected["values"], where
+            statuses = "".join(letters[status] for status in detailed.mode_statuses)
+            assert statuses == expected["statuses"], where
+            for mode, line in zip(result.fault_modes, expected["modes"], strict=True):
+                excluded, constellation, numbers = line.split()
+                assert ",".join(mode.excluded) == excluded.replace("-", ""), where
+                assert mode.excluded_constellation == ARAIM_SYSTEMS.get(constellation)
+                assert (
+                    digits(
+                        [
+                            mode.prior,
+                            *mode.sigma_int_enu_m,
+                            *mode.bias_enu_m,
+                            *mode.threshold_enu_m,
+                        ]
+                    )
+                    == numbers
+                ), where
+
+
+def test_araim_refuses_satellites_at_one_elevation():
+    cases = load("araim_exact_bits.json")["cases"]
+    case = next(case for case in cases if case["name"] == "equal_elevation")
+    # Without R01 the other six satellites have the same elevation.
+    detailed = sidereon.araim_detailed(
+        *araim_case(case), sidereon.AraimAlgorithm.CONSERVATIVE
+    )
+    index = [mode.excluded for mode in detailed.result.fault_modes].index(["R01"])
+    assert detailed.mode_statuses[index] == sidereon.FaultModeStatus.UNMONITORABLE
+    assert not detailed.result.fault_modes[index].monitorable
+    assert not detailed.result.available
+    assert detailed.result.hpl_m == detailed.result.vpl_m == math.inf

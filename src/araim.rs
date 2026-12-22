@@ -755,7 +755,8 @@ impl PyFaultMode {
         np_array(py, &self.inner.threshold_enu_m)
     }
 
-    /// True when the subset geometry is full-rank.
+    /// True when the remaining satellites give a position; see
+    /// `FaultModeStatus.UNMONITORABLE`.
     #[getter]
     fn monitorable(&self) -> bool {
         self.inner.monitorable
@@ -763,6 +764,9 @@ impl PyFaultMode {
 }
 
 /// ARAIM protection-level result.
+///
+/// Every number is the exact result for the given doubles, rounded once; `araim`
+/// states which way.
 #[pyclass(module = "sidereon._sidereon", name = "AraimResult", eq)]
 #[derive(Clone, PartialEq)]
 pub struct PyAraimResult {
@@ -777,13 +781,13 @@ impl From<AraimResult> for PyAraimResult {
 
 #[pymethods]
 impl PyAraimResult {
-    /// Horizontal protection level, metres.
+    /// Horizontal protection level, metres. `inf` when `phmi_hor` is zero or no level exists.
     #[getter]
     fn hpl_m(&self) -> f64 {
         self.inner.hpl_m
     }
 
-    /// Vertical protection level, metres.
+    /// Vertical protection level, metres. `inf` when `phmi_vert` is zero or no level exists.
     #[getter]
     fn vpl_m(&self) -> f64 {
         self.inner.vpl_m
@@ -818,7 +822,8 @@ impl PyAraimResult {
             .collect()
     }
 
-    /// Unenumerated plus unmonitorable fault probability mass.
+    /// Fault probability that no monitored mode covers: modes that are not enumerated,
+    /// unmonitorable, or removed in the second allocation pass.
     #[getter]
     fn p_unmonitored(&self) -> f64 {
         self.inner.p_unmonitored
@@ -913,7 +918,9 @@ impl TryFrom<AraimAlgorithm> for PyAraimAlgorithm {
 pub enum PyFaultModeStatus {
     /// Retained in the final protection-level and monitor-threshold calculation.
     MONITORED,
-    /// Excluded because the subset geometry is rank-deficient or non-finite.
+    /// Excluded because the remaining satellites give no position: along some direction,
+    /// the line-of-sight components of the satellites of each clock deviate from their
+    /// mean by at most `2^-46` (root sum of squares), as for satellites at one elevation.
     UNMONITORABLE,
     /// Full-rank subset removed in the second allocation pass and moved to `p_unmonitored`.
     REMOVED_IN_ALLOCATION,
@@ -1000,10 +1007,25 @@ impl PyAraimDetailedResult {
 /// Run the two-pass EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm using
 /// `allocation.max_fault_order` (`AraimAlgorithm.CONSERVATIVE`).
 ///
+/// The results are exact for the given doubles and rounded once. `vpl_m` is the
+/// smallest double at which the integrity equation holds, and `hpl_m` is the root of
+/// the sum of squares of both horizontal levels, rounded up. The levels of
+/// `AraimAlgorithm.ADD_FIRST_PASS` and all other numbers are rounded to the nearest
+/// double. Results do not depend on the order of the satellites.
+///
+/// Time and memory grow with the number of fault modes: tens of microseconds for ten
+/// satellites, about 1 s and 0.1 GB for 150,000 modes. Levels at the jump of a fault
+/// mode and satellites placed symmetrically take up to about 50 ms with a few modes,
+/// and line-of-sight components or nominal biases below `1e-120` but not zero up to
+/// 0.5 s. A list of modes that no memory can be reserved for raises `ValueError` with
+/// `detail["kind"] == "numerical_failure"`; a system that promises more memory than it
+/// has can still end the process.
+///
 /// Effective integrity and accuracy range sigmas must lie in `[1e-30, 1e30]` m
 /// (`sigma_ura_m <= 1e30` m, largest-to-smallest integrity and accuracy sigma
 /// ratios across the geometry each at most `1e15`), nominal biases `b_nom_m`
-/// in `[0, 1e30]` m, and fault probabilities (`p_sat`, `p_const`) equal to `0`
+/// in `[0, 1e30]` m, accuracy sigmas no larger than the integrity sigma of the same
+/// satellite, and fault probabilities (`p_sat`, `p_const`) equal to `0`
 /// or in `[1e-100, 1)` (otherwise `ValueError` with `detail["kind"] == "invalid_ism"`).
 /// Integrity and continuity allocations must have `phmi_total` in `[1e-100, 1)`,
 /// `phmi_vert + phmi_hor` positive and at most `phmi_total`,
@@ -1023,6 +1045,8 @@ fn araim(
 }
 
 /// Run the selected EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm.
+///
+/// Accuracy, rounding, time and memory are those of [`araim`].
 ///
 /// Enforces the same ISM range-error, sigma-ratio, bias, fault-probability,
 /// and allocation limits as [`araim`], raising `ValueError` with structured
@@ -1049,6 +1073,8 @@ fn araim_with_algorithm(
 /// Run the selected EU-US Working Group C ARAIM ADD v3.1 MHSS algorithm and
 /// report per-mode disposition.
 ///
+/// Accuracy, rounding, time and memory are those of [`araim`].
+///
 /// Enforces the same ISM range-error, sigma-ratio, bias, fault-probability,
 /// and allocation limits as [`araim`], raising `ValueError` with structured
 /// `AraimError` `detail` (`"invalid_ism"` or `"invalid_allocation"`).
@@ -1072,6 +1098,11 @@ fn araim_detailed(
 }
 
 /// Enumerate ARAIM fault modes in the order used by the MHSS solve.
+///
+/// The priors are exact for the given doubles, rounded to the nearest double. A list
+/// that no memory can be reserved for raises `ValueError` with
+/// `detail["kind"] == "numerical_failure"`; a system that promises more memory than it
+/// has can still end the process.
 ///
 /// Fault probabilities (`p_sat`, `p_const`) must be `0` or in `[1e-100, 1)`,
 /// effective range sigmas (when supplied) in `[1e-30, 1e30]` m (`sigma_ura_m <= 1e30` m),
