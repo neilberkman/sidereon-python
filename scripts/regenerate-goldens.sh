@@ -9,9 +9,15 @@
 # is used. A published crate has no test fixtures, so a registry dependency
 # needs the argument.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
 core_fixtures=${1:-}
+# A relative argument belongs to the caller's folder.
+case $core_fixtures in
+  "" | /*) ;;
+  *) core_fixtures=$PWD/$core_fixtures ;;
+esac
+cd "$(dirname "$0")/.."
+
 if [ -z "$core_fixtures" ]; then
   core_fixtures=$(
     cargo metadata --locked --format-version 1 \
