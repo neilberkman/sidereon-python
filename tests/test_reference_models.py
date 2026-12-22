@@ -994,7 +994,7 @@ def test_araim_algorithms_and_detailed_statuses(goldens):
         )
     assert caught.value.detail["kind"] == "insufficient_geometry"
 
-    # Satellite row order invariance (up to floating-point matrix summation ULP).
+    # The order of the satellites changes no bit.
     rev_geom = s.AraimGeometry(
         list(reversed(rows)), receiver, [s.GnssSystem.GPS, s.GnssSystem.GALILEO]
     )
@@ -1003,18 +1003,15 @@ def test_araim_algorithms_and_detailed_statuses(goldens):
         rev_res = s.araim_with_algorithm(rev_geom, ism, allocation, alg)
         assert rev_res.available == fwd_res.available
         assert len(rev_res.fault_modes) == len(fwd_res.fault_modes)
-        assert math.isclose(rev_res.hpl_m, fwd_res.hpl_m, rel_tol=1e-12, abs_tol=0.0)
-        assert math.isclose(rev_res.vpl_m, fwd_res.vpl_m, rel_tol=1e-12, abs_tol=0.0)
-        assert math.isclose(
-            rev_res.sigma_acc_h_m, fwd_res.sigma_acc_h_m, rel_tol=1e-12, abs_tol=0.0
-        )
-        assert math.isclose(
-            rev_res.sigma_acc_v_m, fwd_res.sigma_acc_v_m, rel_tol=1e-12, abs_tol=0.0
-        )
-        assert math.isclose(rev_res.emt_m, fwd_res.emt_m, rel_tol=1e-12, abs_tol=0.0)
-        assert math.isclose(
-            rev_res.p_unmonitored, fwd_res.p_unmonitored, rel_tol=1e-12, abs_tol=0.0
-        )
+        for name in (
+            "hpl_m",
+            "vpl_m",
+            "sigma_acc_h_m",
+            "sigma_acc_v_m",
+            "emt_m",
+            "p_unmonitored",
+        ):
+            assert getattr(rev_res, name) == getattr(fwd_res, name), name
 
     # Newly enforced ISM limits: range error, sigma ratio, bias, fault probability.
     invalid_ism_cases = [

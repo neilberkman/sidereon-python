@@ -335,9 +335,32 @@ All notable changes to the Sidereon Python interface are documented here.
   monitor threshold (`emt_m`) by up to `0.2` m, count second-pass removed modes
   in `p_unmonitored`, and no longer depend on satellite row order (shifting
   `AraimAlgorithm.ADD_FIRST_PASS` levels by less than `0.0001` m).
-- `araim`, `araim_with_algorithm`, and `araim_detailed` refuse out-of-range
-  sigmas, cross-geometry sigma ratios, nominal biases, fault probabilities, and
-  allocations (including both `phmi_vert` and `phmi_hor` zero) with `ValueError`
+- **ARAIM results are exact for the given doubles and rounded once.** With
+  `AraimAlgorithm.CONSERVATIVE` and `AraimAlgorithm.MAAST_AUTOMATIC`, `vpl_m` is
+  the smallest double at which the integrity equation holds, and `hpl_m` is the
+  exact root of the sum of squares of both horizontal levels, rounded up. The
+  levels of `AraimAlgorithm.ADD_FIRST_PASS` and all other numbers, the priors of
+  `enumerate_fault_modes` included, are rounded to the nearest double. Levels for
+  budgets that the unmonitored probability or the fault priors almost use up could
+  be too small. A level that exists is also found when the fault priors take
+  exactly a target or leave far less of it than a double can show.
+- An ARAIM solution takes about as long as before for ordinary inputs: tens of
+  microseconds for ten satellites, a few milliseconds for several hundred fault
+  modes. Levels that lie exactly at the jump of a fault mode, jumps that nearly
+  agree, and satellites placed symmetrically take longer, up to about 50 ms with a
+  few fault modes, and up to 0.5 s if line-of-sight components or nominal biases
+  are below `1e-120` but not zero. Long lists of such modes take up to about ten
+  times as long as before, such as 75 ms instead of 27 ms for 4,300 fault modes of
+  a symmetric sky. A list of fault modes that no memory can be reserved for raises
+  `ValueError` (`numerical_failure`); a system that promises more memory than it
+  has can still end the process.
+- ARAIM has one rule for ties in the second pass. Where the level of an axis is
+  the point at which the tail of a fault mode jumps from 1 to 1/2, the mode counts
+  1/2 there. A mode whose tails add up to exactly 1 is removed.
+- `araim`, `araim_with_algorithm`, and `araim_detailed` refuse range sigmas
+  outside `1e-30` to `1e30` m, sigma ratios across the geometry above `1e15`,
+  nominal biases above `1e30` m, nonzero probabilities below `1e-100`, and
+  allocations with both `phmi_vert` and `phmi_hor` zero with `ValueError`
   carrying `AraimError` `detail` (`invalid_ism` or `invalid_allocation`), and
   accept zero `pfa_vert` or `pfa_hor` on an active axis when no fault modes are
   monitored. `enumerate_fault_modes` refuses out-of-range ISM sigmas, biases,
@@ -509,6 +532,16 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Fixed
 
+- **ARAIM could use a set of satellites that gives no position.** When the
+  satellites that remain without one fault mode all lie on one cone, for example at
+  one elevation, they do not determine a position. Rounding decided whether
+  `araim`, `araim_with_algorithm`, and `araim_detailed` noticed this. With seven
+  satellites, six of them at the same elevation, they returned a horizontal level
+  of 18.4 m and a vertical level of 27.5 m as available, although no level exists.
+  The result is now unavailable with infinite levels. A fault mode is monitorable
+  when the line-of-sight components of the remaining satellites, taken per receiver
+  clock, differ from their mean by more than `2^-46` (root sum of squares) along
+  every direction. Levels for satellites close to one cone were too small as well.
 - `observe`, `observe_broadcast`, and `observe_batch` default to
   `light_time=True`, the engine's default. With the previous default
   (`light_time=False`) the satellite was evaluated at the receive time instead

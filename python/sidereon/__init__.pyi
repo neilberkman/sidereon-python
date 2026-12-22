@@ -2803,6 +2803,10 @@ class FaultMode:
     def monitorable(self) -> bool: ...
 
 class AraimResult:
+    """ARAIM protection levels, exact for the given doubles and rounded once.
+
+    A level is `inf` when its allocation is zero or no level exists."""
+
     @property
     def available(self) -> bool: ...
     @property
@@ -26576,6 +26580,12 @@ class AraimAlgorithm:
     def __hash__(self) -> int: ...
 
 class FaultModeStatus:
+    """Disposition of an ARAIM fault mode.
+
+    `UNMONITORABLE`: the remaining satellites give no position, as for satellites at
+    one elevation. `REMOVED_IN_ALLOCATION`: the second pass counts the mode in
+    `AraimResult.p_unmonitored`."""
+
     MONITORED: FaultModeStatus
     UNMONITORABLE: FaultModeStatus
     REMOVED_IN_ALLOCATION: FaultModeStatus
