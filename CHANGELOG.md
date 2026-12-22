@@ -613,14 +613,31 @@ All notable changes to the Sidereon Python interface are documented here.
 - `periodicity_strength` and `periodicity_strength_with_sample_interval` take
   memory only for the phase bins that hold samples. 4.6.0 allocated every bin of a
   period, so a period of very many sample intervals raised `PanicException` or
-  ended the process.
-- `sidereal_filter` refuses a period of more than `2^32` sample intervals, or with
-  more phase bins than memory can be allocated for, with `ValueError`, where 4.6.0
-  ended the process. It takes the mean of samples whose sum is beyond the range of
-  binary64, and refuses a series with a filtered sample beyond it, where 4.6.0
-  returned an infinite or NaN value.
+  ended the process. Where a sum, median, spread or residual of samples near the
+  largest binary64 value is beyond the range of binary64, the whole score is
+  computed with 53 bits and an unbounded exponent range; 4.6.0 could return NaN, a
+  wrong score or an error there. All other scores are unchanged.
+- `sidereal_filter` refuses a period of more than `2^32` sample intervals, and one
+  for whose phase bins the allocator refuses the memory, with `ValueError`, where
+  4.6.0 ended the process. Where the system grants more memory than it can provide,
+  a long period below that limit can still end the process. The mean of samples
+  whose sum is beyond the range of binary64 is the exact mean rounded once.
+  `SiderealTemplateMethod.robust_mad` rejects outliers, and
+  `SiderealTemplateMethod.ewma` forms its template, also where a difference of two
+  samples is beyond that range. A series with a filtered sample beyond it is refused.
+  4.6.0 returned infinite, NaN or, with `robust_mad`, wrong finite values in such
+  cases.
+- `mad_spread` gives the spread of samples of about `1e307` and more also where a sum
+  or a deviation is beyond the range of binary64, and refuses a spread that is itself
+  beyond it with `PrimitiveError`, where 4.6.0 could return infinity.
+  `ewma_update` and `ewma_update_power_of_two` give the exact update rounded once
+  where the difference of their arguments is beyond the range, where 4.6.0 returned
+  an infinite or NaN value.
 - `SbasIonoGrid.slant_delay_m` returns `None` for a delay beyond the range of
-  binary64, where 4.6.0 returned an infinite one.
+  binary64, where 4.6.0 returned an infinite one. A delay or a variance within that
+  range is returned also where a squared frequency ratio or a sum is beyond it, such
+  as a zero delay at `4e-148` Hz, where 4.6.0 returned a NaN or infinite delay and no
+  variance.
 - `spp_inputs_from_rinex_obs` and `solve_spp_from_rinex_obs` roll receive-time
   civil labels whose exact second rounds to `60.0` onto the start of the next
   minute instead of refusing them with `undefined_receive_time`.

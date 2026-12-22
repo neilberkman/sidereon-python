@@ -255,8 +255,10 @@ fn orbit_repeat_lag(
 /// Apply sidereal residual template filtering.
 ///
 /// The output holds one template, count and flag per phase bin. A period of more than
-/// `2^32` sample intervals, or more than memory can hold, raises `ValueError`, as does
-/// a series with a filtered sample beyond the range of binary64.
+/// `2^32` sample intervals, or one for whose bins the allocator refuses the memory,
+/// raises `ValueError`, as does a series with a filtered sample beyond the range of
+/// binary64. Where the system grants more memory than it can provide, a long period
+/// below that limit can still end the process.
 #[pyfunction]
 #[pyo3(signature = (series, period_s, options=None))]
 fn sidereal_filter(

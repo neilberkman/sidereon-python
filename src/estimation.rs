@@ -1259,6 +1259,9 @@ fn nis_gate_test(
 }
 
 /// Median absolute deviation spread with Gaussian consistency scaling.
+///
+/// A deviation beyond the range of binary64 does not limit the estimate. An estimate
+/// beyond it raises `PrimitiveError`.
 #[pyfunction]
 fn mad_spread(values: PyReadonlyArray1<'_, f64>, scale_floor: f64) -> PyResult<f64> {
     let values = values
