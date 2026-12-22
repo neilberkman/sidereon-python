@@ -35,7 +35,7 @@ records.
 
 ## Interpolation
 
-Sidereon 4.6.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
+Sidereon 4.7.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
 rotation correction and linear clocks. Queries can extend up to 900 seconds
 past either end of the retained epochs. A gap in the product timeline can
 be crossed when all eleven records contain the satellite. Beside a satellite
