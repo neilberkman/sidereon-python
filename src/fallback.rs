@@ -15,12 +15,13 @@ use pyo3::types::{PyDict, PyModule};
 
 use sidereon_core::ephemeris::Sp3;
 use sidereon_core::positioning::{
-    solve_broadcast as core_solve_broadcast, solve_with_fallback as core_solve_with_fallback,
-    BroadcastReason, FallbackError, FixSource, SourcedSolution,
+    solve, solve_with_fallback as core_solve_with_fallback, BroadcastReason, FallbackError,
+    FixSource, NequickGArithmeticSource, SourcedSolution,
 };
 use sidereon_core::staleness::SelectionError;
 
 use crate::ephemeris::PySp3;
+use crate::ionex::PyNequickGArithmetic;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{PySppConfig, PySppSolution};
 use crate::staleness::{PyStalenessMetadata, PyStalenessPolicy};
@@ -372,14 +373,16 @@ fn staleness_detail<'py>(
 /// `with_geodetic` is taken from it. Bit-for-bit identical to feeding the
 /// broadcast store to the generic solve. Raises `SolveError` on a solve failure.
 #[pyfunction]
-#[pyo3(signature = (broadcast, config))]
+#[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_broadcast(
     py: Python<'_>,
     broadcast: &PyBroadcastEphemeris,
     config: &PySppConfig,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     let inputs = config.to_inputs();
-    let inner = match core_solve_broadcast(&broadcast.inner, &inputs, config.with_geodetic_flag()) {
+    let source = NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into());
+    let inner = match solve(&source, &inputs, config.with_geodetic_flag()) {
         Ok(inner) => inner,
         Err(error) => {
             let py_error = to_solve_err(error.to_string());
@@ -397,19 +400,21 @@ fn solve_broadcast(
 /// `precise` is the set of parsed SP3 products to try first through the
 /// product-staleness selection layer; `broadcast` is the fallback source;
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
-/// may be before broadcast is preferred (default: a three-day cap). Returns a
+/// may be before broadcast is preferred (default: a three-day cap).
+/// `nequick_g_arithmetic` applies to the precise and the broadcast solve. Returns a
 /// [`SourcedSolution`] whose `source` and metadata are never silently dropped.
 /// Raises `FallbackError` when the selected precise product solve fails (a
 /// genuine error, not masked by a silent broadcast re-solve) or the broadcast
 /// fallback solve fails.
 #[pyfunction]
-#[pyo3(signature = (precise, broadcast, config, policy=None))]
+#[pyo3(signature = (precise, broadcast, config, policy=None, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_with_fallback(
     py: Python<'_>,
     precise: Vec<PyRef<'_, PySp3>>,
     broadcast: &PyBroadcastEphemeris,
     config: &PySppConfig,
     policy: Option<Py<PyStalenessPolicy>>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySourcedSolution> {
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();
     let inputs = config.to_inputs();
@@ -419,7 +424,7 @@ fn solve_with_fallback(
     };
     let inner = core_solve_with_fallback(
         &owned,
-        &broadcast.inner,
+        &NequickGArithmeticSource::new(&broadcast.inner, nequick_g_arithmetic.into()),
         &inputs,
         resolved,
         config.with_geodetic_flag(),

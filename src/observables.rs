@@ -38,7 +38,7 @@ use sidereon_core::observables::{
 use sidereon_core::positioning::{
     solve_with_doppler_velocity_with_options as core_solve_with_doppler_velocity,
     solve_with_exact_epoch, DopplerEarthRotation, DopplerObservation as CoreDopplerObservation,
-    DopplerVelocityOptions, ReceiverSolution,
+    DopplerVelocityOptions, NequickGArithmeticSource, ReceiverSolution,
 };
 use sidereon_core::quality::{
     self, PseudorangeVarianceModel, PseudorangeVarianceOptions, RaimWeights, WeightEntry,
@@ -55,7 +55,7 @@ use sidereon_core::GnssSatelliteId;
 
 use crate::core_error_detail::attach_observables_error_detail;
 use crate::exact_time::PyExactEpoch;
-use crate::ionex::{PyIonex, PyIonexSlantPolicy};
+use crate::ionex::{PyIonex, PyIonexSlantPolicy, PyNequickGArithmetic};
 use crate::marshal::{
     aligned_f64_copy, fixed_array, mat3_to_array, option_py_or_default, rows3_from_array,
     rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
@@ -2167,17 +2167,19 @@ impl PyDopplerVelocityOptions {
 
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, doppler_observations, *, options=None))]
+#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_spp_with_doppler_velocity(
     py: Python<'_>,
     sp3: &PySp3,
     config: &PySppConfig,
     doppler_observations: Vec<Py<PyVelocityObservation>>,
     options: Option<&PyDopplerVelocityOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
+    let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {
         if let Some(inputs) = config.exact_inputs() {
-            let receiver = solve_with_exact_epoch(&sp3.inner, &inputs, config.with_geodetic_flag())
+            let receiver = solve_with_exact_epoch(&source, &inputs, config.with_geodetic_flag())
                 .map_err(|error| spp_solve_error(py, error))?;
             return Ok(PySppDopplerSolution {
                 receiver,
@@ -2195,7 +2197,7 @@ fn solve_spp_with_doppler_velocity(
         DopplerVelocityOptions::default().with_earth_rotation(options.earth_rotation.into())
     });
     let result = core_solve_with_doppler_velocity(
-        &sp3.inner,
+        &source,
         &config.to_inputs(),
         &observations,
         config.with_geodetic_flag(),

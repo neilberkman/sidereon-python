@@ -11,12 +11,14 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::math::least_squares::Status;
 use sidereon_core::positioning::{
-    solve_static as core_solve_static, EphemerisSource, RejectedSat, RobustConfig,
-    StaticCovariance, StaticEpoch, StaticInfluenceStatus, StaticSolution, StaticSolveOptions,
+    solve_static as core_solve_static, EphemerisSource, NequickGArithmeticSource, RejectedSat,
+    RobustConfig, StaticCovariance, StaticEpoch, StaticInfluenceStatus, StaticSolution,
+    StaticSolveOptions,
 };
 
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
@@ -595,11 +597,12 @@ impl PyStaticSolution {
 
 /// Solve one static receiver position from multiple pseudorange epochs.
 #[pyfunction]
-#[pyo3(signature = (source, epochs, options=None))]
+#[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
 fn solve_static(
     source: &Bound<'_, PyAny>,
     epochs: Vec<PyStaticEpoch>,
     options: Option<&PyStaticSolveOptions>,
+    nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyStaticSolution> {
     let epochs = epochs
         .iter()
@@ -609,7 +612,8 @@ fn solve_static(
         .map(PyStaticSolveOptions::core_options)
         .unwrap_or_default();
     let inner = with_static_ephemeris_source(source, |source| {
-        core_solve_static(source, &epochs, options).map_err(crate::static_solve_err)
+        let source = NequickGArithmeticSource::new(source, nequick_g_arithmetic.into());
+        core_solve_static(&source, &epochs, options).map_err(crate::static_solve_err)
     })?;
     Ok(PyStaticSolution { inner })
 }
