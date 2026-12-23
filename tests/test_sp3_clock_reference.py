@@ -33,14 +33,14 @@ def test_sp3_clock_reference_offset_and_align():
     reference = _sp3([100.0, 200.0, 300.0])
     other = _sp3([150.0, 250.0, 350.0])
 
-    offsets = sidereon.sp3_clock_reference_offset(reference, other)
+    offsets = sidereon.sp3_clock_reference_offset(reference, other, min_common=3)
 
     assert len(offsets) == 1
     assert offsets[0].satellites == 3
     assert math.isfinite(offsets[0].epoch_j2000_seconds)
     assert abs(offsets[0].offset_s - 5.0e-5) < 1.0e-12
 
-    aligned = sidereon.align_sp3_clock_reference(reference, other)
+    aligned = sidereon.align_sp3_clock_reference(reference, other, min_common=3)
 
     for sat in ("G01", "G02", "G03"):
         ref_state = reference.state(sat, 0)
@@ -50,3 +50,11 @@ def test_sp3_clock_reference_offset_and_align():
         np.testing.assert_allclose(
             aligned_state.position_m, other_state.position_m, rtol=0.0, atol=0.0
         )
+
+
+def test_a_clock_reference_needs_as_many_satellites_as_a_merge():
+    reference = _sp3([100.0, 200.0, 300.0])
+    other = _sp3([150.0, 250.0, 350.0])
+    assert sidereon.Sp3MergeOptions().clock_min_common == 5
+    # Three common satellites are too few when the number is not stated.
+    assert sidereon.sp3_clock_reference_offset(reference, other) == []

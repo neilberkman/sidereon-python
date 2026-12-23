@@ -62,6 +62,8 @@ pub enum PySbasPolicy {
     LENIENT,
 }
 
+crate::engine_default!(PySbasPolicy: sidereon_core::sbas::SbasPolicy = sidereon_core::sbas::SbasPolicy::default(), [STRICT, LENIENT]);
+
 impl From<PySbasPolicy> for SbasPolicy {
     fn from(policy: PySbasPolicy) -> Self {
         match policy {
@@ -501,6 +503,8 @@ pub enum PySbasSolveMode {
     MIXED_AUGMENTATION,
     SBAS_ONLY,
 }
+
+crate::engine_default!(PySbasSolveMode: sidereon_core::sbas::SbasSolveMode = sidereon_core::sbas::SbasSolveMode::default(), [MIXED_AUGMENTATION, SBAS_ONLY]);
 
 impl From<PySbasSolveMode> for SbasSolveMode {
     fn from(mode: PySbasSolveMode) -> Self {
@@ -1436,7 +1440,7 @@ impl PySbasBlock {
     /// layout other than the message's, a raw payload that is not 212 bits)
     /// raises `RtcmEncodeError`; under `SbasPolicy.STRICT` so does a preamble
     /// other than 0x53, 0x9A and 0xC6.
-    #[pyo3(signature = (policy=PySbasPolicy::STRICT))]
+    #[pyo3(signature = (policy=PySbasPolicy::default()))]
     fn encode<'py>(&self, py: Python<'py>, policy: PySbasPolicy) -> PyResult<Bound<'py, PyBytes>> {
         let (bytes, _) = self
             .inner
@@ -1521,7 +1525,7 @@ impl PySbasLogBlock {
         self.inner.message_type()
     }
 
-    #[pyo3(signature = (policy=PySbasPolicy::STRICT))]
+    #[pyo3(signature = (policy=PySbasPolicy::default()))]
     fn decode(&self, policy: PySbasPolicy) -> PyResult<PySbasBlock> {
         SbasBlock::decode_with_policy(&self.inner.bytes, self.inner.form, policy.into())
             .map(|(block, _)| PySbasBlock::from_inner(block))
@@ -2014,7 +2018,7 @@ pub struct PySbasCorrectedEphemeris {
 impl PySbasCorrectedEphemeris {
     /// Build an SBAS-corrected ephemeris source.
     #[new]
-    #[pyo3(signature = (broadcast, store, geo_satellite_id, mode=PySbasSolveMode::MIXED_AUGMENTATION))]
+    #[pyo3(signature = (broadcast, store, geo_satellite_id, mode=PySbasSolveMode::default()))]
     fn new(
         broadcast: Py<PyBroadcastEphemeris>,
         store: Py<PySbasCorrectionStore>,
@@ -2778,7 +2782,7 @@ impl PySsrMessage {
     /// A satellite field wider than the message's - five bits for GLONASS,
     /// four for the native QZSS messages 1246..1251 and 1268, six otherwise -
     /// raises `RtcmEncodeError` with the core's reason.
-    #[pyo3(signature = (policy=crate::rtcm::PyRtcmPolicy::STRICT))]
+    #[pyo3(signature = (policy=crate::rtcm::PyRtcmPolicy::default()))]
     fn encode<'py>(
         &self,
         py: Python<'py>,
@@ -3176,6 +3180,8 @@ pub enum PySsrSatelliteAttitude {
     NOMINAL_SUN_FIXED,
 }
 
+crate::engine_default!(PySsrSatelliteAttitude: sidereon_core::ssr::SsrSatelliteAttitude = sidereon_core::ssr::SsrSatelliteAttitude::default(), [UNAVAILABLE, NOMINAL_SUN_FIXED]);
+
 impl From<PySsrSatelliteAttitude> for SsrSatelliteAttitude {
     fn from(value: PySsrSatelliteAttitude) -> Self {
         match value {
@@ -3196,6 +3202,8 @@ pub enum PySsrCorrectionSizePolicy {
     STRICT,
     LENIENT,
 }
+
+crate::engine_default!(PySsrCorrectionSizePolicy: sidereon_core::ssr::SsrCorrectionSizePolicy = sidereon_core::ssr::SsrCorrectionSizePolicy::default(), [STRICT, LENIENT]);
 
 impl From<PySsrCorrectionSizePolicy> for SsrCorrectionSizePolicy {
     fn from(value: PySsrCorrectionSizePolicy) -> Self {
@@ -3252,7 +3260,7 @@ impl PySsrCorrectedEphemeris {
     /// outside the UT1 table, which `corrected_state_checked` raises as
     /// `Ut1OutsideCoverageError`; `PERMISSIVE` uses the long-term UT1 and
     /// reports the departure.
-    #[pyo3(signature = (broadcast, store, fallback=None, max_staleness_s=None, ut1_validity=crate::PyValidityMode::STRICT, correction_size_policy=PySsrCorrectionSizePolicy::STRICT, satellite_antennas=None, satellite_attitude=PySsrSatelliteAttitude::UNAVAILABLE))]
+    #[pyo3(signature = (broadcast, store, fallback=None, max_staleness_s=None, ut1_validity=crate::PyValidityMode::default(), correction_size_policy=PySsrCorrectionSizePolicy::default(), satellite_antennas=None, satellite_attitude=PySsrSatelliteAttitude::default()))]
     #[allow(clippy::too_many_arguments)] // Python exposes these named constructor options.
     fn new(
         py: Python<'_>,
@@ -3518,7 +3526,7 @@ impl PySsrCorrectedEphemeris {
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, form, policy=PySbasPolicy::STRICT))]
+#[pyo3(signature = (bytes, form, policy=PySbasPolicy::default()))]
 /// Decode raw SBAS message bytes in the selected wire form. Under
 /// `SbasPolicy.LENIENT` a preamble other than 0x53, 0x9A and 0xC6 is read and
 /// kept; a CRC mismatch is refused under both.
@@ -3546,7 +3554,7 @@ fn decode_sbas_block_with_policy(
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, form, policy=PySbasPolicy::STRICT))]
+#[pyo3(signature = (bytes, form, policy=PySbasPolicy::default()))]
 /// Decode raw SBAS message bytes in the selected wire form.
 fn decode_sbas_message(
     bytes: &[u8],
@@ -3557,7 +3565,7 @@ fn decode_sbas_message(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, policy=PySbasPolicy::STRICT, reference_week=None))]
+#[pyo3(signature = (text, *, policy=PySbasPolicy::default(), reference_week=None))]
 /// Read an EMS SBAS log: every record, every line read as no record, every
 /// record line left unread with its reason, and under `SbasPolicy.LENIENT`
 /// every departure. `reference_week` resolves a NovAtel OEM3 10-bit week.
@@ -3572,7 +3580,7 @@ fn parse_sbas_ems_log(
 }
 
 #[pyfunction]
-#[pyo3(signature = (text, *, policy=PySbasPolicy::STRICT, reference_week=None))]
+#[pyo3(signature = (text, *, policy=PySbasPolicy::default(), reference_week=None))]
 /// Read an RTKLIB SBAS log as `parse_sbas_ems_log` reads an EMS log.
 fn parse_sbas_rtklib_log(
     text: &str,
@@ -3614,7 +3622,7 @@ fn satellite_id_to_sbas_prn(satellite_id: &str) -> PyResult<Option<u16>> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (body, policy=crate::rtcm::PyRtcmPolicy::STRICT))]
+#[pyo3(signature = (body, policy=crate::rtcm::PyRtcmPolicy::default()))]
 /// Decode a raw RTCM SSR message body. Under `RtcmPolicy.LENIENT` a body that
 /// ends before the records its header counts is read up to its last complete
 /// record.
@@ -3625,7 +3633,7 @@ fn decode_ssr_message(body: &[u8], policy: crate::rtcm::PyRtcmPolicy) -> PyResul
 }
 
 #[pyfunction]
-#[pyo3(signature = (body, policy=crate::rtcm::PyRtcmPolicy::STRICT))]
+#[pyo3(signature = (body, policy=crate::rtcm::PyRtcmPolicy::default()))]
 /// Decode a raw RTCM SSR message body.
 fn decode_ssr(body: &[u8], policy: crate::rtcm::PyRtcmPolicy) -> PyResult<PySsrMessage> {
     decode_ssr_message(body, policy)

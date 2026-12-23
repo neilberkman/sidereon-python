@@ -253,12 +253,12 @@ impl PyIso8601Options {
     #[new]
     #[pyo3(signature = (
         *,
-        allow_24_hour = true,
-        require_utc_designator = false,
-        allow_space_separator = true,
-        allow_ordinal_date = true,
-        allow_lowercase = true,
-    ))]
+        allow_24_hour = sidereon_core::astro::time::Iso8601Options::default().allow_24_hour,
+        require_utc_designator = sidereon_core::astro::time::Iso8601Options::default().require_utc_designator,
+        allow_space_separator = sidereon_core::astro::time::Iso8601Options::default().allow_space_separator,
+        allow_ordinal_date = sidereon_core::astro::time::Iso8601Options::default().allow_ordinal_date,
+        allow_lowercase = sidereon_core::astro::time::Iso8601Options::default().allow_lowercase,
+    ), text_signature = "(*, allow_24_hour=True, require_utc_designator=False, allow_space_separator=True, allow_ordinal_date=True, allow_lowercase=True)")]
     fn new(
         allow_24_hour: bool,
         require_utc_designator: bool,
@@ -367,6 +367,8 @@ pub enum PyIso8601DateFormat {
     ORDINAL,
 }
 
+crate::engine_default!(PyIso8601DateFormat: sidereon_core::astro::time::Iso8601DateFormat = sidereon_core::astro::time::Iso8601DateFormat::default(), [CALENDAR, ORDINAL]);
+
 impl From<PyIso8601DateFormat> for Iso8601DateFormat {
     fn from(value: PyIso8601DateFormat) -> Self {
         match value {
@@ -398,6 +400,8 @@ pub enum PyIso8601Separator {
     SPACE,
 }
 
+crate::engine_default!(PyIso8601Separator: sidereon_core::astro::time::Iso8601Separator = sidereon_core::astro::time::Iso8601Separator::default(), [T, SPACE]);
+
 impl From<PyIso8601Separator> for Iso8601Separator {
     fn from(value: PyIso8601Separator) -> Self {
         match value {
@@ -428,6 +432,8 @@ pub enum PyIso8601UtcSuffix {
     /// Omit `'Z'` even for `TimeScale.UTC`.
     NONE,
 }
+
+crate::engine_default!(PyIso8601UtcSuffix: sidereon_core::astro::time::Iso8601UtcSuffix = sidereon_core::astro::time::Iso8601UtcSuffix::default(), [AUTO, NONE]);
 
 impl From<PyIso8601UtcSuffix> for Iso8601UtcSuffix {
     fn from(value: PyIso8601UtcSuffix) -> Self {
@@ -523,10 +529,10 @@ impl PyIso8601FormatOptions {
     #[new]
     #[pyo3(signature = (
         *,
-        date_format = PyIso8601DateFormat::CALENDAR,
-        separator = PyIso8601Separator::T,
+        date_format = PyIso8601DateFormat::default(),
+        separator = PyIso8601Separator::default(),
         precision = None,
-        utc_suffix = PyIso8601UtcSuffix::AUTO,
+        utc_suffix = PyIso8601UtcSuffix::default(),
     ))]
     fn new(
         date_format: PyIso8601DateFormat,

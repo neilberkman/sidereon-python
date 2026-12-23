@@ -213,15 +213,15 @@ impl PySourceLocateOptions {
     #[new]
     #[pyo3(signature = (
         mode=None,
-        timing_sigma_s=1.0,
-        loss=PyLoss::LINEAR,
-        f_scale_s=1.0,
+        timing_sigma_s=sidereon_core::source_localization::SourceLocateConfig::default().options.timing_sigma_s,
+        loss=PyLoss::default(),
+        f_scale_s=sidereon_core::source_localization::SourceLocateConfig::default().options.f_scale_s,
         ftol=None,
         xtol=None,
         gtol=None,
         max_nfev=None,
-        include_influence=true,
-    ))]
+        include_influence=sidereon_core::source_localization::SourceLocateConfig::default().include_influence,
+    ), text_signature = "(mode=None, timing_sigma_s=1.0, loss=..., f_scale_s=1.0, ftol=None, xtol=None, gtol=None, max_nfev=None, include_influence=True)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,

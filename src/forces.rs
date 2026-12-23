@@ -31,7 +31,7 @@ use crate::force_models::{
 };
 use crate::gil::PyErrExt;
 use crate::propagation::{
-    extract_explicit_integrator, extract_force_model, PyForceModel, PyIntegrator,
+    extract_explicit_integrator, extract_optional_force_model, PyForceModel, PyIntegrator,
 };
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
@@ -205,7 +205,7 @@ impl PyDragParameters {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_area_mass(
         cd: f64,
         area_m2: f64,
@@ -225,7 +225,7 @@ impl PyDragParameters {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_bc_factor_m2_kg(
         bc_factor_m2_kg: f64,
         space_weather: Option<&PySpaceWeather>,
@@ -241,7 +241,7 @@ impl PyDragParameters {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (bc_kg_m2, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (bc_kg_m2, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(bc_kg_m2, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_ballistic_coefficient(
         bc_kg_m2: f64,
         space_weather: Option<&PySpaceWeather>,
@@ -376,7 +376,7 @@ impl PyDragForce {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(cd, area_m2, mass_kg, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_area_mass(
         cd: f64,
         area_m2: f64,
@@ -396,7 +396,7 @@ impl PyDragForce {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(bc_factor_m2_kg, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_bc_factor_m2_kg(
         bc_factor_m2_kg: f64,
         space_weather: Option<&PySpaceWeather>,
@@ -412,7 +412,7 @@ impl PyDragForce {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (bc_kg_m2, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM))]
+    #[pyo3(signature = (bc_kg_m2, space_weather=None, cutoff_altitude_km=DragForce::DEFAULT_REENTRY_ALTITUDE_KM), text_signature = "(bc_kg_m2, space_weather=None, cutoff_altitude_km=100.0)")]
     fn from_ballistic_coefficient(
         bc_kg_m2: f64,
         space_weather: Option<&PySpaceWeather>,
@@ -663,19 +663,19 @@ fn force_drag_acceleration<'py>(
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
-    force_model=PyForceModel::TWO_BODY,
+    force_model=None,
     mu_km3_s2=None,
     integrator=None,
     method=IntegrationMethodArgument::Omitted,
-    abs_tol=IntegratorOptions::default().abs_tol,
-    rel_tol=IntegratorOptions::default().rel_tol,
-    initial_step_s=IntegratorOptions::default().initial_step,
-    min_step_s=IntegratorOptions::default().min_step,
-    max_step_s=IntegratorOptions::default().max_step,
-    max_steps=IntegratorOptions::default().max_steps,
-    dense_output=false,
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
+    dense_output=sidereon_core::astro::propagator::api::IntegratorOptions::default().dense_output,
     space_weather_table=None,
-))]
+), text_signature = "(epoch_tdb_seconds, position_km, velocity_km_s, drag, *, reentry_altitude_km=100.0, scan_step_s=60.0, crossing_tolerance_s=1.0, max_duration_s=12000000.0, max_scan_samples=200000, force_model=None, mu_km3_s2=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, dense_output=False, space_weather_table=None)")]
 #[allow(clippy::too_many_arguments)]
 fn estimate_decay(
     py: Python<'_>,
@@ -688,7 +688,7 @@ fn estimate_decay(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
-    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    #[pyo3(from_py_with = extract_optional_force_model)] force_model: Option<PyForceModel>,
     mu_km3_s2: Option<f64>,
     #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
     #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
@@ -709,8 +709,8 @@ fn estimate_decay(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
+        force_model,
     )
-    .with_force_model(force_model.to_core())
     .with_mu_km3_s2(mu_km3_s2)
     .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
     .with_options(decay_integrator_options(
@@ -745,13 +745,18 @@ fn decay_config(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
+    force_model: Option<PyForceModel>,
 ) -> DecayConfig {
-    DecayConfig::new(drag.inner())
+    let config = DecayConfig::new(drag.inner())
         .with_reentry_altitude_km(reentry_altitude_km)
         .with_scan_step_s(scan_step_s)
         .with_crossing_tolerance_s(crossing_tolerance_s)
         .with_max_duration_s(max_duration_s)
-        .with_max_scan_samples(max_scan_samples)
+        .with_max_scan_samples(max_scan_samples);
+    match force_model {
+        Some(model) => config.with_force_model(model.to_core()),
+        None => config,
+    }
 }
 
 /// Integrator controls for a decay run. With `integrator` omitted the core's
@@ -832,18 +837,18 @@ fn decay_error_detail(error: DecayError, exception: PyErr) -> PyErr {
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
-    force_model=PyForceModel::TWO_BODY,
+    force_model=None,
     mu_km3_s2=None,
     integrator=None,
     method=IntegrationMethodArgument::Omitted,
-    abs_tol=IntegratorOptions::default().abs_tol,
-    rel_tol=IntegratorOptions::default().rel_tol,
-    initial_step_s=IntegratorOptions::default().initial_step,
-    min_step_s=IntegratorOptions::default().min_step,
-    max_step_s=IntegratorOptions::default().max_step,
-    max_steps=IntegratorOptions::default().max_steps,
-    dense_output=false,
-))]
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
+    dense_output=sidereon_core::astro::propagator::api::IntegratorOptions::default().dense_output,
+), text_signature = "(epoch_tdb_seconds, position_km, velocity_km_s, drag, context, *, reentry_altitude_km=100.0, scan_step_s=60.0, crossing_tolerance_s=1.0, max_duration_s=12000000.0, max_scan_samples=200000, force_model=None, mu_km3_s2=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, dense_output=False)")]
 #[allow(clippy::too_many_arguments)]
 fn estimate_decay_with_context(
     py: Python<'_>,
@@ -857,7 +862,7 @@ fn estimate_decay_with_context(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
-    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    #[pyo3(from_py_with = extract_optional_force_model)] force_model: Option<PyForceModel>,
     mu_km3_s2: Option<f64>,
     #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
     #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
@@ -877,8 +882,8 @@ fn estimate_decay_with_context(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
+        force_model,
     )
-    .with_force_model(force_model.to_core())
     .with_mu_km3_s2(mu_km3_s2)
     .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
     .with_options(decay_integrator_options(
@@ -916,18 +921,18 @@ fn estimate_decay_with_context(
     crossing_tolerance_s=DecayConfig::DEFAULT_CROSSING_TOLERANCE_S,
     max_duration_s=DecayConfig::DEFAULT_MAX_DURATION_S,
     max_scan_samples=DecayConfig::DEFAULT_MAX_SCAN_SAMPLES,
-    force_model=PyForceModel::TWO_BODY,
+    force_model=None,
     mu_km3_s2=None,
     integrator=None,
     method=IntegrationMethodArgument::Omitted,
-    abs_tol=IntegratorOptions::default().abs_tol,
-    rel_tol=IntegratorOptions::default().rel_tol,
-    initial_step_s=IntegratorOptions::default().initial_step,
-    min_step_s=IntegratorOptions::default().min_step,
-    max_step_s=IntegratorOptions::default().max_step,
-    max_steps=IntegratorOptions::default().max_steps,
-    dense_output=false,
-))]
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
+    dense_output=sidereon_core::astro::propagator::api::IntegratorOptions::default().dense_output,
+), text_signature = "(epoch_tdb_seconds, position_km, velocity_km_s, drag, source, context, *, reentry_altitude_km=100.0, scan_step_s=60.0, crossing_tolerance_s=1.0, max_duration_s=12000000.0, max_scan_samples=200000, force_model=None, mu_km3_s2=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, dense_output=False)")]
 #[allow(clippy::too_many_arguments)]
 fn estimate_decay_with_source_and_context(
     py: Python<'_>,
@@ -942,7 +947,7 @@ fn estimate_decay_with_source_and_context(
     crossing_tolerance_s: f64,
     max_duration_s: f64,
     max_scan_samples: u32,
-    #[pyo3(from_py_with = extract_force_model)] force_model: PyForceModel,
+    #[pyo3(from_py_with = extract_optional_force_model)] force_model: Option<PyForceModel>,
     mu_km3_s2: Option<f64>,
     #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
     #[pyo3(from_py_with = IntegrationMethodArgument::extract)] method: IntegrationMethodArgument,
@@ -962,8 +967,8 @@ fn estimate_decay_with_source_and_context(
         crossing_tolerance_s,
         max_duration_s,
         max_scan_samples,
+        force_model,
     )
-    .with_force_model(force_model.to_core())
     .with_mu_km3_s2(mu_km3_s2)
     .with_integrator(integrator.unwrap_or(PyIntegrator::DP54).into())
     .with_options(decay_integrator_options(

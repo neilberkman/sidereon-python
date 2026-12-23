@@ -107,7 +107,7 @@ struct PyAlmanacParseOptions(core::AlmanacParseOptions);
 #[pymethods]
 impl PyAlmanacParseOptions {
     #[new]
-    #[pyo3(signature = (*, default_system=PyGnssSystem::GPS, auto_detect_qzss_prns=true, rollover_modulus=1024))]
+    #[pyo3(signature = (*, default_system=PyGnssSystem::GPS, auto_detect_qzss_prns=sidereon_core::gnss_almanac::AlmanacParseOptions::default().auto_detect_qzss_prns, rollover_modulus=sidereon_core::gnss_almanac::AlmanacParseOptions::default().rollover_modulus), text_signature = "(*, default_system=..., auto_detect_qzss_prns=True, rollover_modulus=1024)")]
     fn new(
         default_system: PyGnssSystem,
         auto_detect_qzss_prns: bool,
@@ -143,7 +143,7 @@ struct PyAlmanacWriteOptions(core::AlmanacWriteOptions);
 #[pymethods]
 impl PyAlmanacWriteOptions {
     #[new]
-    #[pyo3(signature = (*, week_modulo_1024=true))]
+    #[pyo3(signature = (*, week_modulo_1024=sidereon_core::gnss_almanac::AlmanacWriteOptions::default().week_modulo_1024), text_signature = "(*, week_modulo_1024=True)")]
     fn new(week_modulo_1024: bool) -> Self {
         Self(core::AlmanacWriteOptions::new().with_week_modulo_1024(week_modulo_1024))
     }
@@ -484,7 +484,7 @@ fn almanac_text(data: &Bound<'_, PyAny>) -> PyResult<String> {
 }
 
 #[pyfunction]
-#[pyo3(signature = (raw_week, reference_week, modulus=1024))]
+#[pyo3(signature = (raw_week, reference_week, modulus=sidereon_core::gnss_almanac::AlmanacParseOptions::default().rollover_modulus), text_signature = "(raw_week, reference_week, modulus=1024)")]
 fn resolve_week_rollover(raw_week: u32, reference_week: u32, modulus: u32) -> u32 {
     core::resolve_week_rollover(raw_week, reference_week, modulus)
 }

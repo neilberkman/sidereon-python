@@ -55,6 +55,33 @@ All notable changes to the Sidereon Python interface are documented here.
 - An exact request finds a verified cache entry that was stored with a format
   version when the request has none, and the other way round when the stored
   bytes have the stated version. It downloaded the product again.
+- An option that is not stated has the engine's default, and
+  `inspect.signature` still shows its value. These results change:
+  - `collision_probability`, `tca_collision_probability`,
+    `find_tca_conjunctions`, `screen_tca_conjunctions` and their
+    `_with_propagated_covariance` forms: `method` is `PcMethod.ALFANO_2005`,
+    which integrates over the circle of the hard body. It was
+    `PcMethod.FOSTER_EQUAL_AREA`, which integrates over a square of equal area.
+  - `teme_to_gcrs` and `gcrs_to_itrs`: `skyfield_compat` is `False`, was `True`.
+    The transforms use the same matrices as their inverses.
+  - `sp3_clock_reference_offset` and `align_sp3_clock_reference`: `min_common`
+    is 5, was 3, as in `Sp3MergeOptions`.
+  - `find_moon_elevation_crossings` and `find_moon_transits`: `step_seconds` is
+    300, was 600.
+  - `RtkIonosphereFreeArcConfig`: `apply_troposphere` is `True`, was `False`.
+  - `PppTecConfig()`: `earth_radius_m` is 6,371,000 m, was 6,371,008.8 m;
+    `PppTecConfig.default()` had 6,371,000 m already.
+  - `AllanEstimatorSet(...)`: with a stated estimator only the stated ones are
+    computed. Those not stated had their own default, so one could not be
+    selected alone. `AllanEstimatorSet()` is still the standard set.
+  - `predict_batch` and `predict_batch_with_media`: `parallel` is `True`, was
+    `False`. The results are the same.
+  - `IntegratorOptions(dense_output=True)` no longer selects the 5(4) method;
+    dense output does not change the propagated state. State
+    `method=IntegrationMethod.DORMAND_PRINCE_54` to get
+    `PropagationResult.dense`.
+- `CoverageGrid.visible_mask` and `CoverageGrid.access_counts` raise
+  `ValueError` for a threshold that is not finite. They returned `False` and 0.
 
 ### Fixed
 

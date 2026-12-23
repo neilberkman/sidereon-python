@@ -451,6 +451,8 @@ pub enum PyEcksteinHechlerTerms {
     PUBLISHED,
 }
 
+crate::engine_default!(PyEcksteinHechlerTerms: sidereon_core::astro::propagator::analytic::EcksteinHechlerTerms = sidereon_core::astro::propagator::analytic::EcksteinHechlerTerms::default(), [OREKIT, PUBLISHED]);
+
 impl From<PyEcksteinHechlerTerms> for analytic::EcksteinHechlerTerms {
     fn from(value: PyEcksteinHechlerTerms) -> Self {
         match value {
@@ -468,7 +470,7 @@ pub struct PyEcksteinHechlerPropagator(pub(crate) analytic::EcksteinHechlerPropa
 impl PyEcksteinHechlerPropagator {
     /// Build from an osculating Cartesian state and convert to mean elements.
     #[new]
-    #[pyo3(signature = (initial, gravity, options, *, terms=PyEcksteinHechlerTerms::OREKIT))]
+    #[pyo3(signature = (initial, gravity, options, *, terms=PyEcksteinHechlerTerms::default()))]
     fn new(
         initial: &PyCartesianState,
         gravity: &PyZonalHarmonics,
@@ -487,7 +489,7 @@ impl PyEcksteinHechlerPropagator {
 
     /// Build from mean orbital elements at a TDB epoch.
     #[staticmethod]
-    #[pyo3(signature = (epoch_tdb_seconds, mean, gravity, *, terms=PyEcksteinHechlerTerms::OREKIT))]
+    #[pyo3(signature = (epoch_tdb_seconds, mean, gravity, *, terms=PyEcksteinHechlerTerms::default()))]
     fn from_mean_elements(
         epoch_tdb_seconds: f64,
         mean: &PyCircularElements,

@@ -391,11 +391,11 @@ fn parse_nmea(data: &[u8]) -> PyNmeaLog {
     height_m,
     utc_seconds_of_day,
     *,
-    fix_quality=1,
-    num_satellites=10,
-    hdop=1.0,
+    fix_quality=sidereon_core::ntrip::GgaPosition::default().fix_quality,
+    num_satellites=sidereon_core::ntrip::GgaPosition::default().num_satellites,
+    hdop=sidereon_core::ntrip::GgaPosition::default().hdop,
     talker="GP",
-))]
+), text_signature = "(lat_deg, lon_deg, height_m, utc_seconds_of_day, *, fix_quality=1, num_satellites=10, hdop=1.0, talker=\"GP\")")]
 #[allow(clippy::too_many_arguments)]
 fn write_gga(
     lat_deg: f64,
@@ -486,7 +486,7 @@ struct PyNmeaParseOptions(core::NmeaParseOptions);
 #[pymethods]
 impl PyNmeaParseOptions {
     #[new]
-    #[pyo3(signature = (*, allow_proprietary=true, require_checksum=false))]
+    #[pyo3(signature = (*, allow_proprietary=sidereon_core::nmea::NmeaParseOptions::default().allow_proprietary, require_checksum=sidereon_core::nmea::NmeaParseOptions::default().require_checksum), text_signature = "(*, allow_proprietary=True, require_checksum=False)")]
     fn new(allow_proprietary: bool, require_checksum: bool) -> Self {
         Self(
             core::NmeaParseOptions::new()

@@ -364,6 +364,8 @@ pub enum PyDopWeighting {
     ELEVATION,
 }
 
+crate::engine_default!(PyDopWeighting: sidereon_core::geometry::DopWeighting = sidereon_core::geometry::DopWeighting::default(), [UNIT, ELEVATION]);
+
 impl PyDopWeighting {
     fn from_label(value: &str) -> PyResult<Self> {
         match value {
@@ -1071,11 +1073,11 @@ fn gnss_dop_with_convention(
     j2000_seconds,
     *,
     satellites=None,
-    elevation_mask_deg=5.0,
+    elevation_mask_deg=sidereon_core::geometry::DopOptions::default().visibility.elevation_mask_deg,
     systems=None,
-    weighting=PyDopWeighting::UNIT,
-    light_time=false,
-))]
+    weighting=PyDopWeighting::default(),
+    light_time=sidereon_core::geometry::DopOptions::default().light_time,
+), text_signature = "(sp3, station, j2000_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_series(
     sp3: &PySp3,
     station: &Bound<'_, PyAny>,
@@ -1267,11 +1269,11 @@ fn dop_at_epoch_to_py(geometry: core_geometry::DopAtEpoch) -> PyDopAtEpoch {
     t_rx_j2000_s,
     *,
     satellites=None,
-    elevation_mask_deg=5.0,
+    elevation_mask_deg=sidereon_core::geometry::DopOptions::default().visibility.elevation_mask_deg,
     systems=None,
-    weighting=PyDopWeighting::UNIT,
-    light_time=false,
-))]
+    weighting=PyDopWeighting::default(),
+    light_time=sidereon_core::geometry::DopOptions::default().light_time,
+), text_signature = "(sp3, station, t_rx_j2000_s, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_at_epoch(
     sp3: &PySp3,
     station: &Bound<'_, PyAny>,
@@ -1315,11 +1317,11 @@ fn gnss_dop_at_epoch(
     step_seconds,
     *,
     satellites=None,
-    elevation_mask_deg=5.0,
+    elevation_mask_deg=sidereon_core::geometry::DopOptions::default().visibility.elevation_mask_deg,
     systems=None,
-    weighting=PyDopWeighting::UNIT,
-    light_time=false,
-))]
+    weighting=PyDopWeighting::default(),
+    light_time=sidereon_core::geometry::DopOptions::default().light_time,
+), text_signature = "(sp3, station, start_j2000_s, end_j2000_s, step_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_series_uniform(
     sp3: &PySp3,
     station: &Bound<'_, PyAny>,

@@ -408,7 +408,7 @@ fn find_tca_candidates(
     window_start_jd,
     window_end_jd,
     hard_body_radius_km,
-    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    method=PyPcMethod::default(),
     primary_covariance_km2=None,
     secondary_covariance_km2=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
@@ -475,22 +475,22 @@ fn find_tca_conjunctions(
     window_start_jd,
     window_end_jd,
     hard_body_radius_km,
-    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    method=PyPcMethod::default(),
     force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
     integrator=None,
-    abs_tol=IntegratorOptions::default().abs_tol,
-    rel_tol=IntegratorOptions::default().rel_tol,
-    initial_step_s=IntegratorOptions::default().initial_step,
-    min_step_s=IntegratorOptions::default().min_step,
-    max_step_s=IntegratorOptions::default().max_step,
-    max_steps=IntegratorOptions::default().max_steps,
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
     mu_km3_s2=None,
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
     *,
     integration_method=IntegrationMethodArgument::Omitted,
-))]
+), text_signature = "(primary_line1, primary_line2, secondary_line1, secondary_line2, primary_covariance0, secondary_covariance0, window_start_jd, window_end_jd, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=...)")]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions_with_propagated_covariance(
     py: Python<'_>,
@@ -636,7 +636,7 @@ fn screen_tca_candidates(
     window_end_jd,
     miss_distance_threshold_km,
     hard_body_radius_km,
-    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    method=PyPcMethod::default(),
     primary_covariance_km2=None,
     secondary_covariance_km2=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
@@ -706,22 +706,22 @@ fn screen_tca_conjunctions(
     window_end_jd,
     miss_distance_threshold_km,
     hard_body_radius_km,
-    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    method=PyPcMethod::default(),
     force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
     integrator=None,
-    abs_tol=IntegratorOptions::default().abs_tol,
-    rel_tol=IntegratorOptions::default().rel_tol,
-    initial_step_s=IntegratorOptions::default().initial_step,
-    min_step_s=IntegratorOptions::default().min_step,
-    max_step_s=IntegratorOptions::default().max_step,
-    max_steps=IntegratorOptions::default().max_steps,
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
     mu_km3_s2=None,
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
     *,
     integration_method=IntegrationMethodArgument::Omitted,
-))]
+), text_signature = "(primary_line1, primary_line2, primary_covariance0, secondaries, window_start_jd, window_end_jd, miss_distance_threshold_km, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=...)")]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions_with_propagated_covariance(
     py: Python<'_>,
@@ -835,7 +835,7 @@ fn teme_to_gcrs_position_covariance<'py>(
 #[pyo3(signature = (
     candidate,
     hard_body_radius_km,
-    method=PyPcMethod::FOSTER_EQUAL_AREA,
+    method=PyPcMethod::default(),
     primary_covariance_km2=None,
     secondary_covariance_km2=None,
 ))]
@@ -943,7 +943,7 @@ struct PyTcaCatalogScreeningOptions(TcaCatalogScreeningOptions);
 #[pymethods]
 impl PyTcaCatalogScreeningOptions {
     #[new]
-    #[pyo3(signature = (*, coarse_step_seconds=0.0, time_tolerance_seconds=0.0, max_grid_memory_bytes=DEFAULT_CATALOG_GRID_MEMORY_BYTES))]
+    #[pyo3(signature = (*, coarse_step_seconds=sidereon_core::astro::tca::TcaFinderOptions::default().coarse_step_seconds, time_tolerance_seconds=sidereon_core::astro::tca::TcaFinderOptions::default().time_tolerance_seconds, max_grid_memory_bytes=DEFAULT_CATALOG_GRID_MEMORY_BYTES), text_signature = "(*, coarse_step_seconds=0.0, time_tolerance_seconds=0.0, max_grid_memory_bytes=...)")]
     fn new(
         coarse_step_seconds: f64,
         time_tolerance_seconds: f64,

@@ -88,6 +88,8 @@ pub enum PyOrbitFitEstimator {
     TRUST_REGION,
 }
 
+crate::engine_default!(PyOrbitFitEstimator: sidereon_core::orbit_determination::OrbitFitEstimator = sidereon_core::orbit_determination::OrbitFitEstimator::default(), [AUTO, NORMALIZED_QR, TRUST_REGION]);
+
 #[pymethods]
 impl PyOrbitFitEstimator {
     /// Core default orbit-fit estimator.
@@ -206,27 +208,27 @@ impl PyOrbitFitOptions {
     #[pyo3(signature = (
         force_model=None,
         integrator=PyIntegrator::DP54,
-        abs_tol=OrbitFitOptions::default().integrator_options.abs_tol,
-        rel_tol=OrbitFitOptions::default().integrator_options.rel_tol,
-        initial_step_s=OrbitFitOptions::default().integrator_options.initial_step,
-        min_step_s=OrbitFitOptions::default().integrator_options.min_step,
-        max_step_s=OrbitFitOptions::default().integrator_options.max_step,
-        max_steps=OrbitFitOptions::default().integrator_options.max_steps,
-        min_ledger_samples=3,
+        abs_tol=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.abs_tol,
+        rel_tol=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.rel_tol,
+        initial_step_s=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.initial_step,
+        min_step_s=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.min_step,
+        max_step_s=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.max_step,
+        max_steps=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.max_steps,
+        min_ledger_samples=sidereon_core::orbit_determination::OrbitFitOptions::default().min_ledger_samples,
         drag=None,
         space_weather_table=None,
-        estimator=PyOrbitFitEstimator::AUTO,
+        estimator=<PyOrbitFitEstimator as Default>::default(),
         linear_solve=None,
         *,
         method=IntegrationMethodArgument::Omitted,
-        dense_output=false,
+        dense_output=sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.dense_output,
         gtol=None,
         ftol=None,
         xtol=None,
         max_nfev=None,
         geometry_thresholds=None,
         propagation_context=None,
-    ))]
+    ), text_signature = "(force_model=None, integrator=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, min_ledger_samples=3, drag=None, space_weather_table=None, estimator=..., linear_solve=None, *, method=..., dense_output=False, gtol=None, ftol=None, xtol=None, max_nfev=None, geometry_thresholds=None, propagation_context=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -757,7 +759,7 @@ fn fit_sp3_precise_orbit(
 
 /// Fit one satellite from a parsed SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::default()))]
 fn fit_sp3_precise_orbit_with_validity(
     product: &PySp3,
     satellite: &str,
@@ -798,7 +800,7 @@ fn fit_sp3_precise_orbit_with_initial_state(
 
 /// Fit one satellite from a parsed SP3 product with an initial-state seed and UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellite, initial_state, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (product, satellite, initial_state, options=None, mode=PyValidityMode::default()))]
 fn fit_sp3_precise_orbit_with_initial_state_with_validity(
     product: &PySp3,
     satellite: &str,
@@ -838,7 +840,7 @@ fn fit_sp3_precise_orbits(
 
 /// Fit selected satellites from a parsed SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::default()))]
 fn fit_sp3_precise_orbits_with_validity(
     product: &PySp3,
     satellites: Vec<String>,
@@ -874,7 +876,7 @@ fn fit_all_sp3_precise_orbits(
 
 /// Fit every satellite in a parsed SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (product, options=None, mode=PyValidityMode::default()))]
 fn fit_all_sp3_precise_orbits_with_validity(
     product: &PySp3,
     options: Option<&PyOrbitFitOptions>,
@@ -908,7 +910,7 @@ fn fit_sp3_ecef_precise_orbit(
 
 /// Fit one satellite from a parsed ECEF SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+#[pyo3(signature = (product, satellite, options=None, mode=PyValidityMode::default(), *, orientation_provider=None))]
 fn fit_sp3_ecef_precise_orbit_with_validity(
     product: &PySp3,
     satellite: &str,
@@ -955,7 +957,7 @@ fn fit_sp3_ecef_precise_orbits(
 
 /// Fit selected satellites from a parsed ECEF SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+#[pyo3(signature = (product, satellites, options=None, mode=PyValidityMode::default(), *, orientation_provider=None))]
 fn fit_sp3_ecef_precise_orbits_with_validity(
     product: &PySp3,
     satellites: Vec<String>,
@@ -998,7 +1000,7 @@ fn fit_all_sp3_ecef_precise_orbits(
 
 /// Fit every satellite in a parsed ECEF SP3 product with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (product, options=None, mode=PyValidityMode::STRICT, *, orientation_provider=None))]
+#[pyo3(signature = (product, options=None, mode=PyValidityMode::default(), *, orientation_provider=None))]
 fn fit_all_sp3_ecef_precise_orbits_with_validity(
     product: &PySp3,
     options: Option<&PyOrbitFitOptions>,
@@ -1042,7 +1044,7 @@ fn fit_precise_ephemeris_sample_orbit(
 
 /// Fit one satellite from precise ephemeris sample handles with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::default()))]
 fn fit_precise_ephemeris_sample_orbit_with_validity(
     py: Python<'_>,
     samples: Vec<Py<PyPreciseEphemerisSample>>,
@@ -1098,7 +1100,7 @@ fn fit_precise_ephemeris_sample_orbit_with_initial_state(
 
 /// Fit one satellite from precise ephemeris samples with an initial-state seed and UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (samples, satellite, initial_state, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (samples, satellite, initial_state, options=None, mode=PyValidityMode::default()))]
 fn fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity(
     py: Python<'_>,
     samples: Vec<Py<PyPreciseEphemerisSample>>,
@@ -1148,7 +1150,7 @@ fn fit_precise_ephemeris_sample_orbits(
 
 /// Fit selected satellites from precise ephemeris samples with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::default()))]
 fn fit_precise_ephemeris_sample_orbits_with_validity(
     py: Python<'_>,
     samples: Vec<Py<PyPreciseEphemerisSample>>,
@@ -1196,7 +1198,7 @@ fn fit_precise_ephemeris_state_sample_orbit(
 
 /// Fit one satellite from oriented ECEF state samples with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (samples, satellite, options=None, mode=PyValidityMode::default()))]
 fn fit_precise_ephemeris_state_sample_orbit_with_validity(
     py: Python<'_>,
     samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,
@@ -1244,7 +1246,7 @@ fn fit_precise_ephemeris_state_sample_orbits(
 
 /// Fit selected satellites from oriented ECEF state samples with an explicit UT1 validity mode.
 #[pyfunction]
-#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::STRICT))]
+#[pyo3(signature = (samples, satellites, options=None, mode=PyValidityMode::default()))]
 fn fit_precise_ephemeris_state_sample_orbits_with_validity(
     py: Python<'_>,
     samples: Vec<Py<PyOrientedPreciseEphemerisStateSample>>,

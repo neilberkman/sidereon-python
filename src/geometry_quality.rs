@@ -73,7 +73,7 @@ pub struct PyGeometryQualityThresholds {
 impl PyGeometryQualityThresholds {
     /// Build cutoffs for design condition number and GDOP.
     #[new]
-    #[pyo3(signature = (cond_cutoff=1.0e8, gdop_cutoff=10.0))]
+    #[pyo3(signature = (cond_cutoff=sidereon_core::geometry_quality::GeometryQualityThresholds::default().cond_cutoff, gdop_cutoff=sidereon_core::geometry_quality::GeometryQualityThresholds::default().gdop_cutoff), text_signature = "(cond_cutoff=1.0e8, gdop_cutoff=10.0)")]
     fn new(cond_cutoff: f64, gdop_cutoff: f64) -> Self {
         Self {
             inner: CoreGeometryQualityThresholds {

@@ -184,6 +184,8 @@ pub enum PyTlePolicy {
     LENIENT,
 }
 
+crate::engine_default!(PyTlePolicy: sidereon_core::astro::tle::TlePolicy = sidereon_core::astro::tle::TlePolicy::default(), [STRICT, LENIENT]);
+
 impl From<PyTlePolicy> for TlePolicy {
     fn from(policy: PyTlePolicy) -> Self {
         match policy {
@@ -391,6 +393,16 @@ impl PyForceModel {
             PyForceModel::TWO_BODY_J2 => "ForceModel.TWO_BODY_J2",
         }
     }
+}
+
+/// A force-model argument that may be omitted or `None`.
+pub(crate) fn extract_optional_force_model(
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<Option<PyForceModel>> {
+    if obj.is_none() {
+        return Ok(None);
+    }
+    extract_force_model(obj).map(Some)
 }
 
 pub(crate) fn extract_force_model(obj: &Bound<'_, PyAny>) -> PyResult<PyForceModel> {
@@ -1734,6 +1746,8 @@ pub enum PyLoss {
     ARCTAN,
 }
 
+crate::engine_default!(PyLoss: trust_region_least_squares::loss::Loss = trust_region_least_squares::loss::Loss::default(), [LINEAR, SOFT_L1, HUBER, CAUCHY, ARCTAN]);
+
 impl PyLoss {
     pub(crate) fn from_label(value: &str) -> PyResult<Self> {
         match value {
@@ -2022,13 +2036,13 @@ impl PyTleFitMetadata {
 impl PyTleFitMetadata {
     #[new]
     #[pyo3(signature = (
-        catalog_number=0,
-        classification="U".to_string(),
-        international_designator="".to_string(),
-        element_set_number=999,
-        rev_at_epoch=0,
-        object_name="".to_string(),
-    ))]
+        catalog_number=sidereon_core::astro::sgp4::TleMetadata::default().catalog_number,
+        classification=sidereon_core::astro::sgp4::TleMetadata::default().classification,
+        international_designator=sidereon_core::astro::sgp4::TleMetadata::default().international_designator,
+        element_set_number=sidereon_core::astro::sgp4::TleMetadata::default().element_set_number,
+        rev_at_epoch=sidereon_core::astro::sgp4::TleMetadata::default().rev_at_epoch,
+        object_name=sidereon_core::astro::sgp4::TleMetadata::default().object_name,
+    ), text_signature = "(catalog_number=0, classification=\"U\", international_designator=\"\", element_set_number=999, rev_at_epoch=0, object_name=\"\")")]
     fn new(
         catalog_number: u32,
         classification: String,
@@ -2325,9 +2339,9 @@ impl PyFitOmmHeader {
     samples,
     *,
     epoch = None,
-    fit_bstar = true,
-    bstar_seed = 0.0,
-    use_velocity = true,
+    fit_bstar = sidereon_core::astro::sgp4::FitConfig::default().fit_bstar,
+    bstar_seed = sidereon_core::astro::sgp4::FitConfig::default().bstar_seed,
+    use_velocity = sidereon_core::astro::sgp4::FitConfig::default().use_velocity,
     velocity_weight_s = None,
     weights = None,
     opsmode = PyOpsMode::default(),
@@ -2336,11 +2350,11 @@ impl PyFitOmmHeader {
     gtol = None,
     max_nfev = None,
     x_scale = None,
-    loss = PyLoss::LINEAR,
-    f_scale = 1.0,
+    loss = PyLoss::default(),
+    f_scale = sidereon_core::astro::sgp4::FitConfig::default().f_scale,
     metadata = None,
     omm_header = None,
-))]
+), text_signature = "(samples, *, epoch=None, fit_bstar=True, bstar_seed=0.0, use_velocity=True, velocity_weight_s=None, weights=None, opsmode=..., ftol=None, xtol=None, gtol=None, max_nfev=None, x_scale=None, loss=..., f_scale=1.0, metadata=None, omm_header=None)")]
 #[allow(clippy::too_many_arguments)]
 fn fit_tle(
     py: Python<'_>,
@@ -2467,7 +2481,7 @@ impl PyTle {
         }
     }
     #[new]
-    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::default(), *, policy=PyTlePolicy::STRICT))]
+    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::default(), *, policy=PyTlePolicy::default()))]
     fn new(
         line1: &str,
         line2: &str,
@@ -2582,7 +2596,7 @@ impl PyTle {
     }
 
     /// [`Tle.look_angle_at_instant`] under an explicit UT1 [`ValidityMode`].
-    #[pyo3(signature = (station, instant, *, validity=PyValidityMode::STRICT))]
+    #[pyo3(signature = (station, instant, *, validity=PyValidityMode::default()))]
     fn look_angle_at_instant_with_validity(
         &self,
         py: Python<'_>,
@@ -2618,7 +2632,7 @@ impl PyTle {
     }
 
     /// [`Tle.look_angles_at_instants`] under an explicit UT1 [`ValidityMode`].
-    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::STRICT))]
+    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::default()))]
     fn look_angles_at_instants_with_validity(
         &self,
         py: Python<'_>,
@@ -2651,10 +2665,10 @@ impl PyTle {
         station,
         epochs_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, epochs_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     fn visibility_series(
         &self,
         station: PyGroundStation,
@@ -2750,10 +2764,10 @@ impl PyTle {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     fn find_passes(
         &self,
         station: PyGroundStation,
@@ -2800,10 +2814,10 @@ impl PyTle {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     #[allow(clippy::too_many_arguments)]
     fn find_exact_passes(
         &self,
@@ -2834,11 +2848,11 @@ impl PyTle {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-        validity = PyValidityMode::STRICT,
-    ))]
+        validity = PyValidityMode::default(),
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., validity=...)")]
     #[allow(clippy::too_many_arguments)]
     fn find_exact_passes_with_validity(
         &self,
@@ -3172,7 +3186,7 @@ impl PyTleFile {
 /// policy (default `TlePolicy.STRICT`, which rejects a record whose checksum
 /// disagrees).
 #[pyfunction]
-#[pyo3(signature = (text, *, opsmode=PyOpsMode::default(), policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (text, *, opsmode=PyOpsMode::default(), policy=PyTlePolicy::default()))]
 fn parse_tle_file(
     py: Python<'_>,
     text: &str,
@@ -3296,17 +3310,17 @@ impl PyEphemeris {
     force_model = None,
     integrator = None,
     method = IntegrationMethodArgument::Omitted,
-    abs_tol = IntegratorOptions::default().abs_tol,
-    rel_tol = IntegratorOptions::default().rel_tol,
-    initial_step_s = IntegratorOptions::default().initial_step,
-    min_step_s = IntegratorOptions::default().min_step,
-    max_step_s = IntegratorOptions::default().max_step,
-    max_steps = IntegratorOptions::default().max_steps,
+    abs_tol = sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol = sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps = sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
     mu_km3_s2 = None,
     drag = None,
     space_weather_table = None,
     additional_forces = Vec::new(),
-))]
+), text_signature = "(epoch_s, position_km, velocity_km_s, times_s, *, force_model=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, drag=None, space_weather_table=None, additional_forces=...)")]
 #[allow(clippy::too_many_arguments)]
 fn propagate_state(
     py: Python<'_>,
@@ -3594,7 +3608,7 @@ fn unwrap_batch<T, E: std::fmt::Display>(results: Vec<Result<Vec<T>, E>>) -> PyR
 /// `SidereonError` (naming the index) if a satellite fails to parse or
 /// propagate.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
 fn propagate_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3640,7 +3654,7 @@ fn propagate_batch(
 /// (`parallel=True` by default), bit-identical to the serial path. Returns a
 /// [`BatchLookAngles`] with `(n_satellites, n_epochs)` az/el/range arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
 fn look_angles_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3692,7 +3706,7 @@ fn look_angles_batch(
 /// with `(n_satellites, n_epochs)` geodetic latitude/longitude (degrees) and
 /// altitude (kilometres) arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
 fn ground_tracks_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3749,7 +3763,7 @@ fn ground_tracks_batch(
 /// on an invalid station, a non-finite threshold, or an `ids`/`satellites`
 /// length mismatch.
 #[pyfunction]
-#[pyo3(signature = (satellites, ids, station, epoch_unix_us, *, min_elevation_deg=0.0))]
+#[pyo3(signature = (satellites, ids, station, epoch_unix_us, *, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg), text_signature = "(satellites, ids, station, epoch_unix_us, *, min_elevation_deg=0.0)")]
 fn visible_from_satellites(
     py: Python<'_>,
     satellites: Vec<Py<PyTle>>,
@@ -4043,7 +4057,7 @@ impl PyConstellation {
     /// of [`visible_from_satellites`] (Elixir `Constellation.visible_from`).
     /// Per-satellite propagation or frame failures are skipped. Raises
     /// `SidereonError` on an invalid station or threshold.
-    #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=0.0))]
+    #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg), text_signature = "($self, station, epoch_unix_us, min_elevation_deg=0.0)")]
     fn visible(
         &self,
         station: PyGroundStation,
@@ -4180,7 +4194,7 @@ impl PyConstellation {
     }
 
     /// Detailed per-satellite outcomes for `look_angle_arcs_at_instants`.
-    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::STRICT))]
+    #[pyo3(signature = (station, instants, *, validity=PyValidityMode::default()))]
     fn look_angle_arcs_at_instants_detailed<'py>(
         &self,
         py: Python<'py>,
@@ -4326,10 +4340,10 @@ impl PyConstellation {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     fn passes(
         &self,
         station: PyGroundStation,
@@ -4392,10 +4406,10 @@ impl PyConstellation {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     #[allow(clippy::too_many_arguments)]
     fn passes_detailed<'py>(
         &self,
@@ -4476,10 +4490,10 @@ impl PyConstellation {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    ))]
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
     #[allow(clippy::too_many_arguments)]
     fn exact_passes(
         &self,
@@ -4516,11 +4530,11 @@ impl PyConstellation {
         start_unix_us,
         end_unix_us,
         *,
-        elevation_mask_deg = 0.0,
+        elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-        validity = PyValidityMode::STRICT,
-    ))]
+        validity = PyValidityMode::default(),
+    ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., validity=...)")]
     #[allow(clippy::too_many_arguments)]
     fn exact_passes_detailed<'py>(
         &self,
@@ -4662,10 +4676,10 @@ fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> 
     end_unix_us,
     *,
     opsmode = PyOpsMode::default(),
-    elevation_mask_deg = 0.0,
+    elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-))]
+), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
 #[allow(clippy::too_many_arguments)]
 fn find_exact_passes(
     py: Python<'_>,
@@ -4700,11 +4714,11 @@ fn find_exact_passes(
     end_unix_us,
     *,
     opsmode = PyOpsMode::default(),
-    elevation_mask_deg = 0.0,
+    elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    validity = PyValidityMode::STRICT,
-))]
+    validity = PyValidityMode::default(),
+), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., validity=...)")]
 #[allow(clippy::too_many_arguments)]
 fn find_exact_passes_with_validity(
     py: Python<'_>,
@@ -4748,11 +4762,11 @@ fn find_exact_passes_with_validity(
     end_unix_us,
     *,
     opsmode = PyOpsMode::default(),
-    elevation_mask_deg = 0.0,
+    elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     parallel = true,
-))]
+), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn find_exact_passes_batch(
     py: Python<'_>,
@@ -4817,12 +4831,12 @@ fn find_exact_passes_batch(
     end_unix_us,
     *,
     opsmode = PyOpsMode::default(),
-    elevation_mask_deg = 0.0,
+    elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     parallel = true,
-    validity = PyValidityMode::STRICT,
-))]
+    validity = PyValidityMode::default(),
+), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., parallel=True, validity=...)")]
 #[allow(clippy::too_many_arguments)]
 fn find_exact_passes_batch_with_validity(
     py: Python<'_>,
@@ -4907,7 +4921,7 @@ fn look_angle_at_instant(
 
 /// [`look_angle_at_instant`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (elements, station, instant, *, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (elements, station, instant, *, validity=PyValidityMode::default()))]
 fn look_angle_at_instant_with_validity(
     py: Python<'_>,
     elements: &PyElementSet,
@@ -4942,7 +4956,7 @@ fn look_angle_arc_at_instants(
 
 /// [`look_angle_arc_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tle, station, instants, *, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (tle, station, instants, *, validity=PyValidityMode::default()))]
 fn look_angle_arc_at_instants_with_validity(
     py: Python<'_>,
     tle: &PyTle,
@@ -4958,7 +4972,7 @@ fn look_angle_arc_at_instants_with_validity(
 /// defaults to the core's `OpsMode.IMPROVED`, as the other full-precision
 /// pass and look-angle calls do.
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
 fn look_angles_batch_at_instants(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -5006,7 +5020,7 @@ fn look_angles_batch_at_instants(
 
 /// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default(), validity=PyValidityMode::default()))]
 #[allow(clippy::too_many_arguments)]
 fn look_angles_batch_at_instants_with_validity(
     py: Python<'_>,

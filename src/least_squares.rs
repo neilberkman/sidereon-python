@@ -389,15 +389,15 @@ fn build_problem(
     loss="linear",
     f_scale=1.0,
     x_scale=None,
-    ftol=1e-8,
-    xtol=1e-8,
-    gtol=1e-10,
+    ftol=sidereon_core::astro::math::least_squares::SolveOptions::default().ftol,
+    xtol=sidereon_core::astro::math::least_squares::SolveOptions::default().xtol,
+    gtol=sidereon_core::astro::math::least_squares::SolveOptions::default().gtol,
     max_nfev=None,
     backend="native",
-    subproblem=PyTrustRegionSubproblem::SCIPY,
+    subproblem=PyTrustRegionSubproblem::default(),
     diff_step=None,
-    diff_step_scaling=PyFiniteDiffScaling::UNSCALED,
-))]
+    diff_step_scaling=PyFiniteDiffScaling::default(),
+), text_signature = "(kind, x0, *, a=None, b=None, t=None, y=None, degree=None, loss=\"linear\", f_scale=1.0, x_scale=None, ftol=1e-8, xtol=1e-8, gtol=1e-10, max_nfev=None, backend=\"native\", subproblem=..., diff_step=None, diff_step_scaling=...)")]
 fn least_squares(
     py: Python<'_>,
     kind: &str,
@@ -476,15 +476,15 @@ fn least_squares(
     loss="linear",
     f_scale=1.0,
     x_scale=None,
-    ftol=1e-8,
-    xtol=1e-8,
-    gtol=1e-10,
+    ftol=sidereon_core::astro::math::least_squares::SolveOptions::default().ftol,
+    xtol=sidereon_core::astro::math::least_squares::SolveOptions::default().xtol,
+    gtol=sidereon_core::astro::math::least_squares::SolveOptions::default().gtol,
     max_nfev=None,
     backend="native",
-    subproblem=PyTrustRegionSubproblem::SCIPY,
+    subproblem=PyTrustRegionSubproblem::default(),
     diff_step=None,
-    diff_step_scaling=PyFiniteDiffScaling::UNSCALED,
-))]
+    diff_step_scaling=PyFiniteDiffScaling::default(),
+), text_signature = "(kind, x0, *, a=None, b=None, t=None, y=None, degree=None, loss=\"linear\", f_scale=1.0, x_scale=None, ftol=1e-8, xtol=1e-8, gtol=1e-10, max_nfev=None, backend=\"native\", subproblem=..., diff_step=None, diff_step_scaling=...)")]
 fn least_squares_drop_one(
     py: Python<'_>,
     kind: &str,
@@ -585,6 +585,8 @@ enum PyTrustRegionSubproblem {
     MINPACK_LMPAR,
 }
 
+crate::engine_default!(PyTrustRegionSubproblem: trust_region_least_squares::trf::TrustRegionSubproblem = trust_region_least_squares::trf::TrustRegionSubproblem::default(), [SCIPY, MINPACK_LMPAR]);
+
 /// Finite-difference step scaling used by the nonlinear fit.
 #[pyclass(module = "sidereon._sidereon", name = "FiniteDiffScaling", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -593,6 +595,8 @@ enum PyFiniteDiffScaling {
     UNSCALED,
     FROM_X_SCALE,
 }
+
+crate::engine_default!(PyFiniteDiffScaling: trust_region_least_squares::numdiff::FiniteDiffScaling = trust_region_least_squares::numdiff::FiniteDiffScaling::default(), [UNSCALED, FROM_X_SCALE]);
 
 /// Relative finite-difference step for the nonlinear fit.
 #[pyclass(module = "sidereon._sidereon", name = "DiffStep", frozen, eq)]
@@ -617,6 +621,24 @@ impl PyDiffStep {
     }
 }
 
+impl From<PyTrustRegionSubproblem> for TrustRegionSubproblem {
+    fn from(value: PyTrustRegionSubproblem) -> Self {
+        match value {
+            PyTrustRegionSubproblem::SCIPY => Self::SciPy,
+            PyTrustRegionSubproblem::MINPACK_LMPAR => Self::MinpackLmpar,
+        }
+    }
+}
+
+impl From<PyFiniteDiffScaling> for FiniteDiffScaling {
+    fn from(value: PyFiniteDiffScaling) -> Self {
+        match value {
+            PyFiniteDiffScaling::UNSCALED => Self::Unscaled,
+            PyFiniteDiffScaling::FROM_X_SCALE => Self::FromXScale,
+        }
+    }
+}
+
 fn solve_options(
     problem: &DataProblem,
     subproblem: PyTrustRegionSubproblem,
@@ -625,15 +647,9 @@ fn solve_options(
 ) -> TrfSolveOptions {
     problem
         .options()
-        .with_subproblem(match subproblem {
-            PyTrustRegionSubproblem::SCIPY => TrustRegionSubproblem::SciPy,
-            PyTrustRegionSubproblem::MINPACK_LMPAR => TrustRegionSubproblem::MinpackLmpar,
-        })
+        .with_subproblem(subproblem.into())
         .with_diff_step(diff_step.map_or_else(DiffStep::default, |step| step.0.clone()))
-        .with_diff_step_scaling(match diff_step_scaling {
-            PyFiniteDiffScaling::UNSCALED => FiniteDiffScaling::Unscaled,
-            PyFiniteDiffScaling::FROM_X_SCALE => FiniteDiffScaling::FromXScale,
-        })
+        .with_diff_step_scaling(diff_step_scaling.into())
 }
 
 struct OmitResidual<'a> {
@@ -741,7 +757,7 @@ fn linear_error(error: LinearLeastSquaresError) -> PyErr {
 /// `start` changes the work and not the minimum. A solve beyond a fixed limit of work, or
 /// a result beyond the range of binary64, raises `SolveError`.
 #[pyfunction]
-#[pyo3(signature = (a, b, lower=None, upper=None, *, tol=BvlsOptions::default().tol, max_iter=None, start=None))]
+#[pyo3(signature = (a, b, lower=None, upper=None, *, tol=BvlsOptions::default().tol, max_iter=None, start=None), text_signature = "(a, b, lower=None, upper=None, *, tol=1e-10, max_iter=None, start=None)")]
 #[allow(clippy::too_many_arguments)]
 fn lsq_linear_bvls(
     py: Python<'_>,

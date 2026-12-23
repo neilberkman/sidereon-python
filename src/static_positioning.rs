@@ -223,11 +223,11 @@ impl PyStaticSolveOptions {
     #[new]
     #[pyo3(signature = (
         initial_position_m=[0.0; 3],
-        with_geodetic=false,
+        with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
         robust=None,
-        qzss_clock=PyQzssClock::GPS,
-        troposphere_model=PyTroposphereModel::RTKLIB,
-    ))]
+        qzss_clock=PyQzssClock::default(),
+        troposphere_model=PyTroposphereModel::default(),
+    ), text_signature = "(initial_position_m=..., with_geodetic=False, robust=None, qzss_clock=..., troposphere_model=...)")]
     fn new(
         initial_position_m: [f64; 3],
         with_geodetic: bool,
@@ -609,7 +609,7 @@ impl PyStaticSolution {
 /// ionosphere of Galileo satellites with `galileo_nequick` coefficients and has
 /// no `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_static(
     source: &Bound<'_, PyAny>,
     epochs: Vec<PyStaticEpoch>,

@@ -1291,7 +1291,7 @@ impl PyPppFloatOptions {
         clock_tolerance_m=CLOCK_TOLERANCE_M,
         ambiguity_tolerance_m=AMBIGUITY_TOLERANCE_M,
         ztd_tolerance_m=ZTD_TOLERANCE_M,
-    ))]
+    ), text_signature = "(max_iterations=8, position_tolerance_m=1.0e-4, clock_tolerance_m=1.0e-4, ambiguity_tolerance_m=1.0e-4, ztd_tolerance_m=1.0e-4)")]
     fn new(
         max_iterations: usize,
         position_tolerance_m: f64,
@@ -2080,7 +2080,7 @@ pub struct PyPppFixedAmbiguityOptions {
 impl PyPppFixedAmbiguityOptions {
     /// Create PPP fixed ambiguity-search controls.
     #[new]
-    #[pyo3(signature = (wavelengths_m, offsets_m, ratio_threshold=RATIO_THRESHOLD))]
+    #[pyo3(signature = (wavelengths_m, offsets_m, ratio_threshold=RATIO_THRESHOLD), text_signature = "(wavelengths_m, offsets_m, ratio_threshold=3.0)")]
     fn new(
         wavelengths_m: BTreeMap<String, f64>,
         offsets_m: BTreeMap<String, f64>,
@@ -3148,14 +3148,14 @@ impl PyPppAutoInitOptions {
     /// Create PPP auto-init controls.
     #[new]
     #[pyo3(signature = (
-        spp_initial_guess=[0.0; 4],
-        spp_troposphere=false,
-        pressure_hpa=SurfaceMet::default().pressure_hpa,
-        temperature_k=SurfaceMet::default().temperature_k,
-        relative_humidity=SurfaceMet::default().relative_humidity,
+        spp_initial_guess=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_initial_guess,
+        spp_troposphere=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_troposphere,
+        pressure_hpa=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.pressure_hpa,
+        temperature_k=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,
+        relative_humidity=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity,
         initial_guess_position_m=None,
         initial_guess_clock_m=0.0,
-    ))]
+    ), text_signature = "(spp_initial_guess=..., spp_troposphere=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=0.0)")]
     fn new(
         spp_initial_guess: [f64; 4],
         spp_troposphere: bool,

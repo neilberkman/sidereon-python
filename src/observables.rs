@@ -311,6 +311,8 @@ pub enum PyPseudorangeVarianceModel {
     ELEVATION_CN0,
 }
 
+crate::engine_default!(PyPseudorangeVarianceModel: sidereon_core::quality::PseudorangeVarianceModel = sidereon_core::quality::PseudorangeVarianceOptions::default().model, [ELEVATION, ELEVATION_CN0]);
+
 impl From<PyPseudorangeVarianceModel> for PseudorangeVarianceModel {
     fn from(model: PyPseudorangeVarianceModel) -> Self {
         match model {
@@ -363,12 +365,12 @@ impl PyPseudorangeVarianceOptions {
     /// square metres.
     #[new]
     #[pyo3(signature = (
-        a_m=0.3,
-        b_m=0.3,
-        model=PyPseudorangeVarianceModel::ELEVATION,
+        a_m=sidereon_core::quality::PseudorangeVarianceOptions::default().a_m,
+        b_m=sidereon_core::quality::PseudorangeVarianceOptions::default().b_m,
+        model=PyPseudorangeVarianceModel::default(),
         cn0_dbhz=None,
-        cn0_scale_m2=1.0,
-    ))]
+        cn0_scale_m2=sidereon_core::quality::PseudorangeVarianceOptions::default().cn0_scale_m2,
+    ), text_signature = "(a_m=0.3, b_m=0.3, model=..., cn0_dbhz=None, cn0_scale_m2=1.0)")]
     fn new(
         a_m: f64,
         b_m: f64,
@@ -813,10 +815,10 @@ impl PyCycleSlipOptions {
     /// Create cycle-slip detection options.
     #[new]
     #[pyo3(signature = (
-        gf_threshold_m=0.05,
-        mw_threshold_cycles=4.0,
-        min_arc_gap_s=300.0,
-    ))]
+        gf_threshold_m=sidereon_core::carrier_phase::CycleSlipOptions::default().gf_threshold_m,
+        mw_threshold_cycles=sidereon_core::carrier_phase::CycleSlipOptions::default().mw_threshold_cycles,
+        min_arc_gap_s=sidereon_core::carrier_phase::CycleSlipOptions::default().min_arc_gap_s,
+    ), text_signature = "(gf_threshold_m=0.05, mw_threshold_cycles=4.0, min_arc_gap_s=300.0)")]
     fn new(gf_threshold_m: f64, mw_threshold_cycles: f64, min_arc_gap_s: f64) -> Self {
         let mut inner = CycleSlipOptions::default();
         inner.gf_threshold_m = gf_threshold_m;
@@ -1017,6 +1019,8 @@ pub enum PyVelocityObservable {
     DOPPLER,
 }
 
+crate::engine_default!(PyVelocityObservable: sidereon_core::velocity::VelocityObservable = sidereon_core::velocity::VelocitySolveOptions::default().observable, [RANGE_RATE, DOPPLER]);
+
 impl From<PyVelocityObservable> for VelocityObservable {
     fn from(observable: PyVelocityObservable) -> Self {
         match observable {
@@ -1149,10 +1153,10 @@ impl PyVelocitySolveOptions {
     /// Create velocity solve options.
     #[new]
     #[pyo3(signature = (
-        observable=PyVelocityObservable::RANGE_RATE,
-        light_time=true,
-        sagnac=true,
-    ))]
+        observable=PyVelocityObservable::default(),
+        light_time=sidereon_core::velocity::VelocitySolveOptions::default().light_time,
+        sagnac=sidereon_core::velocity::VelocitySolveOptions::default().sagnac,
+    ), text_signature = "(observable=..., light_time=True, sagnac=True)")]
     fn new(observable: PyVelocityObservable, light_time: bool, sagnac: bool) -> Self {
         let mut inner = VelocitySolveOptions::default();
         inner.observable = observable.into();
@@ -1327,11 +1331,11 @@ impl PyReplicaOptions {
     /// count, and `code_phase_chips` is in C/A chips.
     #[new]
     #[pyo3(signature = (
-        sample_rate_hz=2_046_000.0,
+        sample_rate_hz=sidereon_core::signal::CorrelateOptions::default().sample_rate_hz,
         num_samples=2046,
-        code_phase_chips=0.0,
-        code_doppler_hz=0.0,
-    ))]
+        code_phase_chips=sidereon_core::signal::CorrelateOptions::default().code_phase_chips,
+        code_doppler_hz=sidereon_core::signal::CorrelateOptions::default().code_doppler_hz,
+    ), text_signature = "(sample_rate_hz=2046000.0, num_samples=2046, code_phase_chips=0.0, code_doppler_hz=0.0)")]
     fn new(
         sample_rate_hz: f64,
         num_samples: usize,
@@ -1409,11 +1413,11 @@ impl PyCorrelateOptions {
     /// `code_phase_chips` is in C/A chips.
     #[new]
     #[pyo3(signature = (
-        sample_rate_hz=2_046_000.0,
-        doppler_hz=0.0,
-        code_phase_chips=0.0,
-        code_doppler_hz=0.0,
-    ))]
+        sample_rate_hz=sidereon_core::signal::CorrelateOptions::default().sample_rate_hz,
+        doppler_hz=sidereon_core::signal::CorrelateOptions::default().doppler_hz,
+        code_phase_chips=sidereon_core::signal::CorrelateOptions::default().code_phase_chips,
+        code_doppler_hz=sidereon_core::signal::CorrelateOptions::default().code_doppler_hz,
+    ), text_signature = "(sample_rate_hz=2046000.0, doppler_hz=0.0, code_phase_chips=0.0, code_doppler_hz=0.0)")]
     fn new(
         sample_rate_hz: f64,
         doppler_hz: f64,
@@ -1518,11 +1522,11 @@ impl PyAcquisitionOptions {
     /// All rates and Doppler bins are in hertz.
     #[new]
     #[pyo3(signature = (
-        sample_rate_hz=2_046_000.0,
-        doppler_min_hz=-2500.0,
-        doppler_max_hz=2500.0,
-        doppler_step_hz=500.0,
-    ))]
+        sample_rate_hz=sidereon_core::signal::AcquisitionOptions::default().sample_rate_hz,
+        doppler_min_hz=sidereon_core::signal::AcquisitionOptions::default().doppler_min_hz,
+        doppler_max_hz=sidereon_core::signal::AcquisitionOptions::default().doppler_max_hz,
+        doppler_step_hz=sidereon_core::signal::AcquisitionOptions::default().doppler_step_hz,
+    ), text_signature = "(sample_rate_hz=2046000.0, doppler_min_hz=-2500.0, doppler_max_hz=2500.0, doppler_step_hz=500.0)")]
     fn new(
         sample_rate_hz: f64,
         doppler_min_hz: f64,
@@ -1937,7 +1941,7 @@ fn detect_cycle_slips(
 
 /// Single-frequency Hatch carrier-smoothed code on band 1.
 #[pyfunction]
-#[pyo3(signature = (arc, options=None, hatch_window_cap=DEFAULT_HATCH_WINDOW_CAP))]
+#[pyo3(signature = (arc, options=None, hatch_window_cap=DEFAULT_HATCH_WINDOW_CAP), text_signature = "(arc, options=None, hatch_window_cap=100)")]
 fn smooth_code(
     py: Python<'_>,
     arc: Vec<Py<PyArcEpoch>>,
@@ -1955,7 +1959,7 @@ fn smooth_code(
 
 /// Dual-frequency ionosphere-free Hatch carrier-smoothed code.
 #[pyfunction]
-#[pyo3(signature = (arc, options=None, hatch_window_cap=DEFAULT_HATCH_WINDOW_CAP))]
+#[pyo3(signature = (arc, options=None, hatch_window_cap=DEFAULT_HATCH_WINDOW_CAP), text_signature = "(arc, options=None, hatch_window_cap=100)")]
 fn smooth_iono_free_code(
     py: Python<'_>,
     arc: Vec<Py<PyArcEpoch>>,
@@ -2142,6 +2146,8 @@ enum PyDopplerEarthRotation {
     RANGE_DERIVATIVE,
 }
 
+crate::engine_default!(PyDopplerEarthRotation: sidereon_core::velocity::DopplerEarthRotation = sidereon_core::velocity::DopplerEarthRotation::default(), [RTKLIB_RESDOP, RANGE_DERIVATIVE]);
+
 impl From<PyDopplerEarthRotation> for DopplerEarthRotation {
     fn from(value: PyDopplerEarthRotation) -> Self {
         match value {
@@ -2160,7 +2166,7 @@ struct PyDopplerVelocityOptions {
 #[pymethods]
 impl PyDopplerVelocityOptions {
     #[new]
-    #[pyo3(signature = (*, earth_rotation=PyDopplerEarthRotation::RTKLIB_RESDOP))]
+    #[pyo3(signature = (*, earth_rotation=PyDopplerEarthRotation::default()))]
     fn new(earth_rotation: PyDopplerEarthRotation) -> Self {
         Self { earth_rotation }
     }
@@ -2173,7 +2179,7 @@ impl PyDopplerVelocityOptions {
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_spp_with_doppler_velocity(
     py: Python<'_>,
     sp3: &PySp3,
@@ -2335,7 +2341,7 @@ fn observables_error(err: ObservablesError) -> PyErr {
 
 /// Predict geometric observables for one satellite from an SP3 precise product.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=true, sagnac=true))]
+#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac), text_signature = "(sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True)")]
 fn observe(
     sp3: &PySp3,
     satellite_id: &str,
@@ -2362,7 +2368,7 @@ fn observe(
 
 /// Predict geometric observables for one satellite from a broadcast NAV source.
 #[pyfunction]
-#[pyo3(signature = (broadcast, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=true, sagnac=true))]
+#[pyo3(signature = (broadcast, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac), text_signature = "(broadcast, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True)")]
 fn observe_broadcast(
     broadcast: &PyBroadcastEphemeris,
     satellite_id: &str,
@@ -2525,7 +2531,7 @@ impl OwnedRangeSource {
 /// structured ephemeris failure (a missing or out-of-coverage satellite/epoch),
 /// which aborts the batch on the first failing request.
 #[pyfunction(name = "predict_ranges")]
-#[pyo3(signature = (source, requests, *, light_time=true, sagnac=true))]
+#[pyo3(signature = (source, requests, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac), text_signature = "(source, requests, *, light_time=True, sagnac=True)")]
 fn predict_ranges_py(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
@@ -2589,7 +2595,7 @@ fn predict_ranges_py(
 /// independent requests fan across a thread pool; each value is bit-identical to
 /// the serial path.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=true, sagnac=true, parallel=true))]
+#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, parallel=true), text_signature = "(sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn observe_batch(
     sp3: &PySp3,
@@ -3121,11 +3127,11 @@ fn with_media_options<R>(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = true,
-    sagnac = true,
+    light_time = sidereon_core::observables::PredictOptions::default().light_time,
+    sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
     troposphere = None,
     ionosphere = None,
-))]
+), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_with_media_py(
     py: Python<'_>,
@@ -3168,10 +3174,10 @@ fn predict_with_media_py(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = true,
-    sagnac = true,
-    parallel = false,
-))]
+    light_time = sidereon_core::observables::PredictOptions::default().light_time,
+    sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+    parallel = true,
+), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_batch_py(
     py: Python<'_>,
@@ -3217,12 +3223,12 @@ fn predict_batch_py(
     t_rx_j2000_s,
     carrier_hz,
     *,
-    light_time = true,
-    sagnac = true,
+    light_time = sidereon_core::observables::PredictOptions::default().light_time,
+    sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
     troposphere = None,
     ionosphere = None,
-    parallel = false,
-))]
+    parallel = true,
+), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None, parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_batch_with_media_py(
     py: Python<'_>,

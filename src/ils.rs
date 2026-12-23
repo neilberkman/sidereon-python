@@ -180,7 +180,7 @@ fn rows_to_array<'py>(py: Python<'py>, rows: &[Vec<f64>]) -> Bound<'py, PyArray2
 /// non-finite / out-of-domain input, and `SolveError` on a singular covariance
 /// or a non-converging search.
 #[pyfunction]
-#[pyo3(signature = (float_cycles, covariance, ratio_threshold=3.0))]
+#[pyo3(signature = (float_cycles, covariance, ratio_threshold=sidereon_core::rtk_filter::defaults::RATIO_THRESHOLD), text_signature = "(float_cycles, covariance, ratio_threshold=3.0)")]
 fn lambda_ils_search(
     float_cycles: PyReadonlyArray1<'_, f64>,
     covariance: PyReadonlyArray2<'_, f64>,
@@ -194,7 +194,7 @@ fn lambda_ils_search(
 
 /// Resolve integer ambiguities with an explicit LAMBDA iteration budget.
 #[pyfunction]
-#[pyo3(signature = (float_cycles, covariance, ratio_threshold=3.0, *, options=None))]
+#[pyo3(signature = (float_cycles, covariance, ratio_threshold=sidereon_core::rtk_filter::defaults::RATIO_THRESHOLD, *, options=None), text_signature = "(float_cycles, covariance, ratio_threshold=3.0, *, options=None)")]
 fn lambda_ils_search_with_options(
     float_cycles: PyReadonlyArray1<'_, f64>,
     covariance: PyReadonlyArray2<'_, f64>,
@@ -233,7 +233,7 @@ fn lambda_ils_search_with_options(
 /// shape or a non-finite / out-of-domain input, and `SolveError` on a singular
 /// covariance or a lattice that exceeds `candidate_limit`.
 #[pyfunction]
-#[pyo3(signature = (float_cycles, covariance, radius=1, candidate_limit=100_000, ratio_threshold=3.0))]
+#[pyo3(signature = (float_cycles, covariance, radius=1, candidate_limit=100_000, ratio_threshold=sidereon_core::rtk_filter::defaults::RATIO_THRESHOLD), text_signature = "(float_cycles, covariance, radius=1, candidate_limit=100000, ratio_threshold=3.0)")]
 fn bounded_ils_search(
     float_cycles: PyReadonlyArray1<'_, f64>,
     covariance: PyReadonlyArray2<'_, f64>,

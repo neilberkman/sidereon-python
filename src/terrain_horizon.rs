@@ -166,6 +166,17 @@ enum PyHorizonCoveragePolicy {
     ALLOW_PARTIAL,
 }
 
+impl From<PyHorizonCoveragePolicy> for core::HorizonCoveragePolicy {
+    fn from(value: PyHorizonCoveragePolicy) -> Self {
+        match value {
+            PyHorizonCoveragePolicy::REQUIRE_COMPLETE => Self::RequireComplete,
+            PyHorizonCoveragePolicy::ALLOW_PARTIAL => Self::AllowPartial,
+        }
+    }
+}
+
+crate::engine_default!(PyHorizonCoveragePolicy: sidereon_core::terrain_horizon::HorizonCoveragePolicy = sidereon_core::terrain_horizon::HorizonCoveragePolicy::default(), [REQUIRE_COMPLETE, ALLOW_PARTIAL]);
+
 #[pyclass(module = "sidereon._sidereon", name = "HorizonMaskOptions", frozen)]
 struct PyHorizonMaskOptions {
     options: core::HorizonMaskOptions<'static>,
@@ -177,7 +188,7 @@ struct PyHorizonMaskOptions {
 impl PyHorizonMaskOptions {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (*, azimuth_step_deg=1.0, min_range_m=300.0, max_range_m=30_000.0, range_step_m=30.0, antenna_height_m=0.0, earth_model=None, interpolation=PyDtedInterpolation::BILINEAR, coverage=PyHorizonCoveragePolicy::REQUIRE_COMPLETE))]
+    #[pyo3(signature = (*, azimuth_step_deg=sidereon_core::terrain_horizon::HorizonMaskOptions::default().azimuth_step_deg, min_range_m=sidereon_core::terrain_horizon::HorizonMaskOptions::default().min_range_m, max_range_m=sidereon_core::terrain_horizon::HorizonMaskOptions::default().max_range_m, range_step_m=sidereon_core::terrain_horizon::HorizonMaskOptions::default().range_step_m, antenna_height_m=sidereon_core::terrain_horizon::HorizonMaskOptions::default().antenna_height_m, earth_model=None, interpolation=sidereon_core::terrain_horizon::HorizonMaskOptions::default().interpolation.into(), coverage=PyHorizonCoveragePolicy::default()), text_signature = "(*, azimuth_step_deg=1.0, min_range_m=300.0, max_range_m=30000.0, range_step_m=30.0, antenna_height_m=0.0, earth_model=None, interpolation=..., coverage=...)")]
     fn new(
         azimuth_step_deg: f64,
         min_range_m: f64,
@@ -195,12 +206,7 @@ impl PyHorizonMaskOptions {
             .with_range_step_m(range_step_m)
             .with_antenna_height_m(antenna_height_m)
             .with_interpolation(interpolation.into())
-            .with_coverage(match coverage {
-                PyHorizonCoveragePolicy::REQUIRE_COMPLETE => {
-                    core::HorizonCoveragePolicy::RequireComplete
-                }
-                PyHorizonCoveragePolicy::ALLOW_PARTIAL => core::HorizonCoveragePolicy::AllowPartial,
-            });
+            .with_coverage(coverage.into());
         Self {
             options,
             earth_model,

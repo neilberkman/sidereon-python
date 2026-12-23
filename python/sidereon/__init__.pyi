@@ -2284,11 +2284,11 @@ class AllanEstimator:
 class AllanEstimatorSet:
     def __init__(
         self,
-        adev: bool = ...,
-        overlapping_adev: bool = ...,
-        mdev: bool = ...,
-        hdev: bool = ...,
-        tdev: bool = ...,
+        adev: bool | None = ...,
+        overlapping_adev: bool | None = ...,
+        mdev: bool | None = ...,
+        hdev: bool | None = ...,
+        tdev: bool | None = ...,
     ) -> None: ...
     @staticmethod
     def none() -> AllanEstimatorSet: ...
@@ -19910,7 +19910,7 @@ def estimate_decay(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
-    force_model: ForceModel | str = ...,
+    force_model: ForceModel | str | None = ...,
     mu_km3_s2: float | None = ...,
     integrator: Integrator | str = ...,
     method: IntegrationMethod | None = ...,
@@ -26144,7 +26144,8 @@ class IntegratorOptions:
 
     An option that is not given keeps the default of the calculation the options
     are used in: an orbit parameter fit has its own. The attributes show the
-    general integrator defaults for it."""
+    general integrator defaults for it. ``dense_output`` does not select a
+    method: a dense interpolant comes from ``DORMAND_PRINCE_54`` only."""
 
     def __init__(
         self,
@@ -26433,7 +26434,7 @@ def estimate_decay_with_context(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
-    force_model: ForceModel | str = ...,
+    force_model: ForceModel | str | None = ...,
     mu_km3_s2: float | None = ...,
     integrator: Integrator | str = ...,
     method: IntegrationMethod | None = ...,
@@ -26458,7 +26459,7 @@ def estimate_decay_with_source_and_context(
     crossing_tolerance_s: float = ...,
     max_duration_s: float = ...,
     max_scan_samples: int = ...,
-    force_model: ForceModel | str = ...,
+    force_model: ForceModel | str | None = ...,
     mu_km3_s2: float | None = ...,
     integrator: Integrator | str = ...,
     method: IntegrationMethod | None = ...,

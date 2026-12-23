@@ -488,6 +488,8 @@ pub enum PyClockWriteLeniency {
     ALLOW,
 }
 
+crate::engine_default!(PyClockWriteLeniency: sidereon_core::rinex::clock::ClockWriteLeniency = sidereon_core::rinex::clock::ClockWriteLeniency::default(), [STRICT, ALLOW]);
+
 impl From<CoreClockWriteLeniency> for PyClockWriteLeniency {
     fn from(leniency: CoreClockWriteLeniency) -> Self {
         match leniency {
@@ -523,7 +525,7 @@ pub struct PyClockWritePolicy {
 impl PyClockWritePolicy {
     /// Build a policy; every departure defaults to `STRICT`.
     #[new]
-    #[pyo3(signature = (*, nearest_microsecond_epochs=PyClockWriteLeniency::STRICT))]
+    #[pyo3(signature = (*, nearest_microsecond_epochs=PyClockWriteLeniency::default()))]
     fn new(nearest_microsecond_epochs: PyClockWriteLeniency) -> Self {
         Self {
             inner: CoreClockWritePolicy::strict()

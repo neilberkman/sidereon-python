@@ -3208,6 +3208,8 @@ pub enum PyRtcmPolicy {
     LENIENT,
 }
 
+crate::engine_default!(PyRtcmPolicy: sidereon_core::rtcm::RtcmPolicy = sidereon_core::rtcm::RtcmPolicy::default(), [STRICT, LENIENT]);
+
 impl From<PyRtcmPolicy> for RtcmPolicy {
     fn from(policy: PyRtcmPolicy) -> Self {
         match policy {
@@ -5514,7 +5516,7 @@ impl PyRtcmMessage {
     /// Under `RtcmPolicy.LENIENT` a message holding a departure (trailing
     /// bits, an MSM cell mask over 64 bits, a short SSR body) is written as
     /// held; `encode_with_policy` also returns the departures.
-    #[pyo3(signature = (policy=PyRtcmPolicy::STRICT))]
+    #[pyo3(signature = (policy=PyRtcmPolicy::default()))]
     fn encode<'py>(&self, py: Python<'py>, policy: PyRtcmPolicy) -> PyResult<Bound<'py, PyBytes>> {
         let (body, _) = self
             .inner
@@ -5581,7 +5583,7 @@ fn decode_rtcm(data: &[u8]) -> PyResult<Vec<PyRtcmMessage>> {
 /// diagnostics: resynchronized bytes, CRC-24Q failures, skipped frames with
 /// their reasons, and under `RtcmPolicy.LENIENT` the departures read.
 #[pyfunction]
-#[pyo3(signature = (data, policy=PyRtcmPolicy::STRICT))]
+#[pyo3(signature = (data, policy=PyRtcmPolicy::default()))]
 fn decode_rtcm_stream(data: &[u8], policy: PyRtcmPolicy) -> PyRtcmStream {
     let stream = core_decode_stream(data, policy.into());
     PyRtcmStream {
@@ -5595,7 +5597,7 @@ fn decode_rtcm_stream(data: &[u8], policy: PyRtcmPolicy) -> PyRtcmStream {
 /// type, and under `RtcmPolicy.STRICT` on a departure from the format; an
 /// unrecognized message number decodes to the `"unsupported"` variant.
 #[pyfunction]
-#[pyo3(signature = (body, policy=PyRtcmPolicy::STRICT))]
+#[pyo3(signature = (body, policy=PyRtcmPolicy::default()))]
 fn decode_rtcm_message(body: &[u8], policy: PyRtcmPolicy) -> PyResult<PyRtcmMessage> {
     Message::decode_with_policy(body, policy.into())
         .map(|(inner, _)| PyRtcmMessage { inner })

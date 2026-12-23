@@ -386,12 +386,12 @@ impl PySpaceWeatherTable {
     #[pyo3(signature = (
         epoch_j2000_s,
         *,
-        allow_interpolated=true,
-        allow_daily_predicted=true,
-        allow_monthly_predicted=true,
-        require_geomagnetic=true,
-        allow_not_observed=false,
-    ))]
+        allow_interpolated=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_interpolated,
+        allow_daily_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_daily_predicted,
+        allow_monthly_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_monthly_predicted,
+        require_geomagnetic=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().require_geomagnetic,
+        allow_not_observed=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_not_observed,
+    ), text_signature = "($self, epoch_j2000_s, *, allow_interpolated=True, allow_daily_predicted=True, allow_monthly_predicted=True, require_geomagnetic=True, allow_not_observed=False)")]
     // The internal PyO3 interpreter handle adds one argument beyond the public options.
     #[allow(clippy::too_many_arguments)]
     fn sample_at_with_policy(
@@ -423,12 +423,12 @@ impl PySpaceWeatherTable {
     #[pyo3(signature = (
         epoch_j2000_s,
         *,
-        allow_interpolated=true,
-        allow_daily_predicted=true,
-        allow_monthly_predicted=true,
-        require_geomagnetic=true,
-        allow_not_observed=false,
-    ))]
+        allow_interpolated=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_interpolated,
+        allow_daily_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_daily_predicted,
+        allow_monthly_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_monthly_predicted,
+        require_geomagnetic=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().require_geomagnetic,
+        allow_not_observed=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_not_observed,
+    ), text_signature = "($self, epoch_j2000_s, *, allow_interpolated=True, allow_daily_predicted=True, allow_monthly_predicted=True, require_geomagnetic=True, allow_not_observed=False)")]
     // The internal PyO3 interpreter handle adds one argument beyond the public options.
     #[allow(clippy::too_many_arguments)]
     fn ap_history_at_with_policy(
@@ -460,12 +460,12 @@ impl PySpaceWeatherTable {
     /// substitution it makes is then taken without a report.
     #[pyo3(signature = (
         *,
-        allow_interpolated=true,
-        allow_daily_predicted=true,
-        allow_monthly_predicted=true,
-        require_geomagnetic=true,
-        allow_not_observed=false,
-    ))]
+        allow_interpolated=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_interpolated,
+        allow_daily_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_daily_predicted,
+        allow_monthly_predicted=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_monthly_predicted,
+        require_geomagnetic=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().require_geomagnetic,
+        allow_not_observed=sidereon_core::astro::space_weather::SpaceWeatherPolicy::default().allow_not_observed,
+    ), text_signature = "($self, *, allow_interpolated=True, allow_daily_predicted=True, allow_monthly_predicted=True, require_geomagnetic=True, allow_not_observed=False)")]
     fn with_drag_policy(
         &self,
         allow_interpolated: bool,

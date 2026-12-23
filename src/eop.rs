@@ -278,7 +278,7 @@ impl PyTimeTables {
         )
     }
 
-    #[pyo3(signature = (scale, year, month, day, hour=0, minute=0, second=0.0, *, validity=PyValidityMode::STRICT))]
+    #[pyo3(signature = (scale, year, month, day, hour=0, minute=0, second=0.0, *, validity=PyValidityMode::default()))]
     #[allow(clippy::too_many_arguments, clippy::wrong_self_convention)]
     fn from_scale(
         &self,
@@ -331,7 +331,7 @@ impl PyResolvedTimeScales {
     /// Resolve time scales from a split Terrestrial Time Julian date under an
     /// explicit UT1 [`ValidityMode`].
     #[staticmethod]
-    #[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::STRICT))]
+    #[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::default()))]
     fn from_tt_split_validated(
         jd_whole: f64,
         tt_fraction: f64,
@@ -487,7 +487,7 @@ fn time_scales_from_tt_split(jd_whole: f64, tt_fraction: f64) -> PyResult<PyReso
 /// Resolve time scales from a split Terrestrial Time Julian date under an
 /// explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (jd_whole, tt_fraction, *, validity=PyValidityMode::default()))]
 fn time_scales_from_tt_split_validated(
     jd_whole: f64,
     tt_fraction: f64,
@@ -619,6 +619,8 @@ enum PyMissingFieldPolicy {
     SKIP_ROW,
     ZERO,
 }
+
+crate::engine_default!(PyMissingFieldPolicy: sidereon_core::astro::time::eop::MissingFieldPolicy = sidereon_core::astro::time::eop::MissingFieldPolicy::default(), [SKIP_ROW, ZERO]);
 
 impl TryFrom<core::MissingFieldPolicy> for PyMissingFieldPolicy {
     type Error = PyErr;
@@ -801,7 +803,7 @@ impl PyFinalsRow {
         self.0.deps_b_mas
     }
 
-    #[pyo3(signature = (prefer_bulletin_b=true))]
+    #[pyo3(signature = (prefer_bulletin_b=sidereon_core::astro::time::eop::FinalsConversionOptions::default().prefer_bulletin_b), text_signature = "($self, prefer_bulletin_b=True)")]
     fn resolved_ut1_utc_s(
         &self,
         prefer_bulletin_b: bool,
@@ -812,7 +814,7 @@ impl PyFinalsRow {
             .transpose()
     }
 
-    #[pyo3(signature = (prefer_bulletin_b=true))]
+    #[pyo3(signature = (prefer_bulletin_b=sidereon_core::astro::time::eop::FinalsConversionOptions::default().prefer_bulletin_b), text_signature = "($self, prefer_bulletin_b=True)")]
     fn resolved_polar_motion_arcsec(
         &self,
         prefer_bulletin_b: bool,
@@ -823,7 +825,7 @@ impl PyFinalsRow {
             .transpose()
     }
 
-    #[pyo3(signature = (prefer_bulletin_b=true))]
+    #[pyo3(signature = (prefer_bulletin_b=sidereon_core::astro::time::eop::FinalsConversionOptions::default().prefer_bulletin_b), text_signature = "($self, prefer_bulletin_b=True)")]
     fn resolved_celestial_pole_iau2000a_mas(
         &self,
         prefer_bulletin_b: bool,
@@ -834,7 +836,7 @@ impl PyFinalsRow {
             .transpose()
     }
 
-    #[pyo3(signature = (prefer_bulletin_b=true))]
+    #[pyo3(signature = (prefer_bulletin_b=sidereon_core::astro::time::eop::FinalsConversionOptions::default().prefer_bulletin_b), text_signature = "($self, prefer_bulletin_b=True)")]
     fn resolved_celestial_pole_iau1980_mas(
         &self,
         prefer_bulletin_b: bool,
@@ -1152,7 +1154,7 @@ struct PyFinalsConversionOptions(core::FinalsConversionOptions);
 #[pymethods]
 impl PyFinalsConversionOptions {
     #[new]
-    #[pyo3(signature = (*, prefer_bulletin_b=true, include_predictions=true, missing_lod=PyMissingFieldPolicy::ZERO, missing_celestial_pole=PyMissingFieldPolicy::ZERO))]
+    #[pyo3(signature = (*, prefer_bulletin_b=sidereon_core::astro::time::eop::FinalsConversionOptions::default().prefer_bulletin_b, include_predictions=sidereon_core::astro::time::eop::FinalsConversionOptions::default().include_predictions, missing_lod=PyMissingFieldPolicy::default(), missing_celestial_pole=PyMissingFieldPolicy::default()), text_signature = "(*, prefer_bulletin_b=True, include_predictions=True, missing_lod=..., missing_celestial_pole=...)")]
     fn new(
         prefer_bulletin_b: bool,
         include_predictions: bool,
@@ -1319,7 +1321,7 @@ struct PyC04ConversionOptions(core::C04ConversionOptions);
 #[pymethods]
 impl PyC04ConversionOptions {
     #[new]
-    #[pyo3(signature = (*, use_pole_rates=true, missing_lod=PyMissingFieldPolicy::ZERO, missing_celestial_pole=PyMissingFieldPolicy::ZERO))]
+    #[pyo3(signature = (*, use_pole_rates=sidereon_core::astro::time::eop::C04ConversionOptions::default().use_pole_rates, missing_lod=PyMissingFieldPolicy::default(), missing_celestial_pole=PyMissingFieldPolicy::default()), text_signature = "(*, use_pole_rates=True, missing_lod=..., missing_celestial_pole=...)")]
     fn new(
         use_pole_rates: bool,
         missing_lod: PyMissingFieldPolicy,

@@ -223,9 +223,8 @@ impl PyIntegratorOptions {
             dense_output,
         };
         let inner = given.over(IntegratorOptions::default());
-        // An omitted method follows the entry point's integrator for dense output.
-        if matches!(method, IntegrationMethodArgument::Explicit(_)) || inner.dense_output {
-            given.method = Some(method.resolve(inner.dense_output));
+        if let IntegrationMethodArgument::Explicit(method) = method {
+            given.method = Some(method.map(Into::into));
         }
         Self {
             given,
@@ -233,7 +232,10 @@ impl PyIntegratorOptions {
         }
     }
 
-    /// Integration method. Dense output defaults to the entry point's integrator.
+    /// Integration method.
+    ///
+    /// A dense interpolant comes from `DORMAND_PRINCE_54` only, so state that
+    /// method together with `dense_output`.
     #[getter]
     fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
         self.inner.method.map(TryInto::try_into).transpose()

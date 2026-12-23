@@ -244,8 +244,8 @@ impl PyIntegrityAllocation {
         pfa_hor,
         p_threshold_unmonitored,
         max_fault_order,
-        p_emt=1.0e-5
-    ))]
+        p_emt=IntegrityAllocation::lpv_200().p_emt,
+    ), text_signature = "(phmi_total, phmi_vert, phmi_hor, pfa_vert, pfa_hor, p_threshold_unmonitored, max_fault_order, p_emt=1.0e-5)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         phmi_total: f64,

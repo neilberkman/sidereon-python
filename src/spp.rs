@@ -406,6 +406,8 @@ pub enum PyPseudorangeCode {
     IONOSPHERE_FREE,
 }
 
+crate::engine_default!(PyPseudorangeCode: sidereon_core::positioning::PseudorangeCode = sidereon_core::positioning::PseudorangeCode::default(), [SINGLE_FREQUENCY, IONOSPHERE_FREE]);
+
 #[pyclass(module = "sidereon._sidereon", name = "QzssClock", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
@@ -413,6 +415,8 @@ pub enum PyQzssClock {
     GPS,
     SEPARATE,
 }
+
+crate::engine_default!(PyQzssClock: sidereon_core::positioning::QzssClock = sidereon_core::positioning::QzssClock::default(), [GPS, SEPARATE]);
 
 impl From<PyQzssClock> for QzssClock {
     fn from(value: PyQzssClock) -> Self {
@@ -454,6 +458,8 @@ pub enum PyTroposphereModel {
     RTKLIB,
     SAASTAMOINEN_NIELL,
 }
+
+crate::engine_default!(PyTroposphereModel: sidereon_core::positioning::TroposphereModel = sidereon_core::positioning::TroposphereModel::default(), [RTKLIB, SAASTAMOINEN_NIELL]);
 
 impl From<PyTroposphereModel> for TroposphereModel {
     fn from(value: PyTroposphereModel) -> Self {
@@ -552,9 +558,9 @@ impl PySppConfig {
         met=None,
         with_geodetic=true,
         robust=None,
-        pseudorange_code=PyPseudorangeCode::SINGLE_FREQUENCY,
-        qzss_clock=PyQzssClock::GPS,
-        troposphere_model=PyTroposphereModel::RTKLIB,
+        pseudorange_code=PyPseudorangeCode::default(),
+        qzss_clock=PyQzssClock::default(),
+        troposphere_model=PyTroposphereModel::default(),
         galileo_nequick=None,
         beidou_klobuchar=None,
         sbas_iono=None,
@@ -868,6 +874,8 @@ enum PyGalileoIonosphereModel {
     NEQUICK_G,
 }
 
+crate::engine_default!(PyGalileoIonosphereModel: sidereon_core::positioning::GalileoIonosphereModel = sidereon_core::positioning::GalileoIonosphereModel::default(), [GPS_KLOBUCHAR, NEQUICK_G]);
+
 impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
     fn from(value: PyGalileoIonosphereModel) -> Self {
         match value {
@@ -899,9 +907,9 @@ impl PyRinexSppOptions {
         satellites=None,
         met=None,
         robust=None,
-        qzss_clock=PyQzssClock::GPS,
-        troposphere_model=PyTroposphereModel::RTKLIB,
-        galileo_ionosphere=PyGalileoIonosphereModel::GPS_KLOBUCHAR,
+        qzss_clock=PyQzssClock::default(),
+        troposphere_model=PyTroposphereModel::default(),
+        galileo_ionosphere=PyGalileoIonosphereModel::default(),
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -1479,7 +1487,7 @@ impl PySppPlacementOptions {
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (source, config, placement, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (source, config, placement, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_with_placement_pseudoranges(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
@@ -1531,7 +1539,7 @@ fn solve_with_placement_pseudoranges(
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp(
     py: Python<'_>,
@@ -1579,7 +1587,7 @@ fn solve_spp(
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_exact(
     py: Python<'_>,
@@ -1637,7 +1645,7 @@ fn solve_spp_exact(
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch(
     py: Python<'_>,
@@ -1709,7 +1717,7 @@ fn solve_spp_batch(
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch_exact(
     py: Python<'_>,
@@ -1958,7 +1966,7 @@ fn spp_inputs_from_rtcm_msm(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_from_rinex_obs(

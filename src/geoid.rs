@@ -396,7 +396,7 @@ impl PyGeoidGrid {
 
     /// Load a general PROJ/NOAA GTX grid from bytes, with an optional sample unit.
     #[staticmethod]
-    #[pyo3(signature = (data, *, unit=PyGeoidLengthUnit::METERS))]
+    #[pyo3(signature = (data, *, unit=PyGeoidLengthUnit::default()))]
     fn from_proj_gtx(data: &[u8], unit: PyGeoidLengthUnit) -> PyResult<Self> {
         Self::from_grid(GeoidGrid::from_proj_gtx_with_unit(data, unit.into()))
     }
@@ -949,6 +949,8 @@ enum PyGeoidLengthUnit {
     US_SURVEY_FEET,
 }
 
+crate::engine_default!(PyGeoidLengthUnit: sidereon_core::geoid::GeoidLengthUnit = sidereon_core::geoid::GeoidLengthUnit::default(), [METERS, MILLIMETERS, CENTIMETERS, FEET, US_SURVEY_FEET]);
+
 impl From<PyGeoidLengthUnit> for GeoidLengthUnit {
     fn from(value: PyGeoidLengthUnit) -> Self {
         match value {
@@ -986,6 +988,8 @@ enum PyGridRegistration {
     CELL_CENTERED,
 }
 
+crate::engine_default!(PyGridRegistration: sidereon_core::geoid::GridRegistration = sidereon_core::geoid::GridRegistration::default(), [NODE_CENTERED, CELL_CENTERED]);
+
 impl From<PyGridRegistration> for GridRegistration {
     fn from(value: PyGridRegistration) -> Self {
         match value {
@@ -1016,6 +1020,8 @@ enum PyGridRowOrder {
     SOUTH_TO_NORTH,
     NORTH_TO_SOUTH,
 }
+
+crate::engine_default!(PyGridRowOrder: sidereon_core::geoid::GridRowOrder = sidereon_core::geoid::GridRowOrder::default(), [SOUTH_TO_NORTH, NORTH_TO_SOUTH]);
 
 impl From<PyGridRowOrder> for GridRowOrder {
     fn from(value: PyGridRowOrder) -> Self {
@@ -1281,7 +1287,7 @@ struct PyGeoidGridSpec(GeoidGridSpec);
 impl PyGeoidGridSpec {
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (lat_min_deg, lon_min_deg, dlat_deg, dlon_deg, n_lat, n_lon, *, registration=PyGridRegistration::NODE_CENTERED, row_order=PyGridRowOrder::SOUTH_TO_NORTH, unit=PyGeoidLengthUnit::METERS, reference=None))]
+    #[pyo3(signature = (lat_min_deg, lon_min_deg, dlat_deg, dlon_deg, n_lat, n_lon, *, registration=PyGridRegistration::default(), row_order=PyGridRowOrder::default(), unit=PyGeoidLengthUnit::default(), reference=None))]
     fn new(
         lat_min_deg: f64,
         lon_min_deg: f64,

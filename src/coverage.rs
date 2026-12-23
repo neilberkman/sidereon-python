@@ -22,8 +22,7 @@ use pyo3::Bound;
 use sidereon::passes::UtcInstant;
 use sidereon::sgp4::Satellite;
 use sidereon_core::astro::coverage::{
-    access_counts as core_access_counts, look_angles_batch as core_look_angles_batch,
-    max_elevation as core_max_elevation, visible_mask as core_visible_mask, LookAngleGrid,
+    look_angles_batch as core_look_angles_batch, max_elevation as core_max_elevation, LookAngleGrid,
 };
 
 use crate::propagation::{PyGroundStation, PyTle};
@@ -137,7 +136,7 @@ impl PyCoverageGrid {
             c_str!("visible_mask is deprecated; use try_visible_mask"),
             2,
         )?;
-        Ok(core_visible_mask(&self.grid, min_elevation_deg))
+        self.try_visible_mask(min_elevation_deg)
     }
 
     /// Deprecated: use `try_access_counts`. Visible-satellite count per station.
@@ -148,7 +147,7 @@ impl PyCoverageGrid {
             c_str!("access_counts is deprecated; use try_access_counts"),
             2,
         )?;
-        Ok(core_access_counts(&self.grid, min_elevation_deg))
+        self.try_access_counts(min_elevation_deg)
     }
 
     /// Maximum successful elevation per station, degrees, or `None` for a station

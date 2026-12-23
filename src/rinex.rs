@@ -4788,13 +4788,13 @@ impl PyRinexRepairOptions {
 impl PyRinexRepairOptions {
     #[new]
     #[pyo3(signature = (
-        set_interval=false,
-        set_time_of_last_obs=false,
-        set_obs_counts=false,
-        drop_empty_records=false,
-        sort_records=true,
-        drop_unsupported=false,
-    ))]
+        set_interval=sidereon_core::rinex::qc::RepairOptions::default().set_interval,
+        set_time_of_last_obs=sidereon_core::rinex::qc::RepairOptions::default().set_time_of_last_obs,
+        set_obs_counts=sidereon_core::rinex::qc::RepairOptions::default().set_obs_counts,
+        drop_empty_records=sidereon_core::rinex::qc::RepairOptions::default().drop_empty_records,
+        sort_records=sidereon_core::rinex::qc::RepairOptions::default().sort_records,
+        drop_unsupported=sidereon_core::rinex::qc::RepairOptions::default().drop_unsupported,
+    ), text_signature = "(set_interval=False, set_time_of_last_obs=False, set_obs_counts=False, drop_empty_records=False, sort_records=True, drop_unsupported=False)")]
     fn new(
         set_interval: bool,
         set_time_of_last_obs: bool,

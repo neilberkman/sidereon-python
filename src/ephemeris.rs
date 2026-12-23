@@ -1204,12 +1204,12 @@ impl PySp3 {
     #[pyo3(
         signature = (
             orbit_class = OrbitClassArgument::Omitted,
-            residual_tolerance_m = Some(1.0),
+            residual_tolerance_m = sidereon_core::ephemeris::ContinuityOptions::for_orbit_class(sidereon_core::ephemeris::OrbitClass::MeoGnss).residual_tolerance_m,
             gap_threshold_factor = None,
             *,
             max_speed_m_s = None,
         ),
-        text_signature = "($self, orbit_class=\"meo_gnss\", residual_tolerance_m=..., gap_threshold_factor=None, *, max_speed_m_s=None)"
+        text_signature = "($self, orbit_class=\"meo_gnss\", residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)"
     )]
     fn check_continuity(
         &self,
@@ -1261,12 +1261,12 @@ impl PySp3 {
             from_j2000_s,
             through_j2000_s,
             orbit_class = OrbitClassArgument::Omitted,
-            residual_tolerance_m = Some(1.0),
+            residual_tolerance_m = sidereon_core::ephemeris::ContinuityOptions::for_orbit_class(sidereon_core::ephemeris::OrbitClass::MeoGnss).residual_tolerance_m,
             gap_threshold_factor = None,
             *,
             max_speed_m_s = None,
         ),
-        text_signature = "($self, from_j2000_s, through_j2000_s, orbit_class=\"meo_gnss\", residual_tolerance_m=..., gap_threshold_factor=None, *, max_speed_m_s=None)"
+        text_signature = "($self, from_j2000_s, through_j2000_s, orbit_class=\"meo_gnss\", residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn continuity_verdict(
@@ -4737,7 +4737,7 @@ fn ephemeris_sample(
 /// Estimate per-epoch clock-reference offsets of `other` relative to
 /// `reference`.
 #[pyfunction]
-#[pyo3(signature = (reference, other, min_common=3))]
+#[pyo3(signature = (reference, other, min_common=sidereon_core::ephemeris::MergeOptions::default().clock_min_common), text_signature = "(reference, other, min_common=5)")]
 fn sp3_clock_reference_offset(
     reference: &PySp3,
     other: &PySp3,
@@ -4751,7 +4751,7 @@ fn sp3_clock_reference_offset(
 
 /// Return a copy of `other` with clocks aligned to `reference` where possible.
 #[pyfunction]
-#[pyo3(signature = (reference, other, min_common=3))]
+#[pyo3(signature = (reference, other, min_common=sidereon_core::ephemeris::MergeOptions::default().clock_min_common), text_signature = "(reference, other, min_common=5)")]
 fn align_sp3_clock_reference(reference: &PySp3, other: &PySp3, min_common: usize) -> PySp3 {
     PySp3 {
         inner: core_align_clock_reference(&reference.inner, &other.inner, min_common),

@@ -635,18 +635,18 @@ fn rtn_to_eci_covariance6<'py>(
     force_model = PyForceModel::TWO_BODY,
     integrator = None,
     method = IntegrationMethodArgument::Omitted,
-    abs_tol = IntegratorOptions::default().abs_tol,
-    rel_tol = IntegratorOptions::default().rel_tol,
-    initial_step_s = IntegratorOptions::default().initial_step,
-    min_step_s = IntegratorOptions::default().min_step,
-    max_step_s = IntegratorOptions::default().max_step,
-    max_steps = IntegratorOptions::default().max_steps,
+    abs_tol = sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol = sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s = sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps = sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
     mu_km3_s2 = None,
     drag = None,
     space_weather_table = None,
     process_noise = None,
     output_frame = PyCovarianceFrame::INERTIAL,
-))]
+), text_signature = "(initial_state, initial_covariance, epochs_tdb_seconds, *, force_model=..., integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, drag=None, space_weather_table=None, process_noise=None, output_frame=...)")]
 #[allow(clippy::too_many_arguments)]
 fn propagate_covariance(
     py: Python<'_>,

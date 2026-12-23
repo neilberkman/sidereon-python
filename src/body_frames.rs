@@ -2464,7 +2464,7 @@ pub struct PyBodyObserveOptions {
 #[pymethods]
 impl PyBodyObserveOptions {
     #[new]
-    #[pyo3(signature = (*, light_time=true, deflection=true, aberration=true))]
+    #[pyo3(signature = (*, light_time=sidereon_core::astro::body_frames::BodyObserveOptions::default().light_time, deflection=sidereon_core::astro::body_frames::BodyObserveOptions::default().deflection, aberration=sidereon_core::astro::body_frames::BodyObserveOptions::default().aberration), text_signature = "(*, light_time=True, deflection=True, aberration=True)")]
     fn new(light_time: bool, deflection: bool, aberration: bool) -> Self {
         Self {
             inner: BodyObserveOptions::default()

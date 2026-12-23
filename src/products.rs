@@ -95,6 +95,8 @@ pub enum PySp3MergeCombine {
     PRECEDENCE,
 }
 
+crate::engine_default!(PySp3MergeCombine: sidereon_core::ephemeris::MergeCombine = sidereon_core::ephemeris::MergeOptions::default().combine, [MEAN, MEDIAN, PRECEDENCE]);
+
 impl PySp3MergeCombine {
     fn from_label(value: &str) -> PyResult<Self> {
         match value {
@@ -171,6 +173,8 @@ pub enum PySp3MergePrecedenceScope {
     /// Keep one source owner for an entire satellite arc.
     SATELLITE_ARC,
 }
+
+crate::engine_default!(PySp3MergePrecedenceScope: sidereon_core::ephemeris::MergePrecedenceScope = sidereon_core::ephemeris::MergeOptions::default().precedence_scope, [CELL, SATELLITE_ARC]);
 
 impl PySp3MergePrecedenceScope {
     fn from_label(value: &str) -> PyResult<Self> {
@@ -352,11 +356,11 @@ impl PySp3ContinuityOptions {
     #[new]
     #[pyo3(signature = (
         orbit_class = OrbitClassArgument::Omitted,
-        residual_tolerance_m = Some(1.0),
+        residual_tolerance_m = sidereon_core::ephemeris::ContinuityOptions::for_orbit_class(sidereon_core::ephemeris::OrbitClass::MeoGnss).residual_tolerance_m,
         gap_threshold_factor = None,
         *,
         max_speed_m_s = None,
-    ))]
+    ), text_signature = "(orbit_class=..., residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)")]
     fn new(
         py: Python<'_>,
         orbit_class: OrbitClassArgument,
@@ -466,12 +470,12 @@ impl PySp3MergeOptions {
     /// Neither changes the merged product.
     #[new]
     #[pyo3(signature = (
-        position_tolerance_m=0.5,
-        clock_tolerance_s=5.0e-9,
-        min_agree=2,
-        clock_min_common=5,
-        combine=PySp3MergeCombine::MEAN,
-        precedence_scope=PySp3MergePrecedenceScope::CELL,
+        position_tolerance_m=sidereon_core::ephemeris::MergeOptions::default().position_tolerance_m,
+        clock_tolerance_s=sidereon_core::ephemeris::MergeOptions::default().clock_tolerance_s,
+        min_agree=sidereon_core::ephemeris::MergeOptions::default().min_agree,
+        clock_min_common=sidereon_core::ephemeris::MergeOptions::default().clock_min_common,
+        combine=PySp3MergeCombine::default(),
+        precedence_scope=PySp3MergePrecedenceScope::default(),
         outlier_reject=None,
         target_epoch_interval_s=None,
         systems=None,
@@ -479,7 +483,7 @@ impl PySp3MergeOptions {
         helmert=false,
         provenance=None,
         verify_continuity=None,
-    ))]
+    ), text_signature = "(position_tolerance_m=0.5, clock_tolerance_s=5.0e-9, min_agree=2, clock_min_common=5, combine=..., precedence_scope=..., outlier_reject=None, target_epoch_interval_s=None, systems=None, asserted_frame_label_sets=None, helmert=False, provenance=None, verify_continuity=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,

@@ -799,13 +799,13 @@ impl From<GapFitOptions> for PyGapFitOptions {
 impl PyGapFitOptions {
     #[new]
     #[pyo3(signature = (
-        side_s=21600.0,
-        min_side_samples=9,
-        max_gap_s=172800.0,
-        bound_m=500.0,
+        side_s=sidereon_core::satellite_events::GapFitOptions::default().side_s,
+        min_side_samples=sidereon_core::satellite_events::GapFitOptions::default().min_side_samples,
+        max_gap_s=sidereon_core::satellite_events::GapFitOptions::default().max_gap_s,
+        bound_m=sidereon_core::satellite_events::GapFitOptions::default().bound_m,
         fit=None,
-        validity=PyValidityMode::PERMISSIVE,
-    ))]
+        validity=sidereon_core::satellite_events::GapFitOptions::default().validity.into(),
+    ), text_signature = "(side_s=21600.0, min_side_samples=9, max_gap_s=172800.0, bound_m=500.0, fit=None, validity=...)")]
     fn new(
         side_s: f64,
         min_side_samples: usize,
@@ -885,10 +885,10 @@ impl PySp3OrbitEventOptions {
     #[new]
     #[pyo3(signature = (
         satellites=None,
-        product_disagreement_bound_m=Some(10.0),
-        hold_out_tolerance_m=Some(1.0),
+        product_disagreement_bound_m=sidereon_core::satellite_events::Sp3OrbitEventOptions::default().product_disagreement_bound_m,
+        hold_out_tolerance_m=sidereon_core::satellite_events::Sp3OrbitEventOptions::default().hold_out_tolerance_m,
         gap_fit=Some(PyGapFitOptions::default()),
-    ))]
+    ), text_signature = "(satellites=None, product_disagreement_bound_m=10.0, hold_out_tolerance_m=1.0, gap_fit=...)")]
     fn new(
         satellites: Option<PySatelliteSelection>,
         product_disagreement_bound_m: Option<f64>,
@@ -955,11 +955,11 @@ impl PyClockJumpOptions {
     #[new]
     #[pyo3(signature = (
         satellites=None,
-        threshold_sigmas=5.0,
-        min_step_s=1.0e-12,
-        min_differences=10,
-        gap_factor=1.5,
-    ))]
+        threshold_sigmas=sidereon_core::satellite_events::ClockJumpOptions::default().threshold_sigmas,
+        min_step_s=sidereon_core::satellite_events::ClockJumpOptions::default().min_step_s,
+        min_differences=sidereon_core::satellite_events::ClockJumpOptions::default().min_differences,
+        gap_factor=sidereon_core::satellite_events::ClockJumpOptions::default().gap_factor,
+    ), text_signature = "(satellites=None, threshold_sigmas=5.0, min_step_s=1.0e-12, min_differences=10, gap_factor=1.5)")]
     fn new(
         satellites: Option<PySatelliteSelection>,
         threshold_sigmas: f64,
@@ -1036,10 +1036,10 @@ impl PyBroadcastEventOptions {
     #[new]
     #[pyo3(signature = (
         satellites=None,
-        orbit_step_bound_m=300.0,
-        clock_step_bound_s=1.0e-6,
-        max_extrapolation_s=3600.0,
-    ))]
+        orbit_step_bound_m=sidereon_core::satellite_events::BroadcastEventOptions::default().orbit_step_bound_m,
+        clock_step_bound_s=sidereon_core::satellite_events::BroadcastEventOptions::default().clock_step_bound_s,
+        max_extrapolation_s=sidereon_core::satellite_events::BroadcastEventOptions::default().max_extrapolation_s,
+    ), text_signature = "(satellites=None, orbit_step_bound_m=300.0, clock_step_bound_s=1.0e-6, max_extrapolation_s=3600.0)")]
     fn new(
         satellites: Option<PySatelliteSelection>,
         orbit_step_bound_m: f64,
