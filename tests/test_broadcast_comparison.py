@@ -138,3 +138,29 @@ def test_per_satellite_and_missing_are_populated():
         assert count > 0, f"{sat} listed in missing with non-positive count {count}"
         assert sat in sat_tokens, f"{sat} missing but absent from per_satellite"
     assert any(stats.count > 0 for _sat, stats in per_sat)
+
+
+def test_both_velocity_neighbours_of_an_epoch_are_half_a_step_away():
+    satellites, step_s, epochs_j2000_s = _inputs()
+    broadcast, precise = _load_products()
+    explicit = sidereon.broadcast_comparison(
+        broadcast, precise, satellites, epochs_j2000_s, step_s
+    ).overall
+    # The same epochs from an anchor that is exact in seconds.
+    since_midnight = epochs_j2000_s[0] + SECONDS_PER_DAY / 2.0
+    days, seconds = divmod(since_midnight, SECONDS_PER_DAY)
+    windowed = sidereon.broadcast_comparison_window(
+        broadcast,
+        precise,
+        satellites,
+        epochs_j2000_s[0],
+        epochs_j2000_s[-1],
+        J2000_JD - 0.5 + days,
+        seconds / SECONDS_PER_DAY,
+        step_s,
+    ).overall
+    assert windowed.count == explicit.count
+    # A neighbour at another distance turns the axes and moves these by
+    # millimetres to centimetres.
+    for name in ("radial_rms_m", "along_rms_m", "cross_rms_m", "along_max_m"):
+        assert abs(getattr(windowed, name) - getattr(explicit, name)) < 1e-4, name

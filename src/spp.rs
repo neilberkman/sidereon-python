@@ -534,11 +534,24 @@ impl PyGalileoNequickCoeffs {
     }
 }
 
+/// The models that the caller of a constructor named, whatever their value.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StatedModels {
+    pub(crate) qzss_clock: bool,
+    pub(crate) troposphere_model: bool,
+}
+
+/// An argument that was given; its default is `None`.
+fn given<'py, T: FromPyObject<'py>>(value: &Bound<'py, PyAny>) -> PyResult<Option<T>> {
+    value.extract().map(Some)
+}
+
 /// Complete typed input bundle for an SPP solve.
 #[pyclass(module = "sidereon._sidereon", name = "SppConfig")]
 pub struct PySppConfig {
     inputs: SolveInputs,
     receive_epoch: Option<ExactEpoch>,
+    stated: StatedModels,
     with_geodetic: bool,
 }
 
@@ -559,12 +572,12 @@ impl PySppConfig {
         with_geodetic=true,
         robust=None,
         pseudorange_code=PyPseudorangeCode::default(),
-        qzss_clock=PyQzssClock::default(),
-        troposphere_model=PyTroposphereModel::default(),
+        qzss_clock=None,
+        troposphere_model=None,
         galileo_nequick=None,
         beidou_klobuchar=None,
         sbas_iono=None,
-    ))]
+    ), text_signature = "(observations, t_rx_j2000_s, t_rx_second_of_day_s, day_of_year, initial_guess, corrections=None, klobuchar=None, glonass_channels=None, met=None, with_geodetic=True, robust=None, pseudorange_code=..., qzss_clock=..., troposphere_model=..., galileo_nequick=None, beidou_klobuchar=None, sbas_iono=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -580,12 +593,18 @@ impl PySppConfig {
         with_geodetic: bool,
         robust: Option<Py<PySppRobustConfig>>,
         pseudorange_code: PyPseudorangeCode,
-        qzss_clock: PyQzssClock,
-        troposphere_model: PyTroposphereModel,
+        #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
+        #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
         galileo_nequick: Option<PyGalileoNequickCoeffs>,
         beidou_klobuchar: Option<Py<PySppKlobucharCoeffs>>,
         sbas_iono: Option<Py<crate::sbas_ssr::PySbasIonoGrid>>,
     ) -> Self {
+        let stated = StatedModels {
+            qzss_clock: qzss_clock.is_some(),
+            troposphere_model: troposphere_model.is_some(),
+        };
+        let qzss_clock = qzss_clock.unwrap_or_default();
+        let troposphere_model = troposphere_model.unwrap_or_default();
         let observations = observations
             .iter()
             .map(|obs| obs.borrow(py).to_core())
@@ -636,6 +655,7 @@ impl PySppConfig {
         Self {
             inputs,
             receive_epoch: None,
+            stated,
             with_geodetic,
         }
     }
@@ -751,6 +771,10 @@ impl PySppConfig {
     /// The `with_geodetic` flag, for reuse by sibling solvers (DGNSS, FDE).
     pub(crate) fn with_geodetic_flag(&self) -> bool {
         self.with_geodetic
+    }
+
+    pub(crate) fn stated_models(&self) -> StatedModels {
+        self.stated
     }
 
     pub(crate) fn to_inputs(&self) -> SolveInputs {
@@ -889,6 +913,7 @@ impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
 #[pyclass(module = "sidereon._sidereon", name = "RinexSppOptions")]
 pub struct PyRinexSppOptions {
     inner: RinexSppOptions,
+    stated: StatedModels,
 }
 
 #[pymethods]
@@ -907,10 +932,10 @@ impl PyRinexSppOptions {
         satellites=None,
         met=None,
         robust=None,
-        qzss_clock=PyQzssClock::default(),
-        troposphere_model=PyTroposphereModel::default(),
+        qzss_clock=None,
+        troposphere_model=None,
         galileo_ionosphere=PyGalileoIonosphereModel::default(),
-    ))]
+    ), text_signature = "(obs=None, signal_policy=None, corrections=None, initial_guess=None, satellites=None, met=None, robust=None, qzss_clock=..., troposphere_model=..., galileo_ionosphere=...)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -921,11 +946,18 @@ impl PyRinexSppOptions {
         satellites: Option<Vec<String>>,
         met: Option<&PySppSurfaceMet>,
         robust: Option<&PySppRobustConfig>,
-        qzss_clock: PyQzssClock,
-        troposphere_model: PyTroposphereModel,
+        #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
+        #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
         galileo_ionosphere: PyGalileoIonosphereModel,
     ) -> PyResult<Self> {
+        let stated = StatedModels {
+            qzss_clock: qzss_clock.is_some(),
+            troposphere_model: troposphere_model.is_some(),
+        };
+        let qzss_clock = qzss_clock.unwrap_or_default();
+        let troposphere_model = troposphere_model.unwrap_or_default();
         Ok(Self {
+            stated,
             inner: rinex_spp_options(
                 py,
                 obs,
@@ -945,6 +977,7 @@ impl PyRinexSppOptions {
     /// Return a copy with the specified Galileo ionosphere model.
     fn with_galileo_ionosphere(&self, model: PyGalileoIonosphereModel) -> Self {
         Self {
+            stated: self.stated,
             inner: self.inner().with_galileo_ionosphere(model.into()),
         }
     }
@@ -988,12 +1021,7 @@ impl PyRinexSppOptions {
 #[pyclass(module = "sidereon._sidereon", name = "RinexSppEpochInputs")]
 pub struct PyRinexSppEpochInputs {
     inner: RinexSppEpochInputs,
-}
-
-impl From<RinexSppEpochInputs> for PyRinexSppEpochInputs {
-    fn from(inner: RinexSppEpochInputs) -> Self {
-        Self { inner }
-    }
+    stated: StatedModels,
 }
 
 #[pymethods]
@@ -1008,6 +1036,7 @@ impl PyRinexSppEpochInputs {
         PySppConfig {
             inputs,
             receive_epoch,
+            stated: self.stated,
             with_geodetic: true,
         }
     }
@@ -1862,18 +1891,25 @@ fn spp_inputs_from_rinex_obs(
     options: Option<&PyRinexSppOptions>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
 ) -> PyResult<Vec<PyRinexSppEpochInputs>> {
+    let stated = options.map(|options| options.stated).unwrap_or_default();
+    let wrap = |epochs: Vec<RinexSppEpochInputs>| {
+        epochs
+            .into_iter()
+            .map(|inner| PyRinexSppEpochInputs { inner, stated })
+            .collect()
+    };
     let options = default_or_supplied_rinex_options(py, obs, options)?;
     with_source(
         source,
         broadcast_context,
         |source| {
             sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
-                .map(|epochs| epochs.into_iter().map(Into::into).collect())
+                .map(wrap)
                 .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
         },
         |source| {
             sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
-                .map(|epochs| epochs.into_iter().map(Into::into).collect())
+                .map(wrap)
                 .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
         },
     )
@@ -1881,7 +1917,7 @@ fn spp_inputs_from_rinex_obs(
 
 /// One RTCM observation epoch with its stream index and complete solve inputs.
 #[pyclass(module = "sidereon._sidereon", name = "RtcmSppEpochInputs", frozen)]
-struct PyRtcmSppEpochInputs(sidereon::RtcmSppEpochInputs);
+struct PyRtcmSppEpochInputs(sidereon::RtcmSppEpochInputs, StatedModels);
 
 #[pymethods]
 impl PyRtcmSppEpochInputs {
@@ -1900,6 +1936,7 @@ impl PyRtcmSppEpochInputs {
         PySppConfig {
             inputs: self.0.inputs.clone(),
             receive_epoch: None,
+            stated: self.1,
             with_geodetic: true,
         }
     }
@@ -1948,7 +1985,12 @@ fn spp_inputs_from_rtcm_msm(
             return Err(error);
         }
         epochs
-            .map(|epochs| epochs.into_iter().map(PyRtcmSppEpochInputs).collect())
+            .map(|epochs| {
+                epochs
+                    .into_iter()
+                    .map(|inner| PyRtcmSppEpochInputs(inner, options.stated))
+                    .collect()
+            })
             .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
     };
     with_source(source, broadcast_context, |s| run(s), |s| run(s))

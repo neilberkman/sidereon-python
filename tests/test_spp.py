@@ -34,11 +34,10 @@ def _load_fixture():
 def _load_sp3_and_config(
     fx,
     *,
-    qzss_clock=sidereon.QzssClock.GPS,
-    troposphere_model=sidereon.TroposphereModel.RTKLIB,
     apply_troposphere=False,
     with_geodetic=True,
     robust=None,
+    **models,
 ):
     inp = fx["inputs"]
 
@@ -74,8 +73,7 @@ def _load_sp3_and_config(
         ),
         with_geodetic=with_geodetic,
         robust=robust,
-        qzss_clock=qzss_clock,
-        troposphere_model=troposphere_model,
+        **models,
     )
     return sp3, config
 
@@ -180,18 +178,19 @@ def test_solve_spp_batch_exact_matches_exact_single_epoch_route():
     assert sidereon.solve_spp_batch_exact(sp3, [], []) == []
 
 
-def test_a_batch_applies_the_geodetic_flag_of_each_config():
+@pytest.mark.parametrize("batch", ["plain", "serial", "exact"])
+def test_a_batch_applies_the_geodetic_flag_of_each_config(batch):
     fixture = _load_fixture()
     sp3, full = _load_sp3_and_config(fixture)
     _, plain = _load_sp3_and_config(fixture, with_geodetic=False)
     configs = [plain, full, plain]
     epochs = [sidereon.ExactEpoch.from_j2000_seconds(c.t_rx_j2000_s) for c in configs]
-    for solutions in (
-        sidereon.solve_spp_batch(sp3, configs),
-        sidereon.solve_spp_batch(sp3, configs, parallel=False),
-        sidereon.solve_spp_batch_exact(sp3, configs, epochs),
-    ):
-        assert [s.geodetic is not None for s in solutions] == [False, True, False]
+    solutions = {
+        "plain": lambda: sidereon.solve_spp_batch(sp3, configs),
+        "serial": lambda: sidereon.solve_spp_batch(sp3, configs, parallel=False),
+        "exact": lambda: sidereon.solve_spp_batch_exact(sp3, configs, epochs),
+    }[batch]()
+    assert [s.geodetic is not None for s in solutions] == [False, True, False]
 
 
 LIMITS = [
@@ -251,6 +250,54 @@ def test_a_static_solve_refuses_a_setting_it_would_leave_out(field, value):
         )
     options = sidereon.StaticSolveOptions(initial_position_m=guess, **{field: value})
     assert sidereon.solve_static(sp3, epochs, options).metadata.converged
+
+
+@pytest.mark.parametrize(
+    ("field", "stated", "of_options"),
+    [
+        (
+            "robust",
+            sidereon.SppRobustConfig(max_outer=7),
+            sidereon.SppRobustConfig(max_outer=8),
+        ),
+        (
+            "qzss_clock",
+            sidereon.QzssClock.GPS,
+            sidereon.QzssClock.SEPARATE,
+        ),
+        (
+            "troposphere_model",
+            sidereon.TroposphereModel.RTKLIB,
+            sidereon.TroposphereModel.SAASTAMOINEN_NIELL,
+        ),
+    ],
+)
+def test_a_static_solve_sees_a_stated_value_that_the_options_override(
+    field, stated, of_options
+):
+    fixture = _load_fixture()
+    sp3, plain = _load_sp3_and_config(fixture)
+    _, config = _load_sp3_and_config(fixture, **{field: stated})
+    # The value reads the same, stated or not, where it is the default.
+    if field != "robust":
+        assert getattr(config, field) == getattr(plain, field) == stated
+    options = sidereon.StaticSolveOptions(
+        initial_position_m=plain.initial_guess[:3], **{field: of_options}
+    )
+    with pytest.raises(ValueError, match=f"epoch 1: the config states {field}"):
+        sidereon.solve_static(
+            sp3, [sidereon.StaticEpoch(plain), sidereon.StaticEpoch(config)], options
+        )
+    epochs = [sidereon.StaticEpoch(plain)] * 2
+    assert sidereon.solve_static(sp3, epochs, options).metadata.converged
+
+
+@pytest.mark.parametrize("field", ["qzss_clock", "troposphere_model"])
+def test_a_model_of_a_config_cannot_be_none(field):
+    with pytest.raises(TypeError):
+        _load_sp3_and_config(_load_fixture(), **{field: None})
+    with pytest.raises(TypeError):
+        sidereon.RinexSppOptions(**{field: None})
 
 
 def test_spp_models_forward_through_exact_and_batch_routes():

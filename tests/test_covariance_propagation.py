@@ -92,3 +92,23 @@ def test_process_noise_constructor_validation():
     assert noise.q_normal_km2_s3 == pytest.approx(3e-18)
     with pytest.raises(ValueError):
         sidereon.ProcessNoise(q_radial_km2_s3=1e-18)
+
+
+def test_covariance_propagation_applies_the_largest_step():
+    def last(**options):
+        ephemeris = sidereon.propagate_covariance(
+            _state(),
+            sidereon.LabeledCovariance6(
+                _covariance(), sidereon.CovarianceFrame.INERTIAL
+            ),
+            np.array([0.0, 3000.0]),
+            force_model=sidereon.ForceModel.TWO_BODY_J2,
+            **options,
+        )
+        return ephemeris.nodes[-1]
+
+    long, short = last(), last(max_step_s=5.0)
+    assert not np.array_equal(long.state.position_km, short.state.position_km)
+    np.testing.assert_allclose(
+        long.state.position_km, short.state.position_km, rtol=0.0, atol=1e-7
+    )

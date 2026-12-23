@@ -699,7 +699,7 @@ class HttpStatusError(DataError):
 
 
 class RedirectNotAllowed(DataError):
-    """A 3xx redirect was refused (redirects are not followed)."""
+    """A redirect was refused: its target is not allowed, or there were too many."""
 
     def __init__(self, status: int, url: str) -> None:
         self.status = status
@@ -2075,6 +2075,12 @@ def _provenance(
 # --- fetch ---------------------------------------------------------------
 
 
+def _check_earthdata_auth(auth: object, distributors: object) -> None:
+    """Refuse a login that no request would use."""
+    if auth is not None and distributors is None:
+        raise ValueError("earthdata_auth is used only with distributors")
+
+
 def fetch(
     product: Product,
     *,
@@ -2124,8 +2130,7 @@ def fetch(
             max_archive_bytes=max_compressed_bytes,
             max_product_bytes=max_decompressed_bytes,
         ).path
-    if earthdata_auth is not None:
-        raise ValueError("earthdata_auth is used only with distributors")
+    _check_earthdata_auth(earthdata_auth, distributors)
     resolved = _resolve_cache_dir(cache_dir)
     filename = product.canonical_filename()
     path = _cache_path(resolved, product.cache_filename or filename)
@@ -2887,7 +2892,8 @@ def fetch_ionex(
     step. Off by default: the single-line request stays fail-closed.
 
     ``distributors`` lists the network sources to ask in order for each
-    candidate, as in :func:`fetch`. Without it only the direct archive is asked.
+    candidate, as in :func:`fetch`. Without it only the direct archive is asked,
+    and ``earthdata_auth`` raises ``ValueError``.
     """
     from sidereon import distribution
 
@@ -2896,6 +2902,7 @@ def fetch_ionex(
             f"cross_line applies to CODE predicted centers, got {center!r}"
         )
 
+    _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
     dates = _gim_date_candidates(center, target, lookback)
     last_error: Optional[DataError] = None
     acquire_opts = dict(fetch_opts)
@@ -6549,8 +6556,10 @@ def fetch_merged_sp3(
     ``distributors`` lists the network sources to ask in order for each
     product, direct archive or NASA CDDIS, as in :func:`fetch`; the report names
     the source that served it. Pass ``earthdata_auth`` for CDDIS. Without the
-    list only the direct archive is asked.
+    list only the direct archive is asked, and ``earthdata_auth`` raises
+    ``ValueError``.
     """
+    _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
     if on_center_error not in ("stop", "record"):
         raise UnsupportedProduct(
             f"on_center_error must be 'stop' or 'record', got {on_center_error!r}"

@@ -13,6 +13,7 @@ use sidereon_core::astro::propagator::{
     VariationalEpoch, VariationalEquations, VariationalState,
 };
 use sidereon_core::astro::state::CartesianState;
+use sidereon_core::orbit_determination::OrbitParameterFitOptions;
 
 use crate::covariance::{
     PyCovarianceEphemeris, PyCovarianceFrame, PyLabeledCovariance6, PyProcessNoise,
@@ -113,7 +114,9 @@ impl IntegrationMethodArgument {
 /// Step and error controls for numerical integration.
 ///
 /// An option that is not given keeps the default of the calculation the options
-/// are used in. The attributes show the general integrator defaults for it.
+/// are used in. The attributes show the general integrator defaults for it. Two
+/// objects are equal when their attributes are equal and an orbit parameter fit
+/// uses the same values for both.
 #[pyclass(module = "sidereon._sidereon", name = "IntegratorOptions", eq, frozen)]
 #[derive(Clone)]
 pub struct PyIntegratorOptions {
@@ -123,7 +126,8 @@ pub struct PyIntegratorOptions {
 
 impl PartialEq for PyIntegratorOptions {
     fn eq(&self, other: &Self) -> bool {
-        self.inner == other.inner
+        let fit = OrbitParameterFitOptions::default().integrator_options;
+        self.inner == other.inner && self.over(fit) == other.over(fit)
     }
 }
 
