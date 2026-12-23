@@ -32,7 +32,7 @@ use sidereon::tides::{
 
 use crate::blq_error_type;
 use crate::gil::PyErrExt;
-use crate::marshal::{fixed_array, fixed_array_from_any, FinitePolicy};
+use crate::marshal::{check_applies, fixed_array, fixed_array_from_any, FinitePolicy};
 use crate::ppp_corrections::PyOceanLoadingBlq;
 
 #[pyclass(
@@ -280,13 +280,18 @@ impl PyStationDisplacementOptions {
         pole_tide: bool,
         ocean_loading: Option<PyOceanLoadingBlq>,
         solid_earth_tide_constants: PyStationTideConstants,
-    ) -> Self {
-        Self {
+    ) -> PyResult<Self> {
+        check_tide_constants(
+            "solid_earth_tide_constants",
+            solid_earth_tide,
+            solid_earth_tide_constants,
+        )?;
+        Ok(Self {
             solid_earth_tide,
             pole_tide,
             ocean_loading,
             solid_earth_tide_constants,
-        }
+        })
     }
 
     #[getter]
@@ -659,6 +664,19 @@ pub(crate) enum PyStationTideConstants {
 
 crate::engine_default!(PyStationTideConstants: sidereon_core::tides::StationTideConstants = sidereon_core::tides::StationTideConstants::default(), [CONVENTIONS, IERS_ROUTINE]);
 
+/// Refuse the constants of a solid Earth tide that is not applied.
+pub(crate) fn check_tide_constants(
+    name: &str,
+    solid_earth_tide: bool,
+    constants: PyStationTideConstants,
+) -> PyResult<()> {
+    let stated = constants != PyStationTideConstants::default();
+    check_applies(
+        "solid_earth_tide=True",
+        &[(name, stated && !solid_earth_tide)],
+    )
+}
+
 impl From<PyStationTideConstants> for StationTideConstants {
     fn from(value: PyStationTideConstants) -> Self {
         match value {
@@ -743,6 +761,10 @@ impl PyStationDisplacement {
     }
 }
 
+/// Displacement of a station by the switched tides, ECEF metres.
+///
+/// `constants` other than the default raise `ValueError` without
+/// `solid_earth_tide`.
 #[pyfunction]
 #[pyo3(signature = (station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=sidereon_core::tides::StationDisplacementOptions::default().solid_earth_tide, pole_tide=sidereon_core::tides::StationDisplacementOptions::default().pole_tide, ocean_loading=None, constants=PyStationTideConstants::default(), validity=crate::PyValidityMode::default(), polar_motion_arcsec=None), text_signature = "(station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=True, pole_tide=False, ocean_loading=None, constants=..., validity=..., polar_motion_arcsec=None)")]
 #[allow(clippy::too_many_arguments)]
@@ -762,6 +784,7 @@ fn station_displacement_ecef_m(
     validity: crate::PyValidityMode,
     polar_motion_arcsec: Option<(f64, f64)>,
 ) -> PyResult<PyStationDisplacement> {
+    check_tide_constants("constants", solid_earth_tide, constants)?;
     let position = fixed_array::<3>(
         "station_ecef_m",
         &station_ecef_m,

@@ -59,7 +59,7 @@ use crate::ephemeris::with_observable_source;
 use crate::exact_time::PyExactEpoch;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::gil::detached;
-use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
+use crate::marshal::{check_applies, mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::PyRinexObs;
 use crate::{np_array, PySp3};
 
@@ -370,6 +370,9 @@ pub struct PyRtkMeasurementModel {
 #[pymethods]
 impl PyRtkMeasurementModel {
     /// Create an RTK measurement model.
+    ///
+    /// `elevation_weighting` applies only with the `SIMPLE` stochastic model and
+    /// raises `ValueError` with `RTKLIB`, which always weights by elevation.
     #[new]
     #[pyo3(signature = (
         code_sigma_m,
@@ -385,6 +388,12 @@ impl PyRtkMeasurementModel {
         #[pyo3(from_py_with = extract_stochastic_model)] stochastic: PyRtkStochasticModel,
         elevation_weighting: bool,
     ) -> PyResult<Self> {
+        if stochastic == PyRtkStochasticModel::RTKLIB {
+            check_applies(
+                "the SIMPLE stochastic model",
+                &[("elevation_weighting", elevation_weighting)],
+            )?;
+        }
         let stochastic = match stochastic {
             PyRtkStochasticModel::SIMPLE => StochasticModel::Simple {
                 elevation_weighting,
@@ -502,6 +511,9 @@ pub struct PyRtkFixedOptions {
 #[pymethods]
 impl PyRtkFixedOptions {
     /// Create RTK fixed solve controls.
+    ///
+    /// A `partial_min_ambiguities` other than the default raises `ValueError`
+    /// without `partial_ambiguity_resolution`.
     #[new]
     #[pyo3(signature = (
         position_tol_m=POSITION_TOL_M,
@@ -518,8 +530,17 @@ impl PyRtkFixedOptions {
         ratio_threshold: f64,
         partial_ambiguity_resolution: bool,
         partial_min_ambiguities: usize,
-    ) -> Self {
-        Self {
+    ) -> PyResult<Self> {
+        if !partial_ambiguity_resolution {
+            check_applies(
+                "partial_ambiguity_resolution=True",
+                &[(
+                    "partial_min_ambiguities",
+                    partial_min_ambiguities != PARTIAL_MIN_AMBIGUITIES,
+                )],
+            )?;
+        }
+        Ok(Self {
             inner: FixedSolveOpts {
                 position_tol_m,
                 ambiguity_tol_m,
@@ -528,7 +549,7 @@ impl PyRtkFixedOptions {
                 partial_ambiguity_resolution,
                 partial_min_ambiguities,
             },
-        }
+        })
     }
 
     #[getter]
@@ -571,14 +592,16 @@ impl PyRtkFixedOptions {
 
 impl Default for PyRtkFixedOptions {
     fn default() -> Self {
-        Self::new(
-            POSITION_TOL_M,
-            AMBIGUITY_TOL_M,
-            MAX_ITERATIONS,
-            RATIO_THRESHOLD,
-            false,
-            PARTIAL_MIN_AMBIGUITIES,
-        )
+        Self {
+            inner: FixedSolveOpts {
+                position_tol_m: POSITION_TOL_M,
+                ambiguity_tol_m: AMBIGUITY_TOL_M,
+                max_iterations: MAX_ITERATIONS,
+                ratio_threshold: RATIO_THRESHOLD,
+                partial_ambiguity_resolution: false,
+                partial_min_ambiguities: PARTIAL_MIN_AMBIGUITIES,
+            },
+        }
     }
 }
 

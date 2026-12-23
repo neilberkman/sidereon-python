@@ -48,7 +48,7 @@ use crate::forces::PyDragParameters;
 use crate::frames::PyTimeScale;
 use crate::geometry_quality::{PyGeometryQuality, PyGeometryQualityThresholds};
 use crate::gil::detached;
-use crate::marshal::{rows_to_array, PyGnssSystem};
+use crate::marshal::{check_applies, rows_to_array, PyGnssSystem};
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
@@ -200,7 +200,9 @@ impl PyOrbitFitOptions {
     /// `gtol`, `ftol`, `xtol` and `max_nfev` set the trust-region stopping
     /// tolerances and evaluation budget (a changed tolerance selects the trust
     /// region under `OrbitFitEstimator.AUTO`); an explicit `method` runs the
-    /// trust region with the current propagation arithmetic.
+    /// trust region with the current propagation arithmetic. With
+    /// `OrbitFitEstimator.NORMALIZED_QR` a tolerance or a `linear_solve` other than
+    /// the default raises `ValueError`; `max_nfev` limits that estimator too.
     /// `geometry_thresholds` classifies the final design, and
     /// `propagation_context` is shared with the force models (tide models
     /// need its body-fixed frame provider).
@@ -254,8 +256,25 @@ impl PyOrbitFitOptions {
         max_nfev: Option<usize>,
         geometry_thresholds: Option<PyGeometryQualityThresholds>,
         propagation_context: Option<PyRef<'_, PyPropagationContext>>,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let mut inner = OrbitFitOptions::default().with_estimator(estimator.into());
+        if estimator == PyOrbitFitEstimator::NORMALIZED_QR {
+            let solver = &inner.solver_options;
+            check_applies(
+                "an estimator other than NORMALIZED_QR",
+                &[
+                    ("gtol", gtol.is_some_and(|value| value != solver.gtol)),
+                    ("ftol", ftol.is_some_and(|value| value != solver.ftol)),
+                    ("xtol", xtol.is_some_and(|value| value != solver.xtol)),
+                    (
+                        "linear_solve",
+                        linear_solve.is_some_and(|value| {
+                            TrustRegionSolve::from(value) != inner.linear_solve
+                        }),
+                    ),
+                ],
+            )?;
+        }
         if let Some(linear_solve) = linear_solve {
             inner = inner.with_linear_solve(linear_solve.into());
         }
@@ -295,7 +314,7 @@ impl PyOrbitFitOptions {
         inner = inner.with_drag(drag.map(|value| value.borrow(py).inner()));
         inner =
             inner.with_space_weather(space_weather_table.map(|value| value.borrow(py).source()));
-        Self { inner }
+        Ok(Self { inner })
     }
 
     /// Select the damped finite-difference trust-region fit and its default settings.

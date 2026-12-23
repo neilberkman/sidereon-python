@@ -30,7 +30,7 @@ use crate::ephemeris::{
     continuity_options, continuity_verdict_to_py, parse_sat, OrbitClassArgument,
 };
 use crate::gil::{detached, PyErrExt};
-use crate::marshal::option_py_or_default;
+use crate::marshal::{check_applies, option_py_or_default};
 use crate::rinex_clock::PyClockInstant;
 use crate::time_convert::split_epoch_j2000_seconds;
 use crate::PySp3;
@@ -468,6 +468,9 @@ impl PySp3MergeOptions {
     /// `verify_continuity` runs the continuity checks on the merged product and
     /// attributes each violation to its contributors; `None` runs none.
     /// Neither changes the merged product.
+    ///
+    /// `merge_sp3` raises `ValueError` for a `precedence_scope` of `SATELLITE_ARC`
+    /// without `combine` of `PRECEDENCE`.
     #[new]
     #[pyo3(signature = (
         position_tolerance_m=sidereon_core::ephemeris::MergeOptions::default().position_tolerance_m,
@@ -2772,6 +2775,16 @@ fn merge_sp3(
         PySp3MergeOptions::to_core,
         MergeOptions::default,
     );
+    let default = MergeOptions::default();
+    if opts.combine != MergeCombine::Precedence {
+        check_applies(
+            "combine=Sp3MergeCombine.PRECEDENCE",
+            &[(
+                "precedence_scope",
+                opts.precedence_scope != default.precedence_scope,
+            )],
+        )?;
+    }
     let (merged, report) =
         detached(|| merge(&core_sources, &opts)).map_err(|err| core_sp3_error(py, err))?;
 

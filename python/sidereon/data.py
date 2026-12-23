@@ -6578,9 +6578,19 @@ def fetch_merged_sp3(
     product, direct archive or NASA CDDIS, as in :func:`fetch`; the report names
     the source that served it. Pass ``earthdata_auth`` for CDDIS. Without the
     list only the direct archive is asked, and ``earthdata_auth`` raises
-    ``ValueError``.
+    ``ValueError``. So does a ``precedence_scope`` of satellite arcs in
+    ``merge_options`` that do not combine by precedence.
     """
     _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
+    if (
+        merge_options is not None
+        and merge_options.combine != sidereon.Sp3MergeCombine.PRECEDENCE
+        and merge_options.precedence_scope
+        != sidereon.Sp3MergeOptions().precedence_scope
+    ):
+        raise ValueError(
+            "precedence_scope applies only with combine=Sp3MergeCombine.PRECEDENCE"
+        )
     if on_center_error not in ("stop", "record"):
         raise UnsupportedProduct(
             f"on_center_error must be 'stop' or 'record', got {on_center_error!r}"

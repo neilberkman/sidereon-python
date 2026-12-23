@@ -183,6 +183,10 @@ def test_a_nequick_g_arithmetic_needs_a_stated_ionosphere_switch():
         _refused(
             "nequick_g_arithmetic", lambda solve=solve: solve(_spp_config(), **fast)
         )
+        # Corrected, but not with NeQuick-G.
+        corrected = _spp_config(s.SppCorrections(ionosphere=True))
+        with pytest.raises(ValueError, match="corrects the ionosphere with NeQuick-G"):
+            solve(corrected, **fast)
         # The empty config fails in the solve, not in the check.
         for config, options in (
             (_spp_config(s.SppCorrections(ionosphere=False)), fast),
@@ -195,7 +199,9 @@ def test_a_nequick_g_arithmetic_needs_a_stated_ionosphere_switch():
     rinex(s.SppCorrections(ionosphere=False), **fast)
 
     # One epoch that corrects the ionosphere is enough.
-    mixed = [_spp_config(), _spp_config(s.SppCorrections(ionosphere=True))]
+    corrected = s.SppCorrections(ionosphere=True)
+    coefficients = s.GalileoNequickCoeffs(100.0, 0.1, 0.01)
+    mixed = [_spp_config(), _spp_config(corrected, galileo_nequick=coefficients)]
     with pytest.raises(s.SolveError):
         s.solve_spp_batch(sp3, mixed, **fast)
 
@@ -212,7 +218,7 @@ def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
     obs = s.load_rinex_obs(
         _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
     )
-    options, static = {}, s.StaticSolveOptions()
+    options = {}
     if switches != "default":
         ionosphere, troposphere = switches
         options["corrections"] = s.SppCorrections(ionosphere, troposphere)
@@ -221,7 +227,6 @@ def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
         if troposphere is not None:
             options["met"] = s.SppSurfaceMet(900.0, 300.0, 0.1)
             options["troposphere_model"] = NIELL
-            static = s.StaticSolveOptions(troposphere_model=NIELL)
 
     def assemble(**kept):
         assembly = s.RinexSppOptions(obs, **options, **kept)
@@ -235,6 +240,17 @@ def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
     ]
     config = assemble(satellites=satellites).inputs
     codes = {row.satellite_id: row.pseudorange_m for row in config.observations}
+    _solve_with_every_function(nav, sp3, config, codes)
+
+
+def _msm_fields(pseudorange_m):
+    """The whole, rough and fine range of an MSM4 cell."""
+    milliseconds = pseudorange_m / (299_792_458.0 / 1000.0)
+    rough = round(milliseconds * 1024.0)
+    return rough // 1024, rough % 1024, round((milliseconds - rough / 1024.0) * 2**24)
+
+
+def _solve_with_every_function(nav, sp3, config, codes):
     epoch = s.ExactEpoch.from_j2000_seconds(config.t_rx_j2000_s)
     for solve in (
         lambda: s.solve_spp(sp3, config),
@@ -251,12 +267,115 @@ def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
         lambda: s.qc_fde_broadcast(nav, config),
         lambda: s.fde_broadcast(nav, config),
         lambda: s.solve_spp_robust_fde(sp3, config, s.SppRobustConfig()),
-        lambda: s.solve_static(nav, [s.StaticEpoch(config)], static),
+        lambda: s.solve_static(nav, [s.StaticEpoch(config)]),
         lambda: s.dgnss_solve(
             sp3, config.initial_guess[:3], [*codes.items()], [*codes.items()], config
         ),
     ):
         assert solve()
+
+
+@pytest.mark.parametrize("switches", ["default", *SWITCHES])
+def test_every_solve_takes_the_epochs_of_rtcm_messages_unchanged(switches):
+    nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
+    sp3 = s.load_sp3(
+        _core_fixture("sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+    )
+    obs = s.load_rinex_obs(
+        _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
+    )
+    received = s.spp_inputs_from_rinex_obs(nav, obs, s.RinexSppOptions(obs))[0]
+    galileo = {
+        row.satellite_id: row.pseudorange_m
+        for row in received.inputs.observations
+        if row.satellite_id[0] == "E"
+    }
+    cells = {int(name[1:]): _msm_fields(code) for name, code in galileo.items()}
+    message = s.RtcmMsmMessage(
+        1094,
+        "E",
+        "msm4",
+        s.RtcmMsmHeader(1, 345_600_000, False, 0, 0, 0, 0, False, 0),
+        [s.RtcmMsmSatellite(prn, ms, mod1) for prn, (ms, mod1, _) in cells.items()],
+        [
+            s.RtcmMsmSignal(prn, 2, fine, None, 5, False, 45)
+            for prn, (_, _, fine) in cells.items()
+        ],
+    )
+    options = {}
+    if switches != "default":
+        ionosphere, troposphere = switches
+        options["corrections"] = s.SppCorrections(ionosphere, troposphere)
+        if ionosphere is not None:
+            options["galileo_ionosphere"] = s.GalileoIonosphereModel.NEQUICK_G
+        if troposphere is not None:
+            options["met"] = s.SppSurfaceMet(900.0, 300.0, 0.1)
+            options["troposphere_model"] = NIELL
+    assembly = s.RinexSppOptions(
+        signal_policy=s.SignalPolicy.default_for(3.05),
+        initial_guess=received.inputs.initial_guess,
+        **options,
+    )
+    time = received.inputs.t_rx_j2000_s, s.ObsEpochTime(2020, 6, 25)
+    (row,) = s.spp_inputs_from_rtcm_msm(nav, [message], assembly, lambda *_: time)
+    config = row.inputs
+    codes = {row.satellite_id: row.pseudorange_m for row in config.observations}
+    assert codes.keys() == galileo.keys()
+    for name, code in codes.items():
+        assert code == pytest.approx(galileo[name], abs=0.02)
+    _solve_with_every_function(nav, sp3, config, codes)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda **options: s.SppConfig([], 0.0, 0.0, 1.0, [0.0] * 4, **options),
+        lambda **options: s.RinexSppOptions(
+            signal_policy=s.SignalPolicy.default_for(3.05), **options
+        ),
+    ],
+)
+def test_surface_weather_needs_a_model_that_reads_it(build):
+    met = s.SppSurfaceMet(900.0, 300.0, 0.1)
+    on, off = (s.SppCorrections(troposphere=state) for state in (True, False))
+    rtklib = {"troposphere_model": s.TroposphereModel.RTKLIB}
+    with pytest.raises(ValueError, match="^met is not used: .* RTKLIB"):
+        build(corrections=on, met=met, **rtklib)
+    build(corrections=off, met=met, **rtklib)
+    build(corrections=on, met=s.SppSurfaceMet(), **rtklib)
+    build(corrections=on, met=met, troposphere_model=NIELL)
+    # The model is not stated: the weather may come with the measurements.
+    build(corrections=on, met=met)
+
+
+def test_a_static_solve_reads_the_weather_of_its_epochs():
+    sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
+    met = s.SppSurfaceMet(900.0, 300.0, 0.1)
+    config = s.SppConfig(
+        [],
+        0.0,
+        0.0,
+        1.0,
+        [0.0] * 4,
+        corrections=s.SppCorrections(troposphere=True),
+        met=met,
+    )
+    epochs = [s.StaticEpoch(config)]
+    options = s.StaticSolveOptions(troposphere_model=s.TroposphereModel.RTKLIB)
+    with pytest.raises(ValueError, match="^epoch 0: met is not used: .* RTKLIB"):
+        s.solve_static(sp3, epochs, options)
+    for accepted in (None, s.StaticSolveOptions(troposphere_model=NIELL)):
+        with pytest.raises(s.SolveError):
+            s.solve_static(sp3, epochs, accepted)
+
+
+def test_an_initial_clock_needs_an_initial_position():
+    with pytest.raises(ValueError, match="^initial_guess_clock_m applies only with"):
+        s.PppAutoInitOptions(initial_guess_clock_m=4.0)
+    s.PppAutoInitOptions(initial_guess_clock_m=0.0)
+    s.PppAutoInitOptions(
+        initial_guess_clock_m=4.0, initial_guess_position_m=[1.0, 2.0, 3.0]
+    )
 
 
 def test_the_carrier_to_noise_scale_reaches_entries_in_the_elevation_model():
@@ -268,6 +387,195 @@ def test_the_carrier_to_noise_scale_reaches_entries_in_the_elevation_model():
     np.testing.assert_allclose(default, [0.6709, 0.6708], atol=1e-4)
     _, weights = s.weight_vector(entries, options)
     np.testing.assert_allclose(weights, 1.0 / scaled**2)
+
+
+def test_a_carrier_to_noise_scale_that_nothing_reads_is_refused():
+    options = s.PseudorangeVarianceOptions(cn0_scale_m2=2500.0)
+    measured = s.PseudorangeVarianceOptions(cn0_dbhz=40.0)
+    both = s.PseudorangeVarianceOptions(
+        model=s.PseudorangeVarianceModel.ELEVATION_CN0,
+        cn0_dbhz=40.0,
+        cn0_scale_m2=2500.0,
+    )
+    plain = [s.WeightEntry("G01", 30.0)]
+    _refused("cn0_scale_m2", lambda: s.pseudorange_variance(30.0, options))
+    for weight in (s.sigmas, s.weight_vector):
+        _refused("cn0_scale_m2", lambda weight=weight: weight(plain, options))
+        assert weight([], options)[0] == []
+        assert weight(plain, both)[1] != weight(plain)[1]
+        # A measured density is data and may stay.
+        assert weight(plain, measured)[1] == weight(plain)[1]
+    assert s.pseudorange_variance(30.0, measured) == s.pseudorange_variance(30.0)
+    assert s.pseudorange_variance(30.0, both) > s.pseudorange_variance(30.0)
+
+
+def test_rtk_options_need_the_mode_that_reads_them():
+    simple, rtklib = s.RtkStochasticModel.SIMPLE, s.RtkStochasticModel.RTKLIB
+    _refused(
+        "elevation_weighting",
+        lambda: s.RtkMeasurementModel(
+            0.3, 0.003, stochastic=rtklib, elevation_weighting=True
+        ),
+    )
+    s.RtkMeasurementModel(0.3, 0.003, stochastic=rtklib, elevation_weighting=False)
+    model = s.RtkMeasurementModel(
+        0.3, 0.003, stochastic=simple, elevation_weighting=True
+    )
+    assert model.elevation_weighting
+
+    _refused(
+        "partial_min_ambiguities",
+        lambda: s.RtkFixedOptions(partial_min_ambiguities=20),
+    )
+    default = s.RtkFixedOptions().partial_min_ambiguities
+    s.RtkFixedOptions(partial_min_ambiguities=default)
+    options = s.RtkFixedOptions(
+        partial_ambiguity_resolution=True, partial_min_ambiguities=20
+    )
+    assert options.partial_min_ambiguities == 20
+
+
+def test_satellite_arc_precedence_belongs_to_the_precedence_combination():
+    sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
+
+    def fetch(sources, options):
+        return data.fetch_merged_sp3("2020-06-25", [], merge_options=options)
+
+    for merge in (s.merge_sp3, fetch):
+        for combine in ("mean", "median"):
+            options = s.Sp3MergeOptions(
+                combine=combine, precedence_scope="satellite_arc"
+            )
+            _refused("precedence_scope", lambda o=options, m=merge: m([sp3], o))
+    accepted = s.Sp3MergeOptions(
+        combine="precedence", precedence_scope="satellite_arc", min_agree=1
+    )
+    assert s.merge_sp3([sp3], accepted)
+    assert s.merge_sp3([sp3], s.Sp3MergeOptions(precedence_scope="cell", min_agree=1))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("spp_troposphere", True), ("spp_initial_guess", [1.0, 0.0, 0.0, 0.0])],
+)
+def test_the_seed_solve_options_do_not_apply_beside_an_initial_position(name, value):
+    position = [4_000_000.0, 1_000_000.0, 4_800_000.0]
+    _refused(
+        name,
+        lambda: s.PppAutoInitOptions(
+            initial_guess_position_m=position, **{name: value}
+        ),
+    )
+    default = getattr(s.PppAutoInitOptions(), name)
+    s.PppAutoInitOptions(initial_guess_position_m=position, **{name: default})
+    s.PppAutoInitOptions(**{name: value})
+    # Stated as off, the surface values may stay.
+    s.PppAutoInitOptions(
+        initial_guess_position_m=position, spp_troposphere=False, pressure_hpa=900.0
+    )
+
+
+def test_a_zenith_delay_tolerance_needs_the_estimate():
+    options = s.PppFloatOptions(ztd_tolerance_m=1e-9)
+    ambiguity = s.PppFixedAmbiguityOptions({}, {})
+    for config in (
+        s.PppFloatConfig,
+        lambda **kept: s.PppFixedConfig(ambiguity, **kept),
+    ):
+        for tropo in (None, s.PppTroposphereOptions(enabled=True)):
+            _refused(
+                "ztd_tolerance_m",
+                lambda c=config, t=tropo: c(options=options, tropo=t),
+            )
+        estimated = s.PppTroposphereOptions(enabled=True, estimate_ztd=True)
+        config(options=options, tropo=estimated)
+        config(options=s.PppFloatOptions(position_tolerance_m=1e-9))
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("gtol", 1e-4),
+        ("ftol", 1e-4),
+        ("xtol", 1e-4),
+        ("linear_solve", s.TrustRegionSolve.NALGEBRA_LU),
+    ],
+)
+def test_trust_region_options_do_not_apply_to_the_normalized_qr_estimator(name, value):
+    qr = s.OrbitFitEstimator.NORMALIZED_QR
+    _refused(name, lambda: s.OrbitFitOptions(estimator=qr, **{name: value}))
+    default = getattr(s.OrbitFitOptions(), name)
+    s.OrbitFitOptions(estimator=qr, max_nfev=5, **{name: default})
+    for estimator in (s.OrbitFitEstimator.AUTO, s.OrbitFitEstimator.TRUST_REGION):
+        options = s.OrbitFitOptions(estimator=estimator, **{name: value})
+        assert getattr(options, name) == value
+
+
+def test_tide_constants_belong_to_the_solid_earth_tide():
+    station = np.array([4_075_578.385, 931_852.89, 4_801_570.154])
+    routine = s.StationTideConstants.IERS_ROUTINE
+    conventions = s.StationTideConstants.CONVENTIONS
+    sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
+
+    def displacement(solid, constants):
+        return s.station_displacement_ecef_m(
+            station, 2020, 6, 25, 3, 0, 0.0, solid, constants=constants
+        )
+
+    def corrections(solid, constants):
+        return s.ppp_corrections_with_validity_and_tide_constants(
+            sp3, [], station, solid_earth_tide=solid, tide_constants=constants
+        )
+
+    def options(solid, constants):
+        return s.StationDisplacementOptions(solid, solid_earth_tide_constants=constants)
+
+    for name, call in (
+        ("constants", displacement),
+        ("tide_constants", corrections),
+        ("solid_earth_tide_constants", options),
+    ):
+        _refused(name, lambda call=call: call(False, routine))
+        call(False, conventions)
+        call(True, routine)
+
+
+@pytest.mark.filterwarnings("ignore:spp_robust_fde_driver:DeprecationWarning")
+def test_a_robust_exclusion_solve_has_one_robust_setting():
+    sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
+    argument = s.SppRobustConfig()
+    other = s.SppRobustConfig(huber_k=0.05)
+    for solve in (s.solve_spp_robust_fde, s.spp_robust_fde_driver):
+        with pytest.raises(ValueError, match="states a robust other than"):
+            solve(sp3, _spp_config(robust=other), argument)
+        for config in (_spp_config(), _spp_config(robust=s.SppRobustConfig())):
+            with pytest.raises(s.SolveError):
+                solve(sp3, config, argument)
+
+
+def test_a_static_model_needs_an_epoch_that_corrects_the_troposphere():
+    sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
+    options = s.StaticSolveOptions(troposphere_model=NIELL)
+
+    def solve(*states):
+        epochs = [
+            s.StaticEpoch(_spp_config(s.SppCorrections(troposphere=state)))
+            for state in states
+        ]
+        return s.solve_static(sp3, epochs, options)
+
+    for states in ([None], [None, None], [False, None]):
+        _refused("troposphere_model", lambda states=states: solve(*states))
+    for states in ([False], [True], [None, True], [False, False]):
+        # The empty configs fail in the solve, not in the check.
+        with pytest.raises(s.SolveError):
+            solve(*states)
+
+
+def test_an_empty_mapping_series_is_not_stated():
+    assert s.PppTroposphereOptions(vmf1_samples=[]) == s.PppTroposphereOptions()
+    with pytest.raises(ValueError, match="^vmf1_samples .*enabled=False"):
+        s.PppTroposphereOptions(vmf1_samples=[(59_025.0, 0.00123, 0.00055)])
 
 
 @pytest.mark.parametrize(

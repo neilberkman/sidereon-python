@@ -298,14 +298,14 @@ def test_arithmetic_values():
     assert len({EXACT, FAST, s.NequickGArithmetic.EXACT}) == 2
 
 
-def test_no_effect_without_nequick_g():
+def test_fast_is_refused_without_nequick_g():
     obs = observations(OBS)
     nav = navigation("GAL    2.8250e+01")
     options = rinex_options(obs).with_galileo_ionosphere(
         s.GalileoIonosphereModel.GPS_KLOBUCHAR
     )
-    exact, fast = (
-        s.solve_spp_from_rinex_obs(nav, obs, options, nequick_g_arithmetic=choice)[0]
-        for choice in (EXACT, FAST)
-    )
-    assert bits(values(exact.solution)) == bits(values(fast.solution))
+    solve = s.solve_spp_from_rinex_obs
+    assert solve(nav, obs, options, nequick_g_arithmetic=EXACT)[0].solution
+    for stated in (options, None):
+        with pytest.raises(ValueError, match="^nequick_g_arithmetic is not used"):
+            solve(nav, obs, stated, nequick_g_arithmetic=FAST)

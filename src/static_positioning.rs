@@ -13,10 +13,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::math::least_squares::Status;
 use sidereon_core::positioning::{
-    solve_static as core_solve_static, EphemerisSource, NequickGArithmeticSource, RejectedSat,
-    RobustConfig, StaticCovariance, StaticEpoch, StaticInfluenceStatus, StaticSolution,
-    StaticSolveOptions,
+    solve_static as core_solve_static, EphemerisSource, NequickGArithmeticSource, QzssClock,
+    RejectedSat, RobustConfig, StaticCovariance, StaticEpoch, StaticInfluenceStatus,
+    StaticSolution, StaticSolveOptions, TroposphereModel,
 };
+use sidereon_core::GnssSystem;
 
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
@@ -25,8 +26,9 @@ use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
-    check_nequick_g_arithmetic, rejected_rows, rejected_rows_with_details, IonosphereSwitch,
-    PyQzssClock, PySppConfig, PySppRobustConfig, PyTroposphereModel, StatedModels,
+    check_met_is_read, check_nequick_g_arithmetic, check_unused, given, rejected_rows,
+    rejected_rows_with_details, IonosphereSwitch, PyQzssClock, PySppConfig, PySppRobustConfig,
+    PyTroposphereModel, StatedModels,
 };
 use crate::{np_array, PySp3};
 
@@ -139,25 +141,56 @@ pub struct PyStaticEpoch {
 }
 
 impl PyStaticEpoch {
-    /// The setting the config states that a solve with `options` would leave out.
-    fn unused_setting(&self, options: &StaticSolveOptions) -> Option<&'static str> {
-        let config = &self.config;
-        if config.robust.is_some() && config.robust != options.robust {
-            Some("robust")
-        } else if self.stated.qzss_clock && config.qzss_clock != options.qzss_clock {
-            Some("qzss_clock")
-        } else if self.stated.troposphere_model
-            && config.troposphere_model != options.troposphere_model
-        {
-            Some("troposphere_model")
-        } else {
-            None
-        }
+    fn stated_robust(&self) -> Option<RobustConfig> {
+        self.config.robust
+    }
+
+    /// The clock of an epoch without a QZSS pseudorange is not used and not compared.
+    fn stated_qzss_clock(&self) -> Option<QzssClock> {
+        let used = self
+            .inner
+            .measurements
+            .iter()
+            .any(|row| row.satellite_id.system == GnssSystem::Qzss);
+        (self.stated.qzss_clock && used).then_some(self.config.qzss_clock)
+    }
+
+    /// The model of an epoch without the correction is not used and not compared.
+    fn stated_troposphere_model(&self) -> Option<TroposphereModel> {
+        (self.stated.troposphere_model && self.inner.corrections.troposphere)
+            .then_some(self.config.troposphere_model)
     }
 
     fn to_core(&self) -> StaticEpoch {
         self.inner.clone()
     }
+}
+
+/// The value of one setting for the whole solve: the one the options state, else
+/// the one the epochs state. Refuses an epoch that states another one.
+fn shared_setting<T: Copy + PartialEq>(
+    name: &str,
+    option: Option<T>,
+    epochs: &[PyStaticEpoch],
+    stated: impl Fn(&PyStaticEpoch) -> Option<T>,
+) -> PyResult<Option<T>> {
+    let mut shared = option.map(|value| (value, "StaticSolveOptions".to_string()));
+    for (index, epoch) in epochs.iter().enumerate() {
+        let Some(value) = stated(epoch) else {
+            continue;
+        };
+        match &shared {
+            Some((other, owner)) if *other != value => {
+                return Err(PyValueError::new_err(format!(
+                    "epoch {index}: the config states {name} other than {owner}; \
+                     a static solve has one for all epochs"
+                )));
+            }
+            Some(_) => {}
+            None => shared = Some((value, format!("epoch {index}"))),
+        }
+    }
+    Ok(shared.map(|(value, _)| value))
 }
 
 #[pymethods]
@@ -167,9 +200,9 @@ impl PyStaticEpoch {
     /// The observations, the times, the initial clock and the measurement model
     /// are taken from the config. All epochs share one position and one set of
     /// `StaticSolveOptions`, so the initial position and `with_geodetic` are read
-    /// there. `solve_static` refuses a config that states a `robust`, `qzss_clock`
-    /// or `troposphere_model` other than the one of the options, also when the
-    /// stated value is the default.
+    /// there. A `robust`, `qzss_clock` or `troposphere_model` that the config
+    /// states is taken for the solve when the options do not state it;
+    /// `solve_static` refuses epochs that state different ones.
     #[new]
     #[pyo3(signature = (config, weights=None))]
     fn new(config: &PySppConfig, weights: Option<Vec<f64>>) -> Self {
@@ -239,42 +272,91 @@ impl PyStaticEpoch {
 
 /// Options for a multi-epoch static positioning solve.
 #[pyclass(module = "sidereon._sidereon", name = "StaticSolveOptions")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct PyStaticSolveOptions {
     inner: StaticSolveOptions,
+    stated: StatedModels,
 }
 
 impl PyStaticSolveOptions {
-    fn core_options(&self) -> StaticSolveOptions {
-        self.inner
+    /// The options with the settings that only the epochs state.
+    fn with_epoch_settings(&self, epochs: &[PyStaticEpoch]) -> PyResult<StaticSolveOptions> {
+        let mut options = self.inner;
+        options.robust = shared_setting(
+            "robust",
+            options.robust,
+            epochs,
+            PyStaticEpoch::stated_robust,
+        )?;
+        let qzss_clock = shared_setting(
+            "qzss_clock",
+            self.stated.qzss_clock.then_some(options.qzss_clock),
+            epochs,
+            PyStaticEpoch::stated_qzss_clock,
+        )?;
+        let troposphere_model = shared_setting(
+            "troposphere_model",
+            self.stated
+                .troposphere_model
+                .then_some(options.troposphere_model),
+            epochs,
+            PyStaticEpoch::stated_troposphere_model,
+        )?;
+        if self.inner.troposphere_model != TroposphereModel::default()
+            && !epochs
+                .iter()
+                .any(|epoch| epoch.inner.corrections.troposphere)
+        {
+            let left_out = epochs.iter().any(|epoch| !epoch.stated.troposphere);
+            check_unused("troposphere", &[("troposphere_model", left_out)])?;
+        }
+        for (index, epoch) in epochs.iter().enumerate() {
+            check_met_is_read(
+                &format!("epoch {index}: "),
+                epoch.inner.corrections,
+                epoch.inner.met,
+                troposphere_model,
+            )?;
+        }
+        options.qzss_clock = qzss_clock.unwrap_or(options.qzss_clock);
+        options.troposphere_model = troposphere_model.unwrap_or(options.troposphere_model);
+        Ok(options)
     }
 }
 
 #[pymethods]
 impl PyStaticSolveOptions {
     /// Create static solve options.
+    ///
+    /// A `robust`, `qzss_clock` or `troposphere_model` that is left out is the one
+    /// the configs of the epochs state, and the default when none does.
     #[new]
     #[pyo3(signature = (
         initial_position_m=[0.0; 3],
         with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
         robust=None,
-        qzss_clock=PyQzssClock::default(),
-        troposphere_model=PyTroposphereModel::default(),
+        qzss_clock=None,
+        troposphere_model=None,
     ), text_signature = "(initial_position_m=..., with_geodetic=False, robust=None, qzss_clock=..., troposphere_model=...)")]
     fn new(
         initial_position_m: [f64; 3],
         with_geodetic: bool,
         robust: Option<&PySppRobustConfig>,
-        qzss_clock: PyQzssClock,
-        troposphere_model: PyTroposphereModel,
+        #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
+        #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
     ) -> Self {
+        let stated = StatedModels {
+            qzss_clock: qzss_clock.is_some(),
+            troposphere_model: troposphere_model.is_some(),
+            ..StatedModels::default()
+        };
         let mut inner = StaticSolveOptions::default();
         inner.initial_position_m = initial_position_m;
         inner.with_geodetic = with_geodetic;
         inner.robust = robust.map(PySppRobustConfig::inner);
-        inner.qzss_clock = qzss_clock.into();
-        inner.troposphere_model = troposphere_model.into();
-        Self { inner }
+        inner.qzss_clock = qzss_clock.unwrap_or_default().into();
+        inner.troposphere_model = troposphere_model.unwrap_or_default().into();
+        Self { inner, stated }
     }
 
     /// Initial shared receiver ECEF position, metres.
@@ -638,12 +720,16 @@ impl PyStaticSolution {
 /// Solve one static receiver position from multiple pseudorange epochs.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless the config of an epoch corrects the
-/// ionosphere of Galileo satellites with `galileo_nequick` coefficients and has
-/// no `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless the config of an epoch corrects
+/// the ionosphere of Galileo satellites with `galileo_nequick` coefficients and
+/// has no `sbas_iono` grid, or every config states that the correction is off.
 ///
-/// Raises `ValueError` when the config of an epoch states a `robust`, `qzss_clock`
-/// or `troposphere_model` that `options` does not have.
+/// A `robust`, `qzss_clock` or `troposphere_model` that `options` does not state
+/// is the one the configs of the epochs state. Raises `ValueError` when configs
+/// state different ones or another one than `options`. The model of an epoch
+/// without the troposphere correction and the clock of an epoch without a QZSS
+/// pseudorange do not count. A model in `options` other than the default raises it
+/// when no epoch corrects the troposphere, unless each states that it does not.
 #[pyfunction]
 #[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_static(
@@ -652,21 +738,16 @@ fn solve_static(
     options: Option<&PyStaticSolveOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyStaticSolution> {
-    let options = options
-        .map(PyStaticSolveOptions::core_options)
-        .unwrap_or_default();
-    for (index, epoch) in epochs.iter().enumerate() {
-        if let Some(field) = epoch.unused_setting(&options) {
-            return Err(PyValueError::new_err(format!(
-                "epoch {index}: the config states {field}; state it in StaticSolveOptions"
-            )));
-        }
-    }
+    let options = match options {
+        Some(options) => options.with_epoch_settings(&epochs)?,
+        None => PyStaticSolveOptions::default().with_epoch_settings(&epochs)?,
+    };
     let switches: Vec<_> = epochs
         .iter()
         .map(|epoch| IonosphereSwitch {
             on: epoch.inner.corrections.ionosphere,
             stated: epoch.stated.ionosphere,
+            nequick_g: epoch.stated.nequick_g && epoch.inner.sbas_iono.is_none(),
         })
         .collect();
     check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;

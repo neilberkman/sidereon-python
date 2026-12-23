@@ -42,7 +42,7 @@ use sidereon_core::ssr::{
 
 use crate::gil::{detached, park_if_ended};
 use crate::marshal::{
-    check_switch_stated, debug_variant_snake, mat3_to_array, option_py_or_default,
+    check_applies, check_switch_stated, debug_variant_snake, mat3_to_array, option_py_or_default,
 };
 use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
@@ -1205,7 +1205,10 @@ impl PyPppTroposphereOptions {
                         "relative_humidity",
                         relative_humidity != met.relative_humidity,
                     ),
-                    ("vmf1_samples", vmf1_samples.is_some()),
+                    (
+                        "vmf1_samples",
+                        vmf1_samples.as_ref().is_some_and(|rows| !rows.is_empty()),
+                    ),
                 ],
             )?;
         }
@@ -1320,6 +1323,9 @@ pub struct PyPppFloatOptions {
 #[pymethods]
 impl PyPppFloatOptions {
     /// Create PPP solve controls.
+    ///
+    /// A config raises `ValueError` for a `ztd_tolerance_m` other than the default
+    /// when its troposphere options do not estimate the zenith delay.
     #[new]
     #[pyo3(signature = (
         max_iterations=MAX_ITERATIONS,
@@ -1375,6 +1381,18 @@ impl PyPppFloatOptions {
             self.inner.max_iterations, self.inner.position_tolerance_m
         )
     }
+}
+
+/// Refuse a zenith delay tolerance where the delay is not estimated.
+fn check_ztd_tolerance(tropo: TroposphereOptions, options: FloatSolveOptions) -> PyResult<()> {
+    if tropo.enabled && tropo.estimate_ztd {
+        return Ok(());
+    }
+    let default = FloatSolveOptions::default().ztd_tolerance_m;
+    check_applies(
+        "estimate_ztd=True in PppTroposphereOptions",
+        &[("ztd_tolerance_m", options.ztd_tolerance_m != default)],
+    )
 }
 
 impl Default for PyPppFloatOptions {
@@ -2006,7 +2024,7 @@ impl PyPppFloatConfig {
         elevation_cutoff_deg: Option<f64>,
         estimate_residual_ionosphere: bool,
         corrections: Option<Py<PyPppRangeCorrections>>,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let weights = option_py_or_default(
             py,
             weights.as_ref(),
@@ -2025,6 +2043,7 @@ impl PyPppFloatConfig {
             |value| value.inner,
             || PyPppFloatOptions::default().inner,
         );
+        check_ztd_tolerance(tropo, opts)?;
         let corrections = option_py_or_default(
             py,
             corrections.as_ref(),
@@ -2047,7 +2066,7 @@ impl PyPppFloatConfig {
         inner.elevation_cutoff_deg = elevation_cutoff_deg;
         inner.residual_screen = residual_screen;
         inner.estimate_residual_ionosphere = estimate_residual_ionosphere;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -2183,7 +2202,7 @@ impl PyPppFixedConfig {
         elevation_cutoff_deg: Option<f64>,
         estimate_residual_ionosphere: bool,
         corrections: Option<Py<PyPppRangeCorrections>>,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let weights = option_py_or_default(
             py,
             weights.as_ref(),
@@ -2202,6 +2221,7 @@ impl PyPppFixedConfig {
             |value| value.inner,
             || PyPppFloatOptions::default().inner,
         );
+        check_ztd_tolerance(tropo, opts)?;
         let corrections = option_py_or_default(
             py,
             corrections.as_ref(),
@@ -2224,7 +2244,7 @@ impl PyPppFixedConfig {
         inner.elevation_cutoff_deg = elevation_cutoff_deg;
         inner.ambiguity = ambiguity.inner.clone();
         inner.estimate_residual_ionosphere = estimate_residual_ionosphere;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -3186,6 +3206,9 @@ impl PyPppAutoInitOptions {
     /// The surface values belong to `spp_troposphere`. When it is left out, a
     /// value other than the default raises `ValueError`; with
     /// `spp_troposphere=False` stated they are kept and not used.
+    /// `initial_guess_clock_m` raises it without `initial_guess_position_m`. With
+    /// that position no pseudorange solve runs, and `spp_initial_guess` and
+    /// `spp_troposphere=True` raise it.
     #[new]
     #[pyo3(signature = (
         spp_initial_guess=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_initial_guess,
@@ -3217,6 +3240,26 @@ impl PyPppAutoInitOptions {
                     (
                         "relative_humidity",
                         relative_humidity != met.relative_humidity,
+                    ),
+                ],
+            )?;
+        }
+        if initial_guess_position_m.is_none() && initial_guess_clock_m != 0.0 {
+            return Err(PyValueError::new_err(
+                "initial_guess_clock_m applies only with initial_guess_position_m",
+            ));
+        }
+        if initial_guess_position_m.is_some() {
+            check_applies(
+                "initial_guess_position_m left out",
+                &[
+                    (
+                        "spp_initial_guess",
+                        spp_initial_guess != inner.spp_initial_guess,
+                    ),
+                    (
+                        "spp_troposphere",
+                        spp_troposphere.is_some_and(|on| on != inner.spp_troposphere),
                     ),
                 ],
             )?;
