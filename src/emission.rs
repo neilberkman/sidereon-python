@@ -244,10 +244,10 @@ fn emission_media_batch_at_j2000_s(
         .as_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let run = |media: ObservableMediaOptions<'_>| {
-        let mut options = EmissionMediaBatchOptions::default();
-        options.carrier_hz = carrier_hz;
-        options.media = media;
-        options.min_elevation_rad = min_elevation_rad;
+        let options = EmissionMediaBatchOptions::default()
+            .with_carrier_hz(carrier_hz)
+            .with_media(media)
+            .with_min_elevation_rad(min_elevation_rad);
         with_observable_source(source, |source| {
             core_emission_media_batch_at_j2000_s(
                 source,
@@ -262,9 +262,9 @@ fn emission_media_batch_at_j2000_s(
     };
     match ionex {
         Some(ionex) => {
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = troposphere;
-            media.ionosphere = Some(ObservableIonosphereCorrection::Ionex(&ionex.inner));
+            let media = ObservableMediaOptions::default()
+                .with_troposphere(troposphere)
+                .with_ionosphere(Some(ObservableIonosphereCorrection::Ionex(&ionex.inner)));
             run(media)
         }
         None => with_observable_media(py, troposphere, ionosphere, run),

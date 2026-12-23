@@ -63,16 +63,6 @@ fn loss_to_py(loss: Loss) -> PyLoss {
     }
 }
 
-fn loss_label(loss: Loss) -> &'static str {
-    match loss {
-        Loss::Linear => "linear",
-        Loss::SoftL1 => "soft_l1",
-        Loss::Huber => "huber",
-        Loss::Cauchy => "cauchy",
-        Loss::Arctan => "arctan",
-    }
-}
-
 fn sensors_to_core(py: Python<'_>, sensors: &[Py<PySensor>]) -> Vec<Sensor> {
     sensors
         .iter()
@@ -321,7 +311,7 @@ impl PySourceLocateOptions {
             "SourceLocateOptions(mode={}, timing_sigma_s={}, loss={}, f_scale_s={})",
             self.mode().__repr__(),
             self.inner.options.timing_sigma_s,
-            loss_label(self.inner.options.loss),
+            self.inner.options.loss.label(),
             self.inner.options.f_scale_s
         )
     }

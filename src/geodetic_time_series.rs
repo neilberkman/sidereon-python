@@ -203,10 +203,10 @@ impl PyMidasOptions {
         min_pairs=3,
     ))]
     fn new(dominant_period_years: f64, period_tolerance_years: f64, min_pairs: usize) -> Self {
-        let mut inner = MidasOptions::default();
-        inner.dominant_period_years = dominant_period_years;
-        inner.period_tolerance_years = period_tolerance_years;
-        inner.min_pairs = min_pairs;
+        let inner = MidasOptions::default()
+            .with_dominant_period_years(dominant_period_years)
+            .with_period_tolerance_years(period_tolerance_years)
+            .with_min_pairs(min_pairs);
         Self { inner }
     }
 
@@ -447,10 +447,10 @@ impl PyTrajectoryFitOptions {
     #[new]
     #[pyo3(signature = (loss=PyLoss::LINEAR, f_scale_m=1.0, max_nfev=None))]
     fn new(loss: PyLoss, f_scale_m: f64, max_nfev: Option<usize>) -> Self {
-        let mut inner = TrajectoryFitOptions::default();
-        inner.loss = loss.to_trf_loss();
-        inner.f_scale_m = f_scale_m;
-        inner.max_nfev = max_nfev;
+        let inner = TrajectoryFitOptions::default()
+            .with_loss(loss.to_trf_loss())
+            .with_f_scale_m(f_scale_m)
+            .with_max_nfev(max_nfev);
         Self { inner }
     }
 
@@ -693,13 +693,13 @@ impl PyStepDetectionOptions {
         min_separation_years: f64,
         midas: Option<&PyMidasOptions>,
     ) -> Self {
-        let mut inner = StepDetectionOptions::default();
-        inner.window_years = window_years;
-        inner.score_threshold = score_threshold;
-        inner.min_offset_m = min_offset_m;
-        inner.min_samples_each_side = min_samples_each_side;
-        inner.min_separation_years = min_separation_years;
-        inner.midas = midas.map(PyMidasOptions::inner).unwrap_or_default();
+        let inner = StepDetectionOptions::default()
+            .with_window_years(window_years)
+            .with_score_threshold(score_threshold)
+            .with_min_offset_m(min_offset_m)
+            .with_min_samples_each_side(min_samples_each_side)
+            .with_min_separation_years(min_separation_years)
+            .with_midas(midas.map(PyMidasOptions::inner).unwrap_or_default());
         Self { inner }
     }
 }

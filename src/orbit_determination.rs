@@ -206,12 +206,12 @@ impl PyOrbitFitOptions {
     #[pyo3(signature = (
         force_model=None,
         integrator=PyIntegrator::DP54,
-        abs_tol=1.0e-9,
-        rel_tol=1.0e-12,
-        initial_step_s=60.0,
-        min_step_s=1.0e-6,
-        max_step_s=3600.0,
-        max_steps=1_000_000,
+        abs_tol=OrbitFitOptions::default().integrator_options.abs_tol,
+        rel_tol=OrbitFitOptions::default().integrator_options.rel_tol,
+        initial_step_s=OrbitFitOptions::default().integrator_options.initial_step,
+        min_step_s=OrbitFitOptions::default().integrator_options.min_step,
+        max_step_s=OrbitFitOptions::default().integrator_options.max_step,
+        max_steps=OrbitFitOptions::default().integrator_options.max_steps,
         min_ledger_samples=3,
         drag=None,
         space_weather_table=None,
@@ -253,15 +253,14 @@ impl PyOrbitFitOptions {
         geometry_thresholds: Option<PyGeometryQualityThresholds>,
         propagation_context: Option<PyRef<'_, PyPropagationContext>>,
     ) -> Self {
-        let mut inner = OrbitFitOptions::default();
-        inner.estimator = estimator.into();
+        let mut inner = OrbitFitOptions::default().with_estimator(estimator.into());
         if let Some(linear_solve) = linear_solve {
-            inner.linear_solve = linear_solve.into();
+            inner = inner.with_linear_solve(linear_solve.into());
         }
         if let Some(force_model) = force_model {
-            inner.force_model = force_model.inner();
+            inner = inner.with_force_model(force_model.inner());
         }
-        inner.integrator = integrator.into();
+        inner = inner.with_integrator(integrator.into());
         inner.integrator_options.abs_tol = abs_tol;
         inner.integrator_options.rel_tol = rel_tol;
         inner.integrator_options.initial_step = initial_step_s;
@@ -285,14 +284,15 @@ impl PyOrbitFitOptions {
             inner.solver_options.max_nfev = max_nfev;
         }
         if let Some(thresholds) = geometry_thresholds {
-            inner.geometry_thresholds = thresholds.inner;
+            inner = inner.with_geometry_thresholds(thresholds.inner);
         }
         if let Some(context) = propagation_context {
-            inner.propagation_context = context.inner.clone();
+            inner = inner.with_propagation_context(context.inner.clone());
         }
-        inner.min_ledger_samples = min_ledger_samples;
-        inner.drag = drag.map(|value| value.borrow(py).inner());
-        inner.space_weather = space_weather_table.map(|value| value.borrow(py).source());
+        inner = inner.with_min_ledger_samples(min_ledger_samples);
+        inner = inner.with_drag(drag.map(|value| value.borrow(py).inner()));
+        inner =
+            inner.with_space_weather(space_weather_table.map(|value| value.borrow(py).source()));
         Self { inner }
     }
 

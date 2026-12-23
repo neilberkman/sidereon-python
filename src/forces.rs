@@ -769,16 +769,15 @@ fn decay_integrator_options(
     max_steps: u32,
     dense_output: bool,
 ) -> IntegratorOptions {
-    let mut options = IntegratorOptions::default();
-    options.method = method.resolve(explicit_integrator);
-    options.abs_tol = abs_tol;
-    options.rel_tol = rel_tol;
-    options.initial_step = initial_step_s;
-    options.min_step = min_step_s;
-    options.max_step = max_step_s;
-    options.max_steps = max_steps;
-    options.dense_output = dense_output;
-    options
+    IntegratorOptions::default()
+        .with_method(method.resolve(explicit_integrator))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(dense_output)
 }
 
 fn decay_error(error: DecayError) -> PyErr {

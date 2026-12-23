@@ -40,7 +40,7 @@ impl PyLambdaSearchOptions {
     fn new(iteration_limit: Option<usize>) -> Self {
         let mut options = LambdaSearchOptions::default();
         if let Some(limit) = iteration_limit {
-            options.iteration_limit = limit;
+            options = options.with_iteration_limit(limit);
         }
         Self(options)
     }

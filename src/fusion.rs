@@ -1727,9 +1727,9 @@ impl PyEkfUpdateOptions {
         innovation_gate: Option<&PyInnovationGate>,
         joint_innovation_gate_probability: Option<f64>,
     ) -> Self {
-        let mut inner = EkfUpdateOptions::default();
-        inner.innovation_gate = innovation_gate.map(PyInnovationGate::inner);
-        inner.joint_innovation_gate_probability = joint_innovation_gate_probability;
+        let inner = EkfUpdateOptions::default()
+            .with_innovation_gate(innovation_gate.map(PyInnovationGate::inner))
+            .with_joint_innovation_gate_probability(joint_innovation_gate_probability);
         Self { inner }
     }
 
@@ -1767,10 +1767,10 @@ impl PyUnscentedTransformOptions {
     #[new]
     #[pyo3(signature = (alpha=0.5, beta=2.0, kappa=0.0))]
     fn new(alpha: f64, beta: f64, kappa: f64) -> Self {
-        let mut inner = UnscentedTransformOptions::default();
-        inner.alpha = alpha;
-        inner.beta = beta;
-        inner.kappa = kappa;
+        let inner = UnscentedTransformOptions::default()
+            .with_alpha(alpha)
+            .with_beta(beta)
+            .with_kappa(kappa);
         Self { inner }
     }
 
@@ -1816,12 +1816,14 @@ impl PyUkfUpdateOptions {
         innovation_gate: Option<&PyInnovationGate>,
         joint_innovation_gate_probability: Option<f64>,
     ) -> Self {
-        let mut inner = UkfUpdateOptions::default();
-        inner.transform = transform
-            .map(PyUnscentedTransformOptions::inner)
-            .unwrap_or_default();
-        inner.innovation_gate = innovation_gate.map(PyInnovationGate::inner);
-        inner.joint_innovation_gate_probability = joint_innovation_gate_probability;
+        let inner = UkfUpdateOptions::default()
+            .with_transform(
+                transform
+                    .map(PyUnscentedTransformOptions::inner)
+                    .unwrap_or_default(),
+            )
+            .with_innovation_gate(innovation_gate.map(PyInnovationGate::inner))
+            .with_joint_innovation_gate_probability(joint_innovation_gate_probability);
         Self { inner }
     }
 
@@ -2371,20 +2373,25 @@ impl PyLooseCouplingConfig {
         stationary_updates: Option<&PyStationaryUpdateConfig>,
         non_holonomic: Option<&PyNonHolonomicConstraintConfig>,
     ) -> PyResult<Self> {
-        let mut inner = LooseCouplingConfig::default();
-        inner.lever_arm_body_m = lever_arm_body_m;
-        inner.update_options = update_options
-            .map(PyEkfUpdateOptions::inner)
-            .unwrap_or_default();
-        inner.fix_status_weighting = fix_status_weighting
-            .map(PyGnssFixStatusWeighting::inner)
-            .unwrap_or_default();
+        let mut inner = LooseCouplingConfig::default()
+            .with_lever_arm_body_m(lever_arm_body_m)
+            .with_update_options(
+                update_options
+                    .map(PyEkfUpdateOptions::inner)
+                    .unwrap_or_default(),
+            )
+            .with_fix_status_weighting(
+                fix_status_weighting
+                    .map(PyGnssFixStatusWeighting::inner)
+                    .unwrap_or_default(),
+            );
         inner.measurement_reweighting =
             measurement_reweighting.map(PyIggIiiMeasurementReweighting::inner);
         inner.prediction_adaptation =
             prediction_adaptation.map(PyYangPredictionAdaptiveFactor::inner);
-        inner.stationary_updates = stationary_updates.map(PyStationaryUpdateConfig::inner);
-        inner.non_holonomic = non_holonomic.map(PyNonHolonomicConstraintConfig::inner);
+        inner =
+            inner.with_stationary_updates(stationary_updates.map(PyStationaryUpdateConfig::inner));
+        inner = inner.with_non_holonomic(non_holonomic.map(PyNonHolonomicConstraintConfig::inner));
         inner.validate().map_err(fusion_err)?;
         Ok(Self { inner })
     }
@@ -2482,17 +2489,19 @@ impl PyTightCouplingConfig {
         clock_drift_random_walk_m2_s3: f64,
         update_options: Option<&PyEkfUpdateOptions>,
     ) -> PyResult<Self> {
-        let mut inner = TightCouplingConfig::default();
-        inner.lever_arm_body_m = lever_arm_body_m;
-        inner.light_time = light_time;
-        inner.sagnac = sagnac;
-        inner.initial_clock_bias_variance_m2 = initial_clock_bias_variance_m2;
-        inner.initial_clock_drift_variance_m2_s2 = initial_clock_drift_variance_m2_s2;
-        inner.clock_bias_random_walk_m2_s = clock_bias_random_walk_m2_s;
-        inner.clock_drift_random_walk_m2_s3 = clock_drift_random_walk_m2_s3;
-        inner.update_options = update_options
-            .map(PyEkfUpdateOptions::inner)
-            .unwrap_or_default();
+        let inner = TightCouplingConfig::default()
+            .with_lever_arm_body_m(lever_arm_body_m)
+            .with_light_time(light_time)
+            .with_sagnac(sagnac)
+            .with_initial_clock_bias_variance_m2(initial_clock_bias_variance_m2)
+            .with_initial_clock_drift_variance_m2_s2(initial_clock_drift_variance_m2_s2)
+            .with_clock_bias_random_walk_m2_s(clock_bias_random_walk_m2_s)
+            .with_clock_drift_random_walk_m2_s3(clock_drift_random_walk_m2_s3)
+            .with_update_options(
+                update_options
+                    .map(PyEkfUpdateOptions::inner)
+                    .unwrap_or_default(),
+            );
         inner.validate().map_err(fusion_err)?;
         Ok(Self { inner })
     }
@@ -2589,29 +2598,30 @@ impl PyInertialFilterConfig {
         imu_to_body_dcm: Option<PyReadonlyArray2<'_, f64>>,
         imu_model: Option<&PyImuErrorModel>,
     ) -> PyResult<Self> {
-        let mut inner = InertialFilterConfig::new(imu_spec.inner()).map_err(fusion_err)?;
-        inner.filter_kind = filter_kind.into();
+        let mut inner = InertialFilterConfig::new(imu_spec.inner())
+            .map_err(fusion_err)?
+            .with_filter_kind(filter_kind.into());
         if let Some(imu_model) = imu_model {
-            inner.imu_model = imu_model.inner;
+            inner = inner.with_imu_model(imu_model.inner);
         }
         if let Some(imu_to_body_dcm) = imu_to_body_dcm {
-            inner.imu_to_body_dcm = matrix3_from_array(
+            inner = inner.with_imu_to_body_dcm(matrix3_from_array(
                 &imu_to_body_dcm,
                 "imu_to_body_dcm",
                 FinitePolicy::RequireFinite,
-            )?;
+            )?);
         }
         if let Some(mechanization) = mechanization {
-            inner.mechanization = mechanization.inner();
+            inner = inner.with_mechanization(mechanization.inner());
         }
         if let Some(loose) = loose {
-            inner.loose = loose.inner();
+            inner = inner.with_loose(loose.inner());
         }
         if let Some(tight) = tight {
-            inner.tight = tight.inner();
+            inner = inner.with_tight(tight.inner());
         }
         if let Some(ukf) = ukf_update_options {
-            inner.ukf_update_options = ukf.inner();
+            inner = inner.with_ukf_update_options(ukf.inner());
         }
         inner.validate().map_err(fusion_err)?;
         Ok(Self { inner })

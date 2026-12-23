@@ -2351,10 +2351,10 @@ fn observe(
         &receiver_ecef_m,
         FinitePolicy::RequireFinite,
     )?;
-    let mut options = PredictOptions::default();
-    options.carrier_hz = carrier_hz;
-    options.light_time = light_time;
-    options.sagnac = sagnac;
+    let options = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let inner = predict(&sp3.inner, sat, receiver_ecef_m, t_rx_j2000_s, options)
         .map_err(observables_error)?;
     Ok(PyPredictedObservables { inner })
@@ -2378,10 +2378,10 @@ fn observe_broadcast(
         &receiver_ecef_m,
         FinitePolicy::RequireFinite,
     )?;
-    let mut options = PredictOptions::default();
-    options.carrier_hz = carrier_hz;
-    options.light_time = light_time;
-    options.sagnac = sagnac;
+    let options = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let inner = predict(
         &*broadcast.inner,
         sat,
@@ -2535,9 +2535,9 @@ fn predict_ranges_py(
 ) -> PyResult<Vec<PyRangePrediction>> {
     let requests: Vec<RangePredictionRequest> =
         requests.iter().map(|r| r.borrow(py).inner).collect();
-    let mut options = PredictOptions::default();
-    options.light_time = light_time;
-    options.sagnac = sagnac;
+    let options = PredictOptions::default()
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let mut out = vec![
         RangePrediction {
             geometric_range_m: 0.0,
@@ -2622,10 +2622,10 @@ fn observe_batch(
     for (index, token) in satellite_ids.iter().enumerate() {
         requests.push((parse_satellite(token)?, receivers[index], epochs[index]));
     }
-    let mut options = PredictOptions::default();
-    options.carrier_hz = carrier_hz;
-    options.light_time = light_time;
-    options.sagnac = sagnac;
+    let options = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let results = if parallel {
         core_predict_batch_parallel(&sp3.inner, &requests, options)
     } else {
@@ -3067,31 +3067,30 @@ pub(crate) fn with_observable_media<R>(
 ) -> PyResult<R> {
     match ionosphere.map(|i| &i.inner) {
         None => {
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = troposphere;
+            let media = ObservableMediaOptions::default().with_troposphere(troposphere);
             f(media)
         }
         Some(PyObservableIonosphereInner::Broadcast(model)) => {
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = troposphere;
-            media.ionosphere = Some(ObservableIonosphereCorrection::Broadcast(*model));
+            let media = ObservableMediaOptions::default()
+                .with_troposphere(troposphere)
+                .with_ionosphere(Some(ObservableIonosphereCorrection::Broadcast(*model)));
             f(media)
         }
         Some(PyObservableIonosphereInner::Ionex(ionex_py)) => {
             let ionex = ionex_py.borrow(py);
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = troposphere;
-            media.ionosphere = Some(ObservableIonosphereCorrection::Ionex(&ionex.inner));
+            let media = ObservableMediaOptions::default()
+                .with_troposphere(troposphere)
+                .with_ionosphere(Some(ObservableIonosphereCorrection::Ionex(&ionex.inner)));
             f(media)
         }
         Some(PyObservableIonosphereInner::IonexWithPolicy(ionex_py, policy)) => {
             let ionex = ionex_py.borrow(py);
-            let mut media = ObservableMediaOptions::default();
-            media.troposphere = troposphere;
-            media.ionosphere = Some(ObservableIonosphereCorrection::IonexWithPolicy(
-                &ionex.inner,
-                *policy,
-            ));
+            let media = ObservableMediaOptions::default()
+                .with_troposphere(troposphere)
+                .with_ionosphere(Some(ObservableIonosphereCorrection::IonexWithPolicy(
+                    &ionex.inner,
+                    *policy,
+                )));
             f(media)
         }
     }
@@ -3105,9 +3104,9 @@ fn with_media_options<R>(
     f: impl FnOnce(MediaPredictOptions<'_>) -> PyResult<R>,
 ) -> PyResult<R> {
     with_observable_media(py, troposphere.map(|t| t.inner), ionosphere, |media| {
-        let mut options = MediaPredictOptions::default();
-        options.prediction = prediction;
-        options.media = media;
+        let options = MediaPredictOptions::default()
+            .with_prediction(prediction)
+            .with_media(media);
         f(options)
     })
 }
@@ -3146,10 +3145,10 @@ fn predict_with_media_py(
         &receiver_ecef_m,
         FinitePolicy::AllowNonFinite,
     )?;
-    let mut prediction = PredictOptions::default();
-    prediction.carrier_hz = carrier_hz;
-    prediction.light_time = light_time;
-    prediction.sagnac = sagnac;
+    let prediction = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     with_sync_observable_source(py, source, |src| {
         with_media_options(py, prediction, troposphere, ionosphere, |options| {
             let inner = core_predict_with_media(src, sat, receiver, t_rx_j2000_s, options)
@@ -3186,10 +3185,10 @@ fn predict_batch_py(
     parallel: bool,
 ) -> PyResult<Vec<Option<PyPredictedObservables>>> {
     let requests = build_predict_requests(&satellite_ids, &receivers_ecef_m, &t_rx_j2000_s)?;
-    let mut options = PredictOptions::default();
-    options.carrier_hz = carrier_hz;
-    options.light_time = light_time;
-    options.sagnac = sagnac;
+    let options = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let results = with_sync_observable_source(py, source, |src| {
         Ok(if parallel {
             crate::gil::release(py, || core_predict_batch_parallel(src, &requests, options))
@@ -3239,10 +3238,10 @@ fn predict_batch_with_media_py(
     parallel: bool,
 ) -> PyResult<Vec<Option<PyMediaPredictedObservables>>> {
     let requests = build_predict_requests(&satellite_ids, &receivers_ecef_m, &t_rx_j2000_s)?;
-    let mut prediction = PredictOptions::default();
-    prediction.carrier_hz = carrier_hz;
-    prediction.light_time = light_time;
-    prediction.sagnac = sagnac;
+    let prediction = PredictOptions::default()
+        .with_carrier_hz(carrier_hz)
+        .with_light_time(light_time)
+        .with_sagnac(sagnac);
     let results = with_sync_observable_source(py, source, |src| {
         with_media_options(py, prediction, troposphere, ionosphere, |options| {
             Ok(if parallel {

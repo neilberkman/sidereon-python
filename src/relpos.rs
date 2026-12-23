@@ -121,7 +121,7 @@ struct PyRelposOptions(core::RelposOptions);
 
 // Keep each scalar and fixed-size option beside its constructor argument and getter.
 macro_rules! relpos_options {
-    ($($field:ident: $ty:ty),+ $(,)?) => {
+    ($($field:ident, $with_field:ident: $ty:ty),+ $(,)?) => {
         #[pymethods]
         impl PyRelposOptions {
             #[new]
@@ -135,11 +135,11 @@ macro_rules! relpos_options {
                 $($field: Option<$ty>),+
             ) -> Self {
                 let mut options = core::RelposOptions::default();
-                if let Some(value) = mode { options.mode = value.into(); }
-                if let Some(value) = systems { options.systems = value.into_iter().map(Into::into).collect(); }
-                if let Some(value) = ambiguity_mode { options.ambiguity_mode = value.into(); }
-                if let Some(value) = glonass_ambiguity_mode { options.glonass_ambiguity_mode = value.into(); }
-                $(if let Some(value) = $field { options.$field = value; })+
+                if let Some(value) = mode { options = options.with_mode(value.into()); }
+                if let Some(value) = systems { options = options.with_systems(value.into_iter().map(Into::into).collect()); }
+                if let Some(value) = ambiguity_mode { options = options.with_ambiguity_mode(value.into()); }
+                if let Some(value) = glonass_ambiguity_mode { options = options.with_glonass_ambiguity_mode(value.into()); }
+                $(if let Some(value) = $field { options = options.$with_field(value); })+
                 Self(options)
             }
 
@@ -165,40 +165,40 @@ macro_rules! relpos_options {
 }
 
 relpos_options!(
-    dynamics: bool,
-    frequencies: usize,
-    elevation_mask_rad: f64,
-    beidou_ambiguities: bool,
-    ambiguity_filter: bool,
-    max_outage: u32,
-    min_lock: i32,
-    min_fix_satellites: i32,
-    min_hold_satellites: i32,
-    min_drop_satellites: i32,
-    min_fix: i32,
-    code_phase_ratio: [f64; 3],
-    phase_error_m: f64,
-    phase_error_elevation_m: f64,
-    phase_error_baseline_m: f64,
-    satellite_clock_stability: f64,
-    initial_bias_std_cycles: f64,
-    bias_process_noise: f64,
-    ratio_threshold: f64,
-    max_position_variance_m2: f64,
-    min_ratio_threshold: f64,
-    max_ratio_threshold: f64,
-    ambiguity_elevation_mask_rad: f64,
-    hold_elevation_mask_rad: f64,
-    slip_threshold_m: f64,
-    hold_variance_cycles2: f64,
-    max_age_s: f64,
-    max_innovation_m: [f64; 2],
-    iterations: usize,
-    base_ecef_m: [f64; 3],
-    solid_earth_tide: bool,
-    hydrostatic_troposphere: bool,
-    antenna_offset_enu_m: [[[f64; 3]; 3]; 2],
-    antenna_delta_enu_m: [[f64; 3]; 2],
+    dynamics, with_dynamics: bool,
+    frequencies, with_frequencies: usize,
+    elevation_mask_rad, with_elevation_mask_rad: f64,
+    beidou_ambiguities, with_beidou_ambiguities: bool,
+    ambiguity_filter, with_ambiguity_filter: bool,
+    max_outage, with_max_outage: u32,
+    min_lock, with_min_lock: i32,
+    min_fix_satellites, with_min_fix_satellites: i32,
+    min_hold_satellites, with_min_hold_satellites: i32,
+    min_drop_satellites, with_min_drop_satellites: i32,
+    min_fix, with_min_fix: i32,
+    code_phase_ratio, with_code_phase_ratio: [f64; 3],
+    phase_error_m, with_phase_error_m: f64,
+    phase_error_elevation_m, with_phase_error_elevation_m: f64,
+    phase_error_baseline_m, with_phase_error_baseline_m: f64,
+    satellite_clock_stability, with_satellite_clock_stability: f64,
+    initial_bias_std_cycles, with_initial_bias_std_cycles: f64,
+    bias_process_noise, with_bias_process_noise: f64,
+    ratio_threshold, with_ratio_threshold: f64,
+    max_position_variance_m2, with_max_position_variance_m2: f64,
+    min_ratio_threshold, with_min_ratio_threshold: f64,
+    max_ratio_threshold, with_max_ratio_threshold: f64,
+    ambiguity_elevation_mask_rad, with_ambiguity_elevation_mask_rad: f64,
+    hold_elevation_mask_rad, with_hold_elevation_mask_rad: f64,
+    slip_threshold_m, with_slip_threshold_m: f64,
+    hold_variance_cycles2, with_hold_variance_cycles2: f64,
+    max_age_s, with_max_age_s: f64,
+    max_innovation_m, with_max_innovation_m: [f64; 2],
+    iterations, with_iterations: usize,
+    base_ecef_m, with_base_ecef_m: [f64; 3],
+    solid_earth_tide, with_solid_earth_tide: bool,
+    hydrostatic_troposphere, with_hydrostatic_troposphere: bool,
+    antenna_offset_enu_m, with_antenna_offset_enu_m: [[[f64; 3]; 3]; 2],
+    antenna_delta_enu_m, with_antenna_delta_enu_m: [[f64; 3]; 2],
 );
 
 /// One receiver observation and its satellite state at transmission.

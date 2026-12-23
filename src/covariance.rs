@@ -635,12 +635,12 @@ fn rtn_to_eci_covariance6<'py>(
     force_model = PyForceModel::TWO_BODY,
     integrator = None,
     method = IntegrationMethodArgument::Omitted,
-    abs_tol = 1.0e-9,
-    rel_tol = 1.0e-12,
-    initial_step_s = 60.0,
-    min_step_s = 1.0e-6,
-    max_step_s = 3600.0,
-    max_steps = 1_000_000,
+    abs_tol = IntegratorOptions::default().abs_tol,
+    rel_tol = IntegratorOptions::default().rel_tol,
+    initial_step_s = IntegratorOptions::default().initial_step,
+    min_step_s = IntegratorOptions::default().min_step,
+    max_step_s = IntegratorOptions::default().max_step,
+    max_steps = IntegratorOptions::default().max_steps,
     mu_km3_s2 = None,
     drag = None,
     space_weather_table = None,
@@ -686,15 +686,15 @@ fn propagate_covariance(
     let drag = drag.map(|value| value.borrow(py).inner());
     let state = *initial_state.inner();
 
-    let mut integrator_options = IntegratorOptions::default();
-    integrator_options.method = method.resolve(integrator.is_some());
-    integrator_options.abs_tol = abs_tol;
-    integrator_options.rel_tol = rel_tol;
-    integrator_options.initial_step = initial_step_s;
-    integrator_options.min_step = min_step_s;
-    integrator_options.max_step = max_step_s;
-    integrator_options.max_steps = max_steps;
-    integrator_options.dense_output = false;
+    let integrator_options = IntegratorOptions::default()
+        .with_method(method.resolve(integrator.is_some()))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(false);
 
     let mut config = PropagationConfig::new(
         state.epoch_tdb_seconds,

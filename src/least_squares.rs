@@ -61,16 +61,11 @@ fn to_trf_err(err: TrfError) -> PyErr {
 
 /// Parse the SciPy `loss` selector string into the crate's [`Loss`].
 fn parse_loss(loss: &str) -> PyResult<Loss> {
-    match loss {
-        "linear" => Ok(Loss::Linear),
-        "soft_l1" => Ok(Loss::SoftL1),
-        "huber" => Ok(Loss::Huber),
-        "cauchy" => Ok(Loss::Cauchy),
-        "arctan" => Ok(Loss::Arctan),
-        other => Err(PyValueError::new_err(format!(
-            "unknown loss {other:?}; expected one of 'linear', 'soft_l1', 'huber', 'cauchy', 'arctan'"
-        ))),
-    }
+    Loss::from_label(loss).ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "unknown loss {loss:?}; expected one of 'linear', 'soft_l1', 'huber', 'cauchy', 'arctan'"
+        ))
+    })
 }
 
 /// Resolve the `x_scale` argument: the float `1.0`, the string `"jac"`, or a
@@ -746,7 +741,7 @@ fn linear_error(error: LinearLeastSquaresError) -> PyErr {
 /// `start` changes the work and not the minimum. A solve beyond a fixed limit of work, or
 /// a result beyond the range of binary64, raises `SolveError`.
 #[pyfunction]
-#[pyo3(signature = (a, b, lower=None, upper=None, *, tol=1e-10, max_iter=None, start=None))]
+#[pyo3(signature = (a, b, lower=None, upper=None, *, tol=BvlsOptions::default().tol, max_iter=None, start=None))]
 #[allow(clippy::too_many_arguments)]
 fn lsq_linear_bvls(
     py: Python<'_>,
@@ -766,8 +761,10 @@ fn lsq_linear_bvls(
         |lower| lower.as_array().to_vec(),
     );
     let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
-    let mut options = BvlsOptions::new(tol, max_iter);
-    options.start = start.map(|start| start.0.clone());
+    let options = BvlsOptions::default()
+        .with_tol(tol)
+        .with_max_iter(max_iter)
+        .with_start(start.map(|start| start.0.clone()));
     crate::gil::release(py, || {
         core_lsq_linear_bvls(&matrix, &rhs, m, n, &lower, &upper, &options)
     })
@@ -794,7 +791,9 @@ fn nnls(
     let (m, n) = a.as_array().dim();
     let matrix = dense_rows(&a);
     let rhs = b.as_array().to_vec();
-    let options = NnlsOptions::new(max_iter, start.map(|start| start.0.clone()));
+    let options = NnlsOptions::default()
+        .with_max_iter(max_iter)
+        .with_start(start.map(|start| start.0.clone()));
     crate::gil::release(py, || nnls_with_options(&matrix, &rhs, m, n, &options))
         .map(PyNnlsResult)
         .map_err(linear_error)
@@ -808,11 +807,14 @@ impl PyQpOptions {
     #[new]
     #[pyo3(signature = (*, tolerance=None, max_steps=None))]
     fn new(tolerance: Option<f64>, max_steps: Option<usize>) -> Self {
-        let defaults = QpOptions::default();
-        Self(QpOptions::new(
-            tolerance.unwrap_or(defaults.tolerance),
-            max_steps.unwrap_or(defaults.max_steps),
-        ))
+        let mut options = QpOptions::default();
+        if let Some(tolerance) = tolerance {
+            options = options.with_tolerance(tolerance);
+        }
+        if let Some(max_steps) = max_steps {
+            options = options.with_max_steps(max_steps);
+        }
+        Self(options)
     }
 
     #[getter]
