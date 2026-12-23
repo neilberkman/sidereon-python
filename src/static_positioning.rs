@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2};
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::math::least_squares::Status;
@@ -133,9 +133,29 @@ fn with_static_ephemeris_source<R: Send>(
 #[derive(Clone)]
 pub struct PyStaticEpoch {
     inner: StaticEpoch,
+    /// The options the config states for its own solve.
+    config: StaticSolveOptions,
 }
 
 impl PyStaticEpoch {
+    /// The setting of the config that a solve with `options` would leave out.
+    fn unused_setting(&self, options: &StaticSolveOptions) -> Option<&'static str> {
+        let default = StaticSolveOptions::default();
+        let stated = &self.config;
+        if stated.robust != default.robust && stated.robust != options.robust {
+            Some("robust")
+        } else if stated.qzss_clock != default.qzss_clock && stated.qzss_clock != options.qzss_clock
+        {
+            Some("qzss_clock")
+        } else if stated.troposphere_model != default.troposphere_model
+            && stated.troposphere_model != options.troposphere_model
+        {
+            Some("troposphere_model")
+        } else {
+            None
+        }
+    }
+
     fn to_core(&self) -> StaticEpoch {
         self.inner.clone()
     }
@@ -144,12 +164,20 @@ impl PyStaticEpoch {
 #[pymethods]
 impl PyStaticEpoch {
     /// Build a static epoch from an existing SPP config.
+    ///
+    /// The observations, the times, the initial clock and the measurement model
+    /// are taken from the config. All epochs share one position and one set of
+    /// `StaticSolveOptions`, so the initial position and `with_geodetic` are read
+    /// there. `solve_static` refuses a config whose `robust`, `qzss_clock` or
+    /// `troposphere_model` is not the default and not the one of the options.
     #[new]
     #[pyo3(signature = (config, weights=None))]
     fn new(config: &PySppConfig, weights: Option<Vec<f64>>) -> Self {
-        let mut inner = StaticEpoch::from_solve_inputs(config.to_inputs());
+        let inputs = config.to_inputs();
+        let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
+        let mut inner = StaticEpoch::from_solve_inputs(inputs);
         inner.weights = weights;
-        Self { inner }
+        Self { inner, config }
     }
 
     /// Number of pseudorange measurements in the epoch.
@@ -608,6 +636,9 @@ impl PyStaticSolution {
 /// evaluated. It has no effect unless the config of an epoch corrects the
 /// ionosphere of Galileo satellites with `galileo_nequick` coefficients and has
 /// no `sbas_iono` grid.
+///
+/// Raises `ValueError` when the config of an epoch states a `robust`, `qzss_clock`
+/// or `troposphere_model` that `options` does not have.
 #[pyfunction]
 #[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_static(
@@ -616,13 +647,20 @@ fn solve_static(
     options: Option<&PyStaticSolveOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyStaticSolution> {
+    let options = options
+        .map(PyStaticSolveOptions::core_options)
+        .unwrap_or_default();
+    for (index, epoch) in epochs.iter().enumerate() {
+        if let Some(field) = epoch.unused_setting(&options) {
+            return Err(PyValueError::new_err(format!(
+                "epoch {index}: the config states {field}; state it in StaticSolveOptions"
+            )));
+        }
+    }
     let epochs = epochs
         .iter()
         .map(PyStaticEpoch::to_core)
         .collect::<Vec<_>>();
-    let options = options
-        .map(PyStaticSolveOptions::core_options)
-        .unwrap_or_default();
     let inner = with_static_ephemeris_source(source, |source| {
         let source = NequickGArithmeticSource::new(source, nequick_g_arithmetic.into());
         core_solve_static(&source, &epochs, options)

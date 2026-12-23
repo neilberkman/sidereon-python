@@ -6130,7 +6130,11 @@ class RinexSppEpochSolution:
     def __repr__(self) -> str: ...
 
 class StaticEpoch:
-    """One receive epoch for a multi-epoch static positioning solve."""
+    """One receive epoch for a multi-epoch static positioning solve.
+
+    ``solve_static`` refuses a config whose ``robust``, ``qzss_clock`` or
+    ``troposphere_model`` is not the default and not that of the options.
+    """
 
     def __init__(
         self, config: SppConfig, weights: Sequence[float] | None = ...

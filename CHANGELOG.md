@@ -82,9 +82,14 @@ All notable changes to the Sidereon Python interface are documented here.
     `PropagationResult.dense`.
 - `CoverageGrid.visible_mask` and `CoverageGrid.access_counts` raise
   `ValueError` for a threshold that is not finite. They returned `False` and 0.
+- `solve_static` raises `ValueError` when the config of an epoch states a
+  `robust`, `qzss_clock` or `troposphere_model` that `StaticSolveOptions` does
+  not have. It left them out.
 
 ### Fixed
 
+- `solve_spp_batch` and `solve_spp_batch_exact` apply `with_geodetic` of each
+  config. That of the first config applied to all.
 - Seconds since J2000 of an epoch stored with second 60 were one second early.
   They are those of the following second.
 - `OrbitParameterFitOptions(integrator_options=IntegratorOptions(...))` changes
