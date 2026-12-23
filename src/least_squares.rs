@@ -353,6 +353,13 @@ fn build_problem(
     let residual = build_kind(kind, a, b, t, y, degree)?;
     let mut problem = DataProblem::new(residual, x0);
     problem.loss = parse_loss(loss)?;
+    // The scale of the problem is still the engine's default here.
+    crate::propagation::check_loss_scale(
+        "f_scale",
+        f_scale,
+        problem.f_scale,
+        problem.loss == Loss::Linear,
+    )?;
     problem.f_scale = f_scale;
     problem.x_scale = parse_x_scale(x_scale)?;
     problem.ftol = ftol;
@@ -371,7 +378,8 @@ fn build_problem(
 /// in Rust; no Python callback runs inside the trust-region loop.
 ///
 /// `loss` is one of `'linear'`, `'soft_l1'`, `'huber'`, `'cauchy'`, `'arctan'`;
-/// `f_scale` rescales the residual for a robust loss; `x_scale` is `1.0`,
+/// `f_scale` rescales the residual for a robust loss, and one other than `1.0`
+/// raises `ValueError` with the linear loss; `x_scale` is `1.0`,
 /// `'jac'`, or a per-parameter sequence. `backend='native'` uses the in-crate
 /// SVD; `backend='lapack'` injects the host LAPACK/BLAS for bit-for-bit SciPy
 /// parity (configured via the crate's environment variables).

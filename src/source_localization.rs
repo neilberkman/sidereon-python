@@ -208,7 +208,8 @@ impl PySourceLocateOptions {
     ///
     /// `timing_sigma_s` and `f_scale_s` are seconds. The optional tolerances and
     /// `max_nfev` are passed to the trust-region least-squares solver.
-    /// `include_influence` controls whether per-sensor leave-one-out diagnostics
+    /// `f_scale_s` applies only with a `loss` other than linear; stated without
+    /// one, it raises `ValueError`. `include_influence` controls whether per-sensor leave-one-out diagnostics
     /// are computed.
     #[new]
     #[pyo3(signature = (
@@ -234,12 +235,18 @@ impl PySourceLocateOptions {
         gtol: Option<f64>,
         max_nfev: Option<usize>,
         include_influence: bool,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let mode = mode
             .as_ref()
             .map(|mode| mode.borrow(py).inner)
             .unwrap_or(SourceSolveMode::Toa);
         let mut inner = SourceLocateConfig::default();
+        crate::propagation::check_loss_scale(
+            "f_scale_s",
+            f_scale_s,
+            inner.options.f_scale_s,
+            loss == PyLoss::LINEAR,
+        )?;
         inner.options.mode = mode;
         inner.options.timing_sigma_s = timing_sigma_s;
         inner.options.loss = loss_from_py(loss);
@@ -249,7 +256,7 @@ impl PySourceLocateOptions {
         inner.options.gtol = gtol;
         inner.options.max_nfev = max_nfev;
         inner.include_influence = include_influence;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     /// ToA or TDOA residual mode.

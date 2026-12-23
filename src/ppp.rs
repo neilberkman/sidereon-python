@@ -1167,6 +1167,9 @@ pub struct PyPppTroposphereOptions {
 #[pymethods]
 impl PyPppTroposphereOptions {
     /// Create PPP troposphere controls.
+    ///
+    /// Without `enabled` the model is off, and any other option raises
+    /// `ValueError` unless it is its default.
     #[new]
     #[pyo3(signature = (
         enabled=false,
@@ -1186,6 +1189,25 @@ impl PyPppTroposphereOptions {
         relative_humidity: f64,
         vmf1_samples: Option<Vec<(f64, f64, f64)>>,
     ) -> PyResult<Self> {
+        if !enabled {
+            let met = SurfaceMet::default();
+            let stated = [
+                ("estimate_ztd", estimate_ztd),
+                ("estimate_tropo_gradients", estimate_tropo_gradients),
+                ("pressure_hpa", pressure_hpa != met.pressure_hpa),
+                ("temperature_k", temperature_k != met.temperature_k),
+                (
+                    "relative_humidity",
+                    relative_humidity != met.relative_humidity,
+                ),
+                ("vmf1_samples", vmf1_samples.is_some()),
+            ];
+            if let Some((name, _)) = stated.iter().find(|(_, stated)| *stated) {
+                return Err(PyValueError::new_err(format!(
+                    "{name} applies only with enabled=True"
+                )));
+            }
+        }
         Ok(Self {
             inner: if enabled {
                 // Default to the climatological Niell mapping; if the caller

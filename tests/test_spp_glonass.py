@@ -222,6 +222,39 @@ def test_static_solve_reports_the_satellite_without_a_channel():
     assert len(solution.used_sats[0]) == len(observations) - 1
 
 
+def test_channels_weight_the_satellites_without_the_ionosphere_model():
+    """A channel gives the carrier for the variance of the uncorrected
+    ionosphere, in a single, a batch and a static solve."""
+    sp3 = _glonass_sp3()
+    rx, observations, channels, t_rx = _glonass_scenario(sp3)
+    observations = [
+        sidereon.SppObservation(obs.satellite_id, obs.pseudorange_m + 3.0 * (i % 4))
+        for i, obs in enumerate(observations)
+    ]
+    seed = [float(rx[0]), float(rx[1]), float(rx[2])]
+
+    def solve(channels):
+        config = _config(
+            observations,
+            t_rx,
+            ionosphere=False,
+            glonass_channels=channels,
+            initial_guess=[*seed, 0.0],
+        )
+        options = sidereon.StaticSolveOptions(initial_position_m=seed)
+        single = sidereon.solve_spp(sp3, config)
+        (batch,) = sidereon.solve_spp_batch(sp3, [config])
+        epochs = [sidereon.StaticEpoch(config)] * 2
+        static = sidereon.solve_static(sp3, epochs, options)
+        return [list(sol.position) for sol in (single, batch, static)]
+
+    plain = solve(None)
+    weighted = solve({slot: slot % 7 - 2 for slot in channels})
+    assert weighted[0] == weighted[1] and plain[0] == plain[1]
+    for with_channels, without in zip(weighted, plain, strict=True):
+        assert with_channels != without
+
+
 def test_glonass_channel_map_lifts_the_gate_and_recovers_truth():
     """A valid FDMA channel map lets the ionosphere-corrected solve recover truth."""
     sp3 = _glonass_sp3()

@@ -89,6 +89,25 @@ All notable changes to the Sidereon Python interface are documented here.
 - `data.fetch_ionex`, `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file`
   raise `ValueError` for `earthdata_auth` without `distributors`, as
   `data.fetch` does. They asked the direct archive without the login.
+- An option that the chosen mode leaves out raises `ValueError` with its name. It
+  had no effect. A value equal to the default is accepted. The cases are:
+  - every option of `PppTroposphereOptions` without `enabled`;
+  - `f_scale` of `least_squares`, `least_squares_drop_one` and `fit_tle`,
+    `f_scale_m` of `TrajectoryFitOptions` and `f_scale_s` of
+    `SourceLocateOptions` with the linear loss;
+  - `velocity_weight_s` of `fit_tle` with `use_velocity=False`;
+  - `max_condition_number` of `OrbitParameterFitOptions` with another estimator
+    than the column-scaled one;
+  - `polar_motion` of `ObserveOptions` for the analytic Sun and Moon;
+  - in a static RTK solve, the options of `RtkArcUpdateOptions` other than
+    `receiver_antenna_corrections` and `float_only_systems`, and the prior sigmas
+    of the three static RINEX solves;
+  - the options of the carrier solve in `solve_static_reference_station_rinex`
+    with `enable_carrier_rtk=False`;
+  - a `reference_satellite` that is not in the `reference_per_system` beside it.
+- `data.prefetch_dted_bbox`, `data.prefetch_dted_tiles` and
+  `data.populate_terrain_cache` raise `TypeError` for an option they do not have.
+  They ignored it.
 - Two `IntegratorOptions` are equal when their attributes are equal and an orbit
   parameter fit uses the same values for both. `IntegratorOptions()` and one that
   states a general default were equal, though a fit uses its own default for the

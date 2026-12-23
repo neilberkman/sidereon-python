@@ -1748,6 +1748,17 @@ pub enum PyLoss {
 
 crate::engine_default!(PyLoss: trust_region_least_squares::loss::Loss = trust_region_least_squares::loss::Loss::default(), [LINEAR, SOFT_L1, HUBER, CAUCHY, ARCTAN]);
 
+/// Refuse a loss scale that a linear loss would leave out. A scale that is not a
+/// positive finite number is left to the engine, which names the reason.
+pub(crate) fn check_loss_scale(name: &str, scale: f64, default: f64, linear: bool) -> PyResult<()> {
+    if linear && scale != default && scale.is_finite() && scale > 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "{name} applies only with a loss other than linear"
+        )));
+    }
+    Ok(())
+}
+
 impl PyLoss {
     pub(crate) fn from_label(value: &str) -> PyResult<Self> {
         match value {
@@ -2334,6 +2345,9 @@ impl PyFitOmmHeader {
 }
 
 /// Fit a TLE to a TEME state arc.
+///
+/// `f_scale` applies only with a `loss` other than linear and `velocity_weight_s`
+/// only with `use_velocity`; a value stated without them raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     samples,
@@ -2376,6 +2390,17 @@ fn fit_tle(
     metadata: Option<Py<PyTleFitMetadata>>,
     omm_header: Option<Py<PyFitOmmHeader>>,
 ) -> PyResult<PyTleFit> {
+    check_loss_scale(
+        "f_scale",
+        f_scale,
+        FitConfig::default().f_scale,
+        loss == PyLoss::LINEAR,
+    )?;
+    if velocity_weight_s.is_some() && !use_velocity {
+        return Err(PyValueError::new_err(
+            "velocity_weight_s applies only with use_velocity=True",
+        ));
+    }
     let samples: Vec<FitSample> = samples.iter().map(|s| s.borrow(py).inner).collect();
     let config = FitConfig::default()
         .with_epoch(

@@ -114,9 +114,9 @@ def test_all_losses_run(loss):
     xs = np.arange(8.0)
     a = np.array([[1.0, x] for x in xs])
     b = 1.0 + 2.0 * xs
-    result = sidereon.least_squares(
-        "linear", [0.0, 0.0], a=a, b=b, loss=loss, f_scale=1.5
-    )
+    # A linear loss has no scale.
+    scale = {} if loss == "linear" else {"f_scale": 1.5}
+    result = sidereon.least_squares("linear", [0.0, 0.0], a=a, b=b, loss=loss, **scale)
     assert result.success
 
 

@@ -5615,7 +5615,10 @@ class TrajectoryModel:
     def offset_epochs_year(self) -> list[float]: ...
 
 class TrajectoryFitOptions:
-    """Least-squares controls for trajectory fitting."""
+    """Least-squares controls for trajectory fitting.
+
+    ``f_scale_m`` applies only with a ``loss`` other than linear; stated without
+    one, it raises ``ValueError``."""
 
     def __init__(
         self,
@@ -7210,7 +7213,12 @@ def solve_rtk_arc(
 ) -> RtkArcSolution: ...
 
 class RtkStaticArcConfig:
-    """Complete typed configuration for a static RTK arc solve."""
+    """Complete typed configuration for a static RTK arc solve.
+
+    A static solve takes ``receiver_antenna_corrections`` and
+    ``float_only_systems`` of the arc's update options; any other one that is not
+    its default raises ``ValueError``. It does not apply the prior sigmas of
+    ``arc``."""
 
     def __init__(
         self,
@@ -8241,7 +8249,10 @@ class PppMeasurementWeights:
     def __eq__(self, other: object) -> bool: ...
 
 class PppTroposphereOptions:
-    """PPP troposphere controls."""
+    """PPP troposphere controls.
+
+    Without ``enabled`` the model is off, and any other option raises
+    ``ValueError`` unless it is its default."""
 
     def __init__(
         self,
@@ -18925,7 +18936,10 @@ class SourceSolveMode:
     def __repr__(self) -> str: ...
 
 class SourceLocateOptions:
-    """Options for source localization."""
+    """Options for source localization.
+
+    ``f_scale_s`` applies only with a ``loss`` other than linear; stated without
+    one, it raises ``ValueError``."""
 
     def __init__(
         self,
