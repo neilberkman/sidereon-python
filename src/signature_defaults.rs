@@ -542,6 +542,10 @@ fn shown_defaults_are_the_engine_defaults() {
             "ReplicaOptions":
                 code_phase_chips = sidereon_core::signal::CorrelateOptions::default().code_phase_chips,
                 code_doppler_hz = sidereon_core::signal::CorrelateOptions::default().code_doppler_hz;
+            "PppTroposphereOptions":
+                pressure_hpa = sidereon_core::positioning::SurfaceMet::default().pressure_hpa,
+                temperature_k = sidereon_core::positioning::SurfaceMet::default().temperature_k,
+                relative_humidity = sidereon_core::positioning::SurfaceMet::default().relative_humidity;
             "PppAutoInitOptions":
                 pressure_hpa = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.pressure_hpa,
                 temperature_k = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,

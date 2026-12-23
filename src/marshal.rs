@@ -130,6 +130,22 @@ impl FinitePolicy {
     }
 }
 
+/// Refuse the first given name: it belongs to a switch that the caller left out
+/// and that is off then, so nothing would use it.
+pub(crate) fn check_switch_stated(
+    switch: &str,
+    owner: &str,
+    given: &[(&str, bool)],
+) -> PyResult<()> {
+    match given.iter().find(|(_, given)| *given) {
+        Some((name, _)) => Err(PyValueError::new_err(format!(
+            "{name} is not used: {switch}{owner} is not stated and is off then; state \
+             {switch}=True to apply {name} or {switch}=False to keep it unused"
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn option_py_or_default<T, U>(
     py: Python<'_>,
     value: Option<&Py<T>>,

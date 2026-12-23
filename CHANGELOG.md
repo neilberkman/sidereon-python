@@ -91,7 +91,7 @@ All notable changes to the Sidereon Python interface are documented here.
   `data.fetch` does. They asked the direct archive without the login.
 - An option that the chosen mode leaves out raises `ValueError` with its name. It
   had no effect. A value equal to the default is accepted. The cases are:
-  - every option of `PppTroposphereOptions` without `enabled`;
+  - the estimates of `PppTroposphereOptions` when the model is off;
   - `f_scale` of `least_squares`, `least_squares_drop_one` and `fit_tle`,
     `f_scale_m` of `TrajectoryFitOptions` and `f_scale_s` of
     `SourceLocateOptions` with the linear loss;
@@ -104,7 +104,21 @@ All notable changes to the Sidereon Python interface are documented here.
     of the three static RINEX solves;
   - the options of the carrier solve in `solve_static_reference_station_rinex`
     with `enable_carrier_rtk=False`;
-  - a `reference_satellite` that is not in the `reference_per_system` beside it.
+  - a `reference_satellite` that is not in the `reference_per_system` beside it;
+  - `direction_of_energy` of `lambert_battin` without revolutions;
+  - an ionosphere or troposphere correction in the config of `dgnss_solve`.
+- The data and the model of a correction raise `ValueError` when nothing states
+  whether the correction is on. It is off then, and they had no effect. State the
+  switch: `True` applies them, `False` keeps them unused. The cases are:
+  - in `SppConfig`, `klobuchar`, `beidou_klobuchar`, `galileo_nequick` and
+    `sbas_iono` without `SppCorrections(ionosphere=...)`, `met` and
+    `troposphere_model` without `SppCorrections(troposphere=...)`;
+  - in `RinexSppOptions`, `galileo_ionosphere`, `met` and `troposphere_model` with
+    a `corrections` that leaves out the switch;
+  - `NequickGArithmetic.FAST` in a solve whose configs do not state the ionosphere
+    switch;
+  - the surface values of `PppAutoInitOptions` without `spp_troposphere`, and the
+    surface values and `vmf1_samples` of `PppTroposphereOptions` without `enabled`.
 - `data.prefetch_dted_bbox`, `data.prefetch_dted_tiles` and
   `data.populate_terrain_cache` raise `TypeError` for an option they do not have.
   They ignored it.

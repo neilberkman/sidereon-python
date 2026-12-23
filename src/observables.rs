@@ -2188,6 +2188,7 @@ fn solve_spp_with_doppler_velocity(
     options: Option<&PyDopplerVelocityOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {
         if let Some(inputs) = config.exact_inputs() {

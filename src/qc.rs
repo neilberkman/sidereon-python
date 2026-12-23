@@ -721,6 +721,7 @@ fn qc_fde(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -790,6 +791,7 @@ fn qc_fde_broadcast(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -1030,6 +1032,7 @@ fn solve_spp_robust_fde_impl(
     options: FdeSppOptions,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     fde_outcome(
         py,
         detached(|| {

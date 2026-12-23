@@ -154,7 +154,8 @@ fn extract_energy(obj: Option<&Bound<'_, PyAny>>) -> PyResult<PyDirectionOfEnerg
 /// revolutions. `direction_of_energy` is `"low"`/`"high"` (or a
 /// `DirectionOfEnergy`) and selects between the two orbits that exist for
 /// `nrev > 0`: the low one has the smaller, the high one the larger semi-major
-/// axis. Without revolutions it is ignored. `v1` (km/s) is used only for a
+/// axis. Without revolutions there is one orbit, and any value but the default
+/// `"low"` raises `ValueError`. `v1` (km/s) is used only for a
 /// 180-degree transfer, where `r1 x v1` gives the direction of the orbit normal
 /// and `direction_of_motion` is ignored. For every other transfer any finite `v1`
 /// gives the same result.
@@ -162,7 +163,7 @@ fn extract_energy(obj: Option<&Bound<'_, PyAny>>) -> PyResult<PyDirectionOfEnerg
 /// Position lengths are `1e-9` to `1e15` km with a ratio of at most `1e9`, and
 /// `dtsec` is `1e-9` to `1e15` s. The speed of `v1` is `1e-9` to `1e9` km/s for a
 /// 180-degree transfer and not checked for others. Raises `ValueError` on a
-/// malformed shape and `SolveError` on positions in the same direction, a value
+/// malformed shape or an option that does not apply, and `SolveError` on positions in the same direction, a value
 /// that is not finite or outside these ranges, or a `dtsec` too short for any
 /// orbit with `nrev` revolutions.
 #[pyfunction]
@@ -183,6 +184,11 @@ fn lambert_battin<'py>(
     let v1 = fixed_array::<3>("v1", &v1, FinitePolicy::RequireFinite)?;
     let dm = extract_motion(direction_of_motion)?;
     let de = extract_energy(direction_of_energy)?;
+    if nrev == 0 && de != extract_energy(None)? {
+        return Err(PyValueError::new_err(
+            "direction_of_energy applies only with nrev > 0",
+        ));
+    }
     let (v1t, v2t) =
         core_battin(&r1, &r2, &v1, dm.into(), de.into(), nrev, dtsec).map_err(to_solve_err)?;
     Ok((np_array(py, &v1t), np_array(py, &v2t)))

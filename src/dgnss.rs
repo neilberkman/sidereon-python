@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use numpy::PyArray1;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -179,10 +180,10 @@ impl PyDgnssSolution {
 /// `base_position_m` is the surveyed base ECEF position (metres);
 /// `base_observations` and `rover_observations` are lists of
 /// `(satellite_token, pseudorange_m)`; `config` is an `SppConfig` supplying the
-/// receive-time scalars, initial guess, meteorology, and Klobuchar coefficients
-/// (its own observations and correction switches are ignored: DGNSS solves the
-/// corrected rover pseudoranges with the ionosphere and troposphere disabled).
-/// Returns a `DgnssSolution`. Raises `ValueError` on malformed input or
+/// receive-time scalars and the initial guess. Its own observations are ignored:
+/// DGNSS solves the corrected rover pseudoranges, without an ionosphere or
+/// troposphere correction. Returns a `DgnssSolution`. Raises `ValueError` on
+/// malformed input or on a config that switches on one of these corrections, and
 /// `SolveError` if the corrected solve fails.
 #[pyfunction]
 fn dgnss_solve(
@@ -193,6 +194,17 @@ fn dgnss_solve(
     rover_observations: Vec<(String, f64)>,
     config: &PySppConfig,
 ) -> PyResult<PyDgnssSolution> {
+    let corrections = config.corrections();
+    for (switch, on) in [
+        ("ionosphere", corrections.ionosphere),
+        ("troposphere", corrections.troposphere),
+    ] {
+        if on {
+            return Err(PyValueError::new_err(format!(
+                "config: a DGNSS solve does not apply SppCorrections({switch}=True)"
+            )));
+        }
+    }
     let inner = solve_position(
         &sp3.inner,
         base_position_m,

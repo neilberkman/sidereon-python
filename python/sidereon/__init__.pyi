@@ -5876,9 +5876,15 @@ class SppObservation:
     def __repr__(self) -> str: ...
 
 class SppCorrections:
-    """Boolean correction switches for SPP."""
+    """Boolean correction switches for SPP.
 
-    def __init__(self, ionosphere: bool = ..., troposphere: bool = ...) -> None: ...
+    A switch that is left out, or ``None``, is off. The data and the model of a
+    correction may stay in a config whose switch states ``False``; with a switch
+    left out they raise ``ValueError``."""
+
+    def __init__(
+        self, ionosphere: bool | None = ..., troposphere: bool | None = ...
+    ) -> None: ...
     @property
     def ionosphere(self) -> bool: ...
     @property
@@ -5973,7 +5979,12 @@ class GalileoNequickCoeffs:
     def ai2(self) -> float: ...
 
 class SppConfig:
-    """Complete typed input bundle for an SPP solve."""
+    """Complete typed input bundle for an SPP solve.
+
+    ``klobuchar``, ``beidou_klobuchar``, ``galileo_nequick`` and ``sbas_iono``
+    belong to the ionosphere correction, ``met`` and ``troposphere_model`` to the
+    troposphere correction. When ``corrections`` does not state that switch, a
+    value other than the default raises ``ValueError``."""
 
     def __init__(
         self,
@@ -6050,7 +6061,11 @@ class GalileoIonosphereModel:
     NEQUICK_G: GalileoIonosphereModel
 
 class RinexSppOptions:
-    """Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs."""
+    """Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs.
+
+    Without ``corrections`` both corrections are applied. When it does not state a
+    switch, ``galileo_ionosphere`` (ionosphere), ``met`` and ``troposphere_model``
+    (troposphere) raise ``ValueError`` unless they are the default."""
 
     def __init__(
         self,
@@ -8251,12 +8266,13 @@ class PppMeasurementWeights:
 class PppTroposphereOptions:
     """PPP troposphere controls.
 
-    Without ``enabled`` the model is off, and any other option raises
-    ``ValueError`` unless it is its default."""
+    The model is off when ``enabled`` is left out or ``False``; the estimates then
+    raise ``ValueError``. The surface values and ``vmf1_samples`` raise it when
+    ``enabled`` is left out and they are not the default."""
 
     def __init__(
         self,
-        enabled: bool = ...,
+        enabled: bool | None = ...,
         estimate_ztd: bool = ...,
         estimate_tropo_gradients: bool = ...,
         pressure_hpa: float = ...,
@@ -10472,12 +10488,15 @@ VMF_SITE_MAX_SAMPLES: int
 VMF_SITE_SINGLE_SAMPLE_CLAMP_DAYS: float
 
 class PppAutoInitOptions:
-    """SPP-seeded auto-initialization policy for the raw-epochs PPP drivers."""
+    """SPP-seeded auto-initialization policy for the raw-epochs PPP drivers.
+
+    The surface values belong to ``spp_troposphere``. When it is left out, a value
+    other than the default raises ``ValueError``."""
 
     def __init__(
         self,
         spp_initial_guess: Sequence[float] = ...,
-        spp_troposphere: bool = ...,
+        spp_troposphere: bool | None = ...,
         pressure_hpa: float = ...,
         temperature_k: float = ...,
         relative_humidity: float = ...,
