@@ -827,9 +827,7 @@ impl From<CoreObsEpochTime> for PyObsEpochTime {
 
 impl PyObsEpochTime {
     fn validate(self) -> PyResult<()> {
-        use sidereon_core::astro::time::{
-            civil_from_julian_day_number, scales::julian_day_number, ExactEpoch, TimeScales,
-        };
+        use sidereon_core::astro::time::{instant_from_calendar, ExactEpoch, TimeScale};
 
         let t = self.inner;
         let (month, day) = (i32::from(t.month), i32::from(t.day));
@@ -844,17 +842,15 @@ impl PyObsEpochTime {
             return Err(PyValueError::new_err("invalid civil observation epoch"));
         }
         if t.second >= 60.0 {
-            // The scale is unspecified. GLONASST 02:59:60 is 23:59:60 UTC
-            // on the preceding date. Shift the date without carrying the leap.
-            let (y, m, d, h) = if hour == 2 && t.year >= 1960 {
-                let (y, m, d) =
-                    civil_from_julian_day_number(julian_day_number(t.year, month, day) - 1);
-                (y as i32, m as i32, d as i32, 23)
-            } else {
-                (t.year, month, day, hour)
-            };
-            TimeScales::from_utc(y, m, d, h, minute, t.second)
-                .map_err(|_| PyValueError::new_err("invalid civil observation epoch"))?;
+            // The scale is unspecified: 23:59:60 of UTC and 02:59:60 of
+            // GLONASST name the same inserted second.
+            [TimeScale::Utc, TimeScale::Glonasst]
+                .into_iter()
+                .find_map(|scale| {
+                    instant_from_calendar(scale, t.year, t.month, t.day, t.hour, t.minute, t.second)
+                        .ok()
+                })
+                .ok_or_else(|| PyValueError::new_err("invalid civil observation epoch"))?;
         }
         Ok(())
     }

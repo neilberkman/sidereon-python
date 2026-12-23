@@ -39,11 +39,14 @@ use sidereon_core::astro::time::civil::{
     second_of_day as core_second_of_day, split_julian_date as core_split_julian_date,
 };
 use sidereon_core::astro::time::scales::{
-    find_leap_seconds, julian_day_number, leap_second_table, timescale_offset_at_s,
-    timescale_offset_s, ut1_coverage, TimeOffsetError, TimeOffsetErrorCode,
+    find_leap_seconds, leap_second_table, timescale_offset_at_s, timescale_offset_s, ut1_coverage,
+    TimeOffsetError, TimeOffsetErrorCode,
 };
-use sidereon_core::astro::time::{GnssWeekTow, TimeScale, TimeScales};
-use sidereon_core::constants::{MICROSECONDS_PER_SECOND, SECONDS_PER_DAY};
+use sidereon_core::astro::time::{
+    instant_from_calendar, instant_to_rounded_unix_microseconds, GnssWeekTow, JulianDateSplit,
+    LeapSecondHandling, TimeRounding, TimeScale, TimeScales,
+};
+use sidereon_core::constants::SECONDS_PER_DAY;
 
 use crate::events::PyWgs84Geodetic;
 use crate::gil::PyErrExt;
@@ -319,15 +322,11 @@ pub struct PyJulianDate {
     pub(crate) fraction: f64,
 }
 
-impl PyJulianDate {
-    pub(crate) fn from_carried(whole: f64, fraction: f64) -> Self {
-        if !whole.is_finite() || !fraction.is_finite() || (-1.0..=1.0).contains(&fraction) {
-            return Self { whole, fraction };
-        }
-        let carry = fraction.trunc();
+impl From<JulianDateSplit> for PyJulianDate {
+    fn from(split: JulianDateSplit) -> Self {
         Self {
-            whole: whole + carry,
-            fraction: fraction - carry,
+            whole: split.jd_whole,
+            fraction: split.fraction,
         }
     }
 }
@@ -432,14 +431,33 @@ impl PyInstant {
                 "second must be finite and non-negative",
             ));
         }
-        let whole_second = second.trunc() as i32;
-        let microsecond = ((second.fract()) * MICROSECONDS_PER_SECOND).round() as i32;
-        let instant =
-            UtcInstant::from_utc(year, month, day, hour, minute, whole_second, microsecond)
-                .ok_or_else(|| PyValueError::new_err("UTC calendar field out of range"))?;
-        Ok(Self {
-            unix_micros: instant.unix_microseconds(),
+        let field = |value: i32| {
+            u8::try_from(value)
+                .map_err(|_| PyValueError::new_err("UTC calendar field out of range"))
+        };
+        let unix_micros = instant_from_calendar(
+            TimeScale::Utc,
+            year,
+            field(month)?,
+            field(day)?,
+            field(hour)?,
+            field(minute)?,
+            second,
+        )
+        .and_then(|instant| {
+            instant_to_rounded_unix_microseconds(
+                instant,
+                TimeRounding::Nearest,
+                LeapSecondHandling::Refuse,
+            )
         })
+        .map_err(|error| {
+            crate::time_convert::py_error_with_message(
+                error,
+                "UTC calendar field out of range".to_owned(),
+            )
+        })?;
+        Ok(Self { unix_micros })
     }
 
     /// Resolve the UTC instant using caller-supplied time tables.
@@ -449,27 +467,7 @@ impl PyInstant {
         tables: &crate::eop::PyTimeTables,
         validity: crate::PyValidityMode,
     ) -> PyResult<crate::eop::PyResolvedTimeScales> {
-        let seconds = self.unix_micros.div_euclid(1_000_000);
-        let micros = self.unix_micros.rem_euclid(1_000_000);
-        let (year, month, day) = sidereon_core::astro::time::civil::civil_from_julian_day_number(
-            2_440_588 + seconds.div_euclid(86_400),
-        );
-        if !(0..=9999).contains(&year) {
-            return Err(PyValueError::new_err(
-                "UTC calendar year is outside 0 through 9999",
-            ));
-        }
-        let second_of_day = seconds.rem_euclid(86_400);
-        tables.resolve(
-            PyTimeScale::UTC,
-            year as i32,
-            month as i32,
-            day as i32,
-            (second_of_day / 3600) as i32,
-            (second_of_day % 3600 / 60) as i32,
-            (second_of_day % 60) as f64 + micros as f64 / 1e6,
-            validity,
-        )
+        tables.resolve_utc_unix_microseconds(self.unix_micros, validity)
     }
 
     /// The unix-microsecond UTC stamp backing this instant.
@@ -520,25 +518,31 @@ impl PyInstant {
         Ok(self.time_scales()?.tdb_fraction)
     }
 
-    /// The two-part TT Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
+    /// The two-part TT Julian date, with the day fraction carried into `[0, 1)`.
     #[getter]
     fn tt_jd_split(&self) -> PyResult<PyJulianDate> {
-        let ts = self.time_scales()?;
-        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.tt_fraction))
+        self.time_scales()?
+            .tt_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
-    /// The two-part UT1 Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
+    /// The two-part UT1 Julian date, with the day fraction carried into `[0, 1)`.
     #[getter]
     fn ut1_jd_split(&self) -> PyResult<PyJulianDate> {
-        let ts = self.time_scales()?;
-        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.ut1_fraction))
+        self.time_scales()?
+            .ut1_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
-    /// The two-part TDB Julian date, carrying whole days when the fraction leaves `[-1, 1]`.
+    /// The two-part TDB Julian date, with the day fraction carried into `[0, 1)`.
     #[getter]
     fn tdb_jd_split(&self) -> PyResult<PyJulianDate> {
-        let ts = self.time_scales()?;
-        Ok(PyJulianDate::from_carried(ts.jd_whole, ts.tdb_fraction))
+        self.time_scales()?
+            .tdb_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
     /// Delta-T (TT minus UT1) in seconds at this instant.
@@ -797,14 +801,14 @@ impl PyUt1Coverage {
 
 /// TAI-UTC (cumulative leap seconds) in effect on a UTC calendar date.
 ///
-/// Composes the engine's `julian_day_number` and `find_leap_seconds`; the lookup
+/// Composes the engine's `split_julian_date` and `find_leap_seconds`; the lookup
 /// uses the date only (leap seconds change at a day boundary). Returns the value
 /// from the embedded IERS table, clamped at the table edges exactly as the
 /// engine's own time-scale path does.
 #[pyfunction]
 fn leap_seconds(year: i32, month: i32, day: i32) -> f64 {
     // jd at UTC midnight of the given date: matches TimeScales::from_utc's jd1.
-    let jd_utc_midnight = julian_day_number(year, month, day) as f64 - 0.5;
+    let (jd_utc_midnight, _) = core_split_julian_date(year, month, day, 0, 0, 0.0);
     find_leap_seconds(jd_utc_midnight)
 }
 
@@ -816,9 +820,12 @@ fn split_julian_date(
     hour: i32,
     minute: i32,
     second: f64,
-) -> PyJulianDate {
+) -> PyResult<PyJulianDate> {
     let (whole, fraction) = core_split_julian_date(year, month, day, hour, minute, second);
-    PyJulianDate::from_carried(whole, fraction)
+    if fraction.is_finite() && fraction.abs() > 1.0 {
+        return crate::time_convert::normalized_julian_date(whole, fraction);
+    }
+    Ok(PyJulianDate { whole, fraction })
 }
 
 #[pyfunction]

@@ -10,9 +10,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use serde::Deserialize;
 
-use sidereon_core::astro::time::civil::seconds_between_splits;
 use sidereon_core::astro::time::{Instant, InstantRepr};
-use sidereon_core::constants::J2000_JD;
 use sidereon_core::data::ArchiveCompression;
 use sidereon_core::ephemeris::{
     merge, AgreementMetric, CellProvenance, CellSelection, ClockOmission, ClockOmissionReason,
@@ -34,6 +32,7 @@ use crate::ephemeris::{
 use crate::gil::{detached, PyErrExt};
 use crate::marshal::option_py_or_default;
 use crate::rinex_clock::PyClockInstant;
+use crate::time_convert::split_epoch_j2000_seconds;
 use crate::PySp3;
 
 #[derive(Deserialize)]
@@ -730,7 +729,7 @@ impl PySp3MergeFlag {
 }
 
 fn epoch_seconds(epoch: &Instant) -> f64 {
-    instant_to_j2000_seconds(epoch).unwrap_or(f64::NAN)
+    split_epoch_j2000_seconds(*epoch).unwrap_or(f64::NAN)
 }
 
 /// One source's clock for a merged cell that the merge did not write, with
@@ -2699,7 +2698,7 @@ impl From<MergeFlag> for PySp3MergeFlag {
         let (jd_whole, jd_fraction) = instant_split(&value.epoch);
         Self {
             epoch: value.epoch,
-            epoch_j2000_seconds: instant_to_j2000_seconds(&value.epoch).unwrap_or(f64::NAN),
+            epoch_j2000_seconds: split_epoch_j2000_seconds(value.epoch).unwrap_or(f64::NAN),
             jd_whole,
             jd_fraction,
             satellite: value.satellite.to_string(),
@@ -2729,7 +2728,7 @@ impl From<EpochAgreement> for PySp3EpochAgreement {
     fn from(value: EpochAgreement) -> Self {
         let (jd_whole, jd_fraction) = instant_split(&value.epoch);
         Self {
-            epoch_j2000_seconds: instant_to_j2000_seconds(&value.epoch).unwrap_or(f64::NAN),
+            epoch_j2000_seconds: split_epoch_j2000_seconds(value.epoch).unwrap_or(f64::NAN),
             jd_whole,
             jd_fraction,
             satellites: value.satellites,
@@ -3000,18 +2999,6 @@ fn parse_system(value: &str) -> PyResult<GnssSystem> {
         other => Err(PyValueError::new_err(format!(
             "unknown GNSS system {other:?}; expected one of G, R, E, C, J, I, S"
         ))),
-    }
-}
-
-fn instant_to_j2000_seconds(epoch: &Instant) -> Option<f64> {
-    match epoch.repr {
-        InstantRepr::JulianDate(jd) => Some(seconds_between_splits(
-            jd.jd_whole,
-            jd.fraction,
-            J2000_JD,
-            0.0,
-        )),
-        InstantRepr::Nanos(_) => None,
     }
 }
 

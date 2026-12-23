@@ -74,6 +74,12 @@ from sidereon._sidereon import (
     CelestrakTleRecord,
 )
 from sidereon._sidereon import (
+    _julian_date_split_from_nanos as _core_julian_date_split_from_nanos,
+)
+from sidereon._sidereon import (
+    _sp3_epoch_second as _core_sp3_epoch_second,
+)
+from sidereon._sidereon import (
     data_allowed_hosts as _core_data_allowed_hosts,
 )
 from sidereon._sidereon import (
@@ -5033,14 +5039,7 @@ def _validate_agreement_policy(
 
 
 def _j2000_second_key(value: Mapping[str, object]) -> int:
-    day_seconds = (value["jd_whole"] - 2_451_545.0) * 86_400.0
-    within_day = value["jd_fraction"] * 86_400.0
-    nearest = round(within_day)
-    if value["jd_fraction"] == nearest / 86_400.0:
-        return int(day_seconds + nearest)
-    whole_second = _math.floor(within_day)
-    fractional_second = within_day - whole_second
-    return int(_math.floor(day_seconds + whole_second + fractional_second))
+    return _core_sp3_epoch_second(value["jd_whole"], value["jd_fraction"])
 
 
 def _validate_epoch_grid(
@@ -5344,7 +5343,6 @@ _MERGE_TIME_SCALES = {
     "GLONASST",
     "QZSST",
 }
-_NANOS_PER_DAY = 86_400_000_000_000
 _CONTINUITY_ROLES = {"held_out", "interpolation_node", "pair_end", "repeated_epoch"}
 _TRANSITION_REASONS = {
     "sole_availability",
@@ -5397,11 +5395,11 @@ def _merge_epoch_split(
         nanos = fields["nanos_since_j2000"]
         if type(nanos) is not int:
             raise ValueError(f"{description} nanoseconds must be an integer")
-        shifted = nanos + _NANOS_PER_DAY // 2
-        split = {
-            "jd_whole": 2_451_544.5 + float(shifted // _NANOS_PER_DAY),
-            "jd_fraction": (shifted % _NANOS_PER_DAY) / _NANOS_PER_DAY,
-        }
+        try:
+            jd_whole, jd_fraction = _core_julian_date_split_from_nanos(nanos)
+        except (OverflowError, ValueError):
+            raise ValueError(f"{description} nanoseconds are out of range") from None
+        split = {"jd_whole": jd_whole, "jd_fraction": jd_fraction}
     else:
         fields = _exact_fields(
             value, {"time_scale", "jd_whole", "jd_fraction"}, description

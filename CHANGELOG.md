@@ -2,6 +2,34 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Time conversions are those of the engine. Results change in these cases:
+  - `tropo_mapping_factors` and `tropo_slant_delay` refuse an epoch before 1960
+    with `ValueError`. They counted no leap seconds there.
+  - `ut1_jd_split`, `tt_jd_split` and `tdb_jd_split` have a fraction in
+    `[0, 1)`. A fraction below zero, at most `1e-5` with UT1 shortly after
+    midnight, was returned as it was. The time is the same.
+  - `ClockInstant.from_mjd_split` carries a negative fraction into the day
+    before, so the fraction is in `[0, 1)`. The time is the same.
+  - `Instant.from_utc` with a second such as `59.9999996`, which rounds to 60,
+    gives the next minute instead of raising `ValueError`.
+  - Seconds since J2000 of SP3 epochs are the nearest double of the time. They
+    can differ from earlier results in the last bit.
+  - `gps_seconds` of the epoch of a sample built from J2000 seconds with a
+    fraction, and the seconds of the GPS week in the NTRIP client, are the
+    nearest double too. The NTRIP client refuses a reference time before 1980.
+  - `broadcast_comparison` and `broadcast_comparison_window` keep the epoch in
+    two parts. One double held it before, to about 18 microseconds, in which a
+    satellite moves some centimetres along its track.
+
+### Fixed
+
+- Seconds since J2000 of an epoch stored with second 60 were one second early.
+  They are those of the following second.
+
 ## [4.7.0] - 2026-12-22
 
 ### Added
