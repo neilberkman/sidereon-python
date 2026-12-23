@@ -29,6 +29,11 @@ All notable changes to the Sidereon Python interface are documented here.
 
 - Seconds since J2000 of an epoch stored with second 60 were one second early.
   They are those of the following second.
+- `OrbitParameterFitOptions(integrator_options=IntegratorOptions(...))` changes
+  only the options that are given. Every option that was not given replaced the
+  fit's own default by that of `IntegratorOptions`: `max_step`, 300 s in a fit,
+  became 3600 s when only `abs_tol` was stated. An empty
+  `IntegratorOptions()` now gives the result of a fit without it.
 
 ## [4.7.0] - 2026-12-22
 

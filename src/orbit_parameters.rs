@@ -840,7 +840,7 @@ impl PyOrbitParameterFitOptions {
             inner.integrator = integrator.into();
         }
         if let Some(options) = integrator_options {
-            inner.integrator_options = options.0;
+            inner.integrator_options = options.over(inner.integrator_options);
         }
         let propagation_context = propagation_context.cloned().unwrap_or_default();
         inner.propagation_context = propagation_context.inner.clone();
@@ -916,7 +916,7 @@ impl PyOrbitParameterFitOptions {
     /// Numerical integrator controls. The method defaults to None.
     #[getter]
     fn integrator_options(&self) -> PyIntegratorOptions {
-        PyIntegratorOptions(self.inner.integrator_options)
+        self.inner.integrator_options.into()
     }
 
     /// Context used for force evaluation.

@@ -1783,7 +1783,10 @@ def test_orbit_parameter_fit_integrator_selection(
         force_model=s.ForceModelKind.two_body(),
         estimator=estimator,
         integrator=integrator,
-        integrator_options=s.IntegratorOptions(method=method),
+        # The general integrator controls, stated because a fit has its own.
+        integrator_options=s.IntegratorOptions(
+            method=method, abs_tol=1.0e-9, min_step=1.0e-6, max_step=3600.0
+        ),
     )
     formal = s.fit_inertial_orbit_parameters_with_formal_covariance(
         inertial_fit_samples, "G01", None, options
@@ -2129,3 +2132,20 @@ def test_orbit_parameter_formal_fits_and_reduced_orbit_gcrs(
         "field": "epoch",
         "reason": "invalid calendar epoch",
     }
+
+
+def test_empty_integrator_options_keep_the_defaults_of_a_fit(inertial_fit_samples):
+    fits = [
+        s.fit_inertial_orbit_parameters(
+            inertial_fit_samples,
+            "G01",
+            None,
+            s.OrbitParameterFitOptions(
+                force_model=s.ForceModelKind.two_body(), integrator_options=options
+            ),
+        )
+        for options in (None, s.IntegratorOptions())
+    ]
+    for name in ("position_km", "velocity_km_s"):
+        given, omitted = (getattr(fit.initial_state, name) for fit in fits)
+        assert given.tobytes() == omitted.tobytes()

@@ -26135,6 +26135,12 @@ def inertial_velocity_from_earth_fixed(
 ) -> list[float]: ...
 
 class IntegratorOptions:
+    """Step and error controls for numerical integration.
+
+    An option that is not given keeps the default of the calculation the options
+    are used in: an orbit parameter fit has its own. The attributes show the
+    general integrator defaults for it."""
+
     def __init__(
         self,
         abs_tol: float | None = None,
