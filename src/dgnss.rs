@@ -184,7 +184,8 @@ impl PyDgnssSolution {
 /// DGNSS solves the corrected rover pseudoranges, without an ionosphere or
 /// troposphere correction. Returns a `DgnssSolution`. Raises `ValueError` on
 /// malformed input or on a config that switches on one of these corrections, and
-/// `SolveError` if the corrected solve fails.
+/// `SolveError` if the corrected solve fails. The `inputs` of an assembled RINEX or
+/// RTCM epoch are accepted whatever their corrections.
 #[pyfunction]
 fn dgnss_solve(
     py: Python<'_>,
@@ -194,7 +195,7 @@ fn dgnss_solve(
     rover_observations: Vec<(String, f64)>,
     config: &PySppConfig,
 ) -> PyResult<PyDgnssSolution> {
-    let corrections = config.corrections();
+    let corrections = config.requested_corrections();
     for (switch, on) in [
         ("ionosphere", corrections.ionosphere),
         ("troposphere", corrections.troposphere),

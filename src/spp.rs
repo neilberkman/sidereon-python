@@ -588,6 +588,8 @@ pub struct PySppConfig {
     inputs: SolveInputs,
     receive_epoch: Option<ExactEpoch>,
     stated: StatedModels,
+    /// Built by an observation assembly, not by the caller.
+    assembled: bool,
     with_geodetic: bool,
 }
 
@@ -721,6 +723,7 @@ impl PySppConfig {
             inputs,
             receive_epoch: None,
             stated,
+            assembled: false,
             with_geodetic,
         })
     }
@@ -838,8 +841,14 @@ impl PySppConfig {
         self.with_geodetic
     }
 
-    pub(crate) fn corrections(&self) -> Corrections {
-        self.inputs.corrections
+    /// The corrections the caller switched on in this config, none for one that
+    /// an observation assembly built.
+    pub(crate) fn requested_corrections(&self) -> Corrections {
+        if self.assembled {
+            Corrections::NONE
+        } else {
+            self.inputs.corrections
+        }
     }
 
     pub(crate) fn ionosphere_switch(&self) -> IonosphereSwitch {
@@ -1151,6 +1160,7 @@ impl PyRinexSppEpochInputs {
             inputs,
             receive_epoch,
             stated: self.stated,
+            assembled: true,
             with_geodetic: true,
         }
     }
@@ -2064,6 +2074,7 @@ impl PyRtcmSppEpochInputs {
             inputs: self.0.inputs.clone(),
             receive_epoch: None,
             stated: self.1,
+            assembled: true,
             with_geodetic: true,
         }
     }

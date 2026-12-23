@@ -106,7 +106,8 @@ All notable changes to the Sidereon Python interface are documented here.
     with `enable_carrier_rtk=False`;
   - a `reference_satellite` that is not in the `reference_per_system` beside it;
   - `direction_of_energy` of `lambert_battin` without revolutions;
-  - an ionosphere or troposphere correction in the config of `dgnss_solve`.
+  - an ionosphere or troposphere correction in the config of `dgnss_solve`. The
+    `inputs` of an assembled RINEX or RTCM epoch are accepted as before.
 - The data and the model of a correction raise `ValueError` when nothing states
   whether the correction is on. It is off then, and they had no effect. State the
   switch: `True` applies them, `False` keeps them unused. The cases are:

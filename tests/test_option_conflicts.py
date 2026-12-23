@@ -200,6 +200,76 @@ def test_a_nequick_g_arithmetic_needs_a_stated_ionosphere_switch():
         s.solve_spp_batch(sp3, mixed, **fast)
 
 
+SWITCHES = [(i, t) for i in (None, False, True) for t in (None, False, True)]
+
+
+@pytest.mark.parametrize("switches", ["default", *SWITCHES])
+def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
+    nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
+    sp3 = s.load_sp3(
+        _core_fixture("sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+    )
+    obs = s.load_rinex_obs(
+        _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
+    )
+    options, static = {}, s.StaticSolveOptions()
+    if switches != "default":
+        ionosphere, troposphere = switches
+        options["corrections"] = s.SppCorrections(ionosphere, troposphere)
+        if ionosphere is not None:
+            options["galileo_ionosphere"] = s.GalileoIonosphereModel.NEQUICK_G
+        if troposphere is not None:
+            options["met"] = s.SppSurfaceMet(900.0, 300.0, 0.1)
+            options["troposphere_model"] = NIELL
+            static = s.StaticSolveOptions(troposphere_model=NIELL)
+
+    def assemble(**kept):
+        assembly = s.RinexSppOptions(obs, **options, **kept)
+        return s.spp_inputs_from_rinex_obs(nav, obs, assembly)[0]
+
+    seen = assemble().satellites
+    satellites = [
+        satellite
+        for system in "GE"
+        for satellite in [name for name in seen if name[0] == system][:6]
+    ]
+    config = assemble(satellites=satellites).inputs
+    codes = {row.satellite_id: row.pseudorange_m for row in config.observations}
+    epoch = s.ExactEpoch.from_j2000_seconds(config.t_rx_j2000_s)
+    for solve in (
+        lambda: s.solve_spp(sp3, config),
+        lambda: s.solve_spp_exact(sp3, config, epoch),
+        lambda: s.solve_spp_batch(sp3, [config]),
+        lambda: s.solve_spp_batch_exact(sp3, [config], [epoch]),
+        lambda: s.solve_with_placement_pseudoranges(
+            sp3, config, s.SppPlacementOptions(codes)
+        ),
+        lambda: s.solve_broadcast(nav, config),
+        lambda: s.solve_with_fallback([sp3], nav, config),
+        lambda: s.solve_spp_with_doppler_velocity(sp3, config, []),
+        lambda: s.qc_fde(sp3, config),
+        lambda: s.qc_fde_broadcast(nav, config),
+        lambda: s.fde_broadcast(nav, config),
+        lambda: s.solve_spp_robust_fde(sp3, config, s.SppRobustConfig()),
+        lambda: s.solve_static(nav, [s.StaticEpoch(config)], static),
+        lambda: s.dgnss_solve(
+            sp3, config.initial_guess[:3], [*codes.items()], [*codes.items()], config
+        ),
+    ):
+        assert solve()
+
+
+def test_the_carrier_to_noise_scale_reaches_entries_in_the_elevation_model():
+    entries = [s.WeightEntry("G01", 30.0, 40.0), s.WeightEntry("G02", 30.0)]
+    options = s.PseudorangeVarianceOptions(cn0_scale_m2=2500.0)
+    _, scaled = s.sigmas(entries, options)
+    _, default = s.sigmas(entries)
+    np.testing.assert_allclose(scaled, [0.8367, 0.6708], atol=1e-4)
+    np.testing.assert_allclose(default, [0.6709, 0.6708], atol=1e-4)
+    _, weights = s.weight_vector(entries, options)
+    np.testing.assert_allclose(weights, 1.0 / scaled**2)
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [("pressure_hpa", 900.0), ("temperature_k", 300.0), ("relative_humidity", 0.1)],
