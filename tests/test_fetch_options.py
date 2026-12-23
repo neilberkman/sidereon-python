@@ -435,6 +435,21 @@ def test_a_request_finds_the_entry_of_another_version_statement(
         assert found.provenance.resolved_identity == stated
 
 
+def test_the_engine_decides_whether_a_cached_entry_serves(tmp_path, monkeypatch):
+    unstated, stated = _open_and_stated(SP3, "SP3-d")
+    _get(stated, tmp_path, _stub(SP3, sp3_for, "SP3-d"))
+    asked = []
+
+    def refuse(*identities):
+        asked.append(identities)
+        return False
+
+    monkeypatch.setattr(distribution, "_core_product_served_by_cached", refuse)
+    with pytest.raises(data.OfflineCacheMiss):
+        _get(unstated, tmp_path, offline=True)
+    assert len(asked) == 1
+
+
 def test_a_damaged_entry_of_another_version_statement_is_passed_over(tmp_path):
     unstated, stated = _open_and_stated(SP3, "SP3-d")
     first = _get(stated, tmp_path, _stub(SP3, sp3_for, "SP3-d"))
@@ -584,6 +599,105 @@ def test_ionex_and_single_fetch_take_a_source_list(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="only with distributors"):
         data.fetch(SP3, cache_dir=str(tmp_path), earthdata_auth=auth)
+
+
+def test_a_login_without_a_source_list_is_refused(tmp_path):
+    archive = Archive({})
+    auth = distribution.EarthdataAuth.bearer("token-secret")
+    with archive.client() as client:
+        options = {
+            "cache_dir": str(tmp_path),
+            "earthdata_auth": auth,
+            "http_client": client,
+        }
+        for fetch in (
+            lambda: data.fetch_ionex("cod_prd1", IONEX.date, **options),
+            lambda: data.fetch_merged_sp3(SP3.date, ["cod"], **options),
+            lambda: data.fetch_merged_sp3(
+                SP3.date, ["cod"], on_center_error="record", **options
+            ),
+            lambda: data.fetch_merged_sp3_file(
+                SP3.date, ["cod"], str(tmp_path / "out.sp3"), **options
+            ),
+        ):
+            with pytest.raises(ValueError, match="only with distributors"):
+                fetch()
+    assert archive.requests == []
+
+
+def test_a_source_list_keeps_the_other_options_of_a_fetch(tmp_path, monkeypatch):
+    archive = Archive({_cddis(SP3): _packed(SP3)})
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        distribution.httpx,
+        "Client",
+        lambda **options: real_client(
+            transport=httpx.MockTransport(archive), **options
+        ),
+    )
+    waited = []
+    monkeypatch.setattr(distribution.time, "sleep", waited.append)
+
+    def fetch(folder, **options):
+        return data.fetch(
+            SP3, cache_dir=str(tmp_path / folder), distributors=[CDDIS], **options
+        )
+
+    with pytest.raises(distribution.ProductValidationFailure, match="checksum"):
+        fetch("a", sha256="0" * 64)
+    packed, product = len(_packed(SP3)), len(sp3_for(SP3))
+    assert packed < product
+    limit = pytest.raises(distribution.ProductValidationFailure, match="byte limit")
+    with limit:
+        fetch("b", max_compressed_bytes=packed - 1)
+    with limit:
+        fetch("c", max_decompressed_bytes=product - 1)
+    fetch("d", max_compressed_bytes=packed, max_decompressed_bytes=product)
+    archive.answers[_cddis(SP3)] = 503
+    archive.requests.clear()
+    waited.clear()
+    with pytest.raises(distribution.HttpStatusFailure):
+        fetch("e", retries=4, backoff_s=0.25)
+    assert len(archive.requests) == 4
+    assert waited == [0.25, 0.5, 1.0]
+
+
+def test_a_catalog_product_with_another_address_is_refused(tmp_path):
+    (product, *_) = data._sp3_products_for_issue("esa_ult", DAY, "1200", None)
+    assert product.url is not None
+    archive = Archive({product.archive_url(): _packed(product)})
+    other = dataclasses.replace(product, url=product.url + ".other")
+    with archive.client() as client:
+        for sources in (None, [DIRECT], BOTH):
+            with pytest.raises(distribution.ProductValidationFailure):
+                distribution._acquire_catalog_product(
+                    other, distributors=sources, cache_dir=tmp_path, http_client=client
+                )
+        assert archive.requests == []
+        distribution._acquire_catalog_product(
+            product, distributors=[DIRECT], cache_dir=tmp_path, http_client=client
+        )
+    assert archive.urls == [product.url]
+
+
+@pytest.mark.parametrize(("redirects", "accepted"), [(8, True), (9, False)])
+def test_a_plain_fetch_follows_eight_redirects(
+    tmp_path, monkeypatch, redirects, accepted
+):
+    start = SP3.archive_url()
+    base = start.rsplit("/", 1)[0]
+    hops = [start] + [f"{base}/{n}" for n in range(1, redirects + 1)]
+    answers = {here: _redirect(after) for here, after in itertools.pairwise(hops)}
+    archive = Archive({**answers, hops[-1]: _packed(SP3)})
+    with archive.client() as client:
+        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        if accepted:
+            path = data.fetch(SP3, cache_dir=str(tmp_path))
+            assert Path(path).read_bytes() == sp3_for(SP3)
+        else:
+            with pytest.raises(data.RedirectNotAllowed):
+                data.fetch(SP3, cache_dir=str(tmp_path))
+    assert archive.urls == hops[:9]
 
 
 @pytest.mark.parametrize(
@@ -755,11 +869,13 @@ def test_a_center_without_separate_issues_is_fetched_as_usual(tmp_path):
 
 
 def test_no_common_issue(tmp_path):
-    archive = _issues(esa_ult=[(DAY, "0600")])
+    archive = _issues(esa_ult=[(DAY, "1200"), (DAY, "0600")])
     with pytest.raises(data.NoCommonIssue) as caught:
         _merge(archive, tmp_path, NOON, ["esa_ult", "igs_ult"], common_issue="all")
     assert isinstance(caught.value, data.NoProducts)
-    assert "igs_ult" in [item.center for item in caught.value.reasons]
+    (absent,) = [r for r in caught.value.reasons if r.center == "igs_ult"]
+    # The newest issue that was asked for, not the last.
+    assert "20261761200" in absent.filename
     for number in (3, 99):
         with pytest.raises(data.UnsupportedProduct, match="number of centers"):
             _merge(archive, tmp_path, NOON, ["esa_ult", "igs_ult"], common_issue=number)
@@ -788,6 +904,53 @@ def test_a_failed_center_leaves_the_search_for_a_common_issue(tmp_path):
         "http_status",
         500,
     )
+
+
+def test_a_center_that_failed_at_a_newer_issue_keeps_its_record(tmp_path):
+    archive = _issues(esa_ult=[(DAY, "1200"), (DAY, "0600")], igs_ult=[(DAY, "0600")])
+    for product in data._sp3_products_for_issue("gfz_ult", DAY, "1200", None):
+        archive.answers[product.archive_url()] = 500
+    _, report = _merge(
+        archive, tmp_path, NOON, ULTRA, common_issue="all", on_center_error="record"
+    )
+    assert _served(report) == [("esa_ult", DAY, "0600"), ("igs_ult", DAY, "0600")]
+    (failed,) = report.absent
+    assert (failed.center, failed.reason, failed.http_status, failed.failed) == (
+        "gfz_ult",
+        "http_status",
+        500,
+        True,
+    )
+    assert "20261761200" in failed.filename
+
+
+def test_the_target_of_a_common_issue_is_read_in_its_time_zone(tmp_path):
+    times = [(DAY, "1200"), (DAY, "1800")]
+    archive = _issues(esa_ult=times, igs_ult=times)
+    zone = dt.timezone(dt.timedelta(hours=2))
+    for hour, issue in ((19, "1200"), (20, "1800")):
+        _, report = _merge(
+            archive,
+            tmp_path / issue,
+            dt.datetime(2026, 6, 25, hour, 30, tzinfo=zone),
+            ["esa_ult", "igs_ult"],
+            common_issue="all",
+        )
+        assert {item[2] for item in _served(report)} == {issue}
+
+
+def test_an_offline_miss_has_no_http_status(tmp_path, monkeypatch):
+    miss = data.OfflineCacheMiss("not cached")
+    miss.status = 404
+
+    def acquire(product, **options):
+        raise miss
+
+    monkeypatch.setattr(distribution, "_acquire_catalog_product", acquire)
+    with pytest.raises(data.NoProducts) as caught:
+        data.fetch_merged_sp3(DAY, ["cod"], cache_dir=str(tmp_path), offline=True)
+    (absent,) = caught.value.reasons
+    assert (absent.reason, absent.http_status) == ("offline_cache_miss", None)
 
 
 def test_the_file_function_takes_the_same_options(tmp_path):

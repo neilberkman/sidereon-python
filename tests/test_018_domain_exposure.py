@@ -833,6 +833,47 @@ def test_tight_joint_gate_with_precise_samples(kind, innovation, accepted):
         np.testing.assert_array_equal(filt.tight_clock_state().covariance, before_clock)
 
 
+def _tight_filter(**options):
+    config = sidereon.TightCouplingConfig(
+        light_time=False,
+        initial_clock_bias_variance_m2=2.0,
+        initial_clock_drift_variance_m2_s2=3.0,
+        **options,
+    )
+    state = sidereon.InsFilterState.from_diagonal(
+        # Off the x axis, where the Sagnac range term is not zero.
+        sidereon.NavState(0.0, [6_378_137.0, 10_000.0, 0.0], [0.0] * 3),
+        sidereon.ErrorStateLayout.FIFTEEN,
+        [1.0] * 15,
+    )
+    return config, sidereon.InertialFilter.with_config(
+        state,
+        sidereon.InertialFilterConfig(sidereon.ImuSpec.mems(), tight=config),
+    )
+
+
+def test_tight_coupling_applies_the_sagnac_choice():
+    corrections = []
+    for sagnac in (True, False):
+        config, filt = _tight_filter(sagnac=sagnac)
+        assert (config.sagnac, config.light_time) == (sagnac, False)
+        update = filt.update_tight(_tight_source(), _tight_epoch(1.0, 2.0))
+        corrections.append(np.array(update.ekf.dx))
+    assert not np.array_equal(*corrections)
+
+
+def test_tight_coupling_applies_the_random_walk_of_the_clock_drift():
+    def drift_variance(walk):
+        config, filt = _tight_filter(clock_drift_random_walk_m2_s3=walk)
+        assert config.clock_drift_random_walk_m2_s3 == walk
+        filt.update_tight(_tight_source(), _tight_epoch(1.0, 2.0))
+        filt.propagate(sidereon.ImuSample.rate(1.0, [0.0] * 3, [0.0] * 3))
+        return filt.tight_clock_state().covariance[1, 1]
+
+    # One second of propagation adds the walk times one second.
+    assert drift_variance(5.0) - drift_variance(0.0) == pytest.approx(5.0, abs=1e-12)
+
+
 def test_rejected_loose_update_preserves_tight_cross_covariance():
     config = sidereon.InertialFilterConfig(
         sidereon.ImuSpec.mems(),

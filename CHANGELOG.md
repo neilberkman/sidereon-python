@@ -26,8 +26,9 @@ All notable changes to the Sidereon Python interface are documented here.
   - `tropo_mapping_factors` and `tropo_slant_delay` refuse an epoch before 1960
     with `ValueError`. They counted no leap seconds there.
   - `ut1_jd_split`, `tt_jd_split` and `tdb_jd_split` have a fraction in
-    `[0, 1)`. A fraction below zero, at most `1e-5` with UT1 shortly after
-    midnight, was returned as it was. The time is the same.
+    `[0, 1)`. A fraction below zero was returned as it was. It occurred shortly
+    after noon UTC, where the Julian day begins, when UT1 was behind UTC. The
+    time is the same.
   - `ClockInstant.from_mjd_split` carries a negative fraction into the day
     before, so the fraction is in `[0, 1)`. The time is the same.
   - `Instant.from_utc` with a second such as `59.9999996`, which rounds to 60,
@@ -84,7 +85,16 @@ All notable changes to the Sidereon Python interface are documented here.
   `ValueError` for a threshold that is not finite. They returned `False` and 0.
 - `solve_static` raises `ValueError` when the config of an epoch states a
   `robust`, `qzss_clock` or `troposphere_model` that `StaticSolveOptions` does
-  not have. It left them out.
+  not have, also when the stated value is the default. It left them out.
+- `data.fetch_ionex`, `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file`
+  raise `ValueError` for `earthdata_auth` without `distributors`, as
+  `data.fetch` does. They asked the direct archive without the login.
+- Two `IntegratorOptions` are equal when their attributes are equal and an orbit
+  parameter fit uses the same values for both. `IntegratorOptions()` and one that
+  states a general default were equal, though a fit uses its own default for the
+  first.
+- `Instant.time_scales_with_tables` raises `CoverageError`, a `ValueError`, for an
+  instant outside the years 0 to 9999. It raised a plain `ValueError`.
 
 ### Fixed
 

@@ -1839,6 +1839,13 @@ def test_a_stated_integrator_option_changes_only_itself_in_a_fit(name, value):
     assert again.integrator_options == options.integrator_options
 
 
+def test_integrator_options_that_state_a_default_are_not_the_unstated_ones():
+    assert s.IntegratorOptions() == s.IntegratorOptions()
+    assert s.IntegratorOptions(max_step=3600.0) == s.IntegratorOptions(max_step=3600.0)
+    assert s.IntegratorOptions().max_step == 3600.0
+    assert s.IntegratorOptions() != s.IntegratorOptions(max_step=3600.0)
+
+
 def test_general_integrator_options_are_the_attributes_without_a_fit():
     options = s.IntegratorOptions(rel_tol=1.0e-13)
     assert options.min_step == 1.0e-6

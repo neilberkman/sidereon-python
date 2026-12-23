@@ -6132,8 +6132,8 @@ class RinexSppEpochSolution:
 class StaticEpoch:
     """One receive epoch for a multi-epoch static positioning solve.
 
-    ``solve_static`` refuses a config whose ``robust``, ``qzss_clock`` or
-    ``troposphere_model`` is not the default and not that of the options.
+    ``solve_static`` refuses a config that states a ``robust``, ``qzss_clock`` or
+    ``troposphere_model`` other than that of the options, also a stated default.
     """
 
     def __init__(
@@ -26148,8 +26148,10 @@ class IntegratorOptions:
 
     An option that is not given keeps the default of the calculation the options
     are used in: an orbit parameter fit has its own. The attributes show the
-    general integrator defaults for it. ``dense_output`` does not select a
-    method: a dense interpolant comes from ``DORMAND_PRINCE_54`` only."""
+    general integrator defaults for it. Two objects are equal when their
+    attributes are equal and a fit uses the same values for both.
+    ``dense_output`` does not select a method: a dense interpolant comes from
+    ``DORMAND_PRINCE_54`` only."""
 
     def __init__(
         self,

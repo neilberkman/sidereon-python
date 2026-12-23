@@ -393,3 +393,60 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
             conjunction.sigma_x_km,
             conjunction.sigma_z_km,
         ] == fixed_collision
+
+
+@pytest.mark.parametrize("function", ["find", "screen"])
+def test_tca_covariance_transport_applies_the_largest_step(function):
+    sl1, sl2 = _secondary()
+    covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
+
+    def sigma(**options):
+        if function == "find":
+            conjunction = sidereon.find_tca_conjunctions_with_propagated_covariance(
+                PRIMARY_L1,
+                PRIMARY_L2,
+                sl1,
+                sl2,
+                covariance0,
+                covariance0,
+                WINDOW_START,
+                WINDOW_END,
+                hard_body_radius_km=0.02,
+                **options,
+            )[0]
+        else:
+            conjunction = sidereon.screen_tca_conjunctions_with_propagated_covariance(
+                PRIMARY_L1,
+                PRIMARY_L2,
+                covariance0,
+                [(sl1, sl2, covariance0)],
+                WINDOW_START,
+                WINDOW_END,
+                miss_distance_threshold_km=3000.0,
+                hard_body_radius_km=0.02,
+                **options,
+            )[0].conjunction
+        return conjunction.sigma_x_km
+
+    short, long = sigma(max_step_s=60.0), sigma()
+    assert short != long
+    assert short == pytest.approx(long, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("argument", "named"),
+    [("primary_covariance_km2", "object1"), ("secondary_covariance_km2", "object2")],
+)
+def test_tca_collision_covariances_belong_to_their_objects(argument, named):
+    sl1, sl2 = _secondary()
+    with pytest.raises(sidereon.SolveError, match=rf"{named}\.covariance_km2"):
+        sidereon.find_tca_conjunctions(
+            PRIMARY_L1,
+            PRIMARY_L2,
+            sl1,
+            sl2,
+            WINDOW_START,
+            WINDOW_END,
+            hard_body_radius_km=0.02,
+            **{argument: np.diag([-1.0, 2.0, 3.0])},
+        )

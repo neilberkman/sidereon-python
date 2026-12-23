@@ -255,3 +255,12 @@ def test_omm_from_tle_refuses_invalid_epoch_with_detail():
         sidereon.Omm.from_tle(sidereon.TleElements(**fields))
     assert exc.value.detail["kind"] == "invalid_field"
     assert exc.value.detail["field"] == "epoch_day_of_year"
+
+
+def test_fit_tle_applies_each_tolerance_to_its_own_test():
+    def evaluations(**tolerances):
+        fit = sidereon.fit_tle(_samples(), fit_bstar=False, **tolerances)
+        return fit.stats.nfev
+
+    # The steps of this fit get small before its cost stops falling.
+    assert evaluations(xtol=1e-2, ftol=1e-15) < evaluations(xtol=1e-15, ftol=1e-2)

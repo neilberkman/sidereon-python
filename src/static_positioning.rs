@@ -26,7 +26,7 @@ use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
     rejected_rows, rejected_rows_with_details, PyQzssClock, PySppConfig, PySppRobustConfig,
-    PyTroposphereModel,
+    PyTroposphereModel, StatedModels,
 };
 use crate::{np_array, PySp3};
 
@@ -135,20 +135,19 @@ pub struct PyStaticEpoch {
     inner: StaticEpoch,
     /// The options the config states for its own solve.
     config: StaticSolveOptions,
+    stated: StatedModels,
 }
 
 impl PyStaticEpoch {
-    /// The setting of the config that a solve with `options` would leave out.
+    /// The setting the config states that a solve with `options` would leave out.
     fn unused_setting(&self, options: &StaticSolveOptions) -> Option<&'static str> {
-        let default = StaticSolveOptions::default();
-        let stated = &self.config;
-        if stated.robust != default.robust && stated.robust != options.robust {
+        let config = &self.config;
+        if config.robust.is_some() && config.robust != options.robust {
             Some("robust")
-        } else if stated.qzss_clock != default.qzss_clock && stated.qzss_clock != options.qzss_clock
-        {
+        } else if self.stated.qzss_clock && config.qzss_clock != options.qzss_clock {
             Some("qzss_clock")
-        } else if stated.troposphere_model != default.troposphere_model
-            && stated.troposphere_model != options.troposphere_model
+        } else if self.stated.troposphere_model
+            && config.troposphere_model != options.troposphere_model
         {
             Some("troposphere_model")
         } else {
@@ -168,16 +167,22 @@ impl PyStaticEpoch {
     /// The observations, the times, the initial clock and the measurement model
     /// are taken from the config. All epochs share one position and one set of
     /// `StaticSolveOptions`, so the initial position and `with_geodetic` are read
-    /// there. `solve_static` refuses a config whose `robust`, `qzss_clock` or
-    /// `troposphere_model` is not the default and not the one of the options.
+    /// there. `solve_static` refuses a config that states a `robust`, `qzss_clock`
+    /// or `troposphere_model` other than the one of the options, also when the
+    /// stated value is the default.
     #[new]
     #[pyo3(signature = (config, weights=None))]
     fn new(config: &PySppConfig, weights: Option<Vec<f64>>) -> Self {
+        let stated = config.stated_models();
         let inputs = config.to_inputs();
         let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
         let mut inner = StaticEpoch::from_solve_inputs(inputs);
         inner.weights = weights;
-        Self { inner, config }
+        Self {
+            inner,
+            config,
+            stated,
+        }
     }
 
     /// Number of pseudorange measurements in the epoch.

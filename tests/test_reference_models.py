@@ -415,6 +415,50 @@ def test_rtcm_msm_keeps_receivers_separate():
     assert calls == [(s.GnssSystem.GALILEO, 345600000)] * 2
 
 
+@pytest.mark.parametrize(
+    ("field", "stated", "of_options"),
+    [
+        ("qzss_clock", s.QzssClock.GPS, s.QzssClock.SEPARATE),
+        (
+            "troposphere_model",
+            s.TroposphereModel.RTKLIB,
+            s.TroposphereModel.SAASTAMOINEN_NIELL,
+        ),
+    ],
+)
+def test_assembled_inputs_keep_the_models_that_were_stated(field, stated, of_options):
+    nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
+    obs = s.load_rinex_obs(
+        Path(FIXTURES) / "obs/ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
+    )
+    label = (646315200.0, s.ObsEpochTime(2020, 6, 25))
+
+    def configs(**models):
+        options = s.RinexSppOptions(obs, **models)
+        # A copy with another model keeps what was stated.
+        copy = options.with_galileo_ionosphere(s.GalileoIonosphereModel.NEQUICK_G)
+        yield s.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
+        yield s.spp_inputs_from_rinex_obs(nav, obs, copy)[0].inputs
+        options = s.RinexSppOptions(
+            signal_policy=s.SignalPolicy.default_for(3.05), **models
+        )
+        (row,) = s.spp_inputs_from_rtcm_msm(
+            nav, [_galileo_msm(1, 5)], options, lambda *_: label
+        )
+        yield row.inputs
+
+    def refused(config):
+        options = s.StaticSolveOptions(**{field: of_options})
+        try:
+            s.solve_static(nav, [s.StaticEpoch(config)], options)
+        except (ValueError, s.SolveError) as error:
+            return f"epoch 0: the config states {field}" in str(error)
+        return False
+
+    assert [refused(config) for config in configs(**{field: stated})] == [True] * 3
+    assert [refused(config) for config in configs()] == [False] * 3
+
+
 def test_rtcm_msm_uses_seconds_before_midnight():
     nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     options = s.RinexSppOptions(signal_policy=s.SignalPolicy.default_for(3.05))

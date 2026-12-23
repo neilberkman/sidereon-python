@@ -329,3 +329,25 @@ def test_015_sbas_empty_geometry_preserves_typed_error_detail():
         "kind": "insufficient_geometry",
         "message": "insufficient SBAS protection-level geometry",
     }
+
+
+def test_step_detection_applies_the_window():
+    # Monthly positions with one step of 0.1 m after three years.
+    samples = [
+        sidereon.PositionSample(
+            month / 12.0, np.array([0.1 if month >= 36 else 0.0, 0.0, 0.0])
+        )
+        for month in range(73)
+    ]
+    series = sidereon.PositionSeries.enu(samples)
+
+    def counts(window_years):
+        options = sidereon.StepDetectionOptions(
+            window_years=window_years, min_samples_each_side=2
+        )
+        steps = sidereon.detect_steps(series, options)
+        return {(step.before_count, step.after_count) for step in steps}
+
+    # The epoch itself counts to the side after it.
+    assert counts(0.3) == {(3, 4)}
+    assert counts(0.55) == {(6, 7)}
