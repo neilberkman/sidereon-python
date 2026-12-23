@@ -55,7 +55,7 @@ import os as _os
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Iterable, Iterator, Mapping, Optional, Sequence, Union
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 import platformdirs
@@ -74,7 +74,16 @@ from sidereon._sidereon import (
     CelestrakTleRecord,
 )
 from sidereon._sidereon import (
+    _center_absence_is_failure as _core_center_absence_is_failure,
+)
+from sidereon._sidereon import (
+    _CommonIssuePlan as _CoreCommonIssuePlan,
+)
+from sidereon._sidereon import (
     _julian_date_split_from_nanos as _core_julian_date_split_from_nanos,
+)
+from sidereon._sidereon import (
+    _resolve_product_redirect as _core_resolve_product_redirect,
 )
 from sidereon._sidereon import (
     _sp3_epoch_second as _core_sp3_epoch_second,
@@ -251,7 +260,9 @@ from sidereon._sidereon import (
 if TYPE_CHECKING:
     from sidereon.distribution import (
         AcquisitionProvenance,
+        Distribution,
         DistributionSource,
+        EarthdataAuth,
         ProductIdentity,
         SourceFailure,
     )
@@ -274,6 +285,7 @@ __all__ = [
     "CacheNotWritable",
     "IncompatibleSources",
     "NoProducts",
+    "NoCommonIssue",
     "NoCoverage",
     "Product",
     "ArtifactIdentity",
@@ -405,6 +417,8 @@ __all__ = [
     "request",
     "cddis_url",
     "validate_exact_product_set",
+    "cache_layout_root",
+    "cache_path",
     "acquire",
 ]
 
@@ -736,6 +750,14 @@ class NoProducts(DataError):
         super().__init__(f"no SP3 products available ({detail})")
 
 
+class NoCommonIssue(NoProducts):
+    """No ultra-rapid issue is available from enough of the centers.
+
+    ``reasons`` names the centers without the newest issue they were asked for,
+    and the centers that failed.
+    """
+
+
 class NoCoverage(DataError):
     """The terrain archive has no tile for a valid ocean/no-data cell."""
 
@@ -753,10 +775,6 @@ _DEFAULT_MAX_COMPRESSED_BYTES = 64 * 1024 * 1024
 _DEFAULT_TIMEOUT_S = 30.0
 _DEFAULT_RETRIES = 3
 _DEFAULT_BACKOFF_S = 0.5
-_MAX_REDIRECTS = 5
-_AIUB_WEB_HOST = "www.aiub.unibe.ch"
-_AIUB_DOWNLOAD_HOST = "download.aiub.unibe.ch"
-_AIUB_OBJECT_STORE_SUFFIX = ".s3.cloud.switch.ch"
 
 
 @dataclass(frozen=True)
@@ -1986,7 +2004,8 @@ def _sleep(seconds: float) -> None:
 
 def _download_once(url: str, timeout: float, max_bytes: int) -> bytes:
     current_url = url
-    for redirect_count in range(_MAX_REDIRECTS + 1):
+    redirects_followed = 0
+    while True:
         try:
             with httpx.stream(
                 "GET",
@@ -2007,30 +2026,29 @@ def _download_once(url: str, timeout: float, max_bytes: int) -> bytes:
                 if status == 404:
                     raise FileNotFoundOnArchive(current_url, status)
                 if 300 <= status < 400:
-                    location = response.headers.get("location")
-                    if location is None or redirect_count == _MAX_REDIRECTS:
-                        raise RedirectNotAllowed(status, current_url)
-                    current_url = _validated_redirect_url(current_url, status, location)
+                    current_url = _validated_redirect_url(
+                        current_url,
+                        status,
+                        response.headers.get("location") or "",
+                        redirects_followed,
+                    )
+                    redirects_followed += 1
                     continue
                 raise HttpStatusError(status, current_url)
         except httpx.HTTPError as exc:
             raise NetworkError(f"network error for {current_url}: {exc}") from exc
-    raise RedirectNotAllowed(310, current_url)
 
 
-def _validated_redirect_url(source_url: str, status: int, location: str) -> str:
-    target_url = urljoin(source_url, location)
-    source = urlsplit(source_url)
-    target = urlsplit(target_url)
-    target_host = target.hostname or ""
-    if source.scheme == "https" and target.scheme == "https":
-        if source.hostname == _AIUB_WEB_HOST and target_host == _AIUB_DOWNLOAD_HOST:
-            return target_url
-        if source.hostname in {_AIUB_WEB_HOST, _AIUB_DOWNLOAD_HOST} and (
-            target_host.endswith(_AIUB_OBJECT_STORE_SUFFIX)
-        ):
-            return target_url
-    raise RedirectNotAllowed(status, source_url)
+def _validated_redirect_url(
+    source_url: str, status: int, location: str, redirects_followed: int
+) -> str:
+    try:
+        target, _, _ = _core_resolve_product_redirect(
+            "direct", source_url, location, redirects_followed
+        )
+    except ValueError:
+        raise RedirectNotAllowed(status, source_url) from None
+    return target
 
 
 def _provenance(
@@ -2068,6 +2086,10 @@ def fetch(
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
+    distributors: Optional[
+        Sequence[Union["Distribution", "DistributionSource"]]
+    ] = None,
+    earthdata_auth: Optional["EarthdataAuth"] = None,
 ) -> str:
     """Fetch a product, returning the local path to its decompressed file.
 
@@ -2076,7 +2098,34 @@ def fetch(
     unverifiable hit (no provenance sidecar and no caller checksum) is
     re-downloaded online and is a miss offline (an untrusted file is never
     returned). Raises a :class:`DataError` subclass on failure.
+
+    ``distributors`` lists the network sources to ask in order, direct archive
+    or NASA CDDIS; ``earthdata_auth`` is the login for CDDIS. The product then
+    goes through exact acquisition and its cache: the path is another one than
+    without the list, and the errors are those of
+    :func:`sidereon.distribution.acquire`. A source that has not got the
+    product, does not carry it or cannot be reached is followed by the next. A
+    wrong checksum or content, a failed login or a refused redirect ends the
+    fetch.
     """
+    if distributors is not None:
+        from sidereon import distribution
+
+        return distribution._acquire_catalog_product(
+            product,
+            distributors=distributors,
+            cache_dir=cache_dir,
+            offline=offline,
+            earthdata_auth=earthdata_auth,
+            sha256=sha256,
+            timeout_s=timeout_s,
+            retries=retries,
+            backoff_s=backoff_s,
+            max_archive_bytes=max_compressed_bytes,
+            max_product_bytes=max_decompressed_bytes,
+        ).path
+    if earthdata_auth is not None:
+        raise ValueError("earthdata_auth is used only with distributors")
     resolved = _resolve_cache_dir(cache_dir)
     filename = product.canonical_filename()
     path = _cache_path(resolved, product.cache_filename or filename)
@@ -2816,6 +2865,9 @@ def fetch_ionex(
     sample: Optional[str] = None,
     lookback: int = 2,
     cross_line: bool = False,
+    distributors: Optional[
+        Sequence[Union["Distribution", "DistributionSource"]]
+    ] = None,
     **fetch_opts,
 ) -> "sidereon.Ionex":
     """Fetch the newest available IONEX map for a target day, parsed.
@@ -2833,6 +2885,9 @@ def fetch_ionex(
     keeps its own exact identity and cache path, so provenance names the
     line actually served; the map date itself is never substituted by this
     step. Off by default: the single-line request stays fail-closed.
+
+    ``distributors`` lists the network sources to ask in order for each
+    candidate, as in :func:`fetch`. Without it only the direct archive is asked.
     """
     from sidereon import distribution
 
@@ -2859,14 +2914,24 @@ def fetch_ionex(
         else:
             candidates = [product(center, "ionex", date, sample)]
         for prod in candidates:
-            exact = distribution.request(prod, [distribution.Distribution.direct()])
             try:
-                acquired = distribution.acquire(
-                    exact,
-                    cache_dir=cache_dir,
-                    offline=offline,
-                    **acquire_opts,
-                )
+                if distributors is None:
+                    acquired = distribution.acquire(
+                        distribution.request(
+                            prod, [distribution.Distribution.direct()]
+                        ),
+                        cache_dir=cache_dir,
+                        offline=offline,
+                        **acquire_opts,
+                    )
+                else:
+                    acquired = distribution._acquire_catalog_product(
+                        prod,
+                        distributors=distributors,
+                        cache_dir=cache_dir,
+                        offline=offline,
+                        **acquire_opts,
+                    )
             except (distribution.ProductNotPublished, OfflineCacheMiss) as exc:
                 # This API explicitly permits lookback. Integrity, cache, and
                 # transport failures remain terminal instead of becoming
@@ -2895,6 +2960,11 @@ class AbsentCenter:
     #: The raw text of a candidate failure no canonical reason describes
     #: (``reason == "unclassified"``); None otherwise.
     detail: Optional[str] = None
+
+    @property
+    def failed(self) -> bool:
+        """Whether the center failed, as opposed to not having the product."""
+        return _core_center_absence_is_failure(self.reason)
 
     def to_dict(self) -> dict:
         """Return the secret-free public absence record."""
@@ -3714,35 +3784,37 @@ def _sp3_products_for_issue(
     ]
 
 
-def _fetch_center_sp3(
+def _fetch_sp3_candidates(
     center: str,
-    target: Union[_dt.date, _dt.datetime],
-    sample: Optional[str],
+    candidates: Sequence[Product],
     fetch_kwargs: dict,
+    record_failure: bool,
 ):
+    """Fetch the first available candidate of one center.
+
+    Returns ``("ok", contributor, sp3)`` or ``("absent", record)``. A failure
+    raises, or with ``record_failure`` ends this center with its record.
+    """
     from sidereon import distribution
 
-    # Unsupported center/product combinations are caller configuration errors,
-    # not publication absence, and must fail before any acquisition attempt.
-    candidates = _sp3_candidates(center, target, sample)
-
     last: Optional[tuple[Product, str, DataError]] = None
-    candidate_attempts = []
+    candidate_attempts: list["SourceFailure"] = []
     for prod in candidates:
         filename = prod.canonical_filename()
         try:
             acquired = distribution._acquire_catalog_product(prod, **fetch_kwargs)
         except (distribution.ProductNotPublished, OfflineCacheMiss) as exc:
             # Expected absence for this candidate; try the next. Integrity,
-            # cache, and transport failures are real and propagate instead of
-            # being silently recorded as an absent center.
+            # cache, and transport failures are real and are never recorded as
+            # a product that is not there.
             last = (prod, filename, exc)
-            candidate_attempts.append(
-                distribution._source_failure(
-                    distribution.DistributionSource.DIRECT, exc
-                )
-            )
+            candidate_attempts.extend(_candidate_attempts(exc))
             continue
+        except DataError as exc:
+            if not record_failure:
+                raise
+            last = (prod, filename, exc)
+            break
         sp3 = sidereon.load_sp3(acquired.path)
         artifact_identity = ArtifactIdentity._from_provenance(acquired.provenance)
         acquisition_facts = AcquisitionFacts._from_provenance(acquired.provenance)
@@ -3764,41 +3836,143 @@ def _fetch_center_sp3(
             sp3,
         )
     if last is not None:
-        from sidereon import distribution
-
-        reason, detail = _absence_reason(last[2])
+        prod, filename, exc = last
+        reason, detail = _absence_reason(exc)
         return (
             "absent",
             AbsentCenter(
                 center,
-                last[1],
+                filename,
                 reason,
-                last[0].pattern,
-                last[0].archive_url(),
-                distribution._http_status(getattr(last[2], "status", None)),
+                prod.pattern,
+                _attempted_url(prod, exc),
+                (
+                    None
+                    if reason == "offline_cache_miss"
+                    else distribution._http_status(getattr(exc, "status", None))
+                ),
                 detail,
             ),
         )
     return ("absent", AbsentCenter(center, None, "no_candidate"))
 
 
+def _fetch_center_sp3(
+    center: str,
+    target: Union[_dt.date, _dt.datetime],
+    sample: Optional[str],
+    fetch_kwargs: dict,
+    record_failure: bool = False,
+):
+    # Unsupported center/product combinations are caller configuration errors,
+    # not publication absence, and must fail before any acquisition attempt.
+    candidates = _sp3_candidates(center, target, sample)
+    return _fetch_sp3_candidates(center, candidates, fetch_kwargs, record_failure)
+
+
+def _candidate_attempts(exc: DataError) -> tuple["SourceFailure", ...]:
+    """The attempts of a candidate: those its source list made, or the one at
+    the direct archive."""
+    from sidereon import distribution
+
+    attempts = getattr(exc, "_attempts", None)
+    if attempts is not None:
+        return attempts
+    return (distribution._source_failure(distribution.DistributionSource.DIRECT, exc),)
+
+
+def _attempted_url(product: Product, exc: DataError) -> str:
+    """The address of the source whose answer decided about a candidate."""
+    from sidereon import distribution
+
+    deciding = getattr(exc, "_deciding", None)
+    if (
+        deciding is not None
+        and deciding.source is distribution.DistributionSource.NASA_CDDIS
+    ):
+        try:
+            return distribution.cddis_url(distribution.identity(product))
+        except DataError:
+            pass
+    return product.archive_url()
+
+
+def _fetch_common_issue(
+    target: _dt.datetime,
+    centers: Sequence[str],
+    sample: Optional[str],
+    at_least: Optional[int],
+    fetch_kwargs: dict,
+    record_failure: bool,
+) -> dict[str, tuple]:
+    """Fetch the newest issue that enough centers have.
+
+    Returns one result per center with separate issues. The engine's plan
+    decides which center is asked for which issue.
+    """
+    when = _as_naive_datetime(target)
+    try:
+        plan = _CoreCommonIssuePlan(
+            list(centers),
+            (when.year, when.month, when.day, when.hour, when.minute, when.second),
+            at_least,
+        )
+    except ValueError as exc:
+        raise UnsupportedProduct(str(exc)) from None
+    results: dict[tuple[str, _dt.date, str], tuple] = {}
+    failed: dict[str, tuple] = {}
+    newest_absent: dict[str, tuple] = {}
+    while True:
+        kind, issue_fields, step_centers = plan.step()
+        if kind == "exhausted":
+            missing = {**newest_absent, **failed}
+            raise NoCommonIssue(
+                [missing[center][1] for center in centers if center in missing]
+            )
+        (fields, issue) = issue_fields
+        date = _dt.date(*fields)
+        if kind == "selected":
+            return {
+                center: failed.get(center)
+                or results.get((center, date, issue))
+                or ("absent", AbsentCenter(center, None, "no_candidate"))
+                for center in centers
+                if _ultra_center(center)
+            }
+        (center,) = step_centers
+        result = _fetch_sp3_candidates(
+            center,
+            _sp3_products_for_issue(center, date, issue, sample),
+            fetch_kwargs,
+            record_failure,
+        )
+        results[center, date, issue] = result
+        if result[0] == "ok":
+            plan.record("available")
+        elif result[1].failed:
+            failed[center] = result
+            plan.record("failed")
+        else:
+            newest_absent.setdefault(center, result)
+            plan.record("absent")
+
+
 def _absence_reason(exc: DataError) -> tuple[str, Optional[str]]:
     """The canonical spelling of why a center is absent (``_ABSENCE_REASONS``),
     and the raw text of a failure no canonical reason describes."""
+    from sidereon import distribution
+
     if isinstance(exc, OfflineCacheMiss):
         return "offline_cache_miss", None
     if isinstance(exc, FileNotFoundOnArchive) or getattr(exc, "code", None) == (
         "product_not_published"
     ):
         return "product_not_published", None
-    if isinstance(exc, ChecksumMismatch):
-        return "checksum_mismatch", None
-    status = getattr(exc, "status", None)
-    if (
-        isinstance(exc, HttpStatusError)
-        and type(status) is int
-        and 100 <= status <= 599
+    if isinstance(exc, ChecksumMismatch) or getattr(exc, "code", None) == (
+        "checksum_mismatch"
     ):
+        return "checksum_mismatch", None
+    if distribution._http_status(getattr(exc, "status", None)) is not None:
         return "http_status", None
     raw = getattr(exc, "code", None) or type(exc).__name__
     text = str(exc)
@@ -6338,6 +6512,11 @@ def fetch_merged_sp3(
     epoch_interval_s: Optional[float] = None,
     sample: Optional[str] = None,
     merge_options: Optional["sidereon.Sp3MergeOptions"] = None,
+    on_center_error: str = "stop",
+    common_issue: Optional[Union[str, int]] = None,
+    distributors: Optional[
+        Sequence[Union["Distribution", "DistributionSource"]]
+    ] = None,
     **fetch_opts,
 ) -> tuple["sidereon.Sp3", MergeReport]:
     """Fetch SP3 from several centers and merge the available ones.
@@ -6351,7 +6530,40 @@ def fetch_merged_sp3(
     archive misses. A second candidate exists only for an explicitly evidenced
     publication overlap. Pass a complete :class:`Sp3MergeOptions` as
     ``merge_options``; single contributors follow the same merge path.
+
+    ``on_center_error`` says what a center does that fails for another reason
+    than an absent product: ``"stop"`` ends the call with its error,
+    ``"record"`` lists it in ``report.absent`` with its reason and goes on with
+    the other centers (``AbsentCenter.failed`` is then true).
+
+    ``common_issue`` merges only one ultra-rapid issue: the newest that all
+    centers with separate issues have (``"all"``), or at least the given number
+    of them. It needs a target with a time. A center without the selected issue
+    is absent and does not contribute an older one; centers without separate
+    issues are fetched as usual. With ``on_center_error="record"`` a failed
+    center leaves the search and ``"all"`` means the remaining ones. Raises
+    :class:`NoCommonIssue` when no issue is found. ``cod_ult`` has only the
+    ``0000`` issue, and centers with the same issue can still differ in their
+    sampling.
+
+    ``distributors`` lists the network sources to ask in order for each
+    product, direct archive or NASA CDDIS, as in :func:`fetch`; the report names
+    the source that served it. Pass ``earthdata_auth`` for CDDIS. Without the
+    list only the direct archive is asked.
     """
+    if on_center_error not in ("stop", "record"):
+        raise UnsupportedProduct(
+            f"on_center_error must be 'stop' or 'record', got {on_center_error!r}"
+        )
+    if common_issue is not None:
+        if common_issue != "all" and type(common_issue) is not int:
+            raise UnsupportedProduct(
+                f"common_issue must be 'all' or a number, got {common_issue!r}"
+            )
+        if type(common_issue) is int and common_issue < 1:
+            raise UnsupportedProduct("common_issue must be at least one")
+        if not isinstance(target, _dt.datetime):
+            raise UnsupportedProduct("common_issue needs a target with a time")
     if not isinstance(centers, (list, tuple)):
         raise UnsupportedProduct("centers must be a list of center codes")
     if len(set(centers)) != len(centers):
@@ -6368,8 +6580,23 @@ def fetch_merged_sp3(
         fetch_kwargs["max_archive_bytes"] = fetch_kwargs.pop("max_compressed_bytes")
     if "max_decompressed_bytes" in fetch_kwargs:
         fetch_kwargs["max_product_bytes"] = fetch_kwargs.pop("max_decompressed_bytes")
+    if distributors is not None:
+        fetch_kwargs["distributors"] = distributors
+    record_failure = on_center_error == "record"
+    by_issue: dict[str, tuple] = {}
+    if common_issue is not None and isinstance(target, _dt.datetime):
+        by_issue = _fetch_common_issue(
+            target,
+            centers,
+            sample,
+            common_issue if isinstance(common_issue, int) else None,
+            fetch_kwargs,
+            record_failure,
+        )
     results = [
-        _fetch_center_sp3(center, target, sample, fetch_kwargs) for center in centers
+        by_issue.get(center)
+        or _fetch_center_sp3(center, target, sample, fetch_kwargs, record_failure)
+        for center in centers
     ]
 
     contributors = [r for r in results if r[0] == "ok"]
@@ -6534,7 +6761,9 @@ def fetch_merged_sp3_file(
     contributor values can still require :func:`write_sp3_with_rounding` or
     :func:`write_sp3_with_accuracy_rounding` when accuracy columns need
     conservative increases;
-    ``detail`` on a strict-writer exception names the value.
+    ``detail`` on a strict-writer exception names the value. The other options,
+    also ``on_center_error``, ``common_issue`` and ``distributors``, are those of
+    :func:`fetch_merged_sp3`.
     """
     merged, report = fetch_merged_sp3(
         target,

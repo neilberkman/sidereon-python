@@ -3,7 +3,7 @@
 import datetime as _dt
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable, Iterator, Mapping, Optional, Sequence, Union
+from typing import Iterable, Iterator, Literal, Mapping, Optional, Sequence, Union
 
 import sidereon
 from sidereon.distribution import (
@@ -95,6 +95,12 @@ from sidereon.distribution import (
 )
 from sidereon.distribution import (
     acquire as acquire,
+)
+from sidereon.distribution import (
+    cache_layout_root as cache_layout_root,
+)
+from sidereon.distribution import (
+    cache_path as cache_path,
 )
 from sidereon.distribution import (
     cddis_url as cddis_url,
@@ -342,6 +348,8 @@ class NoProducts(DataError):
     reasons: list[AbsentCenter]
     def __init__(self, reasons: Sequence[AbsentCenter]) -> None: ...
 
+class NoCommonIssue(NoProducts): ...
+
 @dataclass(frozen=True)
 class Product:
     center: str
@@ -372,6 +380,8 @@ class AbsentCenter:
     url: Optional[str] = ...
     http_status: Optional[int] = ...
     detail: Optional[str] = ...
+    @property
+    def failed(self) -> bool: ...
     def to_dict(self) -> dict: ...
 
 @dataclass(frozen=True)
@@ -577,6 +587,8 @@ def fetch(
     retries: int = ...,
     backoff_s: float = ...,
     max_compressed_bytes: int = ...,
+    distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = ...,
+    earthdata_auth: Optional[EarthdataAuth] = ...,
 ) -> str: ...
 def fetch_dted(
     lat: float,
@@ -642,6 +654,7 @@ def fetch_ionex(
     sample: Optional[str] = ...,
     lookback: int = ...,
     cross_line: bool = ...,
+    distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = ...,
     **fetch_opts: object,
 ) -> sidereon.Ionex: ...
 def fetch_merged_sp3(
@@ -654,6 +667,9 @@ def fetch_merged_sp3(
     epoch_interval_s: Optional[float] = ...,
     sample: Optional[str] = ...,
     merge_options: Optional[sidereon.Sp3MergeOptions] = ...,
+    on_center_error: Literal["stop", "record"] = ...,
+    common_issue: Optional[Union[Literal["all"], int]] = ...,
+    distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = ...,
     **fetch_opts: object,
 ) -> tuple[sidereon.Sp3, MergeReport]: ...
 def sp3_merge_input_identity(
@@ -674,6 +690,9 @@ def fetch_merged_sp3_file(
     epoch_interval_s: Optional[float] = ...,
     sample: Optional[str] = ...,
     merge_options: Optional[sidereon.Sp3MergeOptions] = ...,
+    on_center_error: Literal["stop", "record"] = ...,
+    common_issue: Optional[Union[Literal["all"], int]] = ...,
+    distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = ...,
     **fetch_opts: object,
 ) -> Union[str, tuple[str, MergeReport]]: ...
 def write_sp3(sp3: sidereon.Sp3, path: str, *, gzip: bool = ...) -> str: ...

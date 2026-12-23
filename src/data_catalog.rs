@@ -600,7 +600,7 @@ fn data_archive_compression(center_code: &str, product_code: &str) -> PyResult<&
     Ok(convention.compression.as_str())
 }
 
-fn identity_json(identity: &ProductIdentity) -> PyResult<String> {
+pub(crate) fn identity_json(identity: &ProductIdentity) -> PyResult<String> {
     serde_json::to_string(&serde_json::json!({
         "family": identity.family.code(),
         "analysis_center": identity.analysis_center.code(),

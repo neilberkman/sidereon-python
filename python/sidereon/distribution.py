@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence, Tuple, Union, cast
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import ncompress
@@ -36,7 +36,32 @@ from sidereon._compression import (
 )
 from sidereon._ingress import _STREAM_CHUNK_BYTES, append_bounded
 from sidereon._sidereon import (
+    _PRODUCT_CACHE_LAYOUT_ROOT,
     _validate_unix_compress,
+)
+from sidereon._sidereon import (
+    _catalog_failed_attempt as _core_catalog_failed_attempt,
+)
+from sidereon._sidereon import (
+    _catalog_source_continues as _core_catalog_source_continues,
+)
+from sidereon._sidereon import (
+    _exact_product_set_mismatch as _core_exact_product_set_mismatch,
+)
+from sidereon._sidereon import (
+    _product_cache_alternatives as _core_product_cache_alternatives,
+)
+from sidereon._sidereon import (
+    _product_cache_relpath as _core_product_cache_relpath,
+)
+from sidereon._sidereon import (
+    _product_request_target as _core_product_request_target,
+)
+from sidereon._sidereon import (
+    _product_served_by_cached as _core_product_served_by_cached,
+)
+from sidereon._sidereon import (
+    _resolve_product_redirect as _core_resolve_product_redirect,
 )
 from sidereon._sidereon import (
     data_distribution_location_for_identity as _core_distribution_location,
@@ -457,8 +482,7 @@ class ExactProductSetError(AcquisitionError):
         super().__init__(message)
 
 
-_AIUB_OBJECT_STORE_SUFFIX = ".s3.cloud.switch.ch"
-_MAX_REDIRECTS = 8
+_NETWORK_SOURCES = (DistributionSource.DIRECT, DistributionSource.NASA_CDDIS)
 _DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 _DEFAULT_MAX_PRODUCT_BYTES = 500 * 1024 * 1024
 
@@ -554,11 +578,16 @@ def validate_exact_product_set(
     Both lists are validated, duplicates are rejected, missing products fail,
     and undeclared products fail. Comparison uses the complete
     distributor-independent identity rather than only the official filename.
-    An unresolved expected format version matches the concrete version obtained
-    from validated bytes; a concrete expected version must match exactly. For
-    SP3 observed/predicted timing, use
+    An expected identity without a format version accepts the one available
+    identity that is equal in every other field; a stated version must match
+    exactly. If more than one available version is left for it, none is chosen:
+    the expected identity is missing and all of them are unexpected. The order
+    of the lists does not matter. For SP3 observed/predicted timing, use
     :meth:`sidereon.Sp3.prediction_summary`; catalog fields and issue times are
     not substitutes for the prediction flags in the parsed product.
+
+    On a mismatch, ``duplicate_expected`` and ``duplicate_available`` also list
+    entries of one product that differ only in the format version.
     """
     expected = tuple(expected)
     available = tuple(available)
@@ -567,40 +596,30 @@ def validate_exact_product_set(
     for item in (*expected, *available):
         _validate_requested_identity(item)
 
+    mismatch = _core_exact_product_set_mismatch(
+        [_exact_cache.identity_json(item) for item in expected],
+        [_exact_cache.identity_json(item) for item in available],
+    )
+    if mismatch is None:
+        return
+    message, missing, unexpected = mismatch
     expected_counts = _identity_counts(expected)
     available_counts = _identity_counts(available)
-    missing = _unique_by_key(
-        item
-        for item in expected
-        if not any(_product_set_match(item, candidate) for candidate in available)
-    )
-    unexpected = _unique_by_key(
-        item
-        for item in available
-        if not any(_product_set_match(candidate, item) for candidate in expected)
-    )
-    duplicate_expected = _unique_by_key(
-        item for item in expected if expected_counts[_product_set_key(item)] > 1
-    )
-    duplicate_available = _unique_by_key(
-        item for item in available if available_counts[_product_set_key(item)] > 1
-    )
-    if not (missing or unexpected or duplicate_expected or duplicate_available):
-        return
-
-    def labels(items: Sequence[ProductIdentity]) -> str:
-        return ", ".join(item.key for item in items) or "none"
-
     raise ExactProductSetError(
-        "exact product set mismatch "
-        f"(missing: {labels(missing)}; unexpected: {labels(unexpected)}; "
-        f"duplicate expected: {labels(duplicate_expected)}; "
-        f"duplicate available: {labels(duplicate_available)})",
-        missing=missing,
-        unexpected=unexpected,
-        duplicate_expected=duplicate_expected,
-        duplicate_available=duplicate_available,
+        message,
+        missing=_identities_from_json(missing),
+        unexpected=_identities_from_json(unexpected),
+        duplicate_expected=_unique_by_key(
+            item for item in expected if expected_counts[_product_set_key(item)] > 1
+        ),
+        duplicate_available=_unique_by_key(
+            item for item in available if available_counts[_product_set_key(item)] > 1
+        ),
     )
+
+
+def _identities_from_json(values: Sequence[str]) -> Tuple[ProductIdentity, ...]:
+    return tuple(ProductIdentity.from_dict(json.loads(value)) for value in values)
 
 
 def _identity_counts(
@@ -640,11 +659,33 @@ def _product_set_key(identity: ProductIdentity) -> tuple[object, ...]:
     )
 
 
-def _product_set_match(expected: ProductIdentity, available: ProductIdentity) -> bool:
-    return _product_set_key(expected) == _product_set_key(available) and (
-        expected.format_version is None
-        or expected.format_version == available.format_version
-    )
+def cache_layout_root(cache_dir: Optional[Union[str, os.PathLike[str]]] = None) -> Path:
+    """Directory below which acquired products are cached.
+
+    ``cache_dir`` defaults to :func:`sidereon.data.default_cache_dir`. The
+    directory need not exist.
+    """
+    return _cache_root(cache_dir) / _PRODUCT_CACHE_LAYOUT_ROOT
+
+
+def cache_path(
+    product_identity: ProductIdentity,
+    source: Union[Distribution, DistributionSource],
+    cache_dir: Optional[Union[str, os.PathLike[str]]] = None,
+) -> Path:
+    """Stable cache path of an identity acquired from ``source``.
+
+    The path names the cache entry; normally there is no file at the path
+    itself. The committed files lie below its directory and change with every
+    commit. Read them with :func:`sidereon.exact_cache.read`, which takes this
+    path. An identity with and one without a format version have different paths.
+    """
+    distributor = source.source if isinstance(source, Distribution) else source
+    return _cache_path(_cache_root(cache_dir), product_identity, distributor)
+
+
+def _cache_root(cache_dir: Optional[Union[str, os.PathLike[str]]]) -> Path:
+    return Path(cache_dir) if cache_dir is not None else Path(_data.default_cache_dir())
 
 
 def acquire(
@@ -693,16 +734,75 @@ def acquire(
 
 
 def _acquire_catalog_product(
-    product: "_data.Product", **options: object
+    product: "_data.Product",
+    *,
+    distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = None,
+    **options: object,
 ) -> AcquiredProduct:
-    """Acquire one core-catalog candidate while retaining exact provenance."""
+    """Acquire one core-catalog candidate while retaining exact provenance.
+
+    Without ``distributors`` only the direct archive is asked. With them, the
+    catalog fallback applies: a source that has not got the product, does not
+    carry it or cannot be reached is followed by the next one.
+    """
     product_identity = _catalog_product_identity(product)
-    location = _catalog_direct_location(product, product_identity)
+    if distributors is None:
+        return _acquire_impl(
+            ProductRequest(product_identity, (Distribution.direct(),)),
+            direct_location=_catalog_direct_location(product, product_identity),
+            **options,
+        )
+    sources = _catalog_distributors(distributors)
+    direct_location = None
+    if any(item.source is DistributionSource.DIRECT for item in sources):
+        try:
+            direct_location = _catalog_direct_location(product, product_identity)
+        except UnsupportedDistribution:
+            # The attempt at the direct source reports it.
+            pass
     return _acquire_impl(
-        ProductRequest(product_identity, (Distribution.direct(),)),
-        direct_location=location,
+        ProductRequest(product_identity, sources),
+        direct_location=direct_location,
+        catalog_fallback=True,
         **options,
     )
+
+
+def _catalog_distributors(
+    distributors: Sequence[Union[Distribution, DistributionSource]],
+) -> tuple[Distribution, ...]:
+    """The ordered network sources of a catalog fetch."""
+    if isinstance(distributors, (Distribution, DistributionSource)):
+        raise TypeError("distributors must be a sequence of distributors")
+    sources = tuple(
+        item if isinstance(item, Distribution) else Distribution(item)
+        for item in distributors
+    )
+    if not sources:
+        raise ValueError("distributors must name at least one source")
+    for item in sources:
+        if item.source not in _NETWORK_SOURCES:
+            raise UnsupportedDistribution(
+                f"a catalog fetch cannot use the source {item.source.value}"
+            )
+    return sources
+
+
+def _catalog_source_outcome(error: _data.DataError) -> str:
+    """How the attempt at one source of a catalog fetch ended."""
+    if isinstance(error, ProductNotPublished):
+        return "not_published"
+    if isinstance(error, _data.OfflineCacheMiss):
+        return "offline_miss"
+    if isinstance(error, RetiredEndpoint):
+        return "retired"
+    if isinstance(error, UnsupportedDistribution):
+        return "not_carried"
+    if isinstance(error, TransportFailure) and (
+        _retryable(error) or error.kind == "other"
+    ):
+        return "unavailable"
+    return "rejected"
 
 
 def _acquire_impl(
@@ -723,6 +823,7 @@ def _acquire_impl(
         Callable[[Mapping[str, object]], None]
     ] = None,
     direct_location: Optional[tuple[str, str]],
+    catalog_fallback: bool = False,
 ) -> AcquiredProduct:
     _validate_requested_identity(exact_request.identity)
     if retries < 1:
@@ -738,10 +839,11 @@ def _acquire_impl(
     ):
         raise ValueError("byte limits must be positive")
     auth = earthdata_auth or EarthdataAuth()
-    root = Path(cache_dir) if cache_dir is not None else Path(_data.default_cache_dir())
+    root = _cache_root(cache_dir)
     attempts: list[SourceFailure] = []
     last_error: Optional[_data.DataError] = None
     first_nonabsence_error: Optional[_data.DataError] = None
+    errors: list[_data.DataError] = []
 
     for distributor in exact_request.distributors:
         path = _cache_path(root, exact_request.identity, distributor.source)
@@ -772,12 +874,21 @@ def _acquire_impl(
                     # not surface as raw ``data.ChecksumMismatch`` merely
                     # because an otherwise coherent warm entry was present.
                     cache_error = _normalize_error(caught)
+                if (
+                    cached is None
+                    and cache_error is None
+                    and distributor.source in _NETWORK_SOURCES
+                ):
+                    cached = _load_alternative(
+                        root,
+                        exact_request.identity,
+                        distributor.source,
+                        attempts,
+                        sha256,
+                    )
                 if cached is not None:
                     return cached
-                if offline and distributor.source in (
-                    DistributionSource.DIRECT,
-                    DistributionSource.NASA_CDDIS,
-                ):
+                if offline and distributor.source in _NETWORK_SOURCES:
                     error: _data.DataError = cache_error or _data.OfflineCacheMiss(
                         f"exact product not cached from {distributor.source.value}"
                     )
@@ -820,17 +931,41 @@ def _acquire_impl(
         failure = _source_failure(distributor.source, error)
         attempts.append(failure)
         last_error = error
+        if catalog_fallback:
+            errors.append(error)
+            if _core_catalog_source_continues(_catalog_source_outcome(error)):
+                continue
+            raise _with_attempts(error, attempts)
         fallback = _distributor_fallback_kind(error)
         if fallback is None:
             raise error
         if fallback == "availability" and first_nonabsence_error is None:
             first_nonabsence_error = error
 
+    if catalog_fallback:
+        outcomes = [_catalog_source_outcome(error) for error in errors]
+        failed = _core_catalog_failed_attempt(outcomes)
+        if failed is None:
+            # Absent everywhere: an archive that answered says more than a
+            # cache that was not allowed to ask.
+            failed = outcomes.index(
+                "not_published" if "not_published" in outcomes else "offline_miss"
+            )
+        raise _with_attempts(errors[failed], attempts, failed)
     if first_nonabsence_error is not None:
         raise first_nonabsence_error
     if len(attempts) == 1 and last_error is not None:
         raise last_error
     raise AllDistributorsFailed(attempts)
+
+
+def _with_attempts(
+    error: _data.DataError, attempts: Sequence[SourceFailure], index: int = -1
+) -> _data.DataError:
+    """Attach every attempt and the deciding one for the fetch report."""
+    error._attempts = tuple(attempts)  # type: ignore[attr-defined]
+    error._deciding = attempts[index]  # type: ignore[attr-defined]
+    return error
 
 
 def _distributor_fallback_kind(error: _data.DataError) -> Optional[str]:
@@ -1182,10 +1317,10 @@ def _download_http_once(
     max_bytes: int,
     http_client_exception_diagnostics: Optional[Callable[[Mapping[str, object]], None]],
 ) -> _Download:
-    current = original_url
-    for redirect_count in range(_MAX_REDIRECTS + 1):
-        _validate_url(current, source)
-        headers = _auth_headers(current, source, auth)
+    current, credentials = _request_target(original_url, source)
+    redirects_followed = 0
+    while True:
+        headers = _auth_headers(current, credentials, auth)
         try:
             with client.stream(
                 "GET",
@@ -1196,12 +1331,13 @@ def _download_http_once(
             ) as response:
                 status = response.status_code
                 if 300 <= status < 400:
-                    location = response.headers.get("location")
-                    if location is None or redirect_count == _MAX_REDIRECTS:
-                        raise RedirectPolicyFailure(
-                            f"redirect policy failed for {_sanitize_url(current)}"
-                        )
-                    current = _redirect_target(current, location, source)
+                    current, credentials = _redirect_target(
+                        current,
+                        response.headers.get("location") or "",
+                        source,
+                        redirects_followed,
+                    )
+                    redirects_followed += 1
                     continue
                 if status == 401:
                     kind = (
@@ -1277,88 +1413,59 @@ def _download_http_once(
                 except BaseException:  # noqa: BLE001 - diagnostics never mask the transport
                     pass
             raise
-    raise RedirectPolicyFailure(f"too many redirects for {_sanitize_url(original_url)}")
 
 
-def _auth_headers(
-    url: str, source: DistributionSource, auth: EarthdataAuth
-) -> Mapping[str, str]:
-    if source is not DistributionSource.NASA_CDDIS:
-        return {}
-    host = (urlsplit(url).hostname or "").lower()
-    if host not in {"cddis.nasa.gov", "urs.earthdata.nasa.gov"}:
+def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[str, str]:
+    """The headers of one request, built from the credentials its checked
+    address may carry."""
+    if credentials not in ("earthdata_archive", "earthdata_login"):
         return {}
     if auth.bearer_token is not None:
         return {"authorization": f"Bearer {auth.bearer_token}"}
-    if auth.use_netrc and host == "urs.earthdata.nasa.gov":
+    if auth.use_netrc and credentials == "earthdata_login":
+        host = urlsplit(url).hostname or ""
         try:
-            credentials = netrc.netrc(auth.netrc_path).authenticators(host)
+            entry = netrc.netrc(auth.netrc_path).authenticators(host)
         except (netrc.NetrcParseError, OSError):
             raise AuthenticationFailed(
                 0, url, "unable to read Earthdata netrc credentials"
             ) from None
-        if credentials is None:
+        if entry is None:
             raise AuthenticationRequired(
                 0, url, "Earthdata netrc has no URS credentials"
             )
-        login, _, password = credentials
+        login, _, password = entry
         token = base64.b64encode(f"{login}:{password}".encode()).decode("ascii")
         return {"authorization": f"Basic {token}"}
     return {}
 
 
-def _validate_url(url: str, source: DistributionSource) -> None:
-    parts = urlsplit(url)
-    allowed_schemes = (
-        {"https"}
-        if source is DistributionSource.NASA_CDDIS
-        else {"http", "https", "ftp"}
-    )
-    if (
-        parts.scheme not in allowed_schemes
-        or not parts.hostname
-        or parts.username
-        or parts.password
-    ):
-        raise MalformedUrl(f"malformed or insecure URL {_sanitize_url(url)}")
-    host = parts.hostname.lower()
-    if source is DistributionSource.NASA_CDDIS:
-        if host not in {"cddis.nasa.gov", "urs.earthdata.nasa.gov"}:
-            raise RedirectPolicyFailure(f"NASA redirect host refused: {host}")
-    elif host not in _data.allowed_hosts() and not host.endswith(
-        _AIUB_OBJECT_STORE_SUFFIX
-    ):
-        raise RedirectPolicyFailure(f"direct-source host refused: {host}")
+def _request_target(url: str, source: DistributionSource) -> tuple[str, str]:
+    """The checked first address and the credentials it may carry."""
+    try:
+        target, credentials, _ = _core_product_request_target(source.value, url)
+    except ValueError as error:
+        message, code = error.args
+        text = f"{message}: {_sanitize_url(url)}"
+        if code in ("host", "port"):
+            raise RedirectPolicyFailure(text) from None
+        raise MalformedUrl(text) from None
+    return target, credentials
 
 
-def _redirect_target(current: str, location: str, source: DistributionSource) -> str:
-    target = urljoin(current, location)
-    current_parts = urlsplit(current)
-    target_parts = urlsplit(target)
-    source_host = (current_parts.hostname or "").lower()
-    target_host = (target_parts.hostname or "").lower()
-    if target_parts.scheme != "https" or not target_host:
-        raise RedirectPolicyFailure(
-            f"insecure redirect refused for {_sanitize_url(current)}"
+def _redirect_target(
+    current: str, location: str, source: DistributionSource, redirects_followed: int
+) -> tuple[str, str]:
+    """The checked address after a redirect and the credentials it may carry."""
+    try:
+        target, credentials, _ = _core_resolve_product_redirect(
+            source.value, current, location, redirects_followed
         )
-    if source is DistributionSource.NASA_CDDIS:
-        allowed = {"cddis.nasa.gov", "urs.earthdata.nasa.gov"}
-        if source_host in allowed and target_host in allowed:
-            return target
-    else:
-        if source_host == target_host:
-            return target
-        if (
-            source_host == "www.aiub.unibe.ch"
-            and target_host == "download.aiub.unibe.ch"
-        ):
-            return target
-        if source_host in {
-            "www.aiub.unibe.ch",
-            "download.aiub.unibe.ch",
-        } and target_host.endswith(_AIUB_OBJECT_STORE_SUFFIX):
-            return target
-    raise RedirectPolicyFailure(f"redirect host refused for {_sanitize_url(current)}")
+    except ValueError as error:
+        raise RedirectPolicyFailure(
+            f"redirect refused for {_sanitize_url(current)}: {error.args[0]}"
+        ) from None
+    return target, credentials
 
 
 def _sanitize_url(url: str) -> str:
@@ -1619,17 +1726,10 @@ def _cache_path(
     root: Path, product_identity: ProductIdentity, source: DistributionSource
 ) -> Path:
     _validate_requested_identity(product_identity)
-    filename = product_identity.official_filename
-    if not _safe_filename(filename):
+    if not _safe_filename(product_identity.official_filename):
         raise CacheWriteFailure("unsafe official filename")
-    return (
-        root
-        / "products"
-        / "v1"
-        / source.value
-        / product_identity.family
-        / product_identity.key
-        / filename
+    return root / _core_product_cache_relpath(
+        _exact_cache.identity_json(product_identity), source.value
     )
 
 
@@ -1650,13 +1750,60 @@ def _load_cached(
     expected_sha256: Optional[str],
     exact_cache: Optional[_exact_cache.ExactCache] = None,
 ) -> Optional[AcquiredProduct]:
+    return _load_entry(
+        path, requested, requested, source, attempts, expected_sha256, exact_cache
+    )
+
+
+def _load_alternative(
+    root: Path,
+    requested: ProductIdentity,
+    source: DistributionSource,
+    attempts: Sequence[SourceFailure],
+    expected_sha256: Optional[str],
+) -> Optional[AcquiredProduct]:
+    """The product stored under another statement of its format version.
+
+    An entry that is damaged or does not serve the request is passed over and
+    left as it is.
+    """
+    for alternative in _identities_from_json(
+        _core_product_cache_alternatives(_exact_cache.identity_json(requested))
+    ):
+        try:
+            found = _load_entry(
+                _cache_path(root, alternative, source),
+                requested,
+                alternative,
+                source,
+                attempts,
+                expected_sha256,
+                None,
+            )
+        except _data.DataError:
+            continue
+        if found is not None:
+            return found
+    return None
+
+
+def _load_entry(
+    path: Path,
+    requested: ProductIdentity,
+    stored: ProductIdentity,
+    source: DistributionSource,
+    attempts: Sequence[SourceFailure],
+    expected_sha256: Optional[str],
+    exact_cache: Optional[_exact_cache.ExactCache],
+) -> Optional[AcquiredProduct]:
+    """Verify the entry of ``stored`` and return it for ``requested``."""
     try:
-        files = _exact_cache.committed_files(path, requested, source)
+        files = _exact_cache.committed_files(path, stored, source)
     except _exact_cache.CacheFormatError:
         raise CacheReadFailure(
             f"invalid cache commit for exact product {path.name}"
         ) from None
-    legacy = files is None and path.exists()
+    legacy = files is None and stored is requested and path.exists()
     if files is None:
         if not legacy:
             return None
@@ -1688,7 +1835,7 @@ def _load_cached(
             f"invalid cached provenance for exact product {path.name}"
         ) from None
     if (
-        provenance.requested_identity != requested
+        provenance.requested_identity != stored
         or provenance.distribution_source is not source
     ):
         raise CacheReadFailure(f"cached identity mismatch for {path.name}")
@@ -1709,6 +1856,15 @@ def _load_cached(
         ) from None
     if resolved != provenance.resolved_identity:
         raise CacheReadFailure(f"cached resolved identity mismatch for {path.name}")
+    if stored is not requested:
+        if not _core_product_served_by_cached(
+            _exact_cache.identity_json(requested),
+            source.value,
+            provenance.distribution_source.value,
+            _exact_cache.identity_json(provenance.resolved_identity),
+        ):
+            raise CacheReadFailure(f"cached product is another one: {path.name}")
+        provenance = replace(provenance, requested_identity=requested)
     if legacy:
         committed = _commit_cache(
             path, content, archive, provenance, exact_cache=exact_cache
@@ -1852,5 +2008,7 @@ __all__ = [
     "request",
     "cddis_url",
     "validate_exact_product_set",
+    "cache_layout_root",
+    "cache_path",
     "acquire",
 ]

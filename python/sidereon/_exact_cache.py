@@ -76,13 +76,13 @@ class SingleFlightOptions:
         )
 
 
-def _identity_json(identity) -> str:
+def identity_json(identity) -> str:
     return json.dumps(identity.to_dict(), sort_keys=True, separators=(",", ":"))
 
 
 def validate_identity(identity) -> None:
     """Validate a complete product identity with the shared Rust catalog."""
-    _sidereon.data_validate_product_identity(_identity_json(identity))
+    _sidereon.data_validate_product_identity(identity_json(identity))
 
 
 def _files(value) -> CacheFiles:
@@ -118,7 +118,7 @@ class ExactCache:
             raise ValueError("cache lock timeout must be finite and non-negative")
         try:
             self._native = _sidereon._ExactProductCache(
-                str(path), _identity_json(identity), source.value, float(timeout_s)
+                str(path), identity_json(identity), source.value, float(timeout_s)
             )
         except TimeoutError as error:
             raise CacheLockTimeout(str(error)) from None
@@ -178,7 +178,7 @@ def open_single_flight(
     try:
         hit, native_owner = _sidereon.data_exact_cache_open_single_flight(
             str(path),
-            _identity_json(identity),
+            identity_json(identity),
             source.value,
             timing._timing_s(),
         )
@@ -202,7 +202,7 @@ def committed_files(path: Path, identity, source) -> Optional[CacheFiles]:
     """Read a committed immutable entry without waiting for a writer lock."""
     try:
         value = _sidereon.data_exact_cache_read(
-            str(path), _identity_json(identity), source.value
+            str(path), identity_json(identity), source.value
         )
     except OSError as error:
         raise CacheFormatError(str(error)) from None

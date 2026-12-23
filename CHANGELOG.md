@@ -4,6 +4,22 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `data.fetch`, `data.fetch_ionex`, `data.fetch_merged_sp3` and
+  `data.fetch_merged_sp3_file` take `distributors`, the direct archive and NASA
+  CDDIS in the order to ask, and `earthdata_auth`. The report names the source
+  that served each product. Without the list only the direct archive is asked.
+- `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file` take
+  `on_center_error="record"`, which lists a failed center in `report.absent` and
+  goes on with the others, and `common_issue`, which merges only the newest
+  ultra-rapid issue that all centers with separate issues have (`"all"`) or at
+  least the given number of them. `AbsentCenter.failed` tells a failure from an
+  absent product. `NoCommonIssue` is raised when no issue is found.
+- `distribution.cache_path` and `distribution.cache_layout_root`, also in
+  `sidereon.data`, give the cache path of an identity and the folder of the
+  current layout.
+
 ### Changed
 
 - Time conversions are those of the engine. Results change in these cases:
@@ -29,6 +45,16 @@ All notable changes to the Sidereon Python interface are documented here.
   lists of TLEs. The two differ for some deep-space satellites, for one
   with a period of 5.4 hours by 1.2 km within 30 days; near-earth satellites
   give the same position. State `opsmode=OpsMode.AFSPC` for the earlier results.
+- Redirects of product downloads follow one rule. Up to eight are followed; it
+  was five in `data.fetch`. A direct archive may redirect within its host over
+  HTTPS. A plain-HTTP redirect in the CDDIS login flow is followed as HTTPS, and
+  a redirect to another port is refused. A credential goes only to the host it
+  belongs to.
+- `distribution.validate_exact_product_set` accepts a stated format version on one
+  side only when the choice is unique, whatever the order of the lists.
+- An exact request finds a verified cache entry that was stored with a format
+  version when the request has none, and the other way round when the stored
+  bytes have the stated version. It downloaded the product again.
 
 ### Fixed
 
