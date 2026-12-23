@@ -83,9 +83,10 @@ All notable changes to the Sidereon Python interface are documented here.
     `PropagationResult.dense`.
 - `CoverageGrid.visible_mask` and `CoverageGrid.access_counts` raise
   `ValueError` for a threshold that is not finite. They returned `False` and 0.
-- `solve_static` raises `ValueError` when the config of an epoch states a
-  `robust`, `qzss_clock` or `troposphere_model` that `StaticSolveOptions` does
-  not have, also when the stated value is the default. It left them out.
+- `solve_static` takes a `robust`, `qzss_clock` or `troposphere_model` that the
+  configs of the epochs state when `StaticSolveOptions` does not. It left them
+  out. It raises `ValueError` when configs state different ones or another one
+  than the options, also when a stated value is the default.
 - `data.fetch_ionex`, `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file`
   raise `ValueError` for `earthdata_auth` without `distributors`, as
   `data.fetch` does. They asked the direct archive without the login.
@@ -120,6 +121,37 @@ All notable changes to the Sidereon Python interface are documented here.
     switch;
   - the surface values of `PppAutoInitOptions` without `spp_troposphere`, and the
     surface values and `vmf1_samples` of `PppTroposphereOptions` without `enabled`.
+- Values that nothing reads raise `ValueError`. They had no effect. The cases are:
+  - `klobuchar`, `beidou_klobuchar` and `galileo_nequick` beside an `sbas_iono`
+    grid that corrects the ionosphere;
+  - `met` beside a stated `troposphere_model` of `RTKLIB`, in `SppConfig`,
+    `RinexSppOptions` and `solve_static`;
+  - `NequickGArithmetic.FAST` in a solve that corrects the ionosphere without
+    NeQuick-G;
+  - `initial_guess_clock_m` of `PppAutoInitOptions` without
+    `initial_guess_position_m`, and `spp_initial_guess` and `spp_troposphere=True`
+    beside that position;
+  - `troposphere_model` of `StaticSolveOptions` when no epoch corrects the
+    troposphere, unless each states that the correction is off;
+  - `robust` of the config of `solve_spp_robust_fde` and `spp_robust_fde_driver`
+    when it differs from the `robust` argument;
+  - `cn0_scale_m2` of `PseudorangeVarianceOptions` with the `ELEVATION` model in
+    `pseudorange_variance`, and in `sigmas` and `weight_vector` when no entry has
+    its own `cn0_dbhz`;
+  - `elevation_weighting` of `RtkMeasurementModel` with the `RTKLIB` model, which
+    always weights by elevation;
+  - `partial_min_ambiguities` of `RtkFixedOptions` without
+    `partial_ambiguity_resolution`;
+  - `precedence_scope` of `SATELLITE_ARC` without `combine` of `PRECEDENCE` in
+    `merge_sp3`, `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file`;
+  - `ztd_tolerance_m` of `PppFloatOptions` in a config that does not estimate the
+    zenith delay;
+  - `gtol`, `ftol`, `xtol` and `linear_solve` of `OrbitFitOptions` with the
+    `NORMALIZED_QR` estimator;
+  - the tide constants of `station_displacement_ecef_m`,
+    `StationDisplacementOptions` and
+    `ppp_corrections_with_validity_and_tide_constants` without
+    `solid_earth_tide`.
 - `data.prefetch_dted_bbox`, `data.prefetch_dted_tiles` and
   `data.populate_terrain_cache` raise `TypeError` for an option they do not have.
   They ignored it.

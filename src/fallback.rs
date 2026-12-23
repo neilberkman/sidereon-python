@@ -377,9 +377,9 @@ fn staleness_detail<'py>(
 /// broadcast store to the generic solve. Raises `SolveError` on a solve failure.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_broadcast(
@@ -415,9 +415,10 @@ fn solve_broadcast(
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
 /// may be before broadcast is preferred (default: a three-day cap).
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated in the precise and in the broadcast solve. It has no effect unless
-/// `config` corrects the ionosphere of Galileo satellites with
-/// `galileo_nequick` coefficients and has no `sbas_iono` grid. Returns a
+/// evaluated in the precise and in the broadcast solve. `FAST` raises `ValueError`
+/// unless `config` corrects the ionosphere of Galileo satellites with
+/// `galileo_nequick` coefficients and has no `sbas_iono` grid, or states that the
+/// correction is off. Returns a
 /// [`SourcedSolution`] whose `source` and metadata are never silently dropped.
 /// Raises `FallbackError` when the selected precise product solve fails (a
 /// genuine error, not masked by a silent broadcast re-solve) or the broadcast

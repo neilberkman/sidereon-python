@@ -58,8 +58,8 @@ use crate::exact_time::PyExactEpoch;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::{PyIonex, PyIonexSlantPolicy, PyNequickGArithmetic};
 use crate::marshal::{
-    aligned_f64_copy, fixed_array, mat3_to_array, option_py_or_default, rows3_from_array,
-    rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
+    aligned_f64_copy, check_applies, fixed_array, mat3_to_array, option_py_or_default,
+    rows3_from_array, rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
 };
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{PySppConfig, PySppSolution};
@@ -362,7 +362,9 @@ impl PyPseudorangeVarianceOptions {
     /// Create pseudorange variance options.
     ///
     /// `a_m` and `b_m` are metres, `cn0_dbhz` is dB-Hz, and `cn0_scale_m2` is
-    /// square metres.
+    /// square metres. `cn0_dbhz` may stay with the `ELEVATION` model, which does
+    /// not read it. A `cn0_scale_m2` other than the default raises `ValueError` in
+    /// a function where neither the model nor an entry reads it.
     #[new]
     #[pyo3(signature = (
         a_m=sidereon_core::quality::PseudorangeVarianceOptions::default().a_m,
@@ -1832,6 +1834,7 @@ fn pseudorange_variance(
     options: Option<Py<PyPseudorangeVarianceOptions>>,
 ) -> PyResult<f64> {
     let options = pseudorange_variance_options(py, options.as_ref());
+    check_cn0_scale(options, false)?;
     quality::pseudorange_variance(elevation_deg, options).map_err(crate::quality_err)
 }
 
@@ -1844,10 +1847,11 @@ fn sigmas<'py>(
     py: Python<'py>,
     entries: Vec<Py<PyWeightEntry>>,
     options: Option<Py<PyPseudorangeVarianceOptions>>,
-) -> (Vec<String>, Bound<'py, PyArray1<f64>>) {
+) -> PyResult<(Vec<String>, Bound<'py, PyArray1<f64>>)> {
     let entries = weight_entries_to_core(py, &entries);
     let options = pseudorange_variance_options(py, options.as_ref());
-    map_to_vector(py, quality::sigmas(&entries, options))
+    check_cn0_scale(options, reads_cn0(&entries))?;
+    Ok(map_to_vector(py, quality::sigmas(&entries, options)))
 }
 
 /// Build satellite-keyed inverse-variance pseudorange weights.
@@ -1859,10 +1863,11 @@ fn weight_vector<'py>(
     py: Python<'py>,
     entries: Vec<Py<PyWeightEntry>>,
     options: Option<Py<PyPseudorangeVarianceOptions>>,
-) -> (Vec<String>, Bound<'py, PyArray1<f64>>) {
+) -> PyResult<(Vec<String>, Bound<'py, PyArray1<f64>>)> {
     let entries = weight_entries_to_core(py, &entries);
     let options = pseudorange_variance_options(py, options.as_ref());
-    map_to_vector(py, quality::weight_vector(&entries, options))
+    check_cn0_scale(options, reads_cn0(&entries))?;
+    Ok(map_to_vector(py, quality::weight_vector(&entries, options)))
 }
 
 /// Carrier phase converted to metres, `L = c / f * phi`.
@@ -2175,9 +2180,9 @@ impl PyDopplerVelocityOptions {
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_spp_with_doppler_velocity(
@@ -3458,6 +3463,21 @@ fn pseudorange_variance_options(
         |options| options.inner,
         PseudorangeVarianceOptions::default,
     )
+}
+
+/// Refuse a C/N0 scale that the elevation model and the entries do not read.
+fn check_cn0_scale(options: PseudorangeVarianceOptions, read: bool) -> PyResult<()> {
+    let default = PseudorangeVarianceOptions::default().cn0_scale_m2;
+    let unused = options.model == PseudorangeVarianceModel::Elevation && !read;
+    check_applies(
+        "the ELEVATION_CN0 model or an entry that has its own cn0_dbhz",
+        &[("cn0_scale_m2", unused && options.cn0_scale_m2 != default)],
+    )
+}
+
+/// Whether an entry uses its own C/N0, or there is no entry to weight.
+fn reads_cn0(entries: &[WeightEntry]) -> bool {
+    entries.is_empty() || entries.iter().any(|entry| entry.cn0_dbhz.is_some())
 }
 
 fn weight_entries_to_core(py: Python<'_>, entries: &[Py<PyWeightEntry>]) -> Vec<WeightEntry> {

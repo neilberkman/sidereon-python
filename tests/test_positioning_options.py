@@ -142,9 +142,23 @@ def test_broadcast_fde_spp_config_iono_and_solution_validation_options():
     cfg_sbas = sidereon.SppConfig(
         **base_kwargs,
         corrections=sidereon.SppCorrections(ionosphere=True, troposphere=True),
-        beidou_klobuchar=bds_klob,
         sbas_iono=sbas_grid,
     )
+    # Nothing reads the coefficients of another model beside a grid in use.
+    for name, coefficients in (
+        ("klobuchar", bds_klob),
+        ("beidou_klobuchar", bds_klob),
+        ("galileo_nequick", sidereon.GalileoNequickCoeffs(100.0, 0.1, 0.01)),
+    ):
+        beside = {**base_kwargs, "sbas_iono": sbas_grid, name: coefficients}
+        with pytest.raises(ValueError, match=f"^{name} is not used: sbas_iono"):
+            sidereon.SppConfig(
+                **beside, corrections=sidereon.SppCorrections(ionosphere=True)
+            )
+        kept = sidereon.SppConfig(
+            **beside, corrections=sidereon.SppCorrections(ionosphere=False)
+        )
+        assert kept.sbas_iono is not None
     assert cfg_bds.beidou_klobuchar is not None
     assert cfg_bds.beidou_klobuchar.alpha == bds_klob.alpha
     assert cfg_sbas.sbas_iono is not None

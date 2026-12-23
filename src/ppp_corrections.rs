@@ -30,7 +30,7 @@ const NUM_OCEAN_CONSTITUENTS: usize = 11;
 use crate::bias::PyBiasSet;
 use crate::gil::PyErrExt;
 use crate::marshal::PyGnssSystem;
-use crate::tides::PyStationTideConstants;
+use crate::tides::{check_tide_constants, PyStationTideConstants};
 use crate::PySp3;
 use crate::PyValidityMode;
 
@@ -861,6 +861,7 @@ fn ppp_corrections_with_validity_and_tide_constants(
     validity: PyValidityMode,
     tide_constants: PyStationTideConstants,
 ) -> PyResult<PyPppCorrections> {
+    check_tide_constants("tide_constants", solid_earth_tide, tide_constants)?;
     let core_epochs: Vec<PppCorrectionEpoch> = epochs
         .iter()
         .map(PyPppCorrectionEpoch::to_core)

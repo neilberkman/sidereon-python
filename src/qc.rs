@@ -677,8 +677,9 @@ fn fde_spp_options(
 /// geometry) with at least six observations is searched the same way.
 /// `max_pdop` optionally caps the accepted geometry. `nequick_g_arithmetic`, a
 /// `NequickGArithmetic`, chooses how NeQuick-G is evaluated in every solve of the
-/// search. It has no effect unless `config` corrects the ionosphere of Galileo
-/// satellites with `galileo_nequick` coefficients and has no `sbas_iono` grid.
+/// search. `FAST` raises `ValueError` unless `config` corrects the ionosphere of
+/// Galileo satellites with `galileo_nequick` coefficients and has no `sbas_iono`
+/// grid, or states that the correction is off.
 ///
 /// Returns an `FdeResult`. Raises `FdeFaultUnresolvedError` (a `SolveError`)
 /// when a fault is still detected when the loop stops, carrying the last
@@ -752,9 +753,9 @@ fn qc_fde(
 /// the arguments, result and errors are those of `qc_fde`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -823,9 +824,9 @@ fn qc_fde_broadcast(
 /// Alias for `qc_fde_broadcast`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -882,9 +883,9 @@ fn fde_broadcast(
 }
 
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -953,9 +954,9 @@ fn solve_spp_robust_fde(
 }
 
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. It has no effect unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid.
+/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
+/// of Galileo satellites with `galileo_nequick` coefficients and has no
+/// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -1033,12 +1034,18 @@ fn solve_spp_robust_fde_impl(
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    let inputs = config.to_inputs();
+    if inputs.robust.is_some_and(|stated| stated != robust.inner()) {
+        return Err(PyValueError::new_err(
+            "the config states a robust other than the robust argument, which the solve uses",
+        ));
+    }
     fde_outcome(
         py,
         detached(|| {
             quality::spp_robust_fde_driver(
                 &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-                &config.to_inputs(),
+                &inputs,
                 config.with_geodetic_flag(),
                 robust.inner(),
                 &options,

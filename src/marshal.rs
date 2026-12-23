@@ -130,6 +130,16 @@ impl FinitePolicy {
     }
 }
 
+/// Refuse the options that differ from their default where nothing reads them.
+pub(crate) fn check_applies(condition: &str, given: &[(&str, bool)]) -> PyResult<()> {
+    match given.iter().find(|(_, given)| *given) {
+        Some((name, _)) => Err(PyValueError::new_err(format!(
+            "{name} applies only with {condition}"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Refuse the first given name: it belongs to a switch that the caller left out
 /// and that is off then, so nothing would use it.
 pub(crate) fn check_switch_stated(

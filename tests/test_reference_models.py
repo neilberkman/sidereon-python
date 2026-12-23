@@ -328,10 +328,10 @@ def test_observation_leap_second():
         s.ObsEpochTime(2016, 12, 31, 23, 59, 61.0)
 
 
-def _galileo_msm(station_id, satellite_id):
+def _galileo_msm(station_id, satellite_id, number=1094, system="E"):
     return s.RtcmMsmMessage(
-        1094,
-        "E",
+        number,
+        system,
         "msm4",
         s.RtcmMsmHeader(station_id, 345600000, False, 0, 0, 0, 0, False, 0),
         [s.RtcmMsmSatellite(satellite_id, 80, 200)],
@@ -433,19 +433,27 @@ def test_assembled_inputs_keep_the_models_that_were_stated(field, stated, of_opt
     )
     label = (646315200.0, s.ObsEpochTime(2020, 6, 25))
 
+    # The clock matters only with a QZSS pseudorange, which the file does not have.
+    message = _galileo_msm(1, 5)
+    if field == "qzss_clock":
+        message = _galileo_msm(1, 2, 1114, "J")
+    policy = s.SignalPolicy.default_for(3.05)
+    policy = policy.with_override(s.GnssSystem.QZSS, ["C1C"])
+
     def configs(**models):
         options = s.RinexSppOptions(obs, **models)
         # A copy with another model keeps what was stated.
         copy = options.with_galileo_ionosphere(s.GalileoIonosphereModel.NEQUICK_G)
-        yield s.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
-        yield s.spp_inputs_from_rinex_obs(nav, obs, copy)[0].inputs
-        options = s.RinexSppOptions(
-            signal_policy=s.SignalPolicy.default_for(3.05), **models
-        )
-        (row,) = s.spp_inputs_from_rtcm_msm(
-            nav, [_galileo_msm(1, 5)], options, lambda *_: label
-        )
-        yield row.inputs
+        if field != "qzss_clock":
+            yield s.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
+            yield s.spp_inputs_from_rinex_obs(nav, obs, copy)[0].inputs
+        options = s.RinexSppOptions(signal_policy=policy, **models)
+        copy = options.with_galileo_ionosphere(s.GalileoIonosphereModel.NEQUICK_G)
+        for assembly in (options, copy):
+            (row,) = s.spp_inputs_from_rtcm_msm(
+                nav, [message], assembly, lambda *_: label
+            )
+            yield row.inputs
 
     def refused(config):
         options = s.StaticSolveOptions(**{field: of_options})
@@ -455,8 +463,10 @@ def test_assembled_inputs_keep_the_models_that_were_stated(field, stated, of_opt
             return f"epoch 0: the config states {field}" in str(error)
         return False
 
-    assert [refused(config) for config in configs(**{field: stated})] == [True] * 3
-    assert [refused(config) for config in configs()] == [False] * 3
+    expected = 2 if field == "qzss_clock" else 4
+    stating = [refused(config) for config in configs(**{field: stated})]
+    assert stating == [True] * expected
+    assert [refused(config) for config in configs()] == [False] * expected
 
 
 def test_rtcm_msm_uses_seconds_before_midnight():

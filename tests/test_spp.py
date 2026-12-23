@@ -238,18 +238,77 @@ def test_every_solve_that_takes_a_limit_applies_it(limit, value, bundled):
         ("troposphere_model", sidereon.TroposphereModel.SAASTAMOINEN_NIELL),
     ],
 )
-def test_a_static_solve_refuses_a_setting_it_would_leave_out(field, value):
+def test_a_static_solve_takes_the_setting_its_epochs_state(field, value):
     fixture = _load_fixture()
-    sp3, plain = _load_sp3_and_config(fixture)
-    _, stated = _load_sp3_and_config(fixture, **{field: value})
+    sp3, plain = _load_sp3_and_config(fixture, apply_troposphere=True)
+    _, stated = _load_sp3_and_config(fixture, apply_troposphere=True, **{field: value})
     guess = plain.initial_guess[:3]
-    epochs = [sidereon.StaticEpoch(plain), sidereon.StaticEpoch(stated)]
-    with pytest.raises(ValueError, match=f"epoch 1: the config states {field}"):
-        sidereon.solve_static(
-            sp3, epochs, sidereon.StaticSolveOptions(initial_position_m=guess)
+
+    def solve(configs, **options):
+        epochs = [sidereon.StaticEpoch(config) for config in configs]
+        options = sidereon.StaticSolveOptions(initial_position_m=guess, **options)
+        return sidereon.solve_static(sp3, epochs, options)
+
+    expected = solve([plain, plain], **{field: value})
+    assert expected.metadata.converged
+    # An epoch that does not state it is no difference.
+    for configs in ([stated, stated], [plain, stated], [stated, plain]):
+        taken = solve(configs)
+        assert taken.position.tolist() == expected.position.tolist()
+        assert taken.metadata.final_robust_scale_m == (
+            expected.metadata.final_robust_scale_m
         )
-    options = sidereon.StaticSolveOptions(initial_position_m=guess, **{field: value})
-    assert sidereon.solve_static(sp3, epochs, options).metadata.converged
+    if field == "troposphere_model":
+        assert solve([plain]).position.tolist() != expected.position.tolist()
+
+
+@pytest.mark.parametrize(
+    ("field", "first", "second"),
+    [
+        (
+            "robust",
+            sidereon.SppRobustConfig(),
+            sidereon.SppRobustConfig(max_outer=7),
+        ),
+        (
+            "troposphere_model",
+            sidereon.TroposphereModel.RTKLIB,
+            sidereon.TroposphereModel.SAASTAMOINEN_NIELL,
+        ),
+    ],
+)
+def test_a_static_solve_refuses_epochs_that_state_different_settings(
+    field, first, second
+):
+    fixture = _load_fixture()
+    epochs = []
+    for value in (None, first, first, second):
+        stated = {} if value is None else {field: value}
+        sp3, config = _load_sp3_and_config(fixture, apply_troposphere=True, **stated)
+        epochs.append(sidereon.StaticEpoch(config))
+    with pytest.raises(
+        ValueError, match=f"^epoch 3: the config states {field} other than epoch 1;"
+    ):
+        sidereon.solve_static(sp3, epochs)
+
+
+def test_the_model_of_an_epoch_without_the_correction_does_not_count():
+    fixture = _load_fixture()
+    niell = sidereon.TroposphereModel.SAASTAMOINEN_NIELL
+    rtklib = sidereon.TroposphereModel.RTKLIB
+    sp3, on = _load_sp3_and_config(
+        fixture, apply_troposphere=True, troposphere_model=niell
+    )
+    _, off = _load_sp3_and_config(fixture, troposphere_model=rtklib)
+    epochs = [sidereon.StaticEpoch(off), sidereon.StaticEpoch(on)]
+    assert sidereon.solve_static(sp3, epochs).metadata.converged
+    # Stated as off, the model of an epoch or of the options changes nothing.
+    _, plain = _load_sp3_and_config(fixture)
+    expected = sidereon.solve_static(sp3, [sidereon.StaticEpoch(plain)])
+    for config, model in ((off, niell), (plain, niell), (off, rtklib)):
+        options = sidereon.StaticSolveOptions(troposphere_model=model)
+        solved = sidereon.solve_static(sp3, [sidereon.StaticEpoch(config)], options)
+        assert solved.position.tolist() == expected.position.tolist()
 
 
 @pytest.mark.parametrize(
@@ -259,11 +318,6 @@ def test_a_static_solve_refuses_a_setting_it_would_leave_out(field, value):
             "robust",
             sidereon.SppRobustConfig(max_outer=7),
             sidereon.SppRobustConfig(max_outer=8),
-        ),
-        (
-            "qzss_clock",
-            sidereon.QzssClock.GPS,
-            sidereon.QzssClock.SEPARATE,
         ),
         (
             "troposphere_model",
@@ -276,8 +330,8 @@ def test_a_static_solve_sees_a_stated_value_that_the_options_override(
     field, stated, of_options
 ):
     fixture = _load_fixture()
-    sp3, plain = _load_sp3_and_config(fixture)
-    _, config = _load_sp3_and_config(fixture, **{field: stated})
+    sp3, plain = _load_sp3_and_config(fixture, apply_troposphere=True)
+    _, config = _load_sp3_and_config(fixture, apply_troposphere=True, **{field: stated})
     # The value reads the same, stated or not, where it is the default.
     if field != "robust":
         assert getattr(config, field) == getattr(plain, field) == stated
@@ -325,3 +379,45 @@ def test_spp_models_forward_through_exact_and_batch_routes():
 def test_selection_unsettled_error_is_a_solve_error():
     assert issubclass(sidereon.SelectionUnsettledError, sidereon.SolveError)
     assert sidereon.SelectionUnsettledError.passes is None
+
+
+def test_a_static_solve_takes_the_qzss_clock_its_epochs_state():
+    name = "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+    sp3 = sidereon.load_sp3(os.path.join(CORE_FIXTURES, "sp3", name))
+    # A receiver in Japan with pseudoranges from the geometry.
+    receiver = np.array([-3_839_000.0, 3_457_000.0, 3_729_000.0])
+    t_rx = float(sp3.epochs_j2000_seconds[24])
+    observations = []
+    for satellite in sp3.satellites:
+        if satellite[0] not in "GJ":
+            continue
+        state = sp3.interpolate(satellite, np.array([t_rx - 0.08]))
+        line = np.asarray(state.position_m).reshape(3) - receiver
+        distance = float(np.linalg.norm(line))
+        sine = line @ receiver / distance / np.linalg.norm(receiver)
+        clock = float(np.asarray(state.clock_s).reshape(-1)[0])
+        if sine > 0.3 and np.isfinite(clock):
+            code = distance - 299_792_458.0 * clock
+            observations.append(sidereon.SppObservation(satellite, code))
+    assert {row.satellite_id[0] for row in observations} == {"G", "J"}
+    everything = observations
+
+    def solve(stated, **options):
+        config = sidereon.SppConfig(
+            observations, t_rx, t_rx % 86400.0, 177.0, [*receiver, 0.0], **stated
+        )
+        options = sidereon.StaticSolveOptions([*receiver], **options)
+        solved = sidereon.solve_static(sp3, [sidereon.StaticEpoch(config)], options)
+        return solved.metadata.n_parameters, solved.position.tolist()
+
+    separate = {"qzss_clock": sidereon.QzssClock.SEPARATE}
+    shared = {"qzss_clock": sidereon.QzssClock.GPS}
+    for stated, options in ((separate, shared), (shared, separate)):
+        with pytest.raises(ValueError, match="^epoch 0: the config states qzss_clock"):
+            solve(stated, **options)
+    # Without a QZSS pseudorange the clock is not used.
+    observations = [row for row in observations if row.satellite_id[0] == "G"]
+    assert solve(shared, **separate) == solve({})
+    observations = everything
+    assert solve(separate) == solve({}, **separate)
+    assert solve(separate)[0] == solve({})[0] + 1
