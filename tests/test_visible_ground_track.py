@@ -89,6 +89,41 @@ def test_visible_honors_per_satellite_opsmode():
         assert by_id[key].range_km == look.range_km[0]
 
 
+def test_sgp4_mode_is_improved_when_it_is_not_stated():
+    """The default is the engine's, and the same for one satellite and for lists."""
+    modes = {
+        "default": {},
+        "improved": {"opsmode": sidereon.OpsMode.IMPROVED},
+        "afspc": {"opsmode": sidereon.OpsMode.AFSPC},
+    }
+    lines, text = [(_DS_L1, _DS_L2)], f"{_DS_L1}\n{_DS_L2}\n"
+    grid = np.asarray([_DS_EPOCH_US + 12 * 3_600 * 1_000_000], dtype=np.int64)
+    calls = {
+        "Tle": lambda mode: (
+            sidereon.Tle(_DS_L1, _DS_L2, **mode).propagate(grid).position_km
+        ),
+        "parse_tle_file": lambda mode: (
+            sidereon.parse_tle_file(text, **mode)
+            .satellites[0]
+            .tle.propagate(grid)
+            .position_km
+        ),
+        "propagate_batch": lambda mode: (
+            sidereon.propagate_batch(lines, grid, **mode).position_km
+        ),
+        "look_angles_batch": lambda mode: (
+            sidereon.look_angles_batch(lines, _station(), grid, **mode).range_km
+        ),
+        "ground_tracks_batch": lambda mode: (
+            sidereon.ground_tracks_batch(lines, grid, **mode).latitude_deg
+        ),
+    }
+    for name, call in calls.items():
+        got = {mode: np.asarray(call(given)) for mode, given in modes.items()}
+        assert np.array_equal(got["default"], got["improved"]), name
+        assert not np.array_equal(got["default"], got["afspc"]), name
+
+
 def test_visible_filters_and_sorts_by_elevation_descending():
     tle = sidereon.Tle(_ISS_L1, _ISS_L2)
     st = _station()

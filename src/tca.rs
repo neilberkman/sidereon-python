@@ -900,7 +900,7 @@ struct PyTcaCatalogEntry(TcaCatalogEntry);
 #[pymethods]
 impl PyTcaCatalogEntry {
     #[new]
-    #[pyo3(signature = (name, elements, *, opsmode=PyOpsMode::IMPROVED))]
+    #[pyo3(signature = (name, elements, *, opsmode=PyOpsMode::default()))]
     fn new(name: String, elements: &PyElementSet, opsmode: PyOpsMode) -> Self {
         Self(TcaCatalogEntry::new(name, elements.inner.clone()).with_opsmode(opsmode.into()))
     }
@@ -928,10 +928,7 @@ impl PyTcaCatalogEntry {
 
     #[getter]
     fn opsmode(&self) -> PyOpsMode {
-        match self.0.opsmode {
-            sidereon_core::astro::sgp4::OpsMode::Afspc => PyOpsMode::AFSPC,
-            sidereon_core::astro::sgp4::OpsMode::Improved => PyOpsMode::IMPROVED,
-        }
+        self.0.opsmode.into()
     }
 }
 
