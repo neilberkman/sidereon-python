@@ -421,6 +421,9 @@ impl PyObservation {
 /// Observe the Sun, Moon, SPK body, or barycentric target from a ground station.
 ///
 /// Latitude and longitude are supplied in degrees and the epoch is Unix microseconds.
+/// The analytic Sun and Moon have no deflection, aberration or polar motion:
+/// `ObserveOptions.deflection` and `aberration` do not apply to them, and
+/// `polar_motion` raises `ValueError`.
 fn observe_body(
     py: Python<'_>,
     latitude_deg: f64,
@@ -433,6 +436,11 @@ fn observe_body(
     let station = station(latitude_deg, longitude_deg, altitude_km);
     let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
     let options = options.map(PyObserveOptions::inner).unwrap_or_default();
+    if options.polar_motion.is_some() && matches!(target.kind, TargetKind::Sun | TargetKind::Moon) {
+        return Err(PyValueError::new_err(
+            "polar_motion applies only to a target from an SPK kernel",
+        ));
+    }
     match &target.kind {
         TargetKind::Sun => core::observe(&station, time, core::Target::Sun, options),
         TargetKind::Moon => core::observe(&station, time, core::Target::Moon, options),

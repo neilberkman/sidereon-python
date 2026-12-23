@@ -551,22 +551,24 @@ def test_wide_lane_fixed_rtk_arc_accepts_static_and_sequential():
     initial = [case["epochs"][0]["rover"][i] - base_m[i] for i in range(3)]
     wavelengths = {f"G{i:02}": case["wavelength_m"] for i in range(2, 7)}
     offsets = {f"G{i:02}": case["offset_m"] for i in range(2, 7)}
-    seq_arc = sidereon.RtkArcConfig(
-        base_m,
-        sidereon.RtkMeasurementModel(0.3, 0.003, sagnac=False),
-        wavelengths,
-        offsets,
-        100.0,
-        1000.0,
-        initial_baseline_m=initial,
-        update_options=sidereon.RtkArcUpdateOptions(
-            hold_sigma_m=1e-4, dynamics="velocity_propagated"
-        ),
-        reference_per_system={"G": "G01"},
-        preprocessing=sidereon.RtkArcPreprocessing(
-            elevation_mask_deg=fixture["mask_deg"]
-        ),
-    )
+
+    def arc_config(**update):
+        return sidereon.RtkArcConfig(
+            base_m,
+            sidereon.RtkMeasurementModel(0.3, 0.003, sagnac=False),
+            wavelengths,
+            offsets,
+            100.0,
+            1000.0,
+            initial_baseline_m=initial,
+            update_options=sidereon.RtkArcUpdateOptions(hold_sigma_m=1e-4, **update),
+            reference_per_system={"G": "G01"},
+            preprocessing=sidereon.RtkArcPreprocessing(
+                elevation_mask_deg=fixture["mask_deg"]
+            ),
+        )
+
+    seq_arc = arc_config(dynamics="velocity_propagated")
 
     epochs = []
     for index, row in enumerate(case["epochs"][:2]):
@@ -624,7 +626,9 @@ def test_wide_lane_fixed_rtk_arc_accepts_static_and_sequential():
     seq_res = sidereon.solve_wide_lane_fixed_rtk_arc(epochs, wide, iono, seq_arc)
     assert isinstance(seq_res, sidereon.RtkWideLaneFixedSequentialArcSolution)
 
-    static_arc = sidereon.RtkStaticArcConfig(seq_arc)
+    with pytest.raises(ValueError, match=r"update_options\.dynamics"):
+        sidereon.RtkStaticArcConfig(seq_arc)
+    static_arc = sidereon.RtkStaticArcConfig(arc_config())
     static_res = sidereon.solve_wide_lane_fixed_rtk_arc(epochs, wide, iono, static_arc)
     assert isinstance(static_res, sidereon.RtkWideLaneFixedStaticArcSolution)
     assert static_res.wide_lane.references == references

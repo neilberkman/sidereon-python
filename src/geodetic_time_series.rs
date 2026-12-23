@@ -443,15 +443,22 @@ impl PyTrajectoryFitOptions {
 
 #[pymethods]
 impl PyTrajectoryFitOptions {
-    /// Build trajectory least-squares options.
+    /// Build trajectory least-squares options. `f_scale_m` applies only with a
+    /// `loss` other than linear; stated without one, it raises `ValueError`.
     #[new]
     #[pyo3(signature = (loss=PyLoss::default(), f_scale_m=sidereon_core::geodetic_time_series::TrajectoryFitOptions::default().f_scale_m, max_nfev=None), text_signature = "(loss=..., f_scale_m=1.0, max_nfev=None)")]
-    fn new(loss: PyLoss, f_scale_m: f64, max_nfev: Option<usize>) -> Self {
+    fn new(loss: PyLoss, f_scale_m: f64, max_nfev: Option<usize>) -> PyResult<Self> {
+        crate::propagation::check_loss_scale(
+            "f_scale_m",
+            f_scale_m,
+            TrajectoryFitOptions::default().f_scale_m,
+            loss == PyLoss::LINEAR,
+        )?;
         let inner = TrajectoryFitOptions::default()
             .with_loss(loss.to_trf_loss())
             .with_f_scale_m(f_scale_m)
             .with_max_nfev(max_nfev);
-        Self { inner }
+        Ok(Self { inner })
     }
 
     /// Robust-loss scale in metres.

@@ -505,6 +505,26 @@ def test_ppp_auto_init_fixed_recovers_reference():
     assert _bits(sol.integer_ratio) == exp["integer_ratio_bits"]
 
 
+def test_ppp_auto_init_estimates_the_residual_ionosphere():
+    fx = _load_fixture()
+    sp3 = _load_sp3(fx)
+    epochs = _epochs(fx)
+    plain = sidereon.solve_ppp_auto_init_float(sp3, epochs, _float_config(fx))
+    assert plain.residual_ionosphere_m == {}
+
+    for part in ("config", "fixed_config"):
+        fx[part]["estimate_residual_ionosphere"] = True
+    sol = sidereon.solve_ppp_auto_init_float(sp3, epochs, _float_config(fx))
+    assert set(sol.residual_ionosphere_m) == set(sol.ambiguities_m)
+    assert any(sol.residual_ionosphere_m.values())
+    assert sol.code_rms_m < plain.code_rms_m
+    fixed = sidereon.solve_ppp_auto_init_fixed(
+        sp3, epochs, _float_config(fx), _fixed_config(fx)
+    )
+    assert fixed.float_solution.residual_ionosphere_m == sol.residual_ionosphere_m
+    assert any(fixed.residual_ionosphere_m.values())
+
+
 def test_ppp_auto_init_explicit_guess_matches_spp_seed():
     fx = _load_fixture()
     sp3 = _load_sp3(fx)

@@ -803,6 +803,8 @@ pub struct PyOrbitParameterFitOptions {
 #[pymethods]
 impl PyOrbitParameterFitOptions {
     /// Configure orbit fitting and which named force parameters to estimate.
+    /// `max_condition_number` applies only with the column-scaled estimator;
+    /// stated with another one, it raises `ValueError`.
     #[new]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (*, force_model=None, drag=None, space_weather=None, additional_forces=Vec::new(), estimated_parameters=Vec::new(), integrator=None, integrator_options=None, propagation_context=None, observation_sigma_m=None, max_iterations=None, convergence_threshold=None, max_condition_number=None, min_ledger_samples=None, estimator=None))]
@@ -861,6 +863,14 @@ impl PyOrbitParameterFitOptions {
         }
         if let Some(estimator) = estimator {
             inner.estimator = estimator.0.clone();
+        }
+        if inner.max_condition_number
+            != core::OrbitParameterFitOptions::default().max_condition_number
+            && !matches!(inner.estimator, core::OrbitParameterEstimator::ColumnScaled)
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "max_condition_number applies only with the column-scaled estimator",
+            ));
         }
         Ok(Self {
             inner,

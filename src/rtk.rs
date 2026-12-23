@@ -1766,12 +1766,73 @@ impl PyRtkArcPreprocessing {
 fn reference_selection(
     reference_satellite: Option<String>,
     reference_per_system: Option<BTreeMap<String, String>>,
-) -> BaselineReferenceSelection {
+) -> PyResult<BaselineReferenceSelection> {
     match (reference_per_system, reference_satellite) {
-        (Some(per_system), _) => BaselineReferenceSelection::PerSystem(per_system),
-        (None, Some(sat)) => BaselineReferenceSelection::Satellite(sat),
-        (None, None) => BaselineReferenceSelection::Auto,
+        (Some(per_system), Some(sat)) if !per_system.values().any(|value| *value == sat) => {
+            Err(PyValueError::new_err(
+                "reference_satellite is not among the satellites of reference_per_system",
+            ))
+        }
+        (Some(per_system), _) => Ok(BaselineReferenceSelection::PerSystem(per_system)),
+        (None, Some(sat)) => Ok(BaselineReferenceSelection::Satellite(sat)),
+        (None, None) => Ok(BaselineReferenceSelection::Auto),
     }
+}
+
+/// Refuse an update option that a static solve leaves out. It takes the antenna
+/// corrections and the float-only systems of the update options.
+fn check_static_update_options(options: &UpdateOpts) -> PyResult<()> {
+    let default = PyRtkArcUpdateOptions::default().inner;
+    let stated = [
+        ("hold_sigma_m", options.hold_sigma_m != default.hold_sigma_m),
+        (
+            "position_tol_m",
+            options.position_tol_m != default.position_tol_m,
+        ),
+        (
+            "ambiguity_tol_m",
+            options.ambiguity_tol_m != default.ambiguity_tol_m,
+        ),
+        (
+            "max_iterations",
+            options.max_iterations != default.max_iterations,
+        ),
+        (
+            "process_noise_baseline_sigma_m",
+            options.process_noise_baseline_sigma_m != default.process_noise_baseline_sigma_m,
+        ),
+        ("dynamics", options.dynamics_model != default.dynamics_model),
+        ("report_residuals", options.report_residuals),
+        ("ar_arming_sigma_m", options.ar_arming_sigma_m.is_some()),
+        (
+            "ratio_threshold",
+            options.search.ratio_threshold != default.search.ratio_threshold,
+        ),
+    ];
+    match stated.iter().find(|(_, stated)| *stated) {
+        Some((name, _)) => Err(PyValueError::new_err(format!(
+            "update_options.{name} is not applied by a static solve"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Default prior sigma of the RINEX baseline solves, metres.
+const PRIOR_SIGMA_M: f64 = 30.0;
+
+/// Refuse a prior that a static solve leaves out.
+fn check_static_priors(baseline_prior_sigma_m: f64, ambiguity_prior_sigma_m: f64) -> PyResult<()> {
+    for (name, value) in [
+        ("baseline_prior_sigma_m", baseline_prior_sigma_m),
+        ("ambiguity_prior_sigma_m", ambiguity_prior_sigma_m),
+    ] {
+        if value != PRIOR_SIGMA_M {
+            return Err(PyValueError::new_err(format!(
+                "{name} is not applied by a static solve"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Complete typed configuration for a sequential RTK arc solve.
@@ -1815,8 +1876,8 @@ impl PyRtkArcConfig {
         reference_satellite: Option<String>,
         reference_per_system: Option<BTreeMap<String, String>>,
         preprocessing: Option<Py<PyRtkArcPreprocessing>>,
-    ) -> Self {
-        let reference = reference_selection(reference_satellite, reference_per_system);
+    ) -> PyResult<Self> {
+        let reference = reference_selection(reference_satellite, reference_per_system)?;
         let update_opts = option_py_or_default(
             py,
             update_options.as_ref(),
@@ -1851,7 +1912,7 @@ impl PyRtkArcConfig {
         inner.offsets_m = offsets_m;
         inner.update_opts = update_opts;
         inner.preprocessing = preprocessing;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -2484,6 +2545,11 @@ pub struct PyRtkStaticArcConfig {
 #[pymethods]
 impl PyRtkStaticArcConfig {
     /// Create a static RTK arc configuration.
+    ///
+    /// A static solve takes `receiver_antenna_corrections` and
+    /// `float_only_systems` of the arc's update options; any other one that is
+    /// not its default raises `ValueError`. It does not apply the prior sigmas
+    /// of `arc`.
     #[new]
     #[pyo3(signature = (
         arc,
@@ -2497,7 +2563,8 @@ impl PyRtkStaticArcConfig {
         float_options: Option<Py<PyRtkFloatOptions>>,
         fixed_options: Option<Py<PyRtkFixedOptions>>,
         residual_options: Option<Py<PyRtkResidualValidationOptions>>,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        check_static_update_options(&arc.inner.update_opts)?;
         let opts = validated_fixed_opts_from_py(
             py,
             float_options.as_ref(),
@@ -2507,7 +2574,7 @@ impl PyRtkStaticArcConfig {
         let mut inner = RtkStaticArcConfig::new(arc.inner.clone(), opts);
         inner.arc = arc.inner.clone();
         inner.opts = opts;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -3185,8 +3252,10 @@ fn static_arc_config_from_parts(
     float_options: Option<Py<PyRtkFloatOptions>>,
     fixed_options: Option<Py<PyRtkFixedOptions>>,
     residual_options: Option<Py<PyRtkResidualValidationOptions>>,
-) -> RtkStaticArcConfig {
+) -> PyResult<RtkStaticArcConfig> {
     let update_opts = arc_update_options_from_optional(py, update_options);
+    check_static_update_options(&update_opts)?;
+    check_static_priors(baseline_prior_sigma_m, ambiguity_prior_sigma_m)?;
     let preprocessing = preprocessing_from_optional(py, preprocessing);
     let mut arc = RtkArcConfig::new(
         base,
@@ -3220,7 +3289,7 @@ fn static_arc_config_from_parts(
     let mut static_arc = RtkStaticArcConfig::new(arc.clone(), opts);
     static_arc.arc = arc;
     static_arc.opts = opts;
-    static_arc
+    Ok(static_arc)
 }
 
 /// Build single-frequency RTK arc records from parsed RINEX OBS products.
@@ -3265,6 +3334,10 @@ fn build_dual_frequency_rinex_rtk_arc(
 }
 
 /// Solve a static single-frequency RTK baseline directly from RINEX OBS.
+///
+/// A static solve takes `receiver_antenna_corrections` and `float_only_systems`
+/// of `update_options`; any other one that is not its default, and a prior sigma
+/// that is not its default, raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     ephemeris,
@@ -3320,7 +3393,7 @@ fn solve_static_rinex_rtk_baseline(
         float_options,
         fixed_options,
         residual_options,
-    );
+    )?;
     detached(|| core_solve_static_rtk_arc(&arc.epochs, &config))
         .map(|inner| PyRtkStaticArcSolution {
             inner,
@@ -3850,6 +3923,12 @@ impl PyStaticReferenceStationSolution {
 }
 
 /// Solve one static reference-station coordinate from paired RINEX observations.
+///
+/// A static solve takes `receiver_antenna_corrections` and `float_only_systems`
+/// of `update_options`; any other one that is not its default, and a prior sigma
+/// that is not its default, raises `ValueError`.
+/// Without `enable_carrier_rtk` so does every option of the carrier solve that is
+/// not its default.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -3892,6 +3971,55 @@ fn solve_static_reference_station_rinex(
     enable_carrier_rtk: bool,
     with_geodetic: bool,
 ) -> PyResult<PyStaticReferenceStationSolution> {
+    let model = model_from_optional(py, model);
+    let arc_options = rinex_arc_options_from_py(py, arc_options);
+    if !enable_carrier_rtk {
+        let default = validated_fixed_opts_from_py(py, None, None, None);
+        let opts = validated_fixed_opts_from_py(
+            py,
+            float_options.as_ref(),
+            fixed_options.as_ref(),
+            residual_options.as_ref(),
+        );
+        let stated = [
+            ("model", model != model_from_optional(py, None)),
+            (
+                "arc_options",
+                arc_options != rinex_arc_options_from_py(py, None),
+            ),
+            (
+                "preprocessing",
+                preprocessing_from_optional(
+                    py,
+                    preprocessing.as_ref().map(|value| value.clone_ref(py)),
+                ) != preprocessing_from_optional(py, None),
+            ),
+            (
+                "update_options",
+                arc_update_options_from_optional(
+                    py,
+                    update_options.as_ref().map(|value| value.clone_ref(py)),
+                ) != arc_update_options_from_optional(py, None),
+            ),
+            ("float_options", opts.float != default.float),
+            ("fixed_options", opts.fixed != default.fixed),
+            ("residual_options", opts.residual != default.residual),
+            ("initial_baseline_m", initial_baseline_m != [0.0; 3]),
+            (
+                "baseline_prior_sigma_m",
+                baseline_prior_sigma_m != PRIOR_SIGMA_M,
+            ),
+            (
+                "ambiguity_prior_sigma_m",
+                ambiguity_prior_sigma_m != PRIOR_SIGMA_M,
+            ),
+        ];
+        if let Some((name, _)) = stated.iter().find(|(_, stated)| *stated) {
+            return Err(PyValueError::new_err(format!(
+                "{name} applies only with enable_carrier_rtk=True"
+            )));
+        }
+    }
     let code_options = if enable_code_dgnss {
         Some(
             RinexSppOptions::default_for(rover_obs.inner())
@@ -3901,8 +4029,6 @@ fn solve_static_reference_station_rinex(
         None
     };
     let carrier_options = if enable_carrier_rtk {
-        let arc_options = rinex_arc_options_from_py(py, arc_options);
-        let model = model_from_optional(py, model);
         let static_config = static_arc_config_from_parts(
             py,
             reference_position_m,
@@ -3917,7 +4043,7 @@ fn solve_static_reference_station_rinex(
             float_options,
             fixed_options,
             residual_options,
-        );
+        )?;
         let mut carrier =
             StaticReferenceCarrierRinexOptions::new(arc_options.clone(), static_config.clone());
         carrier.arc_options = arc_options;
@@ -4064,6 +4190,10 @@ impl PyRinexWideLaneFixedRtkSolution {
 }
 
 /// Solve a static dual-frequency wide-lane fixed RTK baseline from RINEX OBS.
+///
+/// A static solve takes `receiver_antenna_corrections` and `float_only_systems`
+/// of `update_options`; any other one that is not its default, and a prior sigma
+/// that is not its default, raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     ephemeris,
@@ -4124,7 +4254,7 @@ fn solve_wide_lane_fixed_rinex_rtk_baseline(
         float_options,
         fixed_options,
         residual_options,
-    );
+    )?;
     let mut wl_options = WideLaneOptions::new(2, 0.5);
     wl_options.min_epochs = 2;
     wl_options.tolerance_cycles = 0.5;
@@ -4583,16 +4713,16 @@ impl PyRtkWideLaneArcConfig {
         reference_satellite: Option<String>,
         reference_per_system: Option<BTreeMap<String, String>>,
         cycle_slip: Option<Py<PyRtkDualCycleSlipConfig>>,
-    ) -> Self {
+    ) -> PyResult<Self> {
         let cycle_slip = cycle_slip.as_ref().map(|config| config.borrow(py).inner);
-        let reference = reference_selection(reference_satellite, reference_per_system);
+        let reference = reference_selection(reference_satellite, reference_per_system)?;
         let mut inner =
             RtkWideLaneArcConfig::new(base, reference.clone(), options.inner, cycle_slip);
         inner.base_m = base;
         inner.reference = reference;
         inner.options = options.inner;
         inner.cycle_slip = cycle_slip;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
@@ -4722,8 +4852,8 @@ impl PyRtkIonosphereFreeArcConfig {
         reference_satellite: Option<String>,
         reference_per_system: Option<BTreeMap<String, String>>,
         apply_troposphere: bool,
-    ) -> Self {
-        let reference = reference_selection(reference_satellite, reference_per_system);
+    ) -> PyResult<Self> {
+        let reference = reference_selection(reference_satellite, reference_per_system)?;
         let mut inner = RtkIonosphereFreeArcConfig::new(
             base,
             initial_baseline_m,
@@ -4734,7 +4864,7 @@ impl PyRtkIonosphereFreeArcConfig {
         inner.initial_baseline_m = initial_baseline_m;
         inner.reference = reference;
         inner.apply_troposphere = apply_troposphere;
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]

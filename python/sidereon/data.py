@@ -2690,6 +2690,26 @@ def _terrain_provenance(
     }
 
 
+_DTED_OPTIONS = frozenset(
+    (
+        "sha256",
+        "strict",
+        "timeout_s",
+        "retries",
+        "backoff_s",
+        "max_compressed_bytes",
+        "max_decompressed_bytes",
+    )
+)
+
+
+def _check_dted_options(opts: Mapping[str, object]) -> None:
+    """Refuse an option the tile fetch does not have."""
+    for name in opts:
+        if name not in _DTED_OPTIONS:
+            raise TypeError(f"unexpected keyword argument {name!r}")
+
+
 def prefetch_dted_bbox(
     min_lat: float,
     min_lon: float,
@@ -2797,6 +2817,7 @@ def _prefetch_dted_tile_indices(
     no_coverage: list[str] = []
     errors: list[tuple[str, DataError]] = []
     seen: set[tuple[int, int]] = set()
+    _check_dted_options(opts)
     strict = bool(opts.pop("strict", False))
 
     for lat_index, lon_index in tiles:
