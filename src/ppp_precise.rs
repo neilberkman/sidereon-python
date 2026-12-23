@@ -380,7 +380,7 @@ pub struct PyCycleSlipConfig {
 #[pymethods]
 impl PyCycleSlipConfig {
     #[new]
-    #[pyo3(signature = (melbourne_wubbena_threshold_cycles=4.0, geometry_free_threshold_m=0.05, minimum_arc_length=2, running_statistic_k_factor=4.0, maximum_gap_s=300.0))]
+    #[pyo3(signature = (melbourne_wubbena_threshold_cycles=sidereon_core::precise_positioning::CycleSlipConfig::default().melbourne_wubbena_threshold_cycles, geometry_free_threshold_m=sidereon_core::precise_positioning::CycleSlipConfig::default().geometry_free_threshold_m, minimum_arc_length=sidereon_core::precise_positioning::CycleSlipConfig::default().minimum_arc_length, running_statistic_k_factor=sidereon_core::precise_positioning::CycleSlipConfig::default().running_statistic_k_factor, maximum_gap_s=sidereon_core::precise_positioning::CycleSlipConfig::default().maximum_gap_s), text_signature = "(melbourne_wubbena_threshold_cycles=4.0, geometry_free_threshold_m=0.05, minimum_arc_length=2, running_statistic_k_factor=4.0, maximum_gap_s=300.0)")]
     fn new(
         melbourne_wubbena_threshold_cycles: f64,
         geometry_free_threshold_m: f64,
@@ -1029,7 +1029,7 @@ pub struct PyTecConfig {
 #[pymethods]
 impl PyTecConfig {
     #[new]
-    #[pyo3(signature = (shell_height_m=350000.0, earth_radius_m=6371008.8))]
+    #[pyo3(signature = (shell_height_m=sidereon_core::precise_positioning::TecConfig::default().shell_height_m, earth_radius_m=sidereon_core::precise_positioning::TecConfig::default().earth_radius_m), text_signature = "(shell_height_m=350000.0, earth_radius_m=6371000.0)")]
     fn new(shell_height_m: f64, earth_radius_m: f64) -> Self {
         let mut inner = core::TecConfig::default();
         inner.shell_height_m = shell_height_m;
@@ -1527,7 +1527,7 @@ pub struct PyRaimConfig {
 #[pymethods]
 impl PyRaimConfig {
     #[new]
-    #[pyo3(signature = (false_alarm_probability=1.0e-3, missed_detection_probability=1.0e-3, measurement_sigma_m=1.0, chi_square_threshold=None))]
+    #[pyo3(signature = (false_alarm_probability=sidereon_core::precise_positioning::RaimConfig::default().false_alarm_probability, missed_detection_probability=sidereon_core::precise_positioning::RaimConfig::default().missed_detection_probability, measurement_sigma_m=sidereon_core::precise_positioning::RaimConfig::default().measurement_sigma_m, chi_square_threshold=None), text_signature = "(false_alarm_probability=1.0e-3, missed_detection_probability=1.0e-3, measurement_sigma_m=1.0, chi_square_threshold=None)")]
     fn new(
         false_alarm_probability: f64,
         missed_detection_probability: f64,
@@ -2003,7 +2003,7 @@ pub struct PyKinematicState {
 #[pymethods]
 impl PyKinematicState {
     #[new]
-    #[pyo3(signature = (position_m=[0.0, 0.0, 0.0], clock_m=0.0, ztd_residual_m=0.0, ambiguities_m=None))]
+    #[pyo3(signature = (position_m=[0.0, 0.0, 0.0], clock_m=sidereon_core::precise_positioning::KinematicState::default().clock_m, ztd_residual_m=sidereon_core::precise_positioning::KinematicState::default().ztd_residual_m, ambiguities_m=None), text_signature = "(position_m=..., clock_m=0.0, ztd_residual_m=0.0, ambiguities_m=None)")]
     fn new(
         position_m: [f64; 3],
         clock_m: f64,

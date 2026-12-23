@@ -461,7 +461,7 @@ impl PyInstant {
     }
 
     /// Resolve the UTC instant using caller-supplied time tables.
-    #[pyo3(signature = (tables, *, validity=crate::PyValidityMode::STRICT))]
+    #[pyo3(signature = (tables, *, validity=crate::PyValidityMode::default()))]
     fn time_scales_with_tables(
         &self,
         tables: &crate::eop::PyTimeTables,
@@ -1036,10 +1036,11 @@ impl PyFrameStates {
 /// `position_km` and `velocity_km_s` are numpy `(n, 3)` arrays; `epochs_unix_us`
 /// is a 1-D `int64` array of unix-microsecond UTC stamps. Returns a
 /// [`FrameStates`] whose `position_km` / `velocity_km_s` are numpy `(n, 3)` arrays
-/// in GCRS. When `skyfield_compat` is true (default) the FMA / AU-scaled
-/// Skyfield-parity path is used; false uses the direct km path.
+/// in GCRS. The default applies the matrices of the other frame transforms to
+/// kilometres. `skyfield_compat=True` repeats the arithmetic of Skyfield, which
+/// scales by the astronomical unit.
 #[pyfunction]
-#[pyo3(signature = (position_km, velocity_km_s, epochs_unix_us, *, skyfield_compat=true))]
+#[pyo3(signature = (position_km, velocity_km_s, epochs_unix_us, *, skyfield_compat=false))]
 fn teme_to_gcrs(
     position_km: PyReadonlyArray2<'_, f64>,
     velocity_km_s: PyReadonlyArray2<'_, f64>,
@@ -1088,9 +1089,10 @@ fn teme_to_gcrs(
 ///
 /// `position_km` is a numpy `(n, 3)` array; `epochs_unix_us` is a 1-D `int64`
 /// array of unix-microsecond UTC stamps. Returns a numpy `(n, 3)` ITRS array.
-/// `skyfield_compat` (default true) selects the AU-scaled Skyfield-parity path.
+/// `skyfield_compat=True` repeats the arithmetic of Skyfield, which scales by
+/// the astronomical unit; the default works in kilometres.
 #[pyfunction]
-#[pyo3(signature = (position_km, epochs_unix_us, *, skyfield_compat=true))]
+#[pyo3(signature = (position_km, epochs_unix_us, *, skyfield_compat=false))]
 fn gcrs_to_itrs<'py>(
     py: Python<'py>,
     position_km: PyReadonlyArray2<'_, f64>,

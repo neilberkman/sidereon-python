@@ -94,7 +94,7 @@ struct PyErpEvalOptions {
 #[pymethods]
 impl PyErpEvalOptions {
     #[new]
-    #[pyo3(signature = (*, zonal_tide_policy=PyErpZonalTidePolicy::REFUSE_REGULARIZED, out_of_range_policy=PyErpOutOfRangePolicy::STRICT))]
+    #[pyo3(signature = (*, zonal_tide_policy=PyErpZonalTidePolicy::default(), out_of_range_policy=PyErpOutOfRangePolicy::default()))]
     fn new(
         zonal_tide_policy: PyErpZonalTidePolicy,
         out_of_range_policy: PyErpOutOfRangePolicy,
@@ -189,7 +189,7 @@ impl PyIgsErpFile {
             .map_err(erp_error)
     }
 
-    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::REFUSE_REGULARIZED))]
+    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default()))]
     fn to_iers2010_eop_samples(
         &self,
         tide_policy: PyErpZonalTidePolicy,
@@ -200,7 +200,7 @@ impl PyIgsErpFile {
             .map_err(erp_error)
     }
 
-    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::REFUSE_REGULARIZED))]
+    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default()))]
     fn to_iers2010_provider(
         &self,
         tide_policy: PyErpZonalTidePolicy,
@@ -344,6 +344,8 @@ enum PyErpZonalTidePolicy {
     RESTORE_IERS2010,
 }
 
+crate::engine_default!(PyErpZonalTidePolicy: sidereon_core::igs_erp::ErpZonalTidePolicy = sidereon_core::igs_erp::ErpZonalTidePolicy::default(), [REFUSE_REGULARIZED, RESTORE_IERS2010]);
+
 impl From<PyErpZonalTidePolicy> for core::ErpZonalTidePolicy {
     fn from(value: PyErpZonalTidePolicy) -> Self {
         match value {
@@ -365,6 +367,8 @@ enum PyErpOutOfRangePolicy {
     STRICT,
     EXTRAPOLATE_RTKLIB,
 }
+
+crate::engine_default!(PyErpOutOfRangePolicy: sidereon_core::igs_erp::ErpOutOfRangePolicy = sidereon_core::igs_erp::ErpOutOfRangePolicy::default(), [STRICT, EXTRAPOLATE_RTKLIB]);
 
 impl From<PyErpOutOfRangePolicy> for core::ErpOutOfRangePolicy {
     fn from(value: PyErpOutOfRangePolicy) -> Self {

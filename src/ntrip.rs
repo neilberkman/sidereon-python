@@ -87,10 +87,10 @@ impl PyGgaPosition {
         lat_deg,
         lon_deg,
         height_m,
-        fix_quality=1,
-        num_satellites=10,
-        hdop=1.0,
-    ))]
+        fix_quality=sidereon_core::ntrip::GgaPosition::default().fix_quality,
+        num_satellites=sidereon_core::ntrip::GgaPosition::default().num_satellites,
+        hdop=sidereon_core::ntrip::GgaPosition::default().hdop,
+    ), text_signature = "(lat_deg, lon_deg, height_m, fix_quality=1, num_satellites=10, hdop=1.0)")]
     fn new(
         lat_deg: f64,
         lon_deg: f64,
@@ -166,15 +166,15 @@ impl PyNtripConfig {
     #[new]
     #[pyo3(signature = (
         host,
-        port=2101,
+        port=sidereon_core::ntrip::NtripConfig::default().port,
         mountpoint=String::new(),
         *,
-        version="rev2",
+        version=version_label(sidereon_core::ntrip::NtripConfig::default().version),
         username=None,
         password=None,
         user_agent_product=None,
         gga_interval_s=None,
-    ))]
+    ), text_signature = "(host, port=2101, mountpoint=\"\", *, version=\"rev2\", username=None, password=None, user_agent_product=None, gga_interval_s=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         host: String,

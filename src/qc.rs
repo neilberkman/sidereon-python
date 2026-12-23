@@ -247,7 +247,7 @@ fn py_raim_result_from(residuals_m: &[f64], inner: quality::RaimResult) -> PyRai
 /// with omitted satellites at unit weight. `n_systems` overrides the number of
 /// receiver clock parameters, otherwise the distinct system letters.
 #[pyfunction]
-#[pyo3(signature = (used_sats, residuals_m=None, p_fa=DEFAULT_P_FA, weights=None, n_systems=None, variances_m2=None))]
+#[pyo3(signature = (used_sats, residuals_m=None, p_fa=DEFAULT_P_FA, weights=None, n_systems=None, variances_m2=None), text_signature = "(used_sats, residuals_m=None, p_fa=1.0e-3, weights=None, n_systems=None, variances_m2=None)")]
 fn raim(
     used_sats: &Bound<'_, PyAny>,
     residuals_m: Option<Vec<f64>>,
@@ -285,7 +285,7 @@ fn raim(
 /// clock count. `weights` defaults to the solution weighting, the chi-square
 /// of the residuals over the variances the solve weighted them by.
 #[pyfunction]
-#[pyo3(signature = (solution, p_fa=DEFAULT_P_FA, weights=None, n_systems=None))]
+#[pyo3(signature = (solution, p_fa=DEFAULT_P_FA, weights=None, n_systems=None), text_signature = "(solution, p_fa=1.0e-3, weights=None, n_systems=None)")]
 fn raim_for_solution(
     solution: &PySppSolution,
     p_fa: f64,
@@ -308,7 +308,7 @@ fn raim_for_solution(
 /// other modes. `n_systems` optionally overrides the number of receiver clock
 /// parameters. Returns a `RaimResult`. Raises `ValueError` on malformed input.
 #[pyfunction]
-#[pyo3(signature = (used_sats, residuals_m, p_fa=DEFAULT_P_FA, weights=None, n_systems=None, variances_m2=None))]
+#[pyo3(signature = (used_sats, residuals_m, p_fa=DEFAULT_P_FA, weights=None, n_systems=None, variances_m2=None), text_signature = "(used_sats, residuals_m, p_fa=1.0e-3, weights=None, n_systems=None, variances_m2=None)")]
 fn qc_raim(
     used_sats: Vec<String>,
     residuals_m: Vec<f64>,
@@ -701,8 +701,8 @@ fn fde_spp_options(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
-))]
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
+), text_signature = "(sp3, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde(
     py: Python<'_>,
@@ -770,8 +770,8 @@ fn qc_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
-))]
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
+), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
     py: Python<'_>,
@@ -840,8 +840,8 @@ fn qc_fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
-))]
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
+), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
     py: Python<'_>,
@@ -900,8 +900,8 @@ fn fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
-))]
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
+), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Run robust SPP with RAIM fault detection and exclusion.
 ///
@@ -971,8 +971,8 @@ fn solve_spp_robust_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
-))]
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
+), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Deprecated alias for `solve_spp_robust_fde`.
 fn spp_robust_fde_driver(
@@ -1270,7 +1270,7 @@ impl PyRangeFdeResult {
     max_exclusions=Some(RangeFdeOptions::default().max_exclusions),
     min_redundancy=RangeFdeOptions::default().min_redundancy,
     max_exclusion_rms_m=DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
-))]
+), text_signature = "(rows, p_fa=1.0e-3, max_exclusions=..., min_redundancy=..., max_exclusion_rms_m=100.0)")]
 fn qc_raim_fde_design(
     py: Python<'_>,
     rows: Vec<Py<PyRangeFdeRow>>,
@@ -2046,7 +2046,7 @@ impl PyObservationQcFinding {
 
 /// Run RINEX observation quality-control rollups.
 #[pyfunction]
-#[pyo3(signature = (obs, interval_override_s=None, gap_factor=1.5))]
+#[pyo3(signature = (obs, interval_override_s=None, gap_factor=sidereon_core::observation_qc::ObservationQcOptions::default().gap_factor), text_signature = "(obs, interval_override_s=None, gap_factor=1.5)")]
 fn observation_qc(
     obs: &PyRinexObs,
     interval_override_s: Option<f64>,

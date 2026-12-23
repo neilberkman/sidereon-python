@@ -483,7 +483,7 @@ pub struct PyAirborneModel {
 impl PyAirborneModel {
     /// Build an airborne model from receiver noise and divergence sigma.
     #[new]
-    #[pyo3(signature = (sigma_noise_divergence_m=0.36))]
+    #[pyo3(signature = (sigma_noise_divergence_m=sidereon_core::sbas_pl::AirborneModel::default().sigma_noise_divergence_m), text_signature = "(sigma_noise_divergence_m=0.36)")]
     fn new(sigma_noise_divergence_m: f64) -> Self {
         Self {
             inner: AirborneModel::new(sigma_noise_divergence_m),
@@ -530,14 +530,14 @@ impl PyDegradationParams {
     /// Build SBAS degradation parameters.
     #[new]
     #[pyo3(signature = (
-        delta_udre=1.0,
-        eps_fc_m=0.0,
-        eps_rrc_m=0.0,
-        eps_ltc_m=0.0,
-        eps_er_m=0.0,
-        eps_iono_m=0.0,
-        rss_udre=false
-    ))]
+        delta_udre=sidereon_core::sbas_pl::DegradationParams::default().delta_udre,
+        eps_fc_m=sidereon_core::sbas_pl::DegradationParams::default().eps_fc_m,
+        eps_rrc_m=sidereon_core::sbas_pl::DegradationParams::default().eps_rrc_m,
+        eps_ltc_m=sidereon_core::sbas_pl::DegradationParams::default().eps_ltc_m,
+        eps_er_m=sidereon_core::sbas_pl::DegradationParams::default().eps_er_m,
+        eps_iono_m=sidereon_core::sbas_pl::DegradationParams::default().eps_iono_m,
+        rss_udre=sidereon_core::sbas_pl::DegradationParams::default().rss_udre
+    ), text_signature = "(delta_udre=1.0, eps_fc_m=0.0, eps_rrc_m=0.0, eps_ltc_m=0.0, eps_er_m=0.0, eps_iono_m=0.0, rss_udre=False)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         delta_udre: f64,

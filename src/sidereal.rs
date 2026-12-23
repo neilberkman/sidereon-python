@@ -123,11 +123,11 @@ impl PySiderealFilterOptions {
     /// Build sidereal filter options.
     #[new]
     #[pyo3(signature = (
-        sample_interval_s=1.0,
-        prior_periods=1,
-        min_coverage=1,
+        sample_interval_s=sidereon_core::sidereal::SiderealFilterOptions::default().sample_interval.as_seconds(),
+        prior_periods=sidereon_core::sidereal::SiderealFilterOptions::default().prior_periods,
+        min_coverage=sidereon_core::sidereal::SiderealFilterOptions::default().min_coverage,
         template_method=None,
-    ))]
+    ), text_signature = "(sample_interval_s=1.0, prior_periods=1, min_coverage=1, template_method=None)")]
     fn new(
         sample_interval_s: f64,
         prior_periods: usize,

@@ -237,6 +237,8 @@ pub enum PyGapPolicy {
     OMIT_TERMS,
 }
 
+crate::engine_default!(PyGapPolicy: sidereon_core::clock_stability::GapPolicy = sidereon_core::clock_stability::GapPolicy::default(), [REJECT, OMIT_TERMS]);
+
 impl From<PyGapPolicy> for GapPolicy {
     fn from(value: PyGapPolicy) -> Self {
         match value {
@@ -332,18 +334,31 @@ impl PyAllanEstimatorSet {
 #[pymethods]
 impl PyAllanEstimatorSet {
     /// Build an estimator selection.
+    ///
+    /// Without arguments this is the standard set. As soon as one estimator is
+    /// given, the set has exactly the estimators given as `True`.
     #[new]
-    #[pyo3(signature = (adev=false, overlapping_adev=true, mdev=true, hdev=true, tdev=true))]
-    fn new(adev: bool, overlapping_adev: bool, mdev: bool, hdev: bool, tdev: bool) -> Self {
-        Self {
-            inner: AllanEstimatorSet {
-                adev,
-                overlapping_adev,
-                mdev,
-                hdev,
-                tdev,
-            },
+    #[pyo3(signature = (adev=None, overlapping_adev=None, mdev=None, hdev=None, tdev=None))]
+    fn new(
+        adev: Option<bool>,
+        overlapping_adev: Option<bool>,
+        mdev: Option<bool>,
+        hdev: Option<bool>,
+        tdev: Option<bool>,
+    ) -> Self {
+        let stated = [adev, overlapping_adev, mdev, hdev, tdev];
+        if stated.iter().all(Option::is_none) {
+            return Self {
+                inner: AllanEstimatorSet::standard(),
+            };
         }
+        let mut inner = AllanEstimatorSet::none();
+        inner.adev = adev.unwrap_or(inner.adev);
+        inner.overlapping_adev = overlapping_adev.unwrap_or(inner.overlapping_adev);
+        inner.mdev = mdev.unwrap_or(inner.mdev);
+        inner.hdev = hdev.unwrap_or(inner.hdev);
+        inner.tdev = tdev.unwrap_or(inner.tdev);
+        Self { inner }
     }
 
     /// Select no estimators.
@@ -429,7 +444,7 @@ impl PyAllanOptions {
 impl PyAllanOptions {
     /// Build Allan-family estimator options.
     #[new]
-    #[pyo3(signature = (estimators=None, tau_grid=None, gap_policy=PyGapPolicy::REJECT))]
+    #[pyo3(signature = (estimators=None, tau_grid=None, gap_policy=PyGapPolicy::default()))]
     fn new(
         estimators: Option<&PyAllanEstimatorSet>,
         tau_grid: Option<&PyTauGrid>,

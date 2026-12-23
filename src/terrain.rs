@@ -475,6 +475,8 @@ pub enum PyDtedInterpolation {
     BILINEAR,
 }
 
+crate::engine_default!(PyDtedInterpolation: sidereon_core::terrain::DtedInterpolation = sidereon_core::terrain::DtedLookupOptions::default().interpolation, [NEAREST_POSTING, BILINEAR]);
+
 impl From<PyDtedInterpolation> for DtedInterpolation {
     fn from(value: PyDtedInterpolation) -> Self {
         match value {
@@ -525,7 +527,7 @@ impl PyDtedLookupOptions {
 impl PyDtedLookupOptions {
     /// Build DTED lookup options.
     #[new]
-    #[pyo3(signature = (interpolation=PyDtedInterpolation::BILINEAR))]
+    #[pyo3(signature = (interpolation=PyDtedInterpolation::default()))]
     fn new(interpolation: PyDtedInterpolation) -> Self {
         let inner = DtedLookupOptions::default().with_interpolation(interpolation.into());
         Self { inner }

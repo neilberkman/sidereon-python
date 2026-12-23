@@ -127,7 +127,7 @@ impl PyObserveOptions {
     ///
     /// Omitted polar motion and refraction use the core defaults for those corrections.
     #[new]
-    #[pyo3(signature = (polar_motion=None, refraction=None, deflection=true, aberration=true))]
+    #[pyo3(signature = (polar_motion=None, refraction=None, deflection=sidereon_core::astro::bodies::ObserveOptions::default().deflection, aberration=sidereon_core::astro::bodies::ObserveOptions::default().aberration), text_signature = "(polar_motion=None, refraction=None, deflection=True, aberration=True)")]
     fn new(
         polar_motion: Option<&PyPolarMotion>,
         refraction: Option<&PyRefraction>,

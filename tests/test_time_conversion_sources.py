@@ -145,11 +145,6 @@ ALLOWED: list[tuple[str, str, str]] = [
         "Delta-T, the difference of two day fractions in seconds",
     ),
     (
-        "src/fusion.rs",
-        "initial_clock_drift_variance_m2_s2=1.0e6,",
-        "default clock drift variance in m2/s2",
-    ),
-    (
         "src/propagation.rs",
         "let seconds = (end_us as f64 - start_us as f64) * 1.0e-6 * satellites as f64;",
         "size of a search, to decide whether the interpreter is released",
@@ -178,11 +173,6 @@ ALLOWED: list[tuple[str, str, str]] = [
         "src/rinex_clock.rs",
         "f64::from(second) + microsecond / MICROSECONDS_PER_SECOND,",
         "second field of a datetime with its microseconds",
-    ),
-    (
-        "src/satellite_events.rs",
-        "clock_step_bound_s=1.0e-6,",
-        "default bound on a clock step in seconds",
     ),
     (
         "src/time_formats.rs",
@@ -261,6 +251,8 @@ def _code_lines(path, text):
             if stripped.startswith("//"):
                 continue
             stripped = re.sub(r"\s+// .*$", "", stripped)
+            # The values it shows are compared with the engine's by a unit test.
+            stripped = re.sub(r'text_signature = "(?:[^"\\]|\\.)*"', "", stripped)
         else:
             marks = stripped.count('"""')
             if quoted or marks:

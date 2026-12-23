@@ -60,6 +60,8 @@ pub enum PyPcMethod {
     ALFANO_2005,
 }
 
+crate::engine_default!(PyPcMethod: sidereon_core::astro::conjunction::PcMethod = sidereon_core::astro::tca::CatalogScreeningOptions::default().method, [FOSTER_EQUAL_AREA, FOSTER_NUMERICAL, ALFANO_2005]);
+
 impl From<PyPcMethod> for PcMethod {
     fn from(method: PyPcMethod) -> Self {
         match method {
@@ -330,7 +332,7 @@ fn encounter_plane_covariance<'py>(
 /// Compute collision probability from two conjunction states and hard-body
 /// radius.
 #[pyfunction]
-#[pyo3(signature = (object1, object2, hard_body_radius_km, method=PyPcMethod::FOSTER_EQUAL_AREA))]
+#[pyo3(signature = (object1, object2, hard_body_radius_km, method=PyPcMethod::default()))]
 fn collision_probability(
     object1: PyRef<'_, PyConjunctionState>,
     object2: PyRef<'_, PyConjunctionState>,

@@ -706,13 +706,13 @@ impl PyPppCorrectionsOptions {
     /// Create PPP correction precompute options.
     #[new]
     #[pyo3(signature = (
-        solid_earth_tide=false,
-        phase_windup=false,
+        solid_earth_tide=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().solid_earth_tide,
+        phase_windup=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().phase_windup,
         satellite_antenna=None,
         pole_tide=None,
         ocean_loading=None,
         code_bias=None,
-    ))]
+    ), text_signature = "(solid_earth_tide=False, phase_windup=False, satellite_antenna=None, pole_tide=None, ocean_loading=None, code_bias=None)")]
     fn new(
         solid_earth_tide: bool,
         phase_windup: bool,
@@ -799,7 +799,7 @@ impl PyPppCorrectionsOptions {
 /// or `None`) adds ocean tide loading. Returns a `PppCorrections`. Raises
 /// `ValueError` on malformed input, an invalid epoch, or a tide/coverage failure.
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, receiver_ecef_m, solid_earth_tide=false, phase_windup=false, satellite_antenna=None, pole_tide=None, ocean_loading=None, code_bias=None))]
+#[pyo3(signature = (sp3, epochs, receiver_ecef_m, solid_earth_tide=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().solid_earth_tide, phase_windup=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().phase_windup, satellite_antenna=None, pole_tide=None, ocean_loading=None, code_bias=None), text_signature = "(sp3, epochs, receiver_ecef_m, solid_earth_tide=False, phase_windup=False, satellite_antenna=None, pole_tide=None, ocean_loading=None, code_bias=None)")]
 #[allow(clippy::too_many_arguments)]
 fn ppp_corrections(
     sp3: &PySp3,
@@ -837,15 +837,15 @@ fn ppp_corrections(
     sp3,
     epochs,
     receiver_ecef_m,
-    solid_earth_tide=false,
-    phase_windup=false,
+    solid_earth_tide=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().solid_earth_tide,
+    phase_windup=sidereon_core::ppp_corrections::PppCorrectionsOptions::new().phase_windup,
     satellite_antenna=None,
     pole_tide=None,
     ocean_loading=None,
     code_bias=None,
-    validity=PyValidityMode::STRICT,
-    tide_constants=PyStationTideConstants::CONVENTIONS,
-))]
+    validity=PyValidityMode::default(),
+    tide_constants=PyStationTideConstants::default(),
+), text_signature = "(sp3, epochs, receiver_ecef_m, solid_earth_tide=False, phase_windup=False, satellite_antenna=None, pole_tide=None, ocean_loading=None, code_bias=None, validity=..., tide_constants=...)")]
 #[allow(clippy::too_many_arguments)]
 fn ppp_corrections_with_validity_and_tide_constants(
     py: Python<'_>,

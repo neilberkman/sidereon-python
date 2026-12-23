@@ -271,6 +271,8 @@ pub enum PyBiasReadPolicy {
     LENIENT,
 }
 
+crate::engine_default!(PyBiasReadPolicy: sidereon_core::bias::BiasReadPolicy = sidereon_core::bias::BiasReadPolicy::default(), [STRICT, LENIENT]);
+
 impl From<PyBiasReadPolicy> for BiasReadPolicy {
     fn from(value: PyBiasReadPolicy) -> Self {
         match value {
@@ -840,7 +842,7 @@ fn lossy(parsed: sidereon::bias::Parsed<BiasSet>) -> PyBiasParsed {
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (bytes, policy=PyBiasReadPolicy::default()))]
 /// Parse Bias-SINEX bytes into a bias set.
 ///
 /// Under `BiasReadPolicy.STRICT` a file that departs from Bias-SINEX 1.00,
@@ -855,7 +857,7 @@ fn parse_bias_sinex(bytes: Vec<u8>, policy: PyBiasReadPolicy) -> PyResult<PyBias
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (bytes, policy=PyBiasReadPolicy::default()))]
 /// Parse Bias-SINEX bytes and return diagnostics for skipped records.
 ///
 /// The parsed value is available as `result.value`.
@@ -872,7 +874,7 @@ fn is_long_file(path: &std::path::Path) -> bool {
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (path, policy=PyBiasReadPolicy::default()))]
 /// Load a Bias-SINEX file from a filesystem path.
 fn load_bias_sinex(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<PyBiasSet> {
     detached_if(is_long_file(&path), || {
@@ -883,7 +885,7 @@ fn load_bias_sinex(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<PyBiasSe
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (path, policy=PyBiasReadPolicy::default()))]
 /// Load a Bias-SINEX file and return diagnostics for skipped records.
 fn load_bias_sinex_lossy(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<PyBiasParsed> {
     detached_if(is_long_file(&path), || {
@@ -894,7 +896,7 @@ fn load_bias_sinex_lossy(path: PathBuf, policy: PyBiasReadPolicy) -> PyResult<Py
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, options, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (bytes, options, policy=PyBiasReadPolicy::default()))]
 /// Parse legacy CODE DCB bytes into a bias set.
 ///
 /// Under `BiasReadPolicy.STRICT` a generated title whose time-system label
@@ -915,7 +917,7 @@ fn parse_code_dcb(
 }
 
 #[pyfunction]
-#[pyo3(signature = (bytes, options, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (bytes, options, policy=PyBiasReadPolicy::default()))]
 /// Parse legacy CODE DCB bytes and return diagnostics for skipped records.
 fn parse_code_dcb_lossy(
     bytes: Vec<u8>,
@@ -932,7 +934,7 @@ fn parse_code_dcb_lossy(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, options, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (path, options, policy=PyBiasReadPolicy::default()))]
 /// Load a legacy CODE DCB file from a filesystem path.
 fn load_code_dcb(
     path: PathBuf,
@@ -945,7 +947,7 @@ fn load_code_dcb(
 }
 
 #[pyfunction]
-#[pyo3(signature = (path, options, policy=PyBiasReadPolicy::STRICT))]
+#[pyo3(signature = (path, options, policy=PyBiasReadPolicy::default()))]
 /// Load a legacy CODE DCB file and return diagnostics for skipped records.
 fn load_code_dcb_lossy(
     path: PathBuf,

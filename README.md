@@ -391,7 +391,7 @@ The Python package mirrors the full breadth of the engine.
   `yaw_rate_beta_limit_rad`, and `gnss_turn_limits`), conjunction screening
   (Skyfield 1.54 range minima for TCA, Orekit 13.1.10 encounter frames, and
   Foster or `PcMethod.ALFANO_2005` collision probability, defaulting to
-  `PcMethod.FOSTER_EQUAL_AREA`; `find_tca_conjunctions`,
+  `PcMethod.ALFANO_2005`; `find_tca_conjunctions`,
   `screen_tca_conjunctions`, and `tca_collision_probability` read object
   position covariances in **GCRS**, not TEME—rotate TEME covariances into GCRS
   at the TCA epoch with `teme_to_gcrs_position_covariance` or
@@ -656,9 +656,10 @@ For state and variational propagation, the default `AUTOMATIC` selects
 Dormand–Prince 8(5,3) with `Integrator.DP54` and RK4 with `Integrator.RK4`.
 `propagate_state` uses automatic selection when `integrator` is omitted.
 An explicit `integrator="dp54"` or `Integrator.DP54` selects the adaptive
-5(4) method, and `method` can override either choice. For a `StatePropagator`
-using `Integrator.DP54`, `IntegratorOptions(dense_output=True)` selects the
-5(4) method and makes `PropagationResult.dense` available.
+5(4) method, and `method` can override either choice. `dense_output=True` does not change the
+method. `PropagationResult.dense` is available with
+`IntegratorOptions(dense_output=True, method=IntegrationMethod.DORMAND_PRINCE_54)`
+and is `None` with the automatic method.
 The inertial and SP3 orbit-parameter fits accept `additional_forces` through
 `OrbitParameterFitOptions`. State-only precise orbit fits (`OrbitFitOptions`)
 select between automatic fallback, Orekit 13.1.10 normalized QR, and damped

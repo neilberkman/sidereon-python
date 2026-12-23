@@ -274,7 +274,7 @@ struct PyStationDisplacementOptions {
 #[pymethods]
 impl PyStationDisplacementOptions {
     #[new]
-    #[pyo3(signature = (solid_earth_tide=true, pole_tide=false, ocean_loading=None, solid_earth_tide_constants=PyStationTideConstants::CONVENTIONS))]
+    #[pyo3(signature = (solid_earth_tide=sidereon_core::tides::StationDisplacementOptions::default().solid_earth_tide, pole_tide=sidereon_core::tides::StationDisplacementOptions::default().pole_tide, ocean_loading=None, solid_earth_tide_constants=PyStationTideConstants::default()), text_signature = "(solid_earth_tide=True, pole_tide=False, ocean_loading=None, solid_earth_tide_constants=...)")]
     fn new(
         solid_earth_tide: bool,
         pole_tide: bool,
@@ -657,6 +657,8 @@ pub(crate) enum PyStationTideConstants {
     IERS_ROUTINE,
 }
 
+crate::engine_default!(PyStationTideConstants: sidereon_core::tides::StationTideConstants = sidereon_core::tides::StationTideConstants::default(), [CONVENTIONS, IERS_ROUTINE]);
+
 impl From<PyStationTideConstants> for StationTideConstants {
     fn from(value: PyStationTideConstants) -> Self {
         match value {
@@ -667,7 +669,7 @@ impl From<PyStationTideConstants> for StationTideConstants {
 }
 
 #[pyfunction]
-#[pyo3(signature = (station_ecef_m, year, month, day, fhr, sun_ecef_m, moon_ecef_m, constants=PyStationTideConstants::CONVENTIONS))]
+#[pyo3(signature = (station_ecef_m, year, month, day, fhr, sun_ecef_m, moon_ecef_m, constants=PyStationTideConstants::default()))]
 #[allow(clippy::too_many_arguments)]
 fn station_tide_displacement<'py>(
     py: Python<'py>,
@@ -742,7 +744,7 @@ impl PyStationDisplacement {
 }
 
 #[pyfunction]
-#[pyo3(signature = (station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=true, pole_tide=false, ocean_loading=None, constants=PyStationTideConstants::CONVENTIONS, validity=crate::PyValidityMode::STRICT, polar_motion_arcsec=None))]
+#[pyo3(signature = (station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=sidereon_core::tides::StationDisplacementOptions::default().solid_earth_tide, pole_tide=sidereon_core::tides::StationDisplacementOptions::default().pole_tide, ocean_loading=None, constants=PyStationTideConstants::default(), validity=crate::PyValidityMode::default(), polar_motion_arcsec=None), text_signature = "(station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=True, pole_tide=False, ocean_loading=None, constants=..., validity=..., polar_motion_arcsec=None)")]
 #[allow(clippy::too_many_arguments)]
 fn station_displacement_ecef_m(
     py: Python<'_>,
@@ -796,7 +798,7 @@ fn station_displacement_ecef_m(
 }
 
 #[pyfunction]
-#[pyo3(signature = (position, epoch, options=None, validity=crate::PyValidityMode::STRICT))]
+#[pyo3(signature = (position, epoch, options=None, validity=crate::PyValidityMode::default()))]
 fn station_displacement_ecef_m_at_epoch(
     py: Python<'_>,
     position: &PyStationDisplacementPosition,
@@ -825,7 +827,7 @@ fn station_displacement_ecef_m_at_epoch(
 }
 
 #[pyfunction]
-#[pyo3(signature = (position, epochs, options=None, validity=crate::PyValidityMode::STRICT))]
+#[pyo3(signature = (position, epochs, options=None, validity=crate::PyValidityMode::default()))]
 fn station_displacement_ecef_m_batch(
     py: Python<'_>,
     position: &PyStationDisplacementPosition,

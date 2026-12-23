@@ -320,6 +320,8 @@ pub enum PyImuSimulationOutput {
     INCREMENT,
 }
 
+crate::engine_default!(PyImuSimulationOutput: sidereon_core::inertial::ImuSimulationOutput = sidereon_core::inertial::ImuSimulationOutput::default(), [RATE, INCREMENT]);
+
 impl From<PyImuSimulationOutput> for ImuSimulationOutput {
     fn from(value: PyImuSimulationOutput) -> Self {
         match value {
@@ -1077,7 +1079,7 @@ impl PyImuSimulationOptions {
 #[pymethods]
 impl PyImuSimulationOptions {
     #[new]
-    #[pyo3(signature = (seed=None, output=PyImuSimulationOutput::INCREMENT, initial_bias=None, calibration=None, rate_random_walk=None))]
+    #[pyo3(signature = (seed=None, output=PyImuSimulationOutput::default(), initial_bias=None, calibration=None, rate_random_walk=None))]
     fn new(
         py: Python<'_>,
         seed: Option<u64>,
@@ -1283,7 +1285,7 @@ impl PySimulatedImuSequence {
 #[pymethods]
 impl PyImuSimulator {
     #[new]
-    #[pyo3(signature = (spec, seed=None, output=PyImuSimulationOutput::INCREMENT, options=None))]
+    #[pyo3(signature = (spec, seed=None, output=PyImuSimulationOutput::default(), options=None))]
     fn new(
         py: Python<'_>,
         spec: &PyImuSpec,
@@ -1429,7 +1431,7 @@ fn true_imu_increment_between(
 }
 
 #[pyfunction]
-#[pyo3(signature = (increments, spec, seed=None, output=PyImuSimulationOutput::INCREMENT, options=None))]
+#[pyo3(signature = (increments, spec, seed=None, output=PyImuSimulationOutput::default(), options=None))]
 fn simulate_imu_samples_from_increments(
     py: Python<'_>,
     increments: Vec<Py<PyCorrectedImuIncrement>>,
@@ -1461,7 +1463,7 @@ fn simulate_imu_samples_from_increments(
 }
 
 #[pyfunction]
-#[pyo3(signature = (trajectory, spec, seed=None, output=PyImuSimulationOutput::INCREMENT, options=None))]
+#[pyo3(signature = (trajectory, spec, seed=None, output=PyImuSimulationOutput::default(), options=None))]
 fn simulate_imu_samples(
     py: Python<'_>,
     trajectory: Vec<Py<PyNavState>>,
@@ -1765,7 +1767,7 @@ impl PyUnscentedTransformOptions {
 impl PyUnscentedTransformOptions {
     /// Build unscented-transform options.
     #[new]
-    #[pyo3(signature = (alpha=0.5, beta=2.0, kappa=0.0))]
+    #[pyo3(signature = (alpha=sidereon_core::fusion::UnscentedTransformOptions::default().alpha, beta=sidereon_core::fusion::UnscentedTransformOptions::default().beta, kappa=sidereon_core::fusion::UnscentedTransformOptions::default().kappa), text_signature = "(alpha=0.5, beta=2.0, kappa=0.0)")]
     fn new(alpha: f64, beta: f64, kappa: f64) -> Self {
         let inner = UnscentedTransformOptions::default()
             .with_alpha(alpha)
@@ -1922,10 +1924,10 @@ impl PyGnssFixStatusWeighting {
     /// Build per-fix-status loose GNSS sigma multipliers.
     #[new]
     #[pyo3(signature = (
-        single_sigma_multiplier=1.0,
-        float_sigma_multiplier=1.0,
-        fixed_sigma_multiplier=1.0,
-    ))]
+        single_sigma_multiplier=sidereon_core::fusion::GnssFixStatusWeighting::default().single_sigma_multiplier,
+        float_sigma_multiplier=sidereon_core::fusion::GnssFixStatusWeighting::default().float_sigma_multiplier,
+        fixed_sigma_multiplier=sidereon_core::fusion::GnssFixStatusWeighting::default().fixed_sigma_multiplier,
+    ), text_signature = "(single_sigma_multiplier=1.0, float_sigma_multiplier=1.0, fixed_sigma_multiplier=1.0)")]
     fn new(
         single_sigma_multiplier: f64,
         float_sigma_multiplier: f64,
@@ -1976,7 +1978,7 @@ impl PyIggIiiMeasurementReweighting {
 impl PyIggIiiMeasurementReweighting {
     /// Build IGG-III break points for robust loose updates.
     #[new]
-    #[pyo3(signature = (k0_sigma=2.0, k1_sigma=5.0))]
+    #[pyo3(signature = (k0_sigma=sidereon_core::fusion::IggIiiMeasurementReweighting::standard().k0_sigma, k1_sigma=sidereon_core::fusion::IggIiiMeasurementReweighting::standard().k1_sigma), text_signature = "(k0_sigma=2.0, k1_sigma=5.0)")]
     fn new(k0_sigma: f64, k1_sigma: f64) -> PyResult<Self> {
         let inner = IggIiiMeasurementReweighting { k0_sigma, k1_sigma };
         inner.validate().map_err(fusion_err)?;
@@ -2021,7 +2023,7 @@ impl PyYangPredictionAdaptiveFactor {
 impl PyYangPredictionAdaptiveFactor {
     /// Build the two-segment prediction inflation settings.
     #[new]
-    #[pyo3(signature = (threshold=1.0, outlier_gate_probability=0.99))]
+    #[pyo3(signature = (threshold=sidereon_core::fusion::YangPredictionAdaptiveFactor::standard().threshold, outlier_gate_probability=sidereon_core::fusion::YangPredictionAdaptiveFactor::standard().outlier_gate_probability), text_signature = "(threshold=1.0, outlier_gate_probability=0.99)")]
     fn new(threshold: f64, outlier_gate_probability: f64) -> PyResult<Self> {
         let inner = YangPredictionAdaptiveFactor {
             threshold,
@@ -2470,14 +2472,14 @@ impl PyTightCouplingConfig {
     #[new]
     #[pyo3(signature = (
         lever_arm_body_m=[0.0; 3],
-        light_time=true,
-        sagnac=true,
-        initial_clock_bias_variance_m2=1.0e12,
-        initial_clock_drift_variance_m2_s2=1.0e6,
-        clock_bias_random_walk_m2_s=1.0,
-        clock_drift_random_walk_m2_s3=1.0e-2,
+        light_time=sidereon_core::fusion::TightCouplingConfig::default().light_time,
+        sagnac=sidereon_core::fusion::TightCouplingConfig::default().sagnac,
+        initial_clock_bias_variance_m2=sidereon_core::fusion::TightCouplingConfig::default().initial_clock_bias_variance_m2,
+        initial_clock_drift_variance_m2_s2=sidereon_core::fusion::TightCouplingConfig::default().initial_clock_drift_variance_m2_s2,
+        clock_bias_random_walk_m2_s=sidereon_core::fusion::TightCouplingConfig::default().clock_bias_random_walk_m2_s,
+        clock_drift_random_walk_m2_s3=sidereon_core::fusion::TightCouplingConfig::default().clock_drift_random_walk_m2_s3,
         update_options=None,
-    ))]
+    ), text_signature = "(lever_arm_body_m=..., light_time=True, sagnac=True, initial_clock_bias_variance_m2=1.0e12, initial_clock_drift_variance_m2_s2=1.0e6, clock_bias_random_walk_m2_s=1.0, clock_drift_random_walk_m2_s3=1.0e-2, update_options=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         lever_arm_body_m: [f64; 3],
@@ -3334,7 +3336,7 @@ impl PyTimeSyncHistoryConfig {
 impl PyTimeSyncHistoryConfig {
     /// Build retained-history limits for time-synchronized replay.
     #[new]
-    #[pyo3(signature = (imu_capacity=256, checkpoint_capacity=64))]
+    #[pyo3(signature = (imu_capacity=sidereon_core::fusion::TimeSyncHistoryConfig::default().imu_capacity, checkpoint_capacity=sidereon_core::fusion::TimeSyncHistoryConfig::default().checkpoint_capacity), text_signature = "(imu_capacity=256, checkpoint_capacity=64)")]
     fn new(imu_capacity: usize, checkpoint_capacity: usize) -> PyResult<Self> {
         let inner = TimeSyncHistoryConfig::new(imu_capacity, checkpoint_capacity);
         inner.validate().map_err(fusion_err)?;

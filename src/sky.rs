@@ -297,10 +297,10 @@ fn moon_elevation_deg(
     altitude_km,
     start_unix_us,
     end_unix_us,
-    elevation_threshold_deg=-0.833,
-    step_seconds=600.0,
-    time_tolerance_seconds=1.0,
-))]
+    elevation_threshold_deg=sidereon_core::astro::bodies::MoonElevationOptions::default().elevation_threshold_deg,
+    step_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().time_tolerance_seconds,
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, elevation_threshold_deg=-0.833, step_seconds=300.0, time_tolerance_seconds=1.0)")]
 fn find_moon_elevation_crossings(
     latitude_deg: f64,
     longitude_deg: f64,
@@ -348,9 +348,9 @@ fn find_moon_elevation_crossings(
     altitude_km,
     start_unix_us,
     end_unix_us,
-    step_seconds=600.0,
-    time_tolerance_seconds=1.0,
-))]
+    step_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().time_tolerance_seconds,
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, step_seconds=300.0, time_tolerance_seconds=1.0)")]
 fn find_moon_transits(
     latitude_deg: f64,
     longitude_deg: f64,

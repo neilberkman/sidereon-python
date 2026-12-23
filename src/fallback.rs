@@ -381,7 +381,7 @@ fn staleness_detail<'py>(
 /// Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid.
 #[pyfunction]
-#[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_broadcast(
     py: Python<'_>,
     broadcast: PyRef<'_, PyBroadcastEphemeris>,
@@ -422,7 +422,7 @@ fn solve_broadcast(
 /// genuine error, not masked by a silent broadcast re-solve) or the broadcast
 /// fallback solve fails.
 #[pyfunction]
-#[pyo3(signature = (precise, broadcast, config, policy=None, *, nequick_g_arithmetic=PyNequickGArithmetic::EXACT))]
+#[pyo3(signature = (precise, broadcast, config, policy=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_with_fallback(
     py: Python<'_>,
     precise: Vec<PyRef<'_, PySp3>>,

@@ -452,7 +452,7 @@ pub struct PyRtkFloatOptions {
 impl PyRtkFloatOptions {
     /// Create RTK float solve controls.
     #[new]
-    #[pyo3(signature = (position_tol_m=POSITION_TOL_M, ambiguity_tol_m=AMBIGUITY_TOL_M, max_iterations=MAX_ITERATIONS))]
+    #[pyo3(signature = (position_tol_m=POSITION_TOL_M, ambiguity_tol_m=AMBIGUITY_TOL_M, max_iterations=MAX_ITERATIONS), text_signature = "(position_tol_m=1.0e-4, ambiguity_tol_m=1.0e-4, max_iterations=10)")]
     fn new(position_tol_m: f64, ambiguity_tol_m: f64, max_iterations: usize) -> Self {
         Self {
             inner: FloatSolveOpts {
@@ -508,9 +508,9 @@ impl PyRtkFixedOptions {
         ambiguity_tol_m=AMBIGUITY_TOL_M,
         max_iterations=MAX_ITERATIONS,
         ratio_threshold=RATIO_THRESHOLD,
-        partial_ambiguity_resolution=false,
+        partial_ambiguity_resolution=sidereon_core::rtk_filter::FixedSolveOpts::default().partial_ambiguity_resolution,
         partial_min_ambiguities=PARTIAL_MIN_AMBIGUITIES,
-    ))]
+    ), text_signature = "(position_tol_m=1.0e-4, ambiguity_tol_m=1.0e-4, max_iterations=10, ratio_threshold=3.0, partial_ambiguity_resolution=False, partial_min_ambiguities=4)")]
     fn new(
         position_tol_m: f64,
         ambiguity_tol_m: f64,
@@ -593,7 +593,7 @@ pub struct PyRtkResidualValidationOptions {
 impl PyRtkResidualValidationOptions {
     /// Create residual-validation controls.
     #[new]
-    #[pyo3(signature = (threshold_sigma=None, max_exclusions=ResidualValidationOpts::default().max_exclusions))]
+    #[pyo3(signature = (threshold_sigma=None, max_exclusions=ResidualValidationOpts::default().max_exclusions), text_signature = "(threshold_sigma=None, max_exclusions=0)")]
     fn new(threshold_sigma: Option<f64>, max_exclusions: usize) -> Self {
         Self {
             inner: ResidualValidationOpts {
@@ -1615,7 +1615,7 @@ impl PyRtkArcUpdateOptions {
         ar_arming_sigma_m=None,
         ratio_threshold=RATIO_THRESHOLD,
         receiver_antenna_corrections=None,
-    ))]
+    ), text_signature = "(hold_sigma_m=1.0e-4, position_tol_m=1.0e-4, ambiguity_tol_m=1.0e-4, max_iterations=10, process_noise_baseline_sigma_m=0.0, dynamics=\"constant_position\", float_only_systems=..., report_residuals=False, ar_arming_sigma_m=None, ratio_threshold=3.0, receiver_antenna_corrections=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         hold_sigma_m: f64,
@@ -2708,9 +2708,9 @@ impl PyRtkRinexArcOptions {
     #[pyo3(signature = (
         signal_pairs=None,
         max_epochs=None,
-        min_common_satellites=4,
-        include_prediction_time=true,
-    ))]
+        min_common_satellites=sidereon_core::rtk_filter::RtkRinexArcOptions::gps_l1_c().min_common_satellites,
+        include_prediction_time=sidereon_core::rtk_filter::RtkRinexArcOptions::gps_l1_c().include_prediction_time,
+    ), text_signature = "(signal_pairs=None, max_epochs=None, min_common_satellites=4, include_prediction_time=True)")]
     fn new(
         py: Python<'_>,
         signal_pairs: Option<Vec<Py<PyRtkRinexSignalPair>>>,
@@ -3006,9 +3006,9 @@ impl PyRtkRinexDualArcOptions {
     #[pyo3(signature = (
         signal_pairs=None,
         max_epochs=None,
-        min_common_satellites=4,
-        include_prediction_time=true,
-    ))]
+        min_common_satellites=sidereon_core::rtk_filter::RtkRinexDualArcOptions::gps_l1_l2_cw().min_common_satellites,
+        include_prediction_time=sidereon_core::rtk_filter::RtkRinexDualArcOptions::gps_l1_l2_cw().include_prediction_time,
+    ), text_signature = "(signal_pairs=None, max_epochs=None, min_common_satellites=4, include_prediction_time=True)")]
     fn new(
         py: Python<'_>,
         signal_pairs: Option<Vec<Py<PyRtkRinexDualSignalPair>>>,
@@ -3869,8 +3869,8 @@ impl PyStaticReferenceStationSolution {
     ambiguity_prior_sigma_m=30.0,
     enable_code_dgnss=true,
     enable_carrier_rtk=true,
-    with_geodetic=false,
-))]
+    with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
+), text_signature = "(sp3, reference_obs, rover_obs, reference_position_m, *, model=None, arc_options=None, preprocessing=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, enable_code_dgnss=True, enable_carrier_rtk=True, with_geodetic=False)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_static_reference_station_rinex(
     py: Python<'_>,
@@ -4509,10 +4509,10 @@ impl PyRtkDualCycleSlipConfig {
     #[new]
     #[pyo3(signature = (
         policy,
-        gf_threshold_m=0.05,
-        mw_threshold_cycles=4.0,
-        min_arc_gap_s=300.0,
-    ))]
+        gf_threshold_m=sidereon_core::carrier_phase::CycleSlipOptions::default().gf_threshold_m,
+        mw_threshold_cycles=sidereon_core::carrier_phase::CycleSlipOptions::default().mw_threshold_cycles,
+        min_arc_gap_s=sidereon_core::carrier_phase::CycleSlipOptions::default().min_arc_gap_s,
+    ), text_signature = "(policy, gf_threshold_m=0.05, mw_threshold_cycles=4.0, min_arc_gap_s=300.0)")]
     fn new(
         policy: String,
         gf_threshold_m: f64,
@@ -4714,7 +4714,7 @@ impl PyRtkIonosphereFreeArcConfig {
         initial_baseline_m=[0.0; 3],
         reference_satellite=None,
         reference_per_system=None,
-        apply_troposphere=false,
+        apply_troposphere=true,
     ))]
     fn new(
         base: [f64; 3],

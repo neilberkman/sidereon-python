@@ -3604,6 +3604,8 @@ pub(crate) enum PyNequickGArithmetic {
     FAST,
 }
 
+crate::engine_default!(PyNequickGArithmetic: sidereon_core::atmosphere::NequickGArithmetic = sidereon_core::atmosphere::NequickGArithmetic::default(), [EXACT, FAST]);
+
 #[pymethods]
 impl PyNequickGArithmetic {
     /// `"exact"` or `"fast"`.
@@ -3649,7 +3651,7 @@ impl From<PyNequickGArithmetic> for NequickGArithmetic {
     station_lon_deg, station_lat_deg, station_height_m,
     satellite_lon_deg, satellite_lat_deg, satellite_height_m,
     *,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn nequick_g_stec_tecu(
@@ -3698,7 +3700,7 @@ fn nequick_g_stec_tecu(
     station_lon_deg, station_lat_deg, station_height_m,
     satellite_lon_deg, satellite_lat_deg, satellite_height_m, frequency_hz,
     *,
-    nequick_g_arithmetic=PyNequickGArithmetic::EXACT,
+    nequick_g_arithmetic=PyNequickGArithmetic::default(),
 ))]
 #[allow(clippy::too_many_arguments)]
 fn nequick_g_delay_m(

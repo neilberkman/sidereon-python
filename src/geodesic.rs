@@ -285,7 +285,7 @@ struct PyGeodesicPolygonOptions(GeodesicPolygonOptions);
 #[pymethods]
 impl PyGeodesicPolygonOptions {
     #[new]
-    #[pyo3(signature = (*, reverse=false, signed=true))]
+    #[pyo3(signature = (*, reverse=sidereon_core::geodesic::GeodesicPolygonOptions::default().reverse, signed=sidereon_core::geodesic::GeodesicPolygonOptions::default().signed), text_signature = "(*, reverse=False, signed=True)")]
     fn new(reverse: bool, signed: bool) -> Self {
         Self(GeodesicPolygonOptions::new(reverse, signed))
     }

@@ -20,8 +20,10 @@ use pyo3::prelude::*;
 use pyo3::sync::GILOnceCell;
 use pyo3::types::{PyAny, PyDict, PyModule, PyTuple, PyType};
 
+use engine_default::engine_default;
 use gil::PyErrExt;
 
+#[macro_use]
 mod acquisition;
 mod almanac;
 mod analytic;
@@ -54,6 +56,7 @@ mod eclipse;
 mod eclipse_season;
 mod elements;
 mod emission;
+mod engine_default;
 mod eop;
 mod ephemeris;
 mod equinoctial;
@@ -757,6 +760,8 @@ pub enum PyValidityMode {
     PERMISSIVE,
 }
 
+crate::engine_default!(PyValidityMode: sidereon_core::astro::time::ValidityMode = sidereon_core::astro::time::ValidityMode::default(), [STRICT, PERMISSIVE]);
+
 impl From<PyValidityMode> for sidereon_core::astro::time::ValidityMode {
     fn from(mode: PyValidityMode) -> Self {
         match mode {
@@ -1287,3 +1292,6 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[cfg(test)]
 mod option_fields;
+
+#[cfg(test)]
+mod signature_defaults;

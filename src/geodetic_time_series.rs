@@ -198,10 +198,10 @@ impl PyMidasOptions {
     /// Build MIDAS options.
     #[new]
     #[pyo3(signature = (
-        dominant_period_years=1.0,
-        period_tolerance_years=0.001,
-        min_pairs=3,
-    ))]
+        dominant_period_years=sidereon_core::geodetic_time_series::MidasOptions::default().dominant_period_years,
+        period_tolerance_years=sidereon_core::geodetic_time_series::MidasOptions::default().period_tolerance_years,
+        min_pairs=sidereon_core::geodetic_time_series::MidasOptions::default().min_pairs,
+    ), text_signature = "(dominant_period_years=1.0, period_tolerance_years=0.001, min_pairs=3)")]
     fn new(dominant_period_years: f64, period_tolerance_years: f64, min_pairs: usize) -> Self {
         let inner = MidasOptions::default()
             .with_dominant_period_years(dominant_period_years)
@@ -383,10 +383,10 @@ impl PyTrajectoryModel {
     #[new]
     #[pyo3(signature = (
         reference_epoch_year=None,
-        include_annual=true,
-        include_semiannual=true,
+        include_annual=sidereon_core::geodetic_time_series::TrajectoryModel::default().include_annual,
+        include_semiannual=sidereon_core::geodetic_time_series::TrajectoryModel::default().include_semiannual,
         offset_epochs_year=None,
-    ))]
+    ), text_signature = "(reference_epoch_year=None, include_annual=True, include_semiannual=True, offset_epochs_year=None)")]
     fn new(
         reference_epoch_year: Option<f64>,
         include_annual: bool,
@@ -445,7 +445,7 @@ impl PyTrajectoryFitOptions {
 impl PyTrajectoryFitOptions {
     /// Build trajectory least-squares options.
     #[new]
-    #[pyo3(signature = (loss=PyLoss::LINEAR, f_scale_m=1.0, max_nfev=None))]
+    #[pyo3(signature = (loss=PyLoss::default(), f_scale_m=sidereon_core::geodetic_time_series::TrajectoryFitOptions::default().f_scale_m, max_nfev=None), text_signature = "(loss=..., f_scale_m=1.0, max_nfev=None)")]
     fn new(loss: PyLoss, f_scale_m: f64, max_nfev: Option<usize>) -> Self {
         let inner = TrajectoryFitOptions::default()
             .with_loss(loss.to_trf_loss())
@@ -678,13 +678,13 @@ impl PyStepDetectionOptions {
     /// Build step detection options.
     #[new]
     #[pyo3(signature = (
-        window_years=0.75,
-        score_threshold=8.0,
-        min_offset_m=1.0e-4,
-        min_samples_each_side=4,
-        min_separation_years=0.25,
+        window_years=sidereon_core::geodetic_time_series::StepDetectionOptions::default().window_years,
+        score_threshold=sidereon_core::geodetic_time_series::StepDetectionOptions::default().score_threshold,
+        min_offset_m=sidereon_core::geodetic_time_series::StepDetectionOptions::default().min_offset_m,
+        min_samples_each_side=sidereon_core::geodetic_time_series::StepDetectionOptions::default().min_samples_each_side,
+        min_separation_years=sidereon_core::geodetic_time_series::StepDetectionOptions::default().min_separation_years,
         midas=None,
-    ))]
+    ), text_signature = "(window_years=0.75, score_threshold=8.0, min_offset_m=1.0e-4, min_samples_each_side=4, min_separation_years=0.25, midas=None)")]
     fn new(
         window_years: f64,
         score_threshold: f64,
