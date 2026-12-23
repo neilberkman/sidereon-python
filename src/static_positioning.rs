@@ -25,8 +25,8 @@ use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
-    rejected_rows, rejected_rows_with_details, PyQzssClock, PySppConfig, PySppRobustConfig,
-    PyTroposphereModel, StatedModels,
+    check_nequick_g_arithmetic, rejected_rows, rejected_rows_with_details, IonosphereSwitch,
+    PyQzssClock, PySppConfig, PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
 use crate::{np_array, PySp3};
 
@@ -662,6 +662,14 @@ fn solve_static(
             )));
         }
     }
+    let switches: Vec<_> = epochs
+        .iter()
+        .map(|epoch| IonosphereSwitch {
+            on: epoch.inner.corrections.ionosphere,
+            stated: epoch.stated.ionosphere,
+        })
+        .collect();
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
     let epochs = epochs
         .iter()
         .map(PyStaticEpoch::to_core)

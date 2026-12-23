@@ -388,6 +388,7 @@ fn solve_broadcast(
     config: &PySppConfig,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     let inputs = config.to_inputs();
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
@@ -431,6 +432,7 @@ fn solve_with_fallback(
     policy: Option<Py<PyStalenessPolicy>>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySourcedSolution> {
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();
     let inputs = config.to_inputs();
     let resolved = match policy {

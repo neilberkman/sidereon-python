@@ -41,7 +41,9 @@ use sidereon_core::ssr::{
 };
 
 use crate::gil::{detached, park_if_ended};
-use crate::marshal::{debug_variant_snake, mat3_to_array, option_py_or_default};
+use crate::marshal::{
+    check_switch_stated, debug_variant_snake, mat3_to_array, option_py_or_default,
+};
 use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
 use sidereon_core::GnssSatelliteId;
@@ -1168,20 +1170,22 @@ pub struct PyPppTroposphereOptions {
 impl PyPppTroposphereOptions {
     /// Create PPP troposphere controls.
     ///
-    /// Without `enabled` the model is off, and any other option raises
-    /// `ValueError` unless it is its default.
+    /// The model is off when `enabled` is left out or `False`; the estimates then
+    /// raise `ValueError`. The surface values and `vmf1_samples` raise it when
+    /// `enabled` is left out and they are not the default; with `enabled=False`
+    /// stated they are accepted and not used.
     #[new]
     #[pyo3(signature = (
-        enabled=false,
+        enabled=None,
         estimate_ztd=false,
         estimate_tropo_gradients=false,
         pressure_hpa=SurfaceMet::default().pressure_hpa,
         temperature_k=SurfaceMet::default().temperature_k,
         relative_humidity=SurfaceMet::default().relative_humidity,
         vmf1_samples=None,
-    ))]
+    ), text_signature = "(enabled=False, estimate_ztd=False, estimate_tropo_gradients=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, vmf1_samples=None)")]
     fn new(
-        enabled: bool,
+        enabled: Option<bool>,
         estimate_ztd: bool,
         estimate_tropo_gradients: bool,
         pressure_hpa: f64,
@@ -1189,23 +1193,33 @@ impl PyPppTroposphereOptions {
         relative_humidity: f64,
         vmf1_samples: Option<Vec<(f64, f64, f64)>>,
     ) -> PyResult<Self> {
-        if !enabled {
+        if enabled.is_none() {
             let met = SurfaceMet::default();
-            let stated = [
+            check_switch_stated(
+                "enabled",
+                "",
+                &[
+                    ("pressure_hpa", pressure_hpa != met.pressure_hpa),
+                    ("temperature_k", temperature_k != met.temperature_k),
+                    (
+                        "relative_humidity",
+                        relative_humidity != met.relative_humidity,
+                    ),
+                    ("vmf1_samples", vmf1_samples.is_some()),
+                ],
+            )?;
+        }
+        let enabled = enabled.unwrap_or(TroposphereOptions::disabled().enabled);
+        if !enabled {
+            for (name, stated) in [
                 ("estimate_ztd", estimate_ztd),
                 ("estimate_tropo_gradients", estimate_tropo_gradients),
-                ("pressure_hpa", pressure_hpa != met.pressure_hpa),
-                ("temperature_k", temperature_k != met.temperature_k),
-                (
-                    "relative_humidity",
-                    relative_humidity != met.relative_humidity,
-                ),
-                ("vmf1_samples", vmf1_samples.is_some()),
-            ];
-            if let Some((name, _)) = stated.iter().find(|(_, stated)| *stated) {
-                return Err(PyValueError::new_err(format!(
-                    "{name} applies only with enabled=True"
-                )));
+            ] {
+                if stated {
+                    return Err(PyValueError::new_err(format!(
+                        "{name} applies only with enabled=True"
+                    )));
+                }
             }
         }
         Ok(Self {
@@ -3168,10 +3182,14 @@ impl PyPppVelocitySolution {
 #[pymethods]
 impl PyPppAutoInitOptions {
     /// Create PPP auto-init controls.
+    ///
+    /// The surface values belong to `spp_troposphere`. When it is left out, a
+    /// value other than the default raises `ValueError`; with
+    /// `spp_troposphere=False` stated they are kept and not used.
     #[new]
     #[pyo3(signature = (
         spp_initial_guess=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_initial_guess,
-        spp_troposphere=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_troposphere,
+        spp_troposphere=None,
         pressure_hpa=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.pressure_hpa,
         temperature_k=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,
         relative_humidity=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity,
@@ -3180,27 +3198,44 @@ impl PyPppAutoInitOptions {
     ), text_signature = "(spp_initial_guess=..., spp_troposphere=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=0.0)")]
     fn new(
         spp_initial_guess: [f64; 4],
-        spp_troposphere: bool,
+        spp_troposphere: Option<bool>,
         pressure_hpa: f64,
         temperature_k: f64,
         relative_humidity: f64,
         initial_guess_position_m: Option<[f64; 3]>,
         initial_guess_clock_m: f64,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        let mut inner = PppAutoInitOptions::default();
+        if spp_troposphere.is_none() && !inner.spp_troposphere {
+            let met = inner.spp_met;
+            check_switch_stated(
+                "spp_troposphere",
+                "",
+                &[
+                    ("pressure_hpa", pressure_hpa != met.pressure_hpa),
+                    ("temperature_k", temperature_k != met.temperature_k),
+                    (
+                        "relative_humidity",
+                        relative_humidity != met.relative_humidity,
+                    ),
+                ],
+            )?;
+        }
         let initial_guess = initial_guess_position_m.map(|position_m| PppInitialGuess {
             position_m,
             clock_m: initial_guess_clock_m,
         });
-        let mut inner = PppAutoInitOptions::default();
         inner.initial_guess = initial_guess;
         inner.spp_initial_guess = spp_initial_guess;
-        inner.spp_troposphere = spp_troposphere;
+        if let Some(spp_troposphere) = spp_troposphere {
+            inner.spp_troposphere = spp_troposphere;
+        }
         inner.spp_met = SurfaceMet {
             pressure_hpa,
             temperature_k,
             relative_humidity,
         };
-        Self { inner }
+        Ok(Self { inner })
     }
 
     #[getter]
