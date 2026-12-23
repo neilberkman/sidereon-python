@@ -310,7 +310,7 @@ impl PyIonexSelection {
             receiver,
             elevation_deg * DEG_TO_RAD,
             azimuth_deg * DEG_TO_RAD,
-            crate::ionex::ionex_epoch_from_j2000_seconds(epoch_j2000_s)?,
+            crate::ionex::ionex_epoch_from_j2000_seconds(epoch_j2000_s),
             frequency_hz,
         )
         .map_err(|err| match err {
@@ -535,8 +535,8 @@ fn select_ionex_over_range(
     let resolved = PyStalenessPolicy::resolve(py, policy.as_ref());
     let selection = sidereon_core::staleness::select_ionex_over_range(
         &owned,
-        crate::ionex::ionex_epoch_from_j2000_seconds(start_epoch_j2000_s)?,
-        crate::ionex::ionex_epoch_from_j2000_seconds(end_epoch_j2000_s)?,
+        crate::ionex::ionex_epoch_from_j2000_seconds(start_epoch_j2000_s),
+        crate::ionex::ionex_epoch_from_j2000_seconds(end_epoch_j2000_s),
         resolved,
     )
     .map_err(|error| to_selection_err(py, error))?;

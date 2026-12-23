@@ -20,8 +20,7 @@ use pyo3::exceptions::{PyIndexError, PyKeyError, PyOSError, PyTypeError, PyValue
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyList, PyModule};
 
-use sidereon_core::astro::time::civil::seconds_between_splits;
-use sidereon_core::astro::time::{Instant, InstantRepr, JulianDateSplit};
+use sidereon_core::astro::time::{Instant, JulianDateSplit};
 use sidereon_core::constants::J2000_JD;
 use sidereon_core::data::ProductDate;
 use sidereon_core::ephemeris::{
@@ -65,16 +64,13 @@ use crate::marshal::{rows3_to_array, PyGnssSystem};
 use crate::products::{continuity_cell_role, PySp3Coverage};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::rinex_clock::PyClockInstant;
+use crate::time_convert::split_epoch_j2000_seconds;
 use crate::{
     np_array, parse_claimed_checksum64, sp3_write_error_type, to_solve_err, to_sp3_err,
     AccuracySamplesMismatchError, InvalidAccuracyValueError,
     PreciseInterpolantArtifactCorruptError, PreciseInterpolantArtifactError,
     PreciseInterpolantArtifactTruncatedError, PreciseSamplesError,
 };
-
-/// Seconds in one day, for the J2000-second <-> split-Julian-date reconstruction.
-const SECONDS_PER_DAY: f64 = 86_400.0;
-const NANOS_PER_SECOND: i128 = 1_000_000_000;
 
 /// A parsed SP3 precise-ephemeris product.
 ///
@@ -663,7 +659,7 @@ impl PyPreciseEphemerisAccuracySample {
     #[getter]
     fn epoch_j2000_seconds(&self) -> f64 {
         self.scalar_epoch_seconds
-            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .or_else(|| split_epoch_j2000_seconds(self.inner.epoch))
             .unwrap_or(f64::NAN)
     }
     #[getter]
@@ -1338,7 +1334,7 @@ impl PySp3 {
                 .epochs
                 .into_iter()
                 .map(|epoch| PySp3EpochPrediction {
-                    epoch_j2000_seconds: instant_to_j2000_seconds(&epoch.epoch).unwrap_or(f64::NAN),
+                    epoch_j2000_seconds: split_epoch_j2000_seconds(epoch.epoch).unwrap_or(f64::NAN),
                     orbit_predicted_satellites: epoch
                         .orbit_predicted_satellites
                         .into_iter()
@@ -1353,8 +1349,7 @@ impl PySp3 {
                 .collect(),
             observed_through_j2000_seconds: summary
                 .observed_through
-                .as_ref()
-                .and_then(instant_to_j2000_seconds),
+                .and_then(split_epoch_j2000_seconds),
         }
     }
 
@@ -2285,7 +2280,7 @@ impl PySp3ClockReferenceOffset {
 impl From<ClockReferenceOffset> for PySp3ClockReferenceOffset {
     fn from(value: ClockReferenceOffset) -> Self {
         Self {
-            epoch_j2000_seconds: instant_to_j2000_seconds(&value.epoch).unwrap_or(f64::NAN),
+            epoch_j2000_seconds: split_epoch_j2000_seconds(value.epoch).unwrap_or(f64::NAN),
             offset_s: value.offset_s,
             satellites: value.satellites,
         }
@@ -3190,7 +3185,7 @@ impl PyPreciseEphemerisSample {
     #[getter]
     fn epoch_j2000_seconds(&self) -> f64 {
         self.scalar_epoch_seconds
-            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .or_else(|| split_epoch_j2000_seconds(self.inner.epoch))
             .unwrap_or(f64::NAN)
     }
 
@@ -3343,7 +3338,7 @@ impl PyPreciseEphemerisStateSample {
     #[getter]
     fn epoch_j2000_seconds(&self) -> f64 {
         self.scalar_epoch_seconds
-            .or_else(|| instant_to_j2000_seconds(&self.inner.epoch))
+            .or_else(|| split_epoch_j2000_seconds(self.inner.epoch))
             .unwrap_or(f64::NAN)
     }
 
@@ -4002,12 +3997,17 @@ impl PyPreciseInterpolantArtifact {
 
 /// Build a scale-tagged [`Instant`] from binary J2000 seconds.
 ///
-/// Use exact nanoseconds when available and a small Julian-date residual
-/// for other epochs within the interpolant's whole-second range.
+/// Uses exact nanoseconds when available and a small Julian-date residual for
+/// other epochs within the interpolant's whole-second range. The engine's
+/// `instant_from_j2000_seconds` rounds to a split at midnight, up to some
+/// `1e-12` s away, and an interpolant then refuses a query at exactly one step
+/// before its first epoch.
 fn instant_from_j2000_seconds(
     seconds: f64,
     scale: sidereon_core::astro::time::TimeScale,
 ) -> PyResult<Instant> {
+    const SECONDS_PER_DAY: f64 = 86_400.0;
+    const NANOS_PER_SECOND: i128 = 1_000_000_000;
     if !seconds.is_finite() {
         return Err(PyValueError::new_err("epoch_j2000_seconds must be finite"));
     }
@@ -4755,18 +4755,6 @@ fn sp3_clock_reference_offset(
 fn align_sp3_clock_reference(reference: &PySp3, other: &PySp3, min_common: usize) -> PySp3 {
     PySp3 {
         inner: core_align_clock_reference(&reference.inner, &other.inner, min_common),
-    }
-}
-
-fn instant_to_j2000_seconds(epoch: &Instant) -> Option<f64> {
-    match epoch.repr {
-        InstantRepr::JulianDate(jd) => Some(seconds_between_splits(
-            jd.jd_whole,
-            jd.fraction,
-            J2000_JD,
-            0.0,
-        )),
-        InstantRepr::Nanos(_) => None,
     }
 }
 

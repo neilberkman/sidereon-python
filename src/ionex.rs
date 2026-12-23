@@ -28,8 +28,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyModule};
 
 use sidereon_core::astro::time::{
-    j2000_seconds_from_split, split_julian_date_from_j2000_seconds, Instant, InstantRepr,
-    JulianDateSplit, TimeScale,
+    instant_from_whole_j2000_seconds, instant_to_rounded_whole_j2000_seconds,
+    instant_to_whole_j2000_seconds, Instant, InstantRepr, LeapSecondHandling, TimeRounding,
+    TimeScale,
 };
 use sidereon_core::atmosphere::ionosphere::{
     galileo_nequick_g_native as core_galileo_nequick_g_native,
@@ -323,31 +324,19 @@ fn parse_optional_map_array(
     maps_from_array3_with_mask(val_arr, mask)
 }
 
-pub(crate) fn ionex_epoch_from_j2000_seconds(seconds: i64) -> PyResult<Instant> {
-    let (jd_whole, fraction) = split_julian_date_from_j2000_seconds(seconds);
-    let split = JulianDateSplit::new(jd_whole, fraction).map_err(|err| {
-        crate::time_model_error::py_error(err, format!("invalid epoch_j2000_s: {err}"))
-    })?;
-    Ok(Instant::from_julian_date(TimeScale::Utc, split))
+pub(crate) fn ionex_epoch_from_j2000_seconds(seconds: i64) -> Instant {
+    instant_from_whole_j2000_seconds(TimeScale::Utc, seconds)
 }
 
 fn ionex_epoch_to_j2000_seconds(epoch: Instant) -> Option<i64> {
     match epoch.repr {
-        InstantRepr::JulianDate(split) => {
-            let seconds = j2000_seconds_from_split(split.jd_whole, split.fraction);
-            if seconds.is_finite() && seconds >= i64::MIN as f64 && seconds <= i64::MAX as f64 {
-                Some(seconds.round() as i64)
-            } else {
-                None
-            }
-        }
-        InstantRepr::Nanos(nanos) => {
-            const NANOS_PER_SECOND: i128 = 1_000_000_000;
-            if nanos % NANOS_PER_SECOND != 0 {
-                return None;
-            }
-            i64::try_from(nanos / NANOS_PER_SECOND).ok()
-        }
+        InstantRepr::JulianDate(_) => instant_to_rounded_whole_j2000_seconds(
+            epoch,
+            TimeRounding::Nearest,
+            LeapSecondHandling::Refuse,
+        )
+        .ok(),
+        InstantRepr::Nanos(_) => instant_to_whole_j2000_seconds(epoch).ok(),
     }
 }
 
@@ -1584,12 +1573,7 @@ impl PyIonexDiagnosticEpoch {
 
     #[getter]
     fn j2000_seconds_f64(&self) -> Option<f64> {
-        match self.inner.repr {
-            InstantRepr::JulianDate(split) => {
-                Some(j2000_seconds_from_split(split.jd_whole, split.fraction))
-            }
-            InstantRepr::Nanos(nanos) => Some(nanos as f64 / 1.0e9),
-        }
+        crate::time_convert::epoch_j2000_seconds(self.inner)
     }
 
     fn __repr__(&self) -> String {
@@ -2107,7 +2091,7 @@ impl PyTecSample {
     ) -> PyResult<Self> {
         Ok(Self {
             inner: TecSample {
-                epoch: ionex_epoch_from_j2000_seconds(epoch_j2000_s)?,
+                epoch: ionex_epoch_from_j2000_seconds(epoch_j2000_s),
                 lat_deg,
                 lon_deg,
                 vtec_tecu,
@@ -2253,7 +2237,7 @@ impl PyTecGridSamples {
             .iter()
             .copied()
             .map(ionex_epoch_from_j2000_seconds)
-            .collect::<PyResult<Vec<_>>>()?;
+            .collect::<Vec<_>>();
         let lat_nodes_deg = lat_nodes_deg
             .as_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?
@@ -2766,7 +2750,7 @@ impl PyIonex {
             receiver,
             elevation_deg * DEG_TO_RAD,
             azimuth_deg * DEG_TO_RAD,
-            ionex_epoch_from_j2000_seconds(epoch_j2000_s)?,
+            ionex_epoch_from_j2000_seconds(epoch_j2000_s),
             frequency_hz,
             policy,
         )
@@ -2811,7 +2795,7 @@ impl PyIonex {
             receiver,
             elevation_deg * DEG_TO_RAD,
             azimuth_deg * DEG_TO_RAD,
-            ionex_epoch_from_j2000_seconds(epoch_j2000_s)?,
+            ionex_epoch_from_j2000_seconds(epoch_j2000_s),
             frequency_hz,
             pol,
         )
@@ -3025,7 +3009,7 @@ impl PyIonex {
                         receiver,
                         req.elevation_deg * DEG_TO_RAD,
                         req.azimuth_deg * DEG_TO_RAD,
-                        ionex_epoch_from_j2000_seconds(req.epoch_j2000_s)?,
+                        ionex_epoch_from_j2000_seconds(req.epoch_j2000_s),
                         req.frequency_hz,
                     ));
                     valid_indices.push(idx);
@@ -3946,7 +3930,7 @@ mod receiver_height_tests {
             .expect("load the CODE ionosphere maps");
         let ionex = PyIonex::from_ionex(Ionex::parse(&data).unwrap());
         let epoch_j2000_s = 757_342_800;
-        let epoch = ionex_epoch_from_j2000_seconds(epoch_j2000_s).unwrap();
+        let epoch = ionex_epoch_from_j2000_seconds(epoch_j2000_s);
         let frequency = 1_575_420_000.0;
         let lat = 0.0;
         let lon = 8.0;

@@ -15,8 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
 use sidereon::passes::UtcInstant;
-use sidereon_core::astro::time::model::{Instant, JulianDateSplit, TimeModelError, TimeScale};
-use sidereon_core::astro::time::tai_utc_offset_s;
+use sidereon_core::astro::time::{utc_unix_microseconds_to_instant, Instant, TimeScale};
 use sidereon_core::atmosphere::troposphere::{
     tropo_mapping, tropo_mapping_at_rtklib_epoch as core_tropo_mapping_at_rtklib_epoch,
     tropo_slant, tropo_slant_at_rtklib_epoch as core_tropo_slant_at_rtklib_epoch, tropo_zenith,
@@ -28,17 +27,6 @@ use sidereon_core::{Error as CoreError, FrameValueError, Wgs84Geodetic};
 
 use crate::exact_time::PyRtklibEpoch;
 use crate::gil::PyErrExt;
-
-const SECONDS_PER_DAY: f64 = 86_400.0;
-const TT_MINUS_GPST_S: f64 = 51.184;
-const TAI_MINUS_GPST_S: i64 = 19;
-const MICROSECONDS_PER_DAY: i64 = 86_400_000_000;
-const UNIX_EPOCH_MJD: i64 = 40_587;
-const MJD_EPOCH_JD: f64 = 2_400_000.5;
-/// 1972-01-01 00:00:00 UTC in unix microseconds (730 days after 1970-01-01).
-const POST_1972_UNIX_US: i64 = 730 * MICROSECONDS_PER_DAY;
-/// 2000-01-01 12:00:00 in unix microseconds (10,957.5 days after 1970-01-01).
-const J2000_UNIX_US: i64 = 946_728_000_000_000;
 
 fn tropo_error(err: CoreError) -> PyErr {
     crate::core_error_detail::attach_core_error_detail(PyValueError::new_err(err.to_string()), &err)
@@ -88,29 +76,10 @@ fn frame_value_error(error: FrameValueError) -> PyErr {
     }
 }
 
-fn time_model_error(error: TimeModelError) -> PyErr {
-    let message = error.to_string();
-    match error {
-        TimeModelError::InvalidInput { field, reason } => attach_typed_input_detail(
-            PyValueError::new_err(message.clone()),
-            "TimeModelError",
-            "invalid_input",
-            &message,
-            Some(field),
-            Some(reason),
-        ),
-    }
-}
-
-/// Build the core [`Instant`] for the Niell seasonal term from a unix-microsecond
-/// UTC stamp. Niell uses the GPS calendar date and time.
-///
-/// From 1972-01-01 UTC onward, `TAI - UTC` is an exact integer number of seconds,
-/// so the GPST timestamp is formed directly as exact integer nanoseconds from
-/// J2000 without rounding through floating-point day fractions. Pre-1972
-/// rubber-second timestamps fall back to the split Julian date.
+/// The GPST [`Instant`] of a unix-microsecond UTC stamp. The mapping functions
+/// take their season from the GPS calendar date and time.
 fn instant_from_unix_micros(epoch_unix_us: i64) -> PyResult<Instant> {
-    let scales = UtcInstant::from_unix_microseconds(epoch_unix_us)
+    UtcInstant::from_unix_microseconds(epoch_unix_us)
         .try_time_scales()
         .ok_or_else(|| {
             let message = "invalid frame transform datetime: invalid UTC instant";
@@ -123,22 +92,8 @@ fn instant_from_unix_micros(epoch_unix_us: i64) -> PyResult<Instant> {
                 Some("invalid UTC instant"),
             )
         })?;
-    if epoch_unix_us >= POST_1972_UNIX_US {
-        let unix_days = epoch_unix_us.div_euclid(MICROSECONDS_PER_DAY);
-        let midnight_jd = MJD_EPOCH_JD + (unix_days + UNIX_EPOCH_MJD) as f64;
-        let tai_minus_utc_s = tai_utc_offset_s(midnight_jd);
-        if tai_minus_utc_s.is_finite() && tai_minus_utc_s.fract() == 0.0 {
-            let gps_minus_utc_s = tai_minus_utc_s as i64 - TAI_MINUS_GPST_S;
-            let gps_us = i128::from(epoch_unix_us) - i128::from(J2000_UNIX_US)
-                + i128::from(gps_minus_utc_s) * 1_000_000;
-            return Ok(Instant::from_nanos(TimeScale::Gpst, gps_us * 1_000));
-        }
-    }
-    let fraction = scales.tt_fraction - TT_MINUS_GPST_S / SECONDS_PER_DAY;
-    let carry = fraction.floor();
-    let split = JulianDateSplit::new(scales.jd_whole + carry, fraction - carry)
-        .map_err(time_model_error)?;
-    Ok(Instant::from_julian_date(TimeScale::Gpst, split))
+    utc_unix_microseconds_to_instant(TimeScale::Gpst, epoch_unix_us)
+        .map_err(crate::time_convert::py_error)
 }
 
 /// Pressure, temperature and relative humidity for the standard atmosphere.
@@ -680,14 +635,16 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 mod tests {
     use super::*;
 
-    fn assert_day_matches_exact_gpst(year: i32, month: i32, day: i32, gps_minus_utc_s: i64) {
-        let start = UtcInstant::from_utc(year, month, day, 0, 0, 0, 0)
-            .unwrap()
-            .unix_microseconds();
-        let j2000 = UtcInstant::from_utc(2000, 1, 1, 12, 0, 0, 0)
-            .unwrap()
-            .unix_microseconds();
-        assert_eq!(j2000, J2000_UNIX_US);
+    /// Unix microseconds of `2000-01-01T12:00:00` UTC.
+    const J2000_UNIX_US: i64 = 946_728_000_000_000;
+
+    fn gpst(utc_unix_us: i64, gps_minus_utc_s: i64) -> Instant {
+        let us = i128::from(utc_unix_us) - i128::from(J2000_UNIX_US)
+            + i128::from(gps_minus_utc_s) * 1_000_000;
+        Instant::from_nanos(TimeScale::Gpst, us * 1_000)
+    }
+
+    fn assert_day_matches_exact_gpst(start: i64, gps_minus_utc_s: i64) {
         let elevation = 3.0_f64.to_radians();
         let sites = [
             Wgs84Geodetic::new(0.75, 0.0, 424.0).unwrap(),
@@ -697,12 +654,9 @@ mod tests {
         ];
         for second in 0..86_400 {
             let utc = start + second * 1_000_000;
-            let gps_nanos = (i128::from(utc) - i128::from(j2000)
-                + i128::from(gps_minus_utc_s) * 1_000_000)
-                * 1_000;
-            let expected = Instant::from_nanos(TimeScale::Gpst, gps_nanos);
+            let expected = gpst(utc, gps_minus_utc_s);
             let epoch = instant_from_unix_micros(utc).unwrap();
-            assert_eq!(epoch, expected, "{year}-{month:02}-{day:02} +{second}s");
+            assert_eq!(epoch, expected, "{start} +{second}s");
             for rx in sites {
                 let (dry, wet) =
                     tropo_mapping_factors(elevation, rx.lat_rad, rx.height_m, utc, None).unwrap();
@@ -710,13 +664,13 @@ mod tests {
                 assert_eq!(
                     dry.to_bits(),
                     mapping.dry.to_bits(),
-                    "{year}-{month:02}-{day:02} +{second}s lat={}",
+                    "{start} +{second}s lat={}",
                     rx.lat_rad
                 );
                 assert_eq!(
                     wet.to_bits(),
                     mapping.wet.to_bits(),
-                    "{year}-{month:02}-{day:02} +{second}s lat={}",
+                    "{start} +{second}s lat={}",
                     rx.lat_rad
                 );
                 let met = Met::standard(rx.height_m, 0.5).unwrap();
@@ -734,7 +688,7 @@ mod tests {
                 assert_eq!(
                     slant.to_bits(),
                     tropo_slant(elevation, rx, met, expected).unwrap().to_bits(),
-                    "{year}-{month:02}-{day:02} +{second}s lat={}",
+                    "{start} +{second}s lat={}",
                     rx.lat_rad
                 );
             }
@@ -743,52 +697,41 @@ mod tests {
 
     #[test]
     fn mapping_and_slant_use_gps_time_throughout_a_utc_day() {
-        assert_eq!(
-            UtcInstant::from_utc(1972, 1, 1, 0, 0, 0, 0)
-                .unwrap()
-                .unix_microseconds(),
-            POST_1972_UNIX_US
-        );
-        assert_day_matches_exact_gpst(2020, 6, 24, 18);
-        assert_day_matches_exact_gpst(2020, 1, 1, 18);
+        // 2020-06-24 and 2020-01-01, both 18 s behind GPS time.
+        assert_day_matches_exact_gpst(1_592_956_800_000_000, 18);
+        assert_day_matches_exact_gpst(1_577_836_800_000_000, 18);
     }
 
     #[test]
-    fn leap_second_boundary_and_pre_1972_fallback() {
-        // 2016-12-31 23:59:59.999999 UTC still uses TAI-UTC = 36 s (GPST-UTC = 17 s).
-        let before = UtcInstant::from_utc(2016, 12, 31, 23, 59, 59, 999_999)
-            .unwrap()
-            .unix_microseconds();
-        let after = UtcInstant::from_utc(2017, 1, 1, 0, 0, 0, 0)
-            .unwrap()
-            .unix_microseconds();
-        let expected_before = Instant::from_nanos(
-            TimeScale::Gpst,
-            (i128::from(before) - i128::from(J2000_UNIX_US) + 17_000_000) * 1_000,
+    fn leap_seconds_and_times_before_1972() {
+        // 2016-12-31 23:59:59.999999 UTC and the midnight after the leap second.
+        let after = 1_483_228_800_000_000;
+        assert_eq!(
+            instant_from_unix_micros(after - 1).unwrap(),
+            gpst(after - 1, 17)
         );
-        let expected_after = Instant::from_nanos(
-            TimeScale::Gpst,
-            (i128::from(after) - i128::from(J2000_UNIX_US) + 18_000_000) * 1_000,
-        );
-        assert_eq!(instant_from_unix_micros(before).unwrap(), expected_before);
-        assert_eq!(instant_from_unix_micros(after).unwrap(), expected_after);
+        assert_eq!(instant_from_unix_micros(after).unwrap(), gpst(after, 18));
 
-        // 1972-01-01 00:00:00 UTC uses TAI-UTC = 10 s (GPST-UTC = -9 s).
-        let start_1972 = POST_1972_UNIX_US;
-        let expected_1972 = Instant::from_nanos(
-            TimeScale::Gpst,
-            (i128::from(start_1972) - i128::from(J2000_UNIX_US) - 9_000_000) * 1_000,
+        // 1972-01-01 00:00:00 UTC: TAI-UTC is 10 s.
+        let start_1972 = 63_072_000_000_000;
+        assert_eq!(
+            instant_from_unix_micros(start_1972).unwrap(),
+            gpst(start_1972, -9)
         );
-        assert_eq!(instant_from_unix_micros(start_1972).unwrap(), expected_1972);
 
-        // Pre-1972 rubber-second timestamps use the split-JD fallback without error.
-        let pre_1972 = UtcInstant::from_utc(1965, 3, 10, 11, 59, 10, 0)
-            .unwrap()
-            .unix_microseconds();
-        let epoch = instant_from_unix_micros(pre_1972).unwrap();
-        assert!(epoch.julian_date().is_some());
-        let (dry, wet) =
-            tropo_mapping_factors(3.0_f64.to_radians(), -0.75, 424.0, pre_1972, None).unwrap();
+        // 1965-03-10 11:59:10 UTC, when TAI-UTC was not a whole second.
+        let (dry, wet) = tropo_mapping_factors(
+            3.0_f64.to_radians(),
+            -0.75,
+            424.0,
+            -151_329_650_000_000,
+            None,
+        )
+        .unwrap();
         assert!(dry.is_finite() && wet.is_finite());
+
+        // UTC has no defined offset before 1960-01-01.
+        assert!(instant_from_unix_micros(-315_619_200_000_000).is_ok());
+        assert!(instant_from_unix_micros(-315_619_200_000_001).is_err());
     }
 }

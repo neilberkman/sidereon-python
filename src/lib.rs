@@ -143,6 +143,7 @@ mod terrain;
 mod terrain_horizon;
 mod terrain_store;
 mod tides;
+mod time_convert;
 mod time_formats;
 mod time_model_error;
 mod tle_fit_error_detail;
@@ -1238,6 +1239,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     coverage::register(m)?;
     tides::register(m)?;
     time_formats::register(m)?;
+    time_convert::register(m)?;
     doppler::register(m)?;
     defaults::register(m)?;
     sgp4_elements::register(m)?;

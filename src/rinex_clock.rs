@@ -13,11 +13,13 @@ use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyIterator, PyModule, PyTuple, PyType};
 
-use sidereon_core::astro::constants::time::SECONDS_PER_DAY;
 use sidereon_core::astro::time::{
-    Instant as CoreInstant, InstantRepr, JulianDateSplit, TimeScale as CoreTimeScale,
+    instant_from_calendar, instant_from_j2000_seconds, instant_from_mjd_split,
+    instant_from_unix_microseconds, instant_to_calendar, instant_to_julian_date_split,
+    instant_to_rounded_unix_microseconds, Instant as CoreInstant, InstantRepr, Iso8601Error,
+    JulianDateSplit, LeapSecondHandling, TimeRounding, TimeScale as CoreTimeScale,
 };
-use sidereon_core::constants::J2000_JD;
+use sidereon_core::constants::MICROSECONDS_PER_SECOND;
 use sidereon_core::rinex::clock::{
     civil_to_clock_instant as core_civil_to_clock_instant,
     civil_to_gps_seconds as core_civil_to_gps_seconds, ClockEpoch as CoreClockEpoch,
@@ -1519,90 +1521,68 @@ impl PyClockDiagnostic {
     }
 }
 
-fn aware_datetime_to_iso8601(
+/// The UTC instant of a timezone-aware `datetime` whose offset is `offset`.
+fn aware_datetime_to_instant(
     py: Python<'_>,
     datetime_mod: &Bound<'_, PyModule>,
     value: &Bound<'_, PyAny>,
     offset: &Bound<'_, PyAny>,
-) -> PyResult<String> {
+) -> PyResult<CoreInstant> {
     let timedelta_cls = datetime_mod.getattr("timedelta")?;
     if !offset.is_instance(&timedelta_cls)? {
         return Err(pyo3::exceptions::PyTypeError::new_err(
             "utcoffset() must return None or a datetime.timedelta",
         ));
     }
-    let days: i64 = offset.getattr("days")?.extract()?;
-    let seconds: i64 = offset.getattr("seconds")?.extract()?;
-    let microseconds: i64 = offset.getattr("microseconds")?.extract()?;
-    let offset_us = i128::from(days) * 86_400_000_000
-        + i128::from(seconds) * 1_000_000
-        + i128::from(microseconds);
-    if offset_us <= -86_400_000_000 || offset_us >= 86_400_000_000 {
+    let one_day = timedelta_cls.call1((1,))?;
+    if offset.le(one_day.neg()?)? || offset.ge(&one_day)? {
         return Err(crate::time_formats::iso8601_error(
             py,
-            sidereon_core::astro::time::Iso8601Error::InvalidOffset {
+            Iso8601Error::InvalidOffset {
                 position: 0,
                 reason: "offset must be within -23:59..=+23:59",
             },
         ));
     }
-    if offset_us % 60_000_000 == 0 {
-        return value.call_method0("isoformat")?.extract();
-    }
+    let microseconds = PyDict::new(py);
+    microseconds.set_item("microseconds", 1)?;
+    let one_microsecond = timedelta_cls.call((), Some(&microseconds))?;
+    let offset_us: i64 = offset.floor_div(one_microsecond)?.extract()?;
 
-    let year: i32 = value.getattr("year")?.extract()?;
-    let month: u8 = value.getattr("month")?.extract()?;
-    let day: u8 = value.getattr("day")?.extract()?;
-    let hour: u8 = value.getattr("hour")?.extract()?;
-    let minute: u8 = value.getattr("minute")?.extract()?;
     let second: u8 = value.getattr("second")?.extract()?;
-    let microsecond: u32 = value.getattr("microsecond")?.extract()?;
-
-    let tod_us = ((i128::from(hour) * 3_600 + i128::from(minute) * 60 + i128::from(second))
-        * 1_000_000)
-        + i128::from(microsecond);
-    let utc_tod_us = tod_us - offset_us;
-    let day_shift = utc_tod_us.div_euclid(86_400_000_000);
-    let rem_us = utc_tod_us.rem_euclid(86_400_000_000) as u64;
-    let utc_total_s = rem_us / 1_000_000;
-    let utc_micro = (rem_us % 1_000_000) as u32;
-    let utc_hour = (utc_total_s / 3_600) as u8;
-    let utc_minute = ((utc_total_s % 3_600) / 60) as u8;
-    let utc_second = (utc_total_s % 60) as u8;
-
-    let (utc_year, utc_month, utc_day): (i32, u8, u8) = match day_shift {
-        0 => (year, month, day),
-        -1 if year == 1 && month == 1 && day == 1 => (0, 12, 31),
-        1 if year == 9999 && month == 12 && day == 31 => {
-            return Err(crate::time_formats::iso8601_error(
-                py,
-                sidereon_core::astro::time::Iso8601Error::InvalidDate {
-                    position: 0,
-                    reason: "date falls outside proleptic Gregorian years 0000..=9999",
-                },
-            ));
-        }
-        shift => {
-            let date_cls = datetime_mod.getattr("date")?;
-            let shifted = date_cls
-                .call1((year, month, day))?
-                .add(timedelta_cls.call1((shift as i64,))?)?;
-            (
-                shifted.getattr("year")?.extract()?,
-                shifted.getattr("month")?.extract()?,
-                shifted.getattr("day")?.extract()?,
-            )
-        }
-    };
-    if utc_micro == 0 {
-        Ok(format!(
-            "{utc_year:04}-{utc_month:02}-{utc_day:02}T{utc_hour:02}:{utc_minute:02}:{utc_second:02}Z"
-        ))
-    } else {
-        Ok(format!(
-            "{utc_year:04}-{utc_month:02}-{utc_day:02}T{utc_hour:02}:{utc_minute:02}:{utc_second:02}.{utc_micro:06}Z"
-        ))
+    let microsecond: f64 = value.getattr("microsecond")?.extract()?;
+    // The fields are local, so they are counted in a scale without leap seconds
+    // before the offset moves them to UTC.
+    let utc = instant_from_calendar(
+        CoreTimeScale::Tai,
+        value.getattr("year")?.extract()?,
+        value.getattr("month")?.extract()?,
+        value.getattr("day")?.extract()?,
+        value.getattr("hour")?.extract()?,
+        value.getattr("minute")?.extract()?,
+        f64::from(second) + microsecond / MICROSECONDS_PER_SECOND,
+    )
+    .and_then(|local| {
+        instant_to_rounded_unix_microseconds(
+            local,
+            TimeRounding::Nearest,
+            LeapSecondHandling::Refuse,
+        )
+    })
+    .and_then(|local_us| instant_from_unix_microseconds(CoreTimeScale::Utc, local_us - offset_us))
+    .map_err(crate::time_convert::py_error)?;
+    if instant_to_calendar(utc).is_err() {
+        return Err(crate::time_formats::iso8601_error(
+            py,
+            Iso8601Error::InvalidDate {
+                position: 0,
+                reason: "date falls outside proleptic Gregorian years 0000..=9999",
+            },
+        ));
     }
+    instant_to_julian_date_split(utc)
+        .map(|split| CoreInstant::from_julian_date(CoreTimeScale::Utc, split))
+        .map_err(crate::time_convert::py_error)
 }
 
 /// A scale-tagged instant, exactly as the core stores it, also used by RINEX clock epochs.
@@ -1754,7 +1734,7 @@ impl PyClockInstant {
                 Some(off)
             }
         };
-        let iso_text: String = if let Some(offset) = offset {
+        if let Some(offset) = offset {
             if scale != PyTimeScale::UTC {
                 return Err(crate::time_formats::iso8601_error(
                     py,
@@ -1764,10 +1744,10 @@ impl PyClockInstant {
                     },
                 ));
             }
-            aware_datetime_to_iso8601(py, &datetime_mod, value, &offset)?
-        } else {
-            value.call_method0("isoformat")?.extract()?
-        };
+            return aware_datetime_to_instant(py, &datetime_mod, value, &offset)
+                .map(Self::from_core);
+        }
+        let iso_text: String = value.call_method0("isoformat")?.extract()?;
         CoreInstant::parse_iso8601(
             &iso_text,
             scale.into(),
@@ -1861,9 +1841,9 @@ impl PyClockInstant {
     /// Construct an instant from a two-part `ModifiedJulianDateSplit`.
     #[staticmethod]
     fn from_mjd_split(mjd: &crate::time_formats::PyModifiedJulianDateSplit) -> PyResult<Self> {
-        CoreInstant::from_mjd_split(mjd.inner)
+        instant_from_mjd_split(mjd.inner.scale, mjd.inner.mjd_whole, mjd.inner.fraction)
             .map(Self::from_core)
-            .map_err(|err| crate::time_model_error::py_error(err, err.to_string()))
+            .map_err(crate::time_convert::py_error)
     }
 
     /// Extract a two-part `ModifiedJulianDateSplit` in `self.scale`.
@@ -1980,14 +1960,10 @@ impl PyClockInstant {
     /// epochs and GPST and QZSST epochs from scalar precise ephemeris samples.
     #[getter]
     fn gps_seconds(&self) -> Option<f64> {
-        let epoch = if let Some(seconds) = self.scalar_epoch_seconds {
-            // Scalar samples use the split-Julian-date GPS projection from 4.3.0.
-            let days = seconds / SECONDS_PER_DAY;
-            let whole_days = days.floor();
-            let split = JulianDateSplit::new(J2000_JD + whole_days, days - whole_days).ok()?;
-            CoreInstant::from_julian_date(self.inner.scale, split)
-        } else {
-            self.inner
+        // The seconds a sample was built from are closer than its stored epoch.
+        let epoch = match self.scalar_epoch_seconds {
+            Some(seconds) => instant_from_j2000_seconds(self.inner.scale, seconds).ok()?,
+            None => self.inner,
         };
         clock_instant_gps_seconds(epoch)
     }

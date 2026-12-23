@@ -430,7 +430,10 @@ def test_eop_preserves_optional_rows_and_feeds_time_and_orientation():
         scales = loaded_tables.from_scale(sidereon.TimeScale.UTC, *case["utc"])
         assert_bits(scales.tt_jd_split.jd, case["tt_bits"])
         assert_bits(scales.ut1_jd_split.jd, case["ut1_bits"])
-        assert_bits(scales.ut1_jd_split.fraction, case["ut1_fraction_bits"])
+        assert_bits(scales.ut1_fraction, case["ut1_fraction_bits"])
+        # The split carries a fraction below zero into the day before.
+        assert scales.ut1_jd_split.fraction == scales.ut1_fraction % 1.0
+        assert scales.ut1_jd_split.whole == scales.jd_whole + scales.ut1_fraction // 1.0
     assert (
         table.to_time_tables(leaps, options=options)
         .from_scale(sidereon.TimeScale.UTC, 2016, 12, 30)

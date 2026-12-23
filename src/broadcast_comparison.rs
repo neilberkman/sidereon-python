@@ -11,9 +11,8 @@
 //!
 //! The epoch axis crosses the boundary as continuous seconds since J2000 (the
 //! broadcast query convention, GPST-aligned). For each epoch the SP3 product is
-//! queried at the split Julian date `2451545.0 + t / 86400` (and at the
-//! `+/-` velocity-finite-difference neighbours), in the SP3's own header time
-//! scale, exactly as the other bindings marshal it.
+//! queried at the split Julian date of that second (and at the `+/-`
+//! velocity-finite-difference neighbours), in the SP3's own header time scale.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -22,12 +21,11 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use sidereon_core::astro::time::model::JulianDateSplit;
+use sidereon_core::astro::time::{split_julian_date_from_binary_j2000_seconds, JulianDateSplit};
 use sidereon_core::broadcast_comparison::{
     compare, compare_window as core_compare_window, CompareReport, CompareStats, CompareWindow,
     EpochInputs,
 };
-use sidereon_core::constants::{J2000_JD, SECONDS_PER_DAY};
 use sidereon_core::GnssSatelliteId;
 
 use crate::gil::detached;
@@ -38,33 +36,19 @@ fn invalid<E: std::fmt::Display>(err: E) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
 
-/// Split a continuous J2000 second into a day-anchored Julian date `(jd_whole,
-/// fraction)`, with `jd_whole` the JD at the start of the UTC day (`.5`) and
-/// `fraction` the within-day fraction. This matches the split the reference
-/// (Elixir) interface marshals, so the SP3 query lands on the same instant.
-fn split_jd(t_j2000_s: f64) -> (f64, f64) {
-    let jd = J2000_JD + t_j2000_s / SECONDS_PER_DAY;
-    let jd_whole = (jd - 0.5).floor() + 0.5;
-    (jd_whole, jd - jd_whole)
-}
-
 fn epoch_inputs(t_j2000_s: f64, half_s: f64) -> PyResult<EpochInputs> {
-    // Split each neighbour independently from its own J2000 second so the
-    // day-anchored whole-JD is re-floored per instant, exactly as the reference
-    // (Elixir) interface marshals (`epoch +/- half` then split). Folding the
-    // half-step into a fixed day's fraction would mis-anchor (and overflow the
-    // one-residual-day fraction bound) for epochs near a UTC day boundary.
-    let (jd_whole, fraction) = split_jd(t_j2000_s);
-    let (jd_whole_p, fraction_p) = split_jd(t_j2000_s + half_s);
-    let (jd_whole_m, fraction_m) = split_jd(t_j2000_s - half_s);
+    JulianDateSplit::new(t_j2000_s, 0.0)
+        .map_err(|error| crate::time_model_error::py_error(error, error.to_string()))?;
+    // Each neighbour is split from its own J2000 second, so an epoch near a day
+    // boundary keeps a day fraction in `[0, 1)`.
+    let split = |seconds| {
+        split_julian_date_from_binary_j2000_seconds(seconds).map_err(crate::time_convert::py_error)
+    };
     Ok(EpochInputs {
         broadcast_t_j2000_s: t_j2000_s,
-        precise: JulianDateSplit::new(jd_whole, fraction)
-            .map_err(|error| crate::time_model_error::py_error(error, error.to_string()))?,
-        precise_plus: JulianDateSplit::new(jd_whole_p, fraction_p)
-            .map_err(|error| crate::time_model_error::py_error(error, error.to_string()))?,
-        precise_minus: JulianDateSplit::new(jd_whole_m, fraction_m)
-            .map_err(|error| crate::time_model_error::py_error(error, error.to_string()))?,
+        precise: split(t_j2000_s)?,
+        precise_plus: split(t_j2000_s + half_s)?,
+        precise_minus: split(t_j2000_s - half_s)?,
     })
 }
 

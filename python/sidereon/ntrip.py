@@ -29,6 +29,7 @@ from sidereon._sidereon import (
     NtripClientMachine,
     NtripConfig,
     SsrStreamAssembler,
+    _gps_week_tow_from_unix_microseconds,
     classify_http_response,
     parse_sourcetable,
 )
@@ -464,7 +465,9 @@ def _map_rejection(rejection) -> NtripError:
 
 def _utc_seconds_of_day() -> float:
     now = _dt.datetime.now(_dt.timezone.utc)
-    return now.hour * 3600.0 + now.minute * 60.0 + now.second + now.microsecond * 1.0e-6
+    return _sidereon.second_of_day(
+        now.hour, now.minute, now.second + now.microsecond / 1e6
+    )
 
 
 def _default_week_of(when: _dt.datetime) -> tuple[int, float]:
@@ -472,18 +475,6 @@ def _default_week_of(when: _dt.datetime) -> tuple[int, float]:
         utc = when.astimezone(_dt.timezone.utc)
     else:
         utc = when.replace(tzinfo=_dt.timezone.utc)
-    seconds = utc.second + utc.microsecond * 1.0e-6
-    jd = _sidereon.split_julian_date(
-        utc.year,
-        utc.month,
-        utc.day,
-        utc.hour,
-        utc.minute,
-        seconds,
-    ).jd
-    gps_utc = _sidereon.gps_utc_offset_s(jd)
-    gps_epoch = _dt.datetime(1980, 1, 6, tzinfo=_dt.timezone.utc)
-    elapsed_s = (utc - gps_epoch).total_seconds() + gps_utc
-    week = int(elapsed_s // 604800.0)
-    tow_s = elapsed_s - week * 604800.0
-    return week, tow_s
+    unix_epoch = _dt.datetime.fromtimestamp(0, _dt.timezone.utc)
+    unix_us = (utc - unix_epoch) // _dt.timedelta(microseconds=1)
+    return _gps_week_tow_from_unix_microseconds(unix_us)

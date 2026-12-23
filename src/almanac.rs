@@ -8,7 +8,7 @@ use sidereon::passes::UtcInstant;
 use sidereon_core::astro::almanac as core;
 use sidereon_core::astro::frames::transforms::GeodeticStationKm;
 
-use sidereon_core::astro::time::JulianDateSplit;
+use sidereon_core::astro::time::{normalize_julian_date_split, JulianDateSplit};
 
 use crate::frames::PyJulianDate;
 use crate::gil::detached;
@@ -675,19 +675,8 @@ impl TryFrom<core::AlmanacTimeScale> for PyAlmanacTimeScale {
     }
 }
 
-fn almanac_jd(date: &PyJulianDate) -> JulianDateSplit {
-    let carried = PyJulianDate::from_carried(date.whole, date.fraction);
-    JulianDateSplit {
-        jd_whole: carried.whole,
-        fraction: carried.fraction,
-    }
-}
-
-fn python_jd(date: JulianDateSplit) -> PyJulianDate {
-    PyJulianDate {
-        whole: date.jd_whole,
-        fraction: date.fraction,
-    }
+fn almanac_jd(date: &PyJulianDate) -> PyResult<JulianDateSplit> {
+    normalize_julian_date_split(date.whole, date.fraction).map_err(crate::time_convert::py_error)
 }
 
 fn almanac_source(spk: Option<&PySpk>) -> core::EphemerisSource<'_> {
@@ -707,7 +696,7 @@ fn moon_phase_deg_jd(
     scale: PyAlmanacTimeScale,
     spk: Option<&PySpk>,
 ) -> PyResult<f64> {
-    core::moon_phase_deg_jd(almanac_source(spk), scale.into(), almanac_jd(at))
+    core::moon_phase_deg_jd(almanac_source(spk), scale.into(), almanac_jd(at)?)
         .map_err(to_almanac_err)
 }
 
@@ -718,7 +707,7 @@ struct PySeasonEventJd(core::SeasonEventJd);
 impl PySeasonEventJd {
     #[getter]
     fn time(&self) -> PyJulianDate {
-        python_jd(self.0.time)
+        PyJulianDate::from(self.0.time)
     }
 
     #[getter]
@@ -746,12 +735,13 @@ fn seasons_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PySeasonEventJd>> {
+    let (start, end) = (almanac_jd(start)?, almanac_jd(end)?);
     detached(|| {
         core::seasons_jd(
             almanac_source(spk),
             scale.into(),
-            almanac_jd(start),
-            almanac_jd(end),
+            start,
+            end,
             step_seconds,
             time_tolerance_seconds,
         )
@@ -767,7 +757,7 @@ struct PyMoonPhaseEventJd(core::MoonPhaseEventJd);
 impl PyMoonPhaseEventJd {
     #[getter]
     fn time(&self) -> PyJulianDate {
-        python_jd(self.0.time)
+        PyJulianDate::from(self.0.time)
     }
 
     #[getter]
@@ -795,12 +785,13 @@ fn moon_phases_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PyMoonPhaseEventJd>> {
+    let (start, end) = (almanac_jd(start)?, almanac_jd(end)?);
     detached(|| {
         core::moon_phases_jd(
             almanac_source(spk),
             scale.into(),
-            almanac_jd(start),
-            almanac_jd(end),
+            start,
+            end,
             step_seconds,
             time_tolerance_seconds,
         )
@@ -816,7 +807,7 @@ struct PyEclipseEventJd(core::EclipseEventJd);
 impl PyEclipseEventJd {
     #[getter]
     fn time_maximum(&self) -> PyJulianDate {
-        python_jd(self.0.time_maximum)
+        PyJulianDate::from(self.0.time_maximum)
     }
 
     #[getter]
@@ -864,12 +855,13 @@ fn lunar_solar_eclipses_jd(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PyEclipseEventJd>> {
+    let (start, end) = (almanac_jd(start)?, almanac_jd(end)?);
     detached(|| {
         core::lunar_solar_eclipses_jd(
             almanac_source(spk),
             scale.into(),
-            almanac_jd(start),
-            almanac_jd(end),
+            start,
+            end,
             step_seconds,
             time_tolerance_seconds,
         )
@@ -905,8 +897,8 @@ mod split_date_tests {
             (core::AlmanacTimeScale::Tt, PyAlmanacTimeScale::TT),
             (core::AlmanacTimeScale::Tdb, PyAlmanacTimeScale::TDB),
         ] {
-            let py_start = python_jd(start);
-            let py_end = python_jd(end);
+            let py_start = PyJulianDate::from(start);
+            let py_end = PyJulianDate::from(end);
             let expected = core::moon_phase_deg_jd(source, scale, start).unwrap();
             let actual = moon_phase_deg_jd(&py_start, py_scale, Some(&spk)).unwrap();
             assert_eq!(actual.to_bits(), expected.to_bits());

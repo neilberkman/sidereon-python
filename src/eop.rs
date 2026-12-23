@@ -234,6 +234,23 @@ impl PyTimeTables {
             degradation: result.degraded.map(degrade_reason_label),
         })
     }
+
+    pub(crate) fn resolve_utc_unix_microseconds(
+        &self,
+        unix_micros: i64,
+        validity: PyValidityMode,
+    ) -> PyResult<PyResolvedTimeScales> {
+        let result = TimeScales::from_utc_unix_microseconds_validated_with_tables(
+            unix_micros,
+            validity.into(),
+            self.as_core(),
+        )
+        .map_err(crate::leap::coverage_error)?;
+        Ok(PyResolvedTimeScales {
+            scales: result.value,
+            degradation: result.degraded.map(degrade_reason_label),
+        })
+    }
 }
 
 #[pymethods]
@@ -401,18 +418,27 @@ impl PyResolvedTimeScales {
     }
 
     #[getter]
-    fn tt_jd_split(&self) -> PyJulianDate {
-        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.tt_fraction)
+    fn tt_jd_split(&self) -> PyResult<PyJulianDate> {
+        self.scales
+            .tt_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
     #[getter]
-    fn ut1_jd_split(&self) -> PyJulianDate {
-        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.ut1_fraction)
+    fn ut1_jd_split(&self) -> PyResult<PyJulianDate> {
+        self.scales
+            .ut1_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
     #[getter]
-    fn tdb_jd_split(&self) -> PyJulianDate {
-        PyJulianDate::from_carried(self.scales.jd_whole, self.scales.tdb_fraction)
+    fn tdb_jd_split(&self) -> PyResult<PyJulianDate> {
+        self.scales
+            .tdb_julian_date_split()
+            .map(PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
     }
 
     #[getter]
