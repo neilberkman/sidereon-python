@@ -24,6 +24,11 @@ All notable changes to the Sidereon Python interface are documented here.
   - `broadcast_comparison` and `broadcast_comparison_window` keep the epoch in
     two parts. One double held it before, to about 18 microseconds, in which a
     satellite moves some centimetres along its track.
+- The default SGP4 mode is `OpsMode.IMPROVED` everywhere, the engine's own. It
+  was `OpsMode.AFSPC` in `Tle`, `parse_tle_file` and the functions that take
+  lists of TLEs. The two differ for some deep-space satellites, for one
+  with a period of 5.4 hours by 1.2 km within 30 days; near-earth satellites
+  give the same position. State `opsmode=OpsMode.AFSPC` for the earlier results.
 
 ### Fixed
 

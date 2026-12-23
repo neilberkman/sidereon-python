@@ -8650,7 +8650,10 @@ class PppFixedSolution:
     def ssr_bias_exclusions(self) -> list[PppSsrBiasExclusion]: ...
 
 class OpsMode:
-    """SGP4 operation mode for TLE initialization."""
+    """SGP4 operation mode for TLE initialization.
+
+    `IMPROVED` is the default of every function that takes a mode. `AFSPC`
+    reproduces the output of systems that run that mode."""
 
     AFSPC = ...
     IMPROVED = ...
@@ -9391,7 +9394,9 @@ class TleElements:
     def __eq__(self, other: object) -> bool: ...
 
 class Tle:
-    """Parsed TLE; SGP4 methods take UTC unix-microsecond epochs, emit TEME states."""
+    """Parsed TLE; SGP4 methods take UTC unix-microsecond epochs, emit TEME states.
+
+    `opsmode` defaults to `OpsMode.IMPROVED`."""
 
     @property
     def elements(self) -> TleElements: ...

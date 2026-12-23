@@ -119,12 +119,27 @@ pub enum PyOpsMode {
 
 impl PyOpsMode {
     fn from_label(value: &str) -> PyResult<Self> {
-        match value {
-            "afspc" => Ok(Self::AFSPC),
-            "improved" => Ok(Self::IMPROVED),
-            other => Err(PyValueError::new_err(format!(
-                "unknown opsmode {other:?}; expected \"afspc\" or \"improved\""
-            ))),
+        CoreOpsMode::from_label(value)
+            .map(Self::from)
+            .ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "unknown opsmode {value:?}; expected \"afspc\" or \"improved\""
+                ))
+            })
+    }
+}
+
+impl Default for PyOpsMode {
+    fn default() -> Self {
+        CoreOpsMode::default().into()
+    }
+}
+
+impl From<CoreOpsMode> for PyOpsMode {
+    fn from(mode: CoreOpsMode) -> Self {
+        match mode {
+            CoreOpsMode::Afspc => Self::AFSPC,
+            CoreOpsMode::Improved => Self::IMPROVED,
         }
     }
 }
@@ -143,10 +158,7 @@ impl PyOpsMode {
     /// Stable lowercase selector accepted as a string alias.
     #[getter]
     fn label(&self) -> &'static str {
-        match self {
-            PyOpsMode::AFSPC => "afspc",
-            PyOpsMode::IMPROVED => "improved",
-        }
+        CoreOpsMode::from(*self).label()
     }
 
     fn __repr__(&self) -> &'static str {
@@ -2318,7 +2330,7 @@ impl PyFitOmmHeader {
     use_velocity = true,
     velocity_weight_s = None,
     weights = None,
-    opsmode = PyOpsMode::IMPROVED,
+    opsmode = PyOpsMode::default(),
     ftol = None,
     xtol = None,
     gtol = None,
@@ -2426,8 +2438,8 @@ impl PyDecayLatch {
 /// A parsed two-line element set, ready to propagate.
 ///
 /// Construct from the two TLE lines. `opsmode` selects the SGP4 operation mode:
-/// `OpsMode.AFSPC` (default, matching the engine's topocentric goldens) or
-/// `OpsMode.IMPROVED`. Element fields are exposed as read-only properties; the
+/// `OpsMode.IMPROVED` (default) or `OpsMode.AFSPC`, which reproduces systems
+/// that run that mode. Element fields are exposed as read-only properties; the
 /// `propagate` and `look_angles` methods take a 1-D numpy `int64` array of unix
 /// microseconds (e.g. `np.asarray(times, "datetime64[us]").astype("int64")`).
 #[pyclass(module = "sidereon._sidereon", name = "Tle")]
@@ -2455,7 +2467,7 @@ impl PyTle {
         }
     }
     #[new]
-    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::AFSPC, *, policy=PyTlePolicy::STRICT))]
+    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::default(), *, policy=PyTlePolicy::STRICT))]
     fn new(
         line1: &str,
         line2: &str,
@@ -3155,12 +3167,12 @@ impl PyTleFile {
 /// listed in `TleFile.rejected` with their line numbers and reasons; the rest
 /// of the file is still read.
 ///
-/// `opsmode` selects the SGP4 operation mode (default `OpsMode.AFSPC`); each
+/// `opsmode` selects the SGP4 operation mode (default `OpsMode.IMPROVED`); each
 /// returned [`Tle`] is initialized with it. `policy` selects the checksum
 /// policy (default `TlePolicy.STRICT`, which rejects a record whose checksum
 /// disagrees).
 #[pyfunction]
-#[pyo3(signature = (text, *, opsmode=PyOpsMode::AFSPC, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (text, *, opsmode=PyOpsMode::default(), policy=PyTlePolicy::STRICT))]
 fn parse_tle_file(
     py: Python<'_>,
     text: &str,
@@ -3582,7 +3594,7 @@ fn unwrap_batch<T, E: std::fmt::Display>(results: Vec<Result<Vec<T>, E>>) -> PyR
 /// `SidereonError` (naming the index) if a satellite fails to parse or
 /// propagate.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
 fn propagate_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3628,7 +3640,7 @@ fn propagate_batch(
 /// (`parallel=True` by default), bit-identical to the serial path. Returns a
 /// [`BatchLookAngles`] with `(n_satellites, n_epochs)` az/el/range arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
 fn look_angles_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3680,7 +3692,7 @@ fn look_angles_batch(
 /// with `(n_satellites, n_epochs)` geodetic latitude/longitude (degrees) and
 /// altitude (kilometres) arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::AFSPC, parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
 fn ground_tracks_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -4649,7 +4661,7 @@ fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> 
     start_unix_us,
     end_unix_us,
     *,
-    opsmode = PyOpsMode::IMPROVED,
+    opsmode = PyOpsMode::default(),
     elevation_mask_deg = 0.0,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
@@ -4687,7 +4699,7 @@ fn find_exact_passes(
     start_unix_us,
     end_unix_us,
     *,
-    opsmode = PyOpsMode::IMPROVED,
+    opsmode = PyOpsMode::default(),
     elevation_mask_deg = 0.0,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
@@ -4735,7 +4747,7 @@ fn find_exact_passes_with_validity(
     start_unix_us,
     end_unix_us,
     *,
-    opsmode = PyOpsMode::IMPROVED,
+    opsmode = PyOpsMode::default(),
     elevation_mask_deg = 0.0,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
@@ -4804,7 +4816,7 @@ fn find_exact_passes_batch(
     start_unix_us,
     end_unix_us,
     *,
-    opsmode = PyOpsMode::IMPROVED,
+    opsmode = PyOpsMode::default(),
     elevation_mask_deg = 0.0,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
@@ -4946,7 +4958,7 @@ fn look_angle_arc_at_instants_with_validity(
 /// defaults to the core's `OpsMode.IMPROVED`, as the other full-precision
 /// pass and look-angle calls do.
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::IMPROVED, parallel=true, policy=PyTlePolicy::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT))]
 fn look_angles_batch_at_instants(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -4994,7 +5006,7 @@ fn look_angles_batch_at_instants(
 
 /// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::IMPROVED, parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::STRICT, validity=PyValidityMode::STRICT))]
 #[allow(clippy::too_many_arguments)]
 fn look_angles_batch_at_instants_with_validity(
     py: Python<'_>,
