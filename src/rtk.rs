@@ -26,7 +26,8 @@ use sidereon_core::positioning::{
 };
 use sidereon_core::rtk::{BaselineReferenceSelection, CycleSlipReceiver};
 use sidereon_core::rtk_filter::defaults::{
-    AMBIGUITY_TOL_M, MAX_ITERATIONS, PARTIAL_MIN_AMBIGUITIES, POSITION_TOL_M, RATIO_THRESHOLD,
+    AMBIGUITY_TOL_M, HOLD_SIGMA_M, MAX_ITERATIONS, PARTIAL_MIN_AMBIGUITIES, POSITION_TOL_M,
+    RATIO_THRESHOLD,
 };
 use sidereon_core::rtk_filter::{
     build_dual_frequency_rinex_rtk_arc as core_build_dual_frequency_rinex_rtk_arc,
@@ -583,7 +584,7 @@ impl Default for PyRtkFixedOptions {
 
 /// Residual validation controls for RTK fixed solving.
 #[pyclass(module = "sidereon._sidereon", name = "RtkResidualValidationOptions")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct PyRtkResidualValidationOptions {
     inner: ResidualValidationOpts,
 }
@@ -592,7 +593,7 @@ pub struct PyRtkResidualValidationOptions {
 impl PyRtkResidualValidationOptions {
     /// Create residual-validation controls.
     #[new]
-    #[pyo3(signature = (threshold_sigma=None, max_exclusions=0))]
+    #[pyo3(signature = (threshold_sigma=None, max_exclusions=ResidualValidationOpts::default().max_exclusions))]
     fn new(threshold_sigma: Option<f64>, max_exclusions: usize) -> Self {
         Self {
             inner: ResidualValidationOpts {
@@ -617,12 +618,6 @@ impl PyRtkResidualValidationOptions {
             "RtkResidualValidationOptions(threshold_sigma={:?}, max_exclusions={})",
             self.inner.threshold_sigma, self.inner.max_exclusions
         )
-    }
-}
-
-impl Default for PyRtkResidualValidationOptions {
-    fn default() -> Self {
-        Self::new(None, 0)
     }
 }
 
@@ -1213,8 +1208,8 @@ impl PyMovingBaselineEpochSolution {
     model,
     float_options=None,
     fixed_options=None,
-    initial_baseline_m=[0.0; 3],
-    warm_start=true,
+    initial_baseline_m=None,
+    warm_start=None,
 ))]
 fn solve_moving_baseline(
     py: Python<'_>,
@@ -1222,9 +1217,10 @@ fn solve_moving_baseline(
     model: &PyRtkMeasurementModel,
     float_options: Option<Py<PyRtkFloatOptions>>,
     fixed_options: Option<Py<PyRtkFixedOptions>>,
-    initial_baseline_m: [f64; 3],
-    warm_start: bool,
+    initial_baseline_m: Option<[f64; 3]>,
+    warm_start: Option<bool>,
 ) -> PyResult<Vec<PyMovingBaselineEpochSolution>> {
+    let defaults = MovingBaselineOpts::new(model.inner);
     let float = option_py_or_default(
         py,
         float_options.as_ref(),
@@ -1241,8 +1237,8 @@ fn solve_moving_baseline(
         model: model.inner,
         float,
         fixed,
-        initial_baseline_m,
-        warm_start,
+        initial_baseline_m: initial_baseline_m.unwrap_or(defaults.initial_baseline_m),
+        warm_start: warm_start.unwrap_or(defaults.warm_start),
     };
 
     // Hold the borrows alive for the duration of the solve so the borrowed
@@ -1608,14 +1604,14 @@ impl PyRtkArcUpdateOptions {
     /// `process_noise_baseline_sigma_m` at `0.0` is the static filter.
     #[new]
     #[pyo3(signature = (
-        hold_sigma_m=1.0e-4,
+        hold_sigma_m=HOLD_SIGMA_M,
         position_tol_m=POSITION_TOL_M,
         ambiguity_tol_m=AMBIGUITY_TOL_M,
         max_iterations=MAX_ITERATIONS,
-        process_noise_baseline_sigma_m=0.0,
+        process_noise_baseline_sigma_m=UpdateOpts::default().process_noise_baseline_sigma_m,
         dynamics="constant_position".to_string(),
         float_only_systems=Vec::new(),
-        report_residuals=false,
+        report_residuals=UpdateOpts::default().report_residuals,
         ar_arming_sigma_m=None,
         ratio_threshold=RATIO_THRESHOLD,
         receiver_antenna_corrections=None,

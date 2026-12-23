@@ -579,11 +579,11 @@ fn evaluate_station_displacement(
         .ocean_loading
         .as_ref()
         .map(PyOceanLoadingBlq::to_core);
-    let mut core_options = StationDisplacementOptions::default();
-    core_options.solid_earth_tide = options.solid_earth_tide;
-    core_options.pole_tide = options.pole_tide;
-    core_options.ocean_loading = ocean_loading.as_ref();
-    core_options.solid_earth_tide_constants = options.solid_earth_tide_constants.into();
+    let core_options = StationDisplacementOptions::default()
+        .with_solid_earth_tide(options.solid_earth_tide)
+        .with_pole_tide(options.pole_tide)
+        .with_ocean_loading(ocean_loading.as_ref())
+        .with_solid_earth_tide_constants(options.solid_earth_tide_constants.into());
     sidereon_core::tides::station_displacement_ecef_m_with_validity(
         position,
         epoch,
@@ -773,11 +773,11 @@ fn station_displacement_ecef_m(
         None => epoch,
     };
     let ocean_loading = ocean_loading.map(PyOceanLoadingBlq::to_core);
-    let mut options = StationDisplacementOptions::default();
-    options.solid_earth_tide = solid_earth_tide;
-    options.pole_tide = pole_tide;
-    options.ocean_loading = ocean_loading.as_ref();
-    options.solid_earth_tide_constants = constants.into();
+    let options = StationDisplacementOptions::default()
+        .with_solid_earth_tide(solid_earth_tide)
+        .with_pole_tide(pole_tide)
+        .with_ocean_loading(ocean_loading.as_ref())
+        .with_solid_earth_tide_constants(constants.into());
     let result = sidereon_core::tides::station_displacement_ecef_m_with_validity(
         position,
         epoch,

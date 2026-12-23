@@ -188,19 +188,19 @@ impl PyHorizonMaskOptions {
         interpolation: PyDtedInterpolation,
         coverage: PyHorizonCoveragePolicy,
     ) -> Self {
-        let mut options = core::HorizonMaskOptions::default();
-        options.azimuth_step_deg = azimuth_step_deg;
-        options.min_range_m = min_range_m;
-        options.max_range_m = max_range_m;
-        options.range_step_m = range_step_m;
-        options.antenna_height_m = antenna_height_m;
-        options.interpolation = interpolation.into();
-        options.coverage = match coverage {
-            PyHorizonCoveragePolicy::REQUIRE_COMPLETE => {
-                core::HorizonCoveragePolicy::RequireComplete
-            }
-            PyHorizonCoveragePolicy::ALLOW_PARTIAL => core::HorizonCoveragePolicy::AllowPartial,
-        };
+        let options = core::HorizonMaskOptions::default()
+            .with_azimuth_step_deg(azimuth_step_deg)
+            .with_min_range_m(min_range_m)
+            .with_max_range_m(max_range_m)
+            .with_range_step_m(range_step_m)
+            .with_antenna_height_m(antenna_height_m)
+            .with_interpolation(interpolation.into())
+            .with_coverage(match coverage {
+                PyHorizonCoveragePolicy::REQUIRE_COMPLETE => {
+                    core::HorizonCoveragePolicy::RequireComplete
+                }
+                PyHorizonCoveragePolicy::ALLOW_PARTIAL => core::HorizonCoveragePolicy::AllowPartial,
+            });
         Self {
             options,
             earth_model,

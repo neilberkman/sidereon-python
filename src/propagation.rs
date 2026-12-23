@@ -2351,31 +2351,37 @@ fn fit_tle(
     omm_header: Option<Py<PyFitOmmHeader>>,
 ) -> PyResult<PyTleFit> {
     let samples: Vec<FitSample> = samples.iter().map(|s| s.borrow(py).inner).collect();
-    let mut config = FitConfig::default();
-    config.epoch = epoch
-        .as_ref()
-        .map(|value| value.borrow(py).inner())
-        .unwrap_or_default();
-    config.fit_bstar = fit_bstar;
-    config.bstar_seed = bstar_seed;
-    config.use_velocity = use_velocity;
-    config.velocity_weight_s = velocity_weight_s;
-    config.weights = weights;
-    config.opsmode = opsmode.into();
-    config.ftol = ftol;
-    config.xtol = xtol;
-    config.gtol = gtol;
-    config.max_nfev = max_nfev;
-    config.x_scale = x_scale.as_ref().map(|value| value.borrow(py).inner());
-    config.loss = loss.into();
-    config.f_scale = f_scale;
-    config.metadata = metadata
-        .as_ref()
-        .map(|value| value.borrow(py).inner())
-        .unwrap_or_default();
-    config.omm_header = omm_header
-        .as_ref()
-        .map(|value| value.borrow(py).inner.clone());
+    let config = FitConfig::default()
+        .with_epoch(
+            epoch
+                .as_ref()
+                .map(|value| value.borrow(py).inner())
+                .unwrap_or_default(),
+        )
+        .with_fit_bstar(fit_bstar)
+        .with_bstar_seed(bstar_seed)
+        .with_use_velocity(use_velocity)
+        .with_velocity_weight_s(velocity_weight_s)
+        .with_weights(weights)
+        .with_opsmode(opsmode.into())
+        .with_ftol(ftol)
+        .with_xtol(xtol)
+        .with_gtol(gtol)
+        .with_max_nfev(max_nfev)
+        .with_x_scale(x_scale.as_ref().map(|value| value.borrow(py).inner()))
+        .with_loss(loss.into())
+        .with_f_scale(f_scale)
+        .with_metadata(
+            metadata
+                .as_ref()
+                .map(|value| value.borrow(py).inner())
+                .unwrap_or_default(),
+        )
+        .with_omm_header(
+            omm_header
+                .as_ref()
+                .map(|value| value.borrow(py).inner.clone()),
+        );
     let inner = crate::gil::release(py, move || core_fit_tle(&samples, &config))
         .map_err(|error| crate::tle_fit_error_detail::tle_fit_error(py, error))?;
     Ok(PyTleFit { inner })
@@ -2675,10 +2681,10 @@ impl PyTle {
             look_angle_arc(&self.satellite, ground_station, &instants)
         })
         .map_err(to_solve_err)?;
-        let mut options = PassFinderOptions::default();
-        options.elevation_mask_deg = elevation_mask_deg;
-        options.coarse_step_seconds = step_seconds;
-        options.time_tolerance_seconds = time_tolerance_s;
+        let options = PassFinderOptions::default()
+            .with_elevation_mask_deg(elevation_mask_deg)
+            .with_coarse_step_seconds(step_seconds)
+            .with_time_tolerance_seconds(time_tolerance_s);
         let passes = detached_if(long, || {
             find_passes_for_satellite(
                 &self.satellite,
@@ -2754,10 +2760,10 @@ impl PyTle {
             return Err(PyValueError::new_err("step_seconds must be positive"));
         }
 
-        let mut options = PassFinderOptions::default();
-        options.elevation_mask_deg = elevation_mask_deg;
-        options.coarse_step_seconds = step_seconds;
-        options.time_tolerance_seconds = time_tolerance_s;
+        let options = PassFinderOptions::default()
+            .with_elevation_mask_deg(elevation_mask_deg)
+            .with_coarse_step_seconds(step_seconds)
+            .with_time_tolerance_seconds(time_tolerance_s);
         let passes = detached_if(
             pass_search_is_long(1, start_unix_us, end_unix_us, step_seconds),
             || {
@@ -3278,12 +3284,12 @@ impl PyEphemeris {
     force_model = None,
     integrator = None,
     method = IntegrationMethodArgument::Omitted,
-    abs_tol = 1.0e-9,
-    rel_tol = 1.0e-12,
-    initial_step_s = 60.0,
-    min_step_s = 1.0e-6,
-    max_step_s = 3600.0,
-    max_steps = 1_000_000,
+    abs_tol = IntegratorOptions::default().abs_tol,
+    rel_tol = IntegratorOptions::default().rel_tol,
+    initial_step_s = IntegratorOptions::default().initial_step,
+    min_step_s = IntegratorOptions::default().min_step,
+    max_step_s = IntegratorOptions::default().max_step,
+    max_steps = IntegratorOptions::default().max_steps,
     mu_km3_s2 = None,
     drag = None,
     space_weather_table = None,
@@ -3324,15 +3330,15 @@ fn propagate_state(
     }
     let drag = drag.map(|value| value.borrow(py).inner());
 
-    let mut options = IntegratorOptions::default();
-    options.method = method.resolve(integrator.is_some());
-    options.abs_tol = abs_tol;
-    options.rel_tol = rel_tol;
-    options.initial_step = initial_step_s;
-    options.min_step = min_step_s;
-    options.max_step = max_step_s;
-    options.max_steps = max_steps;
-    options.dense_output = false;
+    let options = IntegratorOptions::default()
+        .with_method(method.resolve(integrator.is_some()))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(false);
 
     let initial = sidereon::state::CartesianState::new(epoch_s, position, velocity);
     let force_model = force_kind_from_any(force_model, mu_km3_s2)?;
@@ -4332,10 +4338,10 @@ impl PyConstellation {
 
         let start = UtcInstant::from_unix_microseconds(start_unix_us);
         let end = UtcInstant::from_unix_microseconds(end_unix_us);
-        let mut options = PassFinderOptions::default();
-        options.elevation_mask_deg = elevation_mask_deg;
-        options.coarse_step_seconds = step_seconds;
-        options.time_tolerance_seconds = time_tolerance_s;
+        let options = PassFinderOptions::default()
+            .with_elevation_mask_deg(elevation_mask_deg)
+            .with_coarse_step_seconds(step_seconds)
+            .with_time_tolerance_seconds(time_tolerance_s);
 
         let results = detached_if(
             pass_search_is_long(
@@ -4399,10 +4405,10 @@ impl PyConstellation {
         }
         let start = UtcInstant::from_unix_microseconds(start_unix_us);
         let end = UtcInstant::from_unix_microseconds(end_unix_us);
-        let mut options = PassFinderOptions::default();
-        options.elevation_mask_deg = elevation_mask_deg;
-        options.coarse_step_seconds = step_seconds;
-        options.time_tolerance_seconds = time_tolerance_s;
+        let options = PassFinderOptions::default()
+            .with_elevation_mask_deg(elevation_mask_deg)
+            .with_coarse_step_seconds(step_seconds)
+            .with_time_tolerance_seconds(time_tolerance_s);
         let results = detached_if(
             pass_search_is_long(
                 self.satellites.len(),
@@ -4569,11 +4575,10 @@ fn make_pass_finder_options(
     step_seconds: f64,
     time_tolerance_s: f64,
 ) -> PassFinderOptions {
-    let mut options = PassFinderOptions::default();
-    options.elevation_mask_deg = elevation_mask_deg;
-    options.coarse_step_seconds = step_seconds;
-    options.time_tolerance_seconds = time_tolerance_s;
-    options
+    PassFinderOptions::default()
+        .with_elevation_mask_deg(elevation_mask_deg)
+        .with_coarse_step_seconds(step_seconds)
+        .with_time_tolerance_seconds(time_tolerance_s)
 }
 
 fn extract_clock_instants(

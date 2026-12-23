@@ -1282,3 +1282,6 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     ntrip::register(m)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod option_fields;

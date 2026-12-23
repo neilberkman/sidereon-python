@@ -152,11 +152,10 @@ impl PyPppCodeBiasOptions {
         let clock_reference = clock_reference.map(|rows| ClockReferenceObservables {
             per_system: system_pairs(rows),
         });
-        let mut inner = CodeBiasOptions::new(bias_set.inner());
-        inner.bias_set = bias_set.inner();
-        inner.used_observables_per_sat = used_observables_per_sat;
-        inner.used_observables_default = system_pairs(used_observables_default);
-        inner.clock_reference = clock_reference;
+        let inner = CodeBiasOptions::new(bias_set.inner())
+            .with_used_observables_per_sat(used_observables_per_sat)
+            .with_used_observables_default(system_pairs(used_observables_default))
+            .with_clock_reference(clock_reference);
         Ok(Self { inner })
     }
 
@@ -675,15 +674,17 @@ pub(crate) fn build_core_corrections_options(
     ocean_loading: Option<&PyOceanLoadingBlq>,
     code_bias: Option<&PyPppCodeBiasOptions>,
 ) -> PyResult<PppCorrectionsOptions> {
-    let mut options = PppCorrectionsOptions::new();
-    options.solid_earth_tide = solid_earth_tide;
-    options.pole_tide = pole_tide.map(PoleTideOptions::from);
-    options.ocean_loading = ocean_loading.map(OceanLoadingBlq::from);
-    options.phase_windup = phase_windup;
-    options.satellite_antenna = satellite_antenna
-        .map(PySatelliteAntennaOptions::to_core)
-        .transpose()?;
-    options.code_bias = code_bias.map(PyPppCodeBiasOptions::to_core);
+    let options = PppCorrectionsOptions::new()
+        .with_solid_earth_tide(solid_earth_tide)
+        .with_pole_tide(pole_tide.map(PoleTideOptions::from))
+        .with_ocean_loading(ocean_loading.map(OceanLoadingBlq::from))
+        .with_phase_windup(phase_windup)
+        .with_satellite_antenna(
+            satellite_antenna
+                .map(PySatelliteAntennaOptions::to_core)
+                .transpose()?,
+        )
+        .with_code_bias(code_bias.map(PyPppCodeBiasOptions::to_core));
     Ok(options)
 }
 

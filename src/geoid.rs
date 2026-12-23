@@ -1295,12 +1295,12 @@ impl PyGeoidGridSpec {
         reference: Option<&PyGeoidReference>,
     ) -> Self {
         let mut spec =
-            GeoidGridSpec::new(lat_min_deg, lon_min_deg, dlat_deg, dlon_deg, n_lat, n_lon);
-        spec.registration = registration.into();
-        spec.row_order = row_order.into();
-        spec.unit = unit.into();
+            GeoidGridSpec::new(lat_min_deg, lon_min_deg, dlat_deg, dlon_deg, n_lat, n_lon)
+                .with_registration(registration.into())
+                .with_row_order(row_order.into())
+                .with_unit(unit.into());
         if let Some(reference) = reference {
-            spec.reference = reference.0.clone();
+            spec = spec.with_reference(reference.0.clone());
         }
         Self(spec)
     }

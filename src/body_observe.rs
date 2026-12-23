@@ -134,11 +134,11 @@ impl PyObserveOptions {
         deflection: bool,
         aberration: bool,
     ) -> Self {
-        let mut inner = core::ObserveOptions::default();
-        inner.polar_motion = polar_motion.map(PyPolarMotion::inner);
-        inner.refraction = refraction.map(PyRefraction::inner);
-        inner.deflection = deflection;
-        inner.aberration = aberration;
+        let inner = core::ObserveOptions::default()
+            .with_polar_motion(polar_motion.map(PyPolarMotion::inner))
+            .with_refraction(refraction.map(PyRefraction::inner))
+            .with_deflection(deflection)
+            .with_aberration(aberration);
         Self { inner }
     }
 

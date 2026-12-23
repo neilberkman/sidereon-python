@@ -26,10 +26,9 @@ use sidereon_core::astro::tca::{
     teme_to_gcrs_position_covariance as core_teme_to_gcrs_position_covariance, TcaCandidate,
     TcaCatalogEntry, TcaCatalogHit, TcaCatalogSatelliteError, TcaCatalogScreeningOptions,
     TcaCatalogScreeningReport, TcaCatalogStageCounts, TcaConjunction, TcaError, TcaFinderOptions,
-    TcaObject, TcaPcCovariances, TcaPcOptions, TcaPropagatedCovarianceOptions,
-    TcaPropagatedCovariancePcOptions, TcaScreeningConjunctionHit, TcaScreeningHit, TcaTle,
-    TcaTleWithCovariance, TcaWindow, DEFAULT_CATALOG_GRID_MEMORY_BYTES,
-    DEFAULT_TCA_POSITION_COVARIANCE_KM2,
+    TcaObject, TcaPcOptions, TcaPropagatedCovarianceOptions, TcaPropagatedCovariancePcOptions,
+    TcaScreeningConjunctionHit, TcaScreeningHit, TcaTle, TcaTleWithCovariance, TcaWindow,
+    DEFAULT_CATALOG_GRID_MEMORY_BYTES,
 };
 
 use crate::conjunction::PyPcMethod;
@@ -116,10 +115,9 @@ fn tca_solve_error(py: Python<'_>, error: TcaError) -> PyErr {
 }
 
 fn finder_options(coarse_step_seconds: f64, time_tolerance_seconds: f64) -> TcaFinderOptions {
-    let mut options = TcaFinderOptions::default();
-    options.coarse_step_seconds = coarse_step_seconds;
-    options.time_tolerance_seconds = time_tolerance_seconds;
-    options
+    TcaFinderOptions::default()
+        .with_coarse_step_seconds(coarse_step_seconds)
+        .with_time_tolerance_seconds(time_tolerance_seconds)
 }
 
 fn pc_options(
@@ -129,22 +127,18 @@ fn pc_options(
     secondary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
     finite_policy: FinitePolicy,
 ) -> PyResult<TcaPcOptions> {
-    let primary = match primary_covariance_km2 {
-        Some(matrix) => matrix3_from_array(&matrix, "primary_covariance_km2", finite_policy)?,
-        None => DEFAULT_TCA_POSITION_COVARIANCE_KM2,
-    };
-    let secondary = match secondary_covariance_km2 {
-        Some(matrix) => matrix3_from_array(&matrix, "secondary_covariance_km2", finite_policy)?,
-        None => DEFAULT_TCA_POSITION_COVARIANCE_KM2,
-    };
-    let mut options = TcaPcOptions::new(hard_body_radius_km, method.into());
-    options.hard_body_radius_km = hard_body_radius_km;
-    options.method = method.into();
-    options.covariances = TcaPcCovariances {
-        primary_covariance_km2: primary,
-        secondary_covariance_km2: secondary,
-    };
-    Ok(options)
+    let primary = primary_covariance_km2
+        .map(|matrix| matrix3_from_array(&matrix, "primary_covariance_km2", finite_policy))
+        .transpose()?;
+    let secondary = secondary_covariance_km2
+        .map(|matrix| matrix3_from_array(&matrix, "secondary_covariance_km2", finite_policy))
+        .transpose()?;
+    Ok(TcaPcOptions::from_optional_covariances(
+        hard_body_radius_km,
+        method.into(),
+        primary,
+        secondary,
+    ))
 }
 
 /// One local time of closest approach candidate. The relative state is
@@ -484,12 +478,12 @@ fn find_tca_conjunctions(
     method=PyPcMethod::FOSTER_EQUAL_AREA,
     force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
     integrator=None,
-    abs_tol=1.0e-9,
-    rel_tol=1.0e-12,
-    initial_step_s=60.0,
-    min_step_s=1.0e-6,
-    max_step_s=3600.0,
-    max_steps=1_000_000,
+    abs_tol=IntegratorOptions::default().abs_tol,
+    rel_tol=IntegratorOptions::default().rel_tol,
+    initial_step_s=IntegratorOptions::default().initial_step,
+    min_step_s=IntegratorOptions::default().min_step,
+    max_step_s=IntegratorOptions::default().max_step,
+    max_steps=IntegratorOptions::default().max_steps,
     mu_km3_s2=None,
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
@@ -535,15 +529,15 @@ fn find_tca_conjunctions_with_propagated_covariance(
         ProcessNoise::default,
     );
     let force_model = force_model.resolve(mu_km3_s2)?;
-    let mut integrator_options = IntegratorOptions::default();
-    integrator_options.method = integration_method.resolve(integrator.is_some());
-    integrator_options.abs_tol = abs_tol;
-    integrator_options.rel_tol = rel_tol;
-    integrator_options.initial_step = initial_step_s;
-    integrator_options.min_step = min_step_s;
-    integrator_options.max_step = max_step_s;
-    integrator_options.max_steps = max_steps;
-    integrator_options.dense_output = false;
+    let integrator_options = IntegratorOptions::default()
+        .with_method(integration_method.resolve(integrator.is_some()))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(false);
 
     let pc_options = TcaPropagatedCovariancePcOptions::new(
         hard_body_radius_km,
@@ -715,12 +709,12 @@ fn screen_tca_conjunctions(
     method=PyPcMethod::FOSTER_EQUAL_AREA,
     force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
     integrator=None,
-    abs_tol=1.0e-9,
-    rel_tol=1.0e-12,
-    initial_step_s=60.0,
-    min_step_s=1.0e-6,
-    max_step_s=3600.0,
-    max_steps=1_000_000,
+    abs_tol=IntegratorOptions::default().abs_tol,
+    rel_tol=IntegratorOptions::default().rel_tol,
+    initial_step_s=IntegratorOptions::default().initial_step,
+    min_step_s=IntegratorOptions::default().min_step,
+    max_step_s=IntegratorOptions::default().max_step,
+    max_steps=IntegratorOptions::default().max_steps,
     mu_km3_s2=None,
     process_noise=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
@@ -768,15 +762,15 @@ fn screen_tca_conjunctions_with_propagated_covariance(
         ProcessNoise::default,
     );
     let force_model = force_model.resolve(mu_km3_s2)?;
-    let mut integrator_options = IntegratorOptions::default();
-    integrator_options.method = integration_method.resolve(integrator.is_some());
-    integrator_options.abs_tol = abs_tol;
-    integrator_options.rel_tol = rel_tol;
-    integrator_options.initial_step = initial_step_s;
-    integrator_options.min_step = min_step_s;
-    integrator_options.max_step = max_step_s;
-    integrator_options.max_steps = max_steps;
-    integrator_options.dense_output = false;
+    let integrator_options = IntegratorOptions::default()
+        .with_method(integration_method.resolve(integrator.is_some()))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(false);
 
     let pc_options = TcaPropagatedCovarianceOptions::new(hard_body_radius_km, method.into())
         .with_covariance_propagator(

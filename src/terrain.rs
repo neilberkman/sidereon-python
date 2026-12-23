@@ -497,10 +497,7 @@ impl From<DtedInterpolation> for PyDtedInterpolation {
 impl PyDtedInterpolation {
     #[getter]
     fn label(&self) -> &'static str {
-        match self {
-            Self::NEAREST_POSTING => "nearest_posting",
-            Self::BILINEAR => "bilinear",
-        }
+        DtedInterpolation::from(*self).label()
     }
 
     fn __repr__(&self) -> &'static str {
@@ -530,8 +527,7 @@ impl PyDtedLookupOptions {
     #[new]
     #[pyo3(signature = (interpolation=PyDtedInterpolation::BILINEAR))]
     fn new(interpolation: PyDtedInterpolation) -> Self {
-        let mut inner = DtedLookupOptions::default();
-        inner.interpolation = interpolation.into();
+        let inner = DtedLookupOptions::default().with_interpolation(interpolation.into());
         Self { inner }
     }
 

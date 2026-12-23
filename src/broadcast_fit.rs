@@ -291,22 +291,22 @@ impl PyBroadcastFitOptions {
     ) -> Self {
         let mut inner = BroadcastFitOptions::for_message(message.into());
         if let Some(value) = fit_interval_s {
-            inner.fit_interval_s = value;
+            inner = inner.with_fit_interval_s(value);
         }
         if let Some(value) = sample_step_s {
-            inner.sample_step_s = value;
+            inner = inner.with_sample_step_s(value);
         }
         if let Some(value) = ftol {
-            inner.ftol = value;
+            inner = inner.with_ftol(value);
         }
         if let Some(value) = xtol {
-            inner.xtol = value;
+            inner = inner.with_xtol(value);
         }
         if let Some(value) = gtol {
-            inner.gtol = value;
+            inner = inner.with_gtol(value);
         }
         if let Some(value) = max_nfev {
-            inner.max_nfev = value;
+            inner = inner.with_max_nfev(value);
         }
         Self { inner }
     }

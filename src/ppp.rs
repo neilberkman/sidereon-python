@@ -1205,13 +1205,12 @@ impl PyPppTroposphereOptions {
                 };
                 let met = Met::new(pressure_hpa, temperature_k, relative_humidity)
                     .map_err(|err| PyValueError::new_err(err.to_string()))?;
-                let mut tropo = TroposphereOptions::new(met);
-                tropo.enabled = true;
-                tropo.estimate_ztd = estimate_ztd;
-                tropo.estimate_tropo_gradients = estimate_tropo_gradients;
-                tropo.met = met;
-                tropo.mapping = mapping;
-                tropo
+                TroposphereOptions::new(met)
+                    .with_enabled(true)
+                    .with_estimate_ztd(estimate_ztd)
+                    .with_estimate_tropo_gradients(estimate_tropo_gradients)
+                    .with_met(met)
+                    .with_mapping(mapping)
             } else {
                 TroposphereOptions::disabled()
             },
