@@ -4,6 +4,7 @@ import datetime as dt
 import enum
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence, Tuple, Union
 
 import httpx
@@ -172,6 +173,14 @@ def cddis_url(product_identity: ProductIdentity) -> str: ...
 def validate_exact_product_set(
     expected: Sequence[ProductIdentity], available: Sequence[ProductIdentity]
 ) -> None: ...
+def cache_layout_root(
+    cache_dir: Optional[Union[str, os.PathLike[str]]] = ...,
+) -> Path: ...
+def cache_path(
+    product_identity: ProductIdentity,
+    source: Union[Distribution, DistributionSource],
+    cache_dir: Optional[Union[str, os.PathLike[str]]] = ...,
+) -> Path: ...
 def acquire(
     exact_request: ProductRequest,
     *,

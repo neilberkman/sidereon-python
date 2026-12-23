@@ -38,6 +38,35 @@ same `ProductIdentity`. Sidereon does not change center, tier, issue, cadence,
 date, product family, or official filename. Earlier public failures are retained
 in `result.provenance.attempts`.
 
+`data.fetch`, `data.fetch_ionex`, `data.fetch_merged_sp3` and
+`data.fetch_merged_sp3_file` take the same list as `distributors`, together with
+`earthdata_auth`. Without it they ask only the direct archive:
+
+```python
+product, report = data.fetch_merged_sp3(
+    target,
+    ["igs_ult", "esa_ult", "gfz_ult"],
+    common_issue="all",
+    on_center_error="record",
+    distributors=[
+        data.DistributionSource.DIRECT,
+        data.DistributionSource.NASA_CDDIS,
+    ],
+    earthdata_auth=data.EarthdataAuth.from_netrc(),
+)
+```
+
+- `common_issue` merges one ultra-rapid issue only: the newest that all centers
+  with separate issues have (`"all"`), or that at least the given number of them
+  have. Without it each center contributes its own newest issue. A center
+  without the selected issue is listed in `report.absent`; it does not
+  contribute an older one. `NoCommonIssue` is raised when no issue is found.
+- `on_center_error="record"` lists a center that failed for another reason than
+  an absent product in `report.absent`, with `failed` true, and goes on with the
+  other centers. The default `"stop"` ends the call with that error.
+- The report names for each contributor the source that served it and the
+  attempts before it.
+
 For a workflow that requires several exact products, declare the complete set
 before acquisition and gate dependent processing on the resolved identities:
 
@@ -53,8 +82,8 @@ data.validate_exact_product_set(expected, available)
 The gate rejects empty declarations, duplicates, missing products, undeclared
 products, and same-filename identities with different prediction metadata. It
 returns only by completing successfully; otherwise it raises
-`ExactProductSetError`. A format version resolved from validated bytes may be
-present only on the available identity.
+`ExactProductSetError`. A format version may be stated on one side only: a
+request without a version accepts the version found in the validated bytes.
 
 For SP3 observed/predicted timing, use `sp3.prediction_summary()`. It reads the
 record flags in the product; issue times and catalog fields are not substitutes
@@ -218,8 +247,10 @@ result = data.acquire(
 ```
 
 The HTTP client retains cookies during the deliberate CDDIS-to-URS redirect
-flow. Redirect targets are restricted to the documented NASA hosts; direct
-analysis-center redirects retain the existing Sidereon host policy. Query
+flow. Redirect targets are restricted to the documented NASA hosts, and a
+plain-HTTP redirect of that flow is followed as HTTPS. A direct analysis-center
+request may be redirected within its host. A credential goes only to the host it
+belongs to. A request follows at most eight redirects. Query
 strings, user information, cookies, bearer tokens, and passwords are removed
 from recorded URLs.
 
@@ -311,7 +342,15 @@ cookies, authorization headers, cache directories, or temporary paths.
 
 ## Cache behavior
 
-The cache key includes source plus all exact identity fields. Products from
+`distribution.cache_path(identity, source, cache_dir)` returns the path that
+names the entry of an identity, and `distribution.cache_layout_root(cache_dir)`
+the folder of the current layout. The path names an entry for
+`sidereon.exact_cache.read`; the product itself is at `result.path`.
+
+The cache key includes source plus all exact identity fields. When a request
+does not state a format version, a verified entry stored with a stated version
+serves it, and the other way round when the stored bytes have the stated
+version. Of several such entries the newest version is read first. Products from
 different publishers, solution classes, issues, dates, cadences, or families
 cannot collide. A cache hit is accepted only after checking the decompressed
 and archive hashes, lengths, stored identity, provenance, and a fresh SP3 or

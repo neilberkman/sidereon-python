@@ -22,6 +22,7 @@ use pyo3::types::{PyAny, PyDict, PyModule, PyTuple, PyType};
 
 use gil::PyErrExt;
 
+mod acquisition;
 mod almanac;
 mod analytic;
 mod angles;
@@ -1246,6 +1247,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     data_catalog::register(m)?;
     unix_compress::register(m)?;
     exact_cache::register(m)?;
+    acquisition::register(m)?;
     elements::register(m)?;
     almanac::register(m)?;
     orbit_parameters::register(m)?;
