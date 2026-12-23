@@ -111,9 +111,89 @@ impl IntegrationMethodArgument {
 }
 
 /// Step and error controls for numerical integration.
+///
+/// An option that is not given keeps the default of the calculation the options
+/// are used in. The attributes show the general integrator defaults for it.
 #[pyclass(module = "sidereon._sidereon", name = "IntegratorOptions", eq, frozen)]
-#[derive(Clone, PartialEq)]
-pub struct PyIntegratorOptions(pub(crate) IntegratorOptions);
+#[derive(Clone)]
+pub struct PyIntegratorOptions {
+    given: GivenIntegratorOptions,
+    inner: IntegratorOptions,
+}
+
+impl PartialEq for PyIntegratorOptions {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+}
+
+/// The integrator options a caller stated.
+#[derive(Clone, Copy)]
+struct GivenIntegratorOptions {
+    method: Option<Option<IntegrationMethod>>,
+    abs_tol: Option<f64>,
+    rel_tol: Option<f64>,
+    min_step: Option<f64>,
+    max_step: Option<f64>,
+    initial_step: Option<f64>,
+    max_steps: Option<u32>,
+    dense_output: Option<bool>,
+}
+
+impl GivenIntegratorOptions {
+    fn over(self, mut options: IntegratorOptions) -> IntegratorOptions {
+        if let Some(method) = self.method {
+            options = options.with_method(method);
+        }
+        if let Some(abs_tol) = self.abs_tol {
+            options = options.with_abs_tol(abs_tol);
+        }
+        if let Some(rel_tol) = self.rel_tol {
+            options = options.with_rel_tol(rel_tol);
+        }
+        if let Some(min_step) = self.min_step {
+            options = options.with_min_step(min_step);
+        }
+        if let Some(max_step) = self.max_step {
+            options = options.with_max_step(max_step);
+        }
+        if let Some(initial_step) = self.initial_step {
+            options = options.with_initial_step(initial_step);
+        }
+        if let Some(max_steps) = self.max_steps {
+            options = options.with_max_steps(max_steps);
+        }
+        if let Some(dense_output) = self.dense_output {
+            options = options.with_dense_output(dense_output);
+        }
+        options
+    }
+}
+
+impl PyIntegratorOptions {
+    /// The given options, and those of `defaults` for the others.
+    pub(crate) fn over(&self, defaults: IntegratorOptions) -> IntegratorOptions {
+        self.given.over(defaults)
+    }
+}
+
+impl From<IntegratorOptions> for PyIntegratorOptions {
+    fn from(inner: IntegratorOptions) -> Self {
+        Self {
+            given: GivenIntegratorOptions {
+                method: Some(inner.method),
+                abs_tol: Some(inner.abs_tol),
+                rel_tol: Some(inner.rel_tol),
+                min_step: Some(inner.min_step),
+                max_step: Some(inner.max_step),
+                initial_step: Some(inner.initial_step),
+                max_steps: Some(inner.max_steps),
+                dense_output: Some(inner.dense_output),
+            },
+            inner,
+        }
+    }
+}
 
 #[pymethods]
 impl PyIntegratorOptions {
@@ -132,78 +212,73 @@ impl PyIntegratorOptions {
         #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
         method: IntegrationMethodArgument,
     ) -> Self {
-        let mut options = IntegratorOptions::default();
-        if let Some(abs_tol) = abs_tol {
-            options.abs_tol = abs_tol;
+        let mut given = GivenIntegratorOptions {
+            method: None,
+            abs_tol,
+            rel_tol,
+            min_step,
+            max_step,
+            initial_step,
+            max_steps,
+            dense_output,
+        };
+        let inner = given.over(IntegratorOptions::default());
+        // An omitted method follows the entry point's integrator for dense output.
+        if matches!(method, IntegrationMethodArgument::Explicit(_)) || inner.dense_output {
+            given.method = Some(method.resolve(inner.dense_output));
         }
-        if let Some(rel_tol) = rel_tol {
-            options.rel_tol = rel_tol;
+        Self {
+            given,
+            inner: given.over(inner),
         }
-        if let Some(min_step) = min_step {
-            options.min_step = min_step;
-        }
-        if let Some(max_step) = max_step {
-            options.max_step = max_step;
-        }
-        if let Some(initial_step) = initial_step {
-            options.initial_step = initial_step;
-        }
-        if let Some(max_steps) = max_steps {
-            options.max_steps = max_steps;
-        }
-        if let Some(dense_output) = dense_output {
-            options.dense_output = dense_output;
-        }
-        options.method = method.resolve(options.dense_output);
-        Self(options)
     }
 
     /// Integration method. Dense output defaults to the entry point's integrator.
     #[getter]
     fn method(&self) -> PyResult<Option<PyIntegrationMethod>> {
-        self.0.method.map(TryInto::try_into).transpose()
+        self.inner.method.map(TryInto::try_into).transpose()
     }
 
     /// Absolute error tolerance.
     #[getter]
     fn abs_tol(&self) -> f64 {
-        self.0.abs_tol
+        self.inner.abs_tol
     }
 
     /// Relative error tolerance.
     #[getter]
     fn rel_tol(&self) -> f64 {
-        self.0.rel_tol
+        self.inner.rel_tol
     }
 
     /// Minimum step size in seconds.
     #[getter]
     fn min_step(&self) -> f64 {
-        self.0.min_step
+        self.inner.min_step
     }
 
     /// Maximum step size in seconds.
     #[getter]
     fn max_step(&self) -> f64 {
-        self.0.max_step
+        self.inner.max_step
     }
 
     /// Initial step size in seconds.
     #[getter]
     fn initial_step(&self) -> f64 {
-        self.0.initial_step
+        self.inner.initial_step
     }
 
     /// Maximum number of step outcomes.
     #[getter]
     fn max_steps(&self) -> u32 {
-        self.0.max_steps
+        self.inner.max_steps
     }
 
     /// Whether dense output is requested.
     #[getter]
     fn dense_output(&self) -> bool {
-        self.0.dense_output
+        self.inner.dense_output
     }
 }
 
@@ -340,7 +415,7 @@ fn propagate_variational(
         parameters: &equations.parameters,
         sensitivity_parameters: &equations.sensitivity_parameters,
     };
-    let options = options.map(|options| options.0).unwrap_or_default();
+    let options = options.map(|options| options.inner).unwrap_or_default();
     with_context(context, |ctx| {
         propagator::propagate_variational(
             *initial.inner(),
@@ -456,7 +531,7 @@ impl PyStatePropagator {
             initial: *initial.inner(),
             force_model: force_model.inner(),
             integrator: integrator.into(),
-            options: options.map(|options| options.0).unwrap_or_default(),
+            options: options.map(|options| options.inner).unwrap_or_default(),
             drag: drag.map(PyDragParameters::inner),
             space_weather: space_weather_table.map(PySpaceWeatherTable::source),
         };

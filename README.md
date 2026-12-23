@@ -678,7 +678,9 @@ explicit method choices. With automatic selection,
 estimator chooses its own default, DP853 for normalized QR and
 Dormand–Prince 5(4) (DP54) for column-scaled. To select the 4.2.0 algorithm, pass
 `estimator=OrbitParameterEstimator.column_scaled()`, `integrator=Integrator.DP54`,
-`integrator_options=IntegratorOptions()`, and `max_iterations=25`.
+`integrator_options=IntegratorOptions(abs_tol=1.0e-9, min_step=1.0e-6,
+max_step=3600.0)`, and `max_iterations=25`. A fit keeps its own default for
+each integrator option that is not given.
 To retrieve the unscaled physical formal covariance alongside the scaled fit
 covariance, use `fit_inertial_orbit_parameters_with_formal_covariance`,
 `fit_sp3_ecef_orbit_parameters_with_formal_covariance`, and their

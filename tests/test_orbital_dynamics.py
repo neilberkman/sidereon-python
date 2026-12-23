@@ -8,6 +8,10 @@ import pytest
 import sidereon as s
 from _helpers import CORE_FIXTURES, FIXTURES, hex_to_f64
 
+# The general integrator controls, stated where a fit runs with them. A fit has
+# its own defaults for these.
+GENERAL_STEPS = {"abs_tol": 1.0e-9, "min_step": 1.0e-6, "max_step": 3600.0}
+
 
 @pytest.fixture(scope="module")
 def orbital():
@@ -1568,7 +1572,7 @@ def test_parameter_fit_refusals(orbital):
             None,
             {
                 "estimator": s.OrbitParameterEstimator.column_scaled(),
-                "integrator_options": s.IntegratorOptions(),
+                "integrator_options": s.IntegratorOptions(**GENERAL_STEPS),
                 "observation_sigma_m": 1e-320,
                 "max_iterations": 1,
             },
@@ -1584,7 +1588,7 @@ def test_parameter_fit_refusals(orbital):
             None,
             {
                 "estimator": s.OrbitParameterEstimator.column_scaled(),
-                "integrator_options": s.IntegratorOptions(),
+                "integrator_options": s.IntegratorOptions(**GENERAL_STEPS),
                 "additional_forces": [no_effect],
                 "estimated_parameters": ["srp.cr"],
             },
@@ -1608,7 +1612,7 @@ def test_parameter_fit_refusals(orbital):
             seed,
             {
                 "estimator": s.OrbitParameterEstimator.column_scaled(),
-                "integrator_options": s.IntegratorOptions(),
+                "integrator_options": s.IntegratorOptions(**GENERAL_STEPS),
                 "additional_forces": [radial],
                 "estimated_parameters": ["empirical.radial.constant"],
             },
@@ -1624,7 +1628,7 @@ def test_parameter_fit_refusals(orbital):
             seed,
             {
                 "estimator": s.OrbitParameterEstimator.column_scaled(),
-                "integrator_options": s.IntegratorOptions(),
+                "integrator_options": s.IntegratorOptions(**GENERAL_STEPS),
             },
             {
                 "kind": "numerical_failure",
@@ -1648,7 +1652,7 @@ def test_parameter_fit_refusals(orbital):
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(),
                 estimator=s.OrbitParameterEstimator.column_scaled(),
-                integrator_options=s.IntegratorOptions(),
+                integrator_options=s.IntegratorOptions(**GENERAL_STEPS),
                 max_condition_number=1.5,
             ),
         )
@@ -1706,7 +1710,7 @@ def test_parameter_fit_rtn_and_orientation_refusals():
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(5e-324),
                 estimator=s.OrbitParameterEstimator.column_scaled(),
-                integrator_options=s.IntegratorOptions(),
+                integrator_options=s.IntegratorOptions(**GENERAL_STEPS),
             ),
         )
     assert caught.value.detail == {
@@ -1728,7 +1732,7 @@ def test_parameter_fit_rtn_and_orientation_refusals():
             s.OrbitParameterFitOptions(
                 force_model=s.ForceModelKind.two_body(0.0),
                 estimator=s.OrbitParameterEstimator.column_scaled(),
-                integrator_options=s.IntegratorOptions(),
+                integrator_options=s.IntegratorOptions(**GENERAL_STEPS),
             ),
         )
     assert caught.value.detail == {
@@ -1794,3 +1798,46 @@ def test_geopotential_zonal_and_sourced_drag_partials(orbital):
         exact(
             model.parameter_partials(parameters, state), expected["parameter_partials"]
         )
+
+
+FIT_DEFAULTS = {
+    "method": None,
+    "abs_tol": 1.0e-6 / 1000.0,
+    "rel_tol": 1.0e-12,
+    "min_step": 1.0e-3,
+    "max_step": 300.0,
+    "initial_step": 60.0,
+    "max_steps": 1_000_000,
+    "dense_output": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("method", s.IntegrationMethod.DORMAND_PRINCE_54),
+        ("abs_tol", 1.0e-8),
+        ("rel_tol", 1.0e-13),
+        ("min_step", 1.0e-2),
+        ("max_step", 120.0),
+        ("initial_step", 30.0),
+        ("max_steps", 5000),
+        ("dense_output", True),
+    ],
+)
+def test_a_stated_integrator_option_changes_only_itself_in_a_fit(name, value):
+    stated = s.IntegratorOptions(**{name: value})
+    options = s.OrbitParameterFitOptions(integrator_options=stated)
+    got = {key: getattr(options.integrator_options, key) for key in FIT_DEFAULTS}
+    assert got == {**FIT_DEFAULTS, name: value}
+    # Read back and passed on, the options stay complete.
+    again = s.OrbitParameterFitOptions(integrator_options=options.integrator_options)
+    assert again.integrator_options == options.integrator_options
+
+
+def test_general_integrator_options_are_the_attributes_without_a_fit():
+    options = s.IntegratorOptions(rel_tol=1.0e-13)
+    assert options.min_step == 1.0e-6
+    assert options.max_step == 3600.0
+    assert options.abs_tol == 1.0e-9
+    assert options.method == s.IntegrationMethod.AUTOMATIC
