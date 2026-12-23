@@ -20,6 +20,7 @@ import json
 import os
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, STATUS_LABELS, core_goldens, hex_to_f64
 
@@ -36,6 +37,8 @@ def _load_sp3_and_config(
     qzss_clock=sidereon.QzssClock.GPS,
     troposphere_model=sidereon.TroposphereModel.RTKLIB,
     apply_troposphere=False,
+    with_geodetic=True,
+    robust=None,
 ):
     inp = fx["inputs"]
 
@@ -69,7 +72,8 @@ def _load_sp3_and_config(
             temperature_k=hex_to_f64(inp["met"]["temperature_k"]),
             relative_humidity=hex_to_f64(inp["met"]["relative_humidity"]),
         ),
-        with_geodetic=True,
+        with_geodetic=with_geodetic,
+        robust=robust,
         qzss_clock=qzss_clock,
         troposphere_model=troposphere_model,
     )
@@ -174,6 +178,79 @@ def test_solve_spp_batch_exact_matches_exact_single_epoch_route():
         actual.position.view(np.int64), expected.position.view(np.int64)
     )
     assert sidereon.solve_spp_batch_exact(sp3, [], []) == []
+
+
+def test_a_batch_applies_the_geodetic_flag_of_each_config():
+    fixture = _load_fixture()
+    sp3, full = _load_sp3_and_config(fixture)
+    _, plain = _load_sp3_and_config(fixture, with_geodetic=False)
+    configs = [plain, full, plain]
+    epochs = [sidereon.ExactEpoch.from_j2000_seconds(c.t_rx_j2000_s) for c in configs]
+    for solutions in (
+        sidereon.solve_spp_batch(sp3, configs),
+        sidereon.solve_spp_batch(sp3, configs, parallel=False),
+        sidereon.solve_spp_batch_exact(sp3, configs, epochs),
+    ):
+        assert [s.geodetic is not None for s in solutions] == [False, True, False]
+
+
+LIMITS = [
+    ("max_gdop", 0.5),
+    ("max_pdop", 0.5),
+    ("min_plausible_radius_m", 7.0e6),
+    ("max_plausible_radius_m", 6.0e6),
+    ("max_converged_residual_rms_m", 1.0e-12),
+]
+
+
+@pytest.mark.parametrize("bundled", [False, True])
+@pytest.mark.parametrize(("limit", "value"), LIMITS)
+def test_every_solve_that_takes_a_limit_applies_it(limit, value, bundled):
+    sp3, config = _load_sp3_and_config(_load_fixture())
+    epoch = sidereon.ExactEpoch.from_j2000_seconds(config.t_rx_j2000_s)
+    robust = sidereon.SppRobustConfig()
+    stated = {limit: value}
+    if bundled:
+        stated = {"validation": sidereon.SolutionValidationOptions(**stated)}
+    solves = {
+        "spp": lambda **k: sidereon.solve_spp(sp3, config, **k),
+        "exact": lambda **k: sidereon.solve_spp_exact(sp3, config, epoch, **k),
+        "batch": lambda **k: sidereon.solve_spp_batch(sp3, [config], **k),
+        "batch exact": lambda **k: sidereon.solve_spp_batch_exact(
+            sp3, [config], [epoch], **k
+        ),
+        "fde": lambda **k: sidereon.qc_fde(sp3, config, **k),
+        "robust fde": lambda **k: sidereon.solve_spp_robust_fde(
+            sp3, config, robust, **k
+        ),
+    }
+    for name, solve in solves.items():
+        solve()
+        with pytest.raises(sidereon.SolveError):
+            solve(**stated)
+            pytest.fail(f"{name} ignores {limit}")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("robust", sidereon.SppRobustConfig()),
+        ("qzss_clock", sidereon.QzssClock.SEPARATE),
+        ("troposphere_model", sidereon.TroposphereModel.SAASTAMOINEN_NIELL),
+    ],
+)
+def test_a_static_solve_refuses_a_setting_it_would_leave_out(field, value):
+    fixture = _load_fixture()
+    sp3, plain = _load_sp3_and_config(fixture)
+    _, stated = _load_sp3_and_config(fixture, **{field: value})
+    guess = plain.initial_guess[:3]
+    epochs = [sidereon.StaticEpoch(plain), sidereon.StaticEpoch(stated)]
+    with pytest.raises(ValueError, match=f"epoch 1: the config states {field}"):
+        sidereon.solve_static(
+            sp3, epochs, sidereon.StaticSolveOptions(initial_position_m=guess)
+        )
+    options = sidereon.StaticSolveOptions(initial_position_m=guess, **{field: value})
+    assert sidereon.solve_static(sp3, epochs, options).metadata.converged
 
 
 def test_spp_models_forward_through_exact_and_batch_routes():

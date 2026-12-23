@@ -354,8 +354,10 @@ impl PyJulianDate {
 
     /// The recombined single-`float` Julian date (`whole + fraction`).
     #[getter]
-    fn jd(&self) -> f64 {
-        self.whole + self.fraction
+    fn jd(&self) -> PyResult<f64> {
+        sidereon_core::astro::time::JulianDateSplit::new(self.whole, self.fraction)
+            .map(|split| split.to_jd())
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     fn __repr__(&self) -> String {

@@ -1636,8 +1636,8 @@ fn solve_spp_exact(
 /// interpreter lock held. Each epoch is solved by the same serial kernel as
 /// `solve_spp` and rayon's indexed collect preserves order, so the result is
 /// bit-identical to the serial path (`parallel=False`) element by element.
-/// `with_geodetic` is shared by the batch (taken from the first config); an empty
-/// batch returns an empty list. Raises `SidereonError` (naming the epoch index)
+/// Each config's own `with_geodetic` applies to its epoch; an empty batch returns
+/// an empty list. Raises `SidereonError` (naming the epoch index)
 /// if an epoch fails to solve.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
@@ -1661,10 +1661,15 @@ fn solve_spp_batch(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PySppSolution>> {
-    let with_geodetic = configs.first().map(|c| c.with_geodetic).unwrap_or(false);
     let epochs: Vec<_> = configs
         .iter()
-        .map(|config| (config.to_inputs(), config.receive_epoch))
+        .map(|config| {
+            (
+                config.to_inputs(),
+                config.receive_epoch,
+                config.with_geodetic,
+            )
+        })
         .collect();
     let policy = build_policy(
         max_pdop,
@@ -1680,7 +1685,9 @@ fn solve_spp_batch(
     // GIL released for the whole batch: the closure owns plain Rust data (the
     // marshalled epochs) and borrows only the immutable ephemeris.
     let results = crate::gil::release(py, move || {
-        let solve = |(inputs, epoch)| solve_spp_config(&eph, inputs, epoch, with_geodetic, policy);
+        let solve = |(inputs, epoch, with_geodetic)| {
+            solve_spp_config(&eph, inputs, epoch, with_geodetic, policy)
+        };
         if parallel {
             epochs.into_par_iter().map(solve).collect::<Vec<_>>()
         } else {
@@ -1738,16 +1745,17 @@ fn solve_spp_batch_exact(
             "configs and receive_epochs must have equal lengths",
         ));
     }
-    let with_geodetic = configs
-        .first()
-        .map(|config| config.with_geodetic)
-        .unwrap_or(false);
-    let exact_inputs: Vec<ExactSolveInputs> = configs
+    let exact_inputs: Vec<_> = configs
         .iter()
         .zip(receive_epochs.iter())
-        .map(|(config, epoch)| ExactSolveInputs {
-            inputs: config.to_inputs(),
-            receive_epoch: epoch.inner,
+        .map(|(config, epoch)| {
+            (
+                ExactSolveInputs {
+                    inputs: config.to_inputs(),
+                    receive_epoch: epoch.inner,
+                },
+                config.with_geodetic,
+            )
         })
         .collect();
     let policy = build_policy(
@@ -1763,11 +1771,11 @@ fn solve_spp_batch_exact(
     let results = crate::gil::release(py, move || {
         exact_inputs
             .iter()
-            .map(|inputs| {
+            .map(|(inputs, with_geodetic)| {
                 sidereon_core::positioning::solve_with_exact_epoch_and_policy(
                     &ephemeris,
                     inputs,
-                    with_geodetic,
+                    *with_geodetic,
                     policy,
                 )
             })
