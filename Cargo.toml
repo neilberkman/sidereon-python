@@ -24,12 +24,12 @@ exact-cache-test-failpoints = ["sidereon-core/exact-cache-test-failpoints"]
 # The thin ergonomic engine surface this binding marshals to. No modeling logic
 # lives here: every solve delegates to a `sidereon` entry point, which in turn
 # delegates to `sidereon-core`.
-sidereon = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "f87ac9c7704bcc79e30bd78c1342888a73d92d24" }
-sidereon-core = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "f87ac9c7704bcc79e30bd78c1342888a73d92d24", features = ["mmap"] }
+sidereon = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "c305ff4060069ed9a067e9ee97a706f9f92e7d26" }
+sidereon-core = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "c305ff4060069ed9a067e9ee97a706f9f92e7d26", features = ["mmap"] }
 # The standalone general-purpose trust-region least-squares solver: a data-driven
 # `least_squares` whose residual and Jacobian are evaluated entirely in Rust, so
 # no per-iteration Python callback is paid.
-trust-region-least-squares = { version = "=0.14.0", git = "https://github.com/neilberkman/sidereon", rev = "f87ac9c7704bcc79e30bd78c1342888a73d92d24" }
+trust-region-least-squares = { version = "=0.14.0", git = "https://github.com/neilberkman/sidereon", rev = "c305ff4060069ed9a067e9ee97a706f9f92e7d26" }
 pyo3 = { version = "0.25", features = ["abi3-py39"] }
 # Zero-copy ndarray marshalling so a batched propagate/look-angle call crosses
 # the FFI boundary once (1-D epochs in, 2-D states / 1-D angles out) instead of a

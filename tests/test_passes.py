@@ -72,6 +72,37 @@ def test_default_search_matches_orbital_period_sampling():
             assert event.max_elevation_deg.hex() == hex_to_f64(row["elevation"]).hex()
 
 
+def test_default_search_finds_a_pass_that_ends_before_the_window():
+    # COSMOS 2476 dips below the mask after its pass and is above it again at the
+    # window end.
+    tle = sidereon.Tle(
+        "1 37867U 11064A   26356.28522569 -.00000020  00000+0  00000+0 0  9995",
+        "2 37867  65.3846  66.5322 0025384 235.2461 232.4172  2.13103686117778",
+    )
+    fleet = sidereon.Constellation([tle])
+    station = sidereon.GroundStation(0.0, 0.0, 0.0)
+    start = 1_797_984_000_000_000  # 2026-12-23 00:00 UTC
+    end = start + 6 * 3600 * 1_000_000
+    mask = {"elevation_mask_deg": 10.0}
+
+    (found,) = tle.find_passes(station, start, end, **mask)
+    (fine,) = tle.find_passes(
+        station, start, end, step_seconds=120.0, time_tolerance_s=1e-3, **mask
+    )
+    for event in (found, fine):
+        assert (event.aos_unix_us - start) / 1e6 == pytest.approx(1_935.8, abs=1.0)
+        assert (event.los_unix_us - start) / 1e6 == pytest.approx(14_312.0, abs=1.0)
+
+    series = tle.visibility_series(station, np.array([start, end]), **mask)
+    (of_fleet,) = fleet.passes(station, start, end, **mask)
+    for other in (*series.passes, of_fleet):
+        assert other.aos_unix_us == found.aos_unix_us
+        assert other.los_unix_us == found.los_unix_us
+    assert len(series.passes) == 1
+    assert len(tle.find_exact_passes(station, start, end, **mask)) == 1
+    assert len(fleet.exact_passes(station, start, end, **mask)) == 1
+
+
 def test_default_search_matches_skyfield_events():
     path = Path(CORE_FIXTURES) / "skyfield_passes/skyfield_passes.json"
     reference = json.loads(path.read_text())

@@ -183,8 +183,10 @@ The Python package mirrors the full breadth of the engine.
   `ionex_slant_delay_with_policy_at_rtklib_epoch`), look angles (including
   `look_angle_at_instant`, `look_angle_arc_at_instants`, and
   `Tle.look_angles_at_instants`), ground tracks, and coverage analysis. Pass
-  searches sample by orbital period by default. A positive `time_tolerance_s`
-  selects crossing refinement by bisection.
+  searches sample by orbital period by default and also look for dips below the
+  mask that the samples miss; those of at most 0.5 s can stay unseen. A positive
+  `time_tolerance_s` selects crossing refinement by bisection, which misses the dips
+  between two of its samples.
 - **Orbital mechanics:** classical, equinoctial, and modified equinoctial
   elements, anomaly conversions and Kepler propagation, Lambert transfers,
   initial orbit determination (IOD), batch least-squares orbit fitting against
