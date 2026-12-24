@@ -56,11 +56,12 @@ product, report = data.fetch_merged_sp3(
 )
 ```
 
-- `common_issue` merges one ultra-rapid issue only: the newest that all centers
-  with separate issues have (`"all"`), or that at least the given number of them
-  have. Without it each center contributes its own newest issue. A center
-  without the selected issue is listed in `report.absent`; it does not
-  contribute an older one. `NoCommonIssue` is raised when no issue is found.
+- `common_issue` merges one issue only: the newest that all centers with separate
+  issues have (`"all"`), or that at least the given number of them have. These are
+  the ultra-rapid centers and `wum_nrt` with its hourly issues. Without it each
+  center contributes its own newest issue. A center without the selected issue is
+  listed in `report.absent`; it does not contribute an older one. `NoCommonIssue`
+  is raised when no issue is found.
 - `on_center_error="record"` lists a center that failed for another reason than
   an absent product in `report.absent`, with `failed` true, and goes on with the
   other centers. The default `"stop"` ends the call with that error.

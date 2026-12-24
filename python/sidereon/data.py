@@ -752,7 +752,7 @@ class NoProducts(DataError):
 
 
 class NoCommonIssue(NoProducts):
-    """No ultra-rapid issue is available from enough of the centers.
+    """No issue is available from enough of the centers.
 
     ``reasons`` names the centers without the newest issue they were asked for,
     and the centers that failed.
@@ -1145,8 +1145,9 @@ def sp3_content_start_convention(
 ) -> Sp3ContentStartConvention:
     """Cataloged first-content convention for one exact SP3 product issue.
 
-    ``issue`` is required for ultra-rapid centers, must be one of that center's
-    published issues, and must be omitted for product lines without issue times.
+    ``issue`` is required for centers with issue times (the ultra-rapid ones and
+    ``wum_nrt``), must be one of that center's published issues, and must be
+    omitted for product lines without issue times.
     """
     date = _normalize_date(date)
     try:
@@ -1597,8 +1598,9 @@ def ops_ultra_sp3(
     issue: Optional[str] = None,
     available_issues: Optional[Sequence[tuple[_dt.date, str]]] = None,
 ) -> Product:
-    """Build an ultra-rapid OPS SP3 product.
+    """Build the OPS SP3 product of a center with several issues a day.
 
+    These are the ultra-rapid centers and the near-real-time center ``wum_nrt``.
     Pass a ``date`` with an explicit ``issue`` (defaults to ``"0000"``), or a
     ``datetime`` target and the latest issue not after that time is selected. A
     timezone-aware ``datetime`` is converted to UTC; a naive ``datetime`` is
@@ -6703,10 +6705,11 @@ def fetch_merged_sp3(
     ``"record"`` lists it in ``report.absent`` with its reason and goes on with
     the other centers (``AbsentCenter.failed`` is then true).
 
-    ``common_issue`` merges only one ultra-rapid issue: the newest that all
-    centers with separate issues have (``"all"``), or at least the given number
-    of them. It needs a target with a time. A center without the selected issue
-    is absent and does not contribute an older one; centers without separate
+    ``common_issue`` merges only one issue: the newest that all centers with
+    separate issues have (``"all"``), or at least the given number of them. These
+    are the ultra-rapid centers and the near-real-time center ``wum_nrt`` with its
+    hourly issues. It needs a target with a time. A center without the selected
+    issue is absent and does not contribute an older one; centers without separate
     issues are fetched as usual. With ``on_center_error="record"`` a failed
     center leaves the search and ``"all"`` means the remaining ones. Raises
     :class:`NoCommonIssue` when no issue is found. ``cod_ult`` has only the
