@@ -54,28 +54,62 @@ def test_a_velocity_weight_belongs_to_a_fit_with_velocities():
     s.fit_tle(_samples(), **options)
 
 
+WEATHER = {"pressure_hpa": 900.0, "temperature_k": 300.0, "relative_humidity": 0.1}
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [
         ("estimate_ztd", True),
         ("estimate_tropo_gradients", True),
-        ("pressure_hpa", 900.0),
-        ("temperature_k", 300.0),
-        ("relative_humidity", 0.1),
+        ("pressure_hpa", WEATHER),
         ("vmf1_samples", [(60_000.0, 0.001, 0.0005)]),
     ],
 )
 def test_troposphere_options_belong_to_an_enabled_troposphere(name, value):
-    _refused(name, lambda: s.PppTroposphereOptions(**{name: value}))
-    s.PppTroposphereOptions(enabled=True, **{name: value})
-    default = getattr(s.PppTroposphereOptions(enabled=True), name, None)
-    s.PppTroposphereOptions(**{name: default})
+    options = value if name == "pressure_hpa" else {name: value}
+    _refused(name, lambda: s.PppTroposphereOptions(**options))
+    s.PppTroposphereOptions(enabled=True, **options)
+    default = False if name.startswith("estimate") else None
+    s.PppTroposphereOptions(**dict.fromkeys(options, default))
     # A stated False switches the model off and leaves its data in place; an
     # estimate still contradicts it.
     if name.startswith("estimate"):
-        _refused(name, lambda: s.PppTroposphereOptions(False, **{name: value}))
+        _refused(name, lambda: s.PppTroposphereOptions(False, **options))
     else:
-        assert not s.PppTroposphereOptions(False, **{name: value}).enabled
+        assert not s.PppTroposphereOptions(False, **options).enabled
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        s.SppSurfaceMet,
+        lambda **values: s.PppTroposphereOptions(True, **values),
+        lambda **values: s.PppAutoInitOptions(spp_troposphere=True, **values),
+    ],
+)
+def test_the_three_surface_values_are_stated_together(build):
+    for left_out in WEATHER:
+        values = {name: v for name, v in WEATHER.items() if name != left_out}
+        for partial in (values, {**values, left_out: None}, {left_out: 0.5}):
+            with pytest.raises(ValueError, match="have to be stated together$"):
+                build(**partial)
+    build(**WEATHER)
+    build(**dict.fromkeys(WEATHER))
+
+
+def test_surface_weather_that_is_not_stated_reads_as_none():
+    for met in (s.SppSurfaceMet(), s.SppSurfaceMet(0.0, 0.0, 0.0)):
+        assert met.pressure_hpa is None
+        assert met.temperature_k is None
+        assert met.relative_humidity is None
+        assert repr(met) == "SppSurfaceMet()"
+    # The standard atmosphere at sea level is weather like any other.
+    sea_level = s.SppSurfaceMet(1013.25, 288.15, 0.5)
+    assert sea_level.pressure_hpa == 1013.25
+    assert sea_level.temperature_k == 288.15
+    assert sea_level.relative_humidity == 0.5
+    _refused("met", lambda: _spp_config(s.SppCorrections(), met=sea_level))
 
 
 COEFFS = s.SppKlobucharCoeffs(alpha=[1e-8, 0.0, 0.0, 0.0], beta=[9e4, 0.0, 0.0, 0.0])
@@ -85,7 +119,7 @@ CONFIG_DATA = [
     ("ionosphere", "klobuchar", COEFFS),
     ("ionosphere", "beidou_klobuchar", COEFFS),
     ("ionosphere", "galileo_nequick", s.GalileoNequickCoeffs(100.0, 0.1, 0.01)),
-    ("troposphere", "met", s.SppSurfaceMet(pressure_hpa=900.0)),
+    ("troposphere", "met", s.SppSurfaceMet(**WEATHER)),
     ("troposphere", "troposphere_model", RTKLIB),
 ]
 
@@ -473,7 +507,7 @@ def test_the_seed_solve_options_do_not_apply_beside_an_initial_position(name, va
     s.PppAutoInitOptions(**{name: value})
     # Stated as off, the surface values may stay.
     s.PppAutoInitOptions(
-        initial_guess_position_m=position, spp_troposphere=False, pressure_hpa=900.0
+        initial_guess_position_m=position, spp_troposphere=False, **WEATHER
     )
 
 
@@ -580,15 +614,11 @@ def test_an_empty_mapping_series_is_not_stated():
         s.PppTroposphereOptions(vmf1_samples=[(59_025.0, 0.00123, 0.00055)])
 
 
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [("pressure_hpa", 900.0), ("temperature_k", 300.0), ("relative_humidity", 0.1)],
-)
-def test_seed_meteorology_needs_a_stated_switch(name, value):
-    with pytest.raises(ValueError, match=rf"^{name} .*spp_troposphere=False"):
-        s.PppAutoInitOptions(**{name: value})
-    s.PppAutoInitOptions(spp_troposphere=False, **{name: value})
-    assert s.PppAutoInitOptions(spp_troposphere=True, **{name: value}).spp_troposphere
+def test_seed_meteorology_needs_a_stated_switch():
+    with pytest.raises(ValueError, match="^pressure_hpa .*spp_troposphere=False"):
+        s.PppAutoInitOptions(**WEATHER)
+    s.PppAutoInitOptions(spp_troposphere=False, **WEATHER)
+    assert s.PppAutoInitOptions(spp_troposphere=True, **WEATHER).spp_troposphere
 
 
 @pytest.mark.parametrize("switch", ["ionosphere", "troposphere"])

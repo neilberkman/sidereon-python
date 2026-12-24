@@ -224,7 +224,7 @@ pub(crate) fn check_met_is_read(
 ) -> PyResult<()> {
     if corrections.troposphere
         && stated_model == Some(TroposphereModel::Rtklib)
-        && met != SurfaceMet::default()
+        && met != SurfaceMet::UNSTATED
     {
         return Err(PyValueError::new_err(format!(
             "{owner}met is not used: the stated troposphere_model RTKLIB does not read it"
@@ -311,15 +311,44 @@ impl Default for PySppKlobucharCoeffs {
     }
 }
 
+/// The surface weather of three optional arguments: `None` where none is stated.
+pub(crate) fn stated_surface_met(
+    pressure_hpa: Option<f64>,
+    temperature_k: Option<f64>,
+    relative_humidity: Option<f64>,
+) -> PyResult<Option<SurfaceMet>> {
+    match (pressure_hpa, temperature_k, relative_humidity) {
+        (None, None, None) => Ok(None),
+        (Some(pressure_hpa), Some(temperature_k), Some(relative_humidity)) => {
+            Ok(Some(SurfaceMet {
+                pressure_hpa,
+                temperature_k,
+                relative_humidity,
+            }))
+        }
+        _ => Err(PyValueError::new_err(
+            "pressure_hpa, temperature_k and relative_humidity have to be stated together",
+        )),
+    }
+}
+
 /// Surface meteorology for troposphere-corrected SPP.
 ///
-/// The default is the core standard atmosphere
-/// ([`sidereon_core::positioning::SurfaceMet::default()`]); the binding holds no copy of
-/// those values.
+/// Without values, or with three zeros, no weather is stated: a solve takes the
+/// standard atmosphere at the height of the receiver, and the attributes are
+/// `None`. Stated values hold at the receiver. One or two of the three raise
+/// `ValueError`.
 #[pyclass(module = "sidereon._sidereon", name = "SppSurfaceMet")]
 #[derive(Clone, Copy, Default)]
 pub struct PySppSurfaceMet {
     inner: SurfaceMet,
+}
+
+impl PySppSurfaceMet {
+    /// The weather, unless it is the engine's mark for "not stated".
+    fn stated(&self) -> Option<SurfaceMet> {
+        (self.inner != SurfaceMet::UNSTATED).then_some(self.inner)
+    }
 }
 
 #[pymethods]
@@ -327,36 +356,40 @@ impl PySppSurfaceMet {
     /// Create surface meteorology values.
     #[new]
     #[pyo3(signature = (
-        pressure_hpa=SurfaceMet::default().pressure_hpa,
-        temperature_k=SurfaceMet::default().temperature_k,
-        relative_humidity=SurfaceMet::default().relative_humidity,
+        pressure_hpa=None,
+        temperature_k=None,
+        relative_humidity=None,
     ))]
-    fn new(pressure_hpa: f64, temperature_k: f64, relative_humidity: f64) -> Self {
-        Self {
-            inner: SurfaceMet {
-                pressure_hpa,
-                temperature_k,
-                relative_humidity,
-            },
-        }
+    fn new(
+        pressure_hpa: Option<f64>,
+        temperature_k: Option<f64>,
+        relative_humidity: Option<f64>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: stated_surface_met(pressure_hpa, temperature_k, relative_humidity)?
+                .unwrap_or_default(),
+        })
     }
 
     #[getter]
-    fn pressure_hpa(&self) -> f64 {
-        self.inner.pressure_hpa
+    fn pressure_hpa(&self) -> Option<f64> {
+        self.stated().map(|met| met.pressure_hpa)
     }
 
     #[getter]
-    fn temperature_k(&self) -> f64 {
-        self.inner.temperature_k
+    fn temperature_k(&self) -> Option<f64> {
+        self.stated().map(|met| met.temperature_k)
     }
 
     #[getter]
-    fn relative_humidity(&self) -> f64 {
-        self.inner.relative_humidity
+    fn relative_humidity(&self) -> Option<f64> {
+        self.stated().map(|met| met.relative_humidity)
     }
 
     fn __repr__(&self) -> String {
+        if self.stated().is_none() {
+            return "SppSurfaceMet()".to_string();
+        }
         format!(
             "SppSurfaceMet(pressure_hpa={:.2}, temperature_k={:.2}, relative_humidity={:.3})",
             self.inner.pressure_hpa, self.inner.temperature_k, self.inner.relative_humidity
@@ -718,7 +751,7 @@ impl PySppConfig {
             check_unused(
                 "troposphere",
                 &[
-                    ("met", met != PySppSurfaceMet::default().inner),
+                    ("met", met != SurfaceMet::UNSTATED),
                     (
                         "troposphere_model",
                         troposphere_model != PyTroposphereModel::default(),
@@ -1152,10 +1185,7 @@ impl PyRinexSppOptions {
             check_unused(
                 "troposphere",
                 &[
-                    (
-                        "met",
-                        met.is_some_and(|met| met.inner != PySppSurfaceMet::default().inner),
-                    ),
+                    ("met", met.is_some_and(|met| met.stated().is_some())),
                     (
                         "troposphere_model",
                         troposphere_model != PyTroposphereModel::default(),

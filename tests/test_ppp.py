@@ -15,6 +15,7 @@ import os
 import struct
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, FIXTURES
 
@@ -458,6 +459,8 @@ def test_ppp_auto_init_enabled_spp_troposphere_validates_seed_meteorology():
     options = sidereon.PppAutoInitOptions(
         spp_troposphere=True,
         pressure_hpa=0.0,
+        temperature_k=288.15,
+        relative_humidity=0.5,
     )
 
     try:
@@ -505,24 +508,69 @@ def test_ppp_auto_init_fixed_recovers_reference():
     assert _bits(sol.integer_ratio) == exp["integer_ratio_bits"]
 
 
-def test_ppp_auto_init_estimates_the_residual_ionosphere():
+def test_the_residual_ionosphere_states_leave_one_clock():
     fx = _load_fixture()
     sp3 = _load_sp3(fx)
     epochs = _epochs(fx)
     plain = sidereon.solve_ppp_auto_init_float(sp3, epochs, _float_config(fx))
     assert plain.residual_ionosphere_m == {}
 
+    fx["config"]["estimate_residual_ionosphere"] = True
+    config = _float_config(fx)
+    first = sidereon.solve_ppp_auto_init_float(sp3, epochs, config)
+    assert set(first.residual_ionosphere_m) == set(first.ambiguities_m)
+    assert any(first.residual_ionosphere_m.values())
+    assert abs(sum(first.residual_ionosphere_m.values())) < 1e-6
+    assert first.code_rms_m < plain.code_rms_m
+
+    x, y, z = _state(fx).position_m
+    ids = _state(fx).ambiguities_m
+    for offset_m, clock_m, state_m in [
+        (0.0, 0.0, 0.0),
+        (100.0, 100.0, 0.0),
+        (-30.0, 8_000.0, 0.0),
+        (0.0, 144_000.0, 5.0),
+    ]:
+        start = sidereon.PppFloatState(
+            position_m=[x + offset_m, y, z],
+            clocks_m=[clock_m] * len(epochs),
+            ambiguities_m=ids,
+            residual_ionosphere_m=dict.fromkeys(ids, state_m),
+        )
+        other = sidereon.solve_ppp_float(sp3, epochs, start, config)
+        assert other.converged
+        np.testing.assert_allclose(other.position, first.position, rtol=0, atol=1e-4)
+        np.testing.assert_allclose(
+            other.epoch_clocks_m, first.epoch_clocks_m, rtol=0, atol=1e-4
+        )
+        for name in ("residual_ionosphere_m", "ambiguities_m"):
+            assert getattr(other, name) == pytest.approx(
+                getattr(first, name), rel=0, abs=1e-4
+            )
+
+
+def test_the_fixed_solves_refuse_residual_ionosphere_states():
+    fx = _load_fixture()
+    sp3 = _load_sp3(fx)
+    epochs = _epochs(fx)
+    plain = _float_config(fx), _fixed_config(fx)
     for part in ("config", "fixed_config"):
         fx[part]["estimate_residual_ionosphere"] = True
-    sol = sidereon.solve_ppp_auto_init_float(sp3, epochs, _float_config(fx))
-    assert set(sol.residual_ionosphere_m) == set(sol.ambiguities_m)
-    assert any(sol.residual_ionosphere_m.values())
-    assert sol.code_rms_m < plain.code_rms_m
-    fixed = sidereon.solve_ppp_auto_init_fixed(
-        sp3, epochs, _float_config(fx), _fixed_config(fx)
-    )
-    assert fixed.float_solution.residual_ionosphere_m == sol.residual_ionosphere_m
-    assert any(fixed.residual_ionosphere_m.values())
+    stated = _float_config(fx), _fixed_config(fx)
+
+    for configs in ((stated[0], plain[1]), (plain[0], stated[1]), stated):
+        with pytest.raises(
+            sidereon.SolveError, match="estimate_residual_ionosphere"
+        ) as error:
+            sidereon.solve_ppp_auto_init_fixed(sp3, epochs, *configs)
+        assert error.value.detail["family"] == "PppAutoInitError"
+
+    solution = sidereon.solve_ppp_auto_init_float(sp3, epochs, plain[0])
+    with pytest.raises(sidereon.SolveError, match="estimate_residual_ionosphere"):
+        sidereon.solve_ppp_fixed(sp3, epochs, solution, stated[1])
+    solution = sidereon.solve_ppp_auto_init_float(sp3, epochs, stated[0])
+    with pytest.raises(sidereon.SolveError, match="residual_ionosphere_m"):
+        sidereon.solve_ppp_fixed(sp3, epochs, solution, plain[1])
 
 
 def test_ppp_auto_init_explicit_guess_matches_spp_seed():

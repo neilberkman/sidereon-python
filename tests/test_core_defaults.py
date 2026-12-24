@@ -165,32 +165,25 @@ def test_hatch_window_cap_default_canonical_value():
     assert isinstance(sidereon.HATCH_DEFAULT_WINDOW_CAP, int)
 
 
-def test_surface_met_defaults_are_core_constants():
-    # Every met-carrying option object that exposes a surface-meteorology default
-    # reads the single core triad (sidereon_core::spp::SurfaceMet::default()), so
-    # the binding holds no divergent copy of the standard-atmosphere values.
-    met = sidereon.SppSurfaceMet()
-    assert _bits(met.pressure_hpa) == _bits(sidereon.SURFACE_MET_DEFAULT_PRESSURE_HPA)
-    assert _bits(met.temperature_k) == _bits(sidereon.SURFACE_MET_DEFAULT_TEMPERATURE_K)
-    assert _bits(met.relative_humidity) == _bits(
-        sidereon.SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY
-    )
-
-    # The PPP troposphere options carry the same triad when enabled (met is only
-    # constructed in the enabled branch).
-    tropo = sidereon.PppTroposphereOptions(enabled=True)
-    assert _bits(tropo.pressure_hpa) == _bits(sidereon.SURFACE_MET_DEFAULT_PRESSURE_HPA)
-    assert _bits(tropo.temperature_k) == _bits(
-        sidereon.SURFACE_MET_DEFAULT_TEMPERATURE_K
-    )
-    assert _bits(tropo.relative_humidity) == _bits(
-        sidereon.SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY
-    )
+def test_surface_weather_is_not_stated_by_default():
+    # The constants are the standard atmosphere at sea level, which a solve uses
+    # only where it is stated.
+    sea_level = {
+        "pressure_hpa": sidereon.SURFACE_MET_DEFAULT_PRESSURE_HPA,
+        "temperature_k": sidereon.SURFACE_MET_DEFAULT_TEMPERATURE_K,
+        "relative_humidity": sidereon.SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY,
+    }
+    for name, value in sea_level.items():
+        assert getattr(sidereon.SppSurfaceMet(), name) is None
+        assert getattr(sidereon.PppTroposphereOptions(enabled=True), name) is None
+        assert _bits(getattr(sidereon.SppSurfaceMet(**sea_level), name)) == _bits(value)
+        stated = sidereon.PppTroposphereOptions(enabled=True, **sea_level)
+        assert _bits(getattr(stated, name)) == _bits(value)
 
 
 def test_surface_met_default_canonical_values():
-    # Canonical standard-atmosphere values
-    # (sidereon_core::spp::SurfaceMet::default()).
+    # Standard atmosphere at sea level
+    # (sidereon_core::spp::SurfaceMet::STANDARD_SEA_LEVEL).
     assert _bits(sidereon.SURFACE_MET_DEFAULT_PRESSURE_HPA) == _bits(1013.25)
     assert _bits(sidereon.SURFACE_MET_DEFAULT_TEMPERATURE_K) == _bits(288.15)
     assert _bits(sidereon.SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY) == _bits(0.5)

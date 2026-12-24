@@ -83,10 +83,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Hatch carrier-smoothing window cap (sidereon_core::carrier_phase).
     m.add("HATCH_DEFAULT_WINDOW_CAP", DEFAULT_HATCH_WINDOW_CAP)?;
 
-    // Standard-atmosphere surface meteorology defaults
-    // (sidereon_core::positioning::SurfaceMet::default()). Shared by SPP troposphere
-    // input, PPP troposphere options, and PPP SPP-seed auto-init.
-    let surface_met = SurfaceMet::default();
+    // Standard atmosphere at sea level
+    // (sidereon_core::positioning::SurfaceMet::STANDARD_SEA_LEVEL). A solve uses it
+    // where it is stated; without stated weather it takes the standard atmosphere at
+    // the height of the receiver.
+    let surface_met = SurfaceMet::STANDARD_SEA_LEVEL;
     m.add("SURFACE_MET_DEFAULT_PRESSURE_HPA", surface_met.pressure_hpa)?;
     m.add(
         "SURFACE_MET_DEFAULT_TEMPERATURE_K",
