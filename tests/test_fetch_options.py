@@ -851,20 +851,233 @@ def test_a_late_center_selects_the_newest_common_issue(tmp_path):
     assert data.verify_merge_report(json.loads(json.dumps(report.to_dict())))
 
 
-def test_the_near_real_time_center_takes_part_in_a_common_issue(tmp_path, monkeypatch):
-    # Its issues are hourly, and its archive is an FTP server.
-    archive = _issues(
-        wum_nrt=[(DAY, "1300"), (DAY, "1200")], igs_ult=[(DAY, "1200"), (DAY, "0600")]
-    )
-    host = "ftp://igs.gnsswhu.cn"
-    tree = {url.removeprefix(host): body for url, body in archive.answers.items()}
+WUM_HOST = "ftp://igs.gnsswhu.cn"
+
+
+def _with_ftp(archive, monkeypatch):
+    """Serve the archive's FTP addresses through the stand-in FTP server."""
+    tree = {url.removeprefix(WUM_HOST): body for url, body in archive.answers.items()}
     monkeypatch.setattr(_FakeFtp, "tree", tree)
     monkeypatch.setattr(distribution, "_ftp_connect", _FakeFtp)
+    return archive
+
+
+def _stored(report):
+    return json.loads(json.dumps(report.to_dict()))
+
+
+def test_the_near_real_time_center_takes_part_in_a_common_issue(tmp_path, monkeypatch):
+    # Its issues are hourly, and its archive is an FTP server.
+    archive = _with_ftp(
+        _issues(
+            wum_nrt=[(DAY, "1300"), (DAY, "1200")],
+            igs_ult=[(DAY, "1200"), (DAY, "0600")],
+        ),
+        monkeypatch,
+    )
     centers = ["wum_nrt", "igs_ult"]
     _, report = _merge(archive, tmp_path / "a", NOON, centers)
     assert [issue for _, _, issue in _served(report)] == ["1300", "1200"]
     _, report = _merge(archive, tmp_path / "b", NOON, centers, common_issue="all")
     assert _served(report) == [(center, DAY, "1200") for center in centers]
+    assert data.verify_merge_report(_stored(report))
+    # The same products out of the cache.
+    _, report = _merge(archive, tmp_path / "b", NOON, centers, common_issue="all")
+    assert all(item.acquisition_facts.cache_hit for item in report.contributors)
+    assert data.verify_merge_report(_stored(report))
+
+
+def _refusal(contributor):
+    """Why the check of a stored contributor refuses it."""
+    with pytest.raises((ValueError, data.DataError)) as caught:
+        artifact = data.ArtifactIdentity.from_dict(contributor["artifact_identity"])
+        facts = data.AcquisitionFacts.from_dict(contributor["acquisition_facts"])
+        distribution._validate_requested_identity(artifact.requested_identity)
+        if not data._contributor_matches_catalog(contributor, artifact):
+            raise ValueError("contributor fields disagree")
+        data._validate_contributor_addresses(artifact, facts)
+        data._validate_contributor_compression(artifact)
+    return str(caught.value)
+
+
+WUM_DIR = "/pub/gps/products/mgex/2424"
+WUM_NAME = "WUM0MGXNRT_20261761200_02D_05M_ORB.SP3"
+NOT_PUBLIC = "must be a sanitized public URL"
+NOT_CATALOG = "is not the catalog address of the product"
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        (f"ftp://ftp.example.org{WUM_DIR}/{WUM_NAME}.gz", NOT_PUBLIC),
+        (f"ftp://igs.gnsswhu.cn.example.org{WUM_DIR}/{WUM_NAME}.gz", NOT_PUBLIC),
+        (f"ftp://igs.gnsswhu.cn:2121{WUM_DIR}/{WUM_NAME}.gz", NOT_PUBLIC),
+        (f"ftp://user@igs.gnsswhu.cn{WUM_DIR}/{WUM_NAME}.gz", NOT_PUBLIC),
+        (f"sftp://igs.gnsswhu.cn{WUM_DIR}/{WUM_NAME}.gz", NOT_PUBLIC),
+        (f"https://igs.gnsswhu.cn{WUM_DIR}/{WUM_NAME}.gz", NOT_CATALOG),
+        (f"{WUM_HOST}/pub/gps/products/mgex/2423/{WUM_NAME}.gz", NOT_CATALOG),
+        (f"{WUM_HOST}{WUM_DIR}/{WUM_NAME}", NOT_CATALOG),
+        (f"{WUM_HOST}{WUM_DIR}/{WUM_NAME.replace('1200', '1100')}.gz", NOT_CATALOG),
+    ],
+)
+def test_an_ftp_center_is_accepted_at_its_catalog_address_only(
+    tmp_path, monkeypatch, url, reason
+):
+    archive = _with_ftp(
+        _issues(wum_nrt=[(DAY, "1200")], igs_ult=[(DAY, "1200")]), monkeypatch
+    )
+    _, report = _merge(archive, tmp_path, NOON, ["wum_nrt", "igs_ult"])
+    assert data.verify_merge_report(_stored(report))
+    for field, name in (("original_url", "original URL"), ("final_url", "final URL")):
+        record = _stored(report)
+        contributor = record["contributors"][0]
+        assert contributor["acquisition_facts"][field] == (
+            f"{WUM_HOST}{WUM_DIR}/{WUM_NAME}.gz"
+        )
+        contributor["acquisition_facts"][field] = url
+        assert not data.verify_merge_report(record)
+        assert _refusal(contributor) == f"{name} {reason}"
+    # The issue asked for first, 13:00, was not there: its address stays in the
+    # record, and is held to the catalog in the same way.
+    record = _stored(report)
+    contributor = record["contributors"][0]
+    (attempt,) = contributor["acquisition_facts"]["attempts"]
+    newest = WUM_NAME.replace("1200", "1300")
+    assert attempt["url"] == f"{WUM_HOST}{WUM_DIR}/{newest}.gz"
+    if url.endswith("1100_02D_05M_ORB.SP3.gz"):
+        return  # The address of an earlier issue is one of the catalog.
+    attempt["url"] = url
+    assert not data.verify_merge_report(record)
+    if reason == NOT_CATALOG:
+        reason = "is not a catalog address of a product"
+    assert _refusal(contributor) == f"source failure URL {reason}"
+
+
+def test_a_changed_near_real_time_contributor_is_refused(tmp_path, monkeypatch):
+    archive = _with_ftp(
+        _issues(wum_nrt=[(DAY, "1200")], igs_ult=[(DAY, "1200")]), monkeypatch
+    )
+    _, report = _merge(archive, tmp_path, NOON, ["wum_nrt", "igs_ult"])
+
+    def changed(change, index=0):
+        record = _stored(report)
+        contributor = record["contributors"][index]
+        change(contributor, contributor["artifact_identity"])
+        assert not data.verify_merge_report(record)
+        return contributor
+
+    def other_issue(contributor, artifact):
+        # Another issue in every field but the address.
+        product = data.ops_ultra_sp3("wum_nrt", DAY, issue="1100")
+        contributor.update(issue="1100", filename=product.canonical_filename())
+        name = product.canonical_filename()
+        artifact["requested_identity"].update(issue="1100", official_filename=name)
+        artifact["resolved_identity"].update(issue="1100", official_filename=name)
+        artifact["official_filename"] = name
+
+    def other_class(contributor, artifact):
+        for name in ("requested_identity", "resolved_identity"):
+            artifact[name]["solution_class"] = "ultra_rapid"
+
+    def ftp_address(contributor, artifact):
+        facts = contributor["acquisition_facts"]
+        facts["original_url"] = f"{WUM_HOST}{WUM_DIR}/{WUM_NAME}.gz"
+
+    def no_address(contributor, artifact):
+        contributor["acquisition_facts"]["original_url"] = None
+
+    def other_source(contributor, artifact):
+        artifact["distribution_source"] = "nasa_cddis"
+
+    assert _refusal(changed(lambda c, a: c.update(issue="1100"))) == (
+        "contributor fields disagree"
+    )
+    assert _refusal(changed(other_issue)) == f"original URL {NOT_CATALOG}"
+    assert _refusal(changed(other_class)) == "invalid requested product identity"
+    assert _refusal(changed(no_address)) == f"original URL {NOT_CATALOG}"
+    assert "no cataloged wum_nrt/sp3 layout" in _refusal(changed(other_source))
+    # The address of the FTP archive is no address of another center.
+    assert _refusal(changed(ftp_address, index=1)) == (
+        "original URL is not of the center's archive"
+    )
+
+    # A changed digest is a well-formed record of another file: the identity of
+    # the inputs no longer agrees.
+    changed(lambda c, a: a.update(product_sha256="0" * 64))
+    record = _stored(report)
+    record["contributors"][0]["artifact_identity"]["product_sha256"] = "0" * 64
+    artifacts = [
+        data.ArtifactIdentity.from_dict(item["artifact_identity"])
+        for item in record["contributors"]
+    ]
+    identity = data.sp3_merge_input_identity(
+        artifacts, data._merge_options_from_policy(record["merge_policy"])
+    )
+    assert identity.stable_id != record["stable_input_identity"]
+
+
+def _signed(record):
+    """The record with the identity of the artifacts it now states."""
+    artifacts = [
+        data.ArtifactIdentity.from_dict(item["artifact_identity"])
+        for item in record["contributors"]
+    ]
+    options = data._merge_options_from_policy(record["merge_policy"])
+    identity = data.sp3_merge_input_identity(artifacts, options)
+    return dict(record, stable_input_identity=identity.stable_id)
+
+
+def test_the_compression_of_a_contributor_is_that_of_the_catalog(tmp_path, monkeypatch):
+    archive = _with_ftp(
+        _issues(wum_nrt=[(DAY, "1200")], igs_ult=[(DAY, "1200")]), monkeypatch
+    )
+    final = data.mgex_sp3("cod", DAY)
+    archive.answers[final.archive_url()] = _packed(final)
+    centers = ["wum_nrt", "igs_ult", "cod"]
+    _, report = _merge(archive, tmp_path, NOON, centers)
+    assert data.verify_merge_report(_signed(_stored(report)))
+    for index in range(len(centers)):
+        for compression in ("none", "unix_compress"):
+            record = _stored(report)
+            contributor = record["contributors"][index]
+            assert contributor["artifact_identity"]["compression"] == "gzip"
+            contributor["artifact_identity"]["compression"] = compression
+            assert not data.verify_merge_report(_signed(record))
+            assert _refusal(contributor) == (
+                "archive compression is not that of the catalog"
+            )
+    # That of a local file or of bytes in memory was read from the bytes.
+    for source in ("local_file", "in_memory"):
+        for compression in ("none", "gzip", "unix_compress"):
+            record = _stored(report)
+            for item in record["contributors"]:
+                item["artifact_identity"].update(
+                    distribution_source=source, compression=compression
+                )
+                item["acquisition_facts"].update(original_url=None, final_url=None)
+            assert data.verify_merge_report(_signed(record))
+
+
+def test_an_absent_ftp_center_is_recorded_at_its_catalog_address(tmp_path, monkeypatch):
+    archive = _with_ftp(_issues(igs_ult=[(DAY, "1200")]), monkeypatch)
+    _, report = _merge(archive, tmp_path, NOON, ["wum_nrt", "igs_ult"])
+    record = _stored(report)
+    (absent,) = record["absent"]
+    assert (absent["center"], absent["reason"]) == ("wum_nrt", "product_not_published")
+    assert absent["url"].startswith(f"{WUM_HOST}/")
+    assert data.verify_merge_report(record)
+    for old, new, reason in (
+        ("igs.gnsswhu.cn", "ftp.example.org", NOT_PUBLIC),
+        ("ftp:", "https:", NOT_CATALOG),
+        ("/mgex/", "/other/", NOT_CATALOG),
+    ):
+        changed = dict(absent, url=absent["url"].replace(old, new))
+        assert not data.verify_merge_report(dict(record, absent=[changed]))
+        with pytest.raises(ValueError, match=f"^absent center URL {reason}$"):
+            data._validate_absent_center(changed, record["schema_version"])
+    other = dict(absent, center="gfz_ult")
+    with pytest.raises(ValueError, match="is not of the center's archive"):
+        data._validate_absent_center(other, record["schema_version"])
 
 
 def test_a_center_without_separate_issues_is_fetched_as_usual(tmp_path):

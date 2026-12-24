@@ -3146,11 +3146,106 @@ def _exact_public_url(value: object, description: str) -> Optional[str]:
     result = _optional_exact_str(value, description)
     if result is None:
         return None
-    if result != distribution._sanitize_url(result) or not result.startswith(
-        ("https://", "http://")
+    if result != distribution._sanitize_url(result) or not (
+        result.startswith(("https://", "http://"))
+        or (_is_ftp_url(result) and _on_catalog_ftp_host(result))
     ):
         raise ValueError(f"{description} must be a sanitized public URL")
     return result
+
+
+def _is_ftp_url(url: str) -> bool:
+    return url.startswith("ftp://")
+
+
+def _ftp_center(center: str) -> bool:
+    """Whether the catalog serves the center from an FTP archive."""
+    return _center_def(center)["protocol"] == "ftp"
+
+
+def _on_catalog_ftp_host(url: str) -> bool:
+    """Whether an FTP address is on a host the catalog serves over FTP."""
+    return any(
+        url.startswith(f"ftp://{_center_def(center)['host']}/")
+        for center in centers()
+        if _ftp_center(center)
+    )
+
+
+def _validate_contributor_addresses(
+    artifact: "ArtifactIdentity", facts: "AcquisitionFacts"
+) -> None:
+    """Check the addresses a contributor states against its center's archive.
+
+    An FTP transfer is not redirected, so a center with an FTP archive states
+    the catalog address of the exact product and no other. A failed attempt may
+    be at an earlier candidate, so its address is that of any product of the
+    center. FTP addresses belong to no other center.
+    """
+    from sidereon import distribution
+
+    requested = artifact.requested_identity
+    center = requested.analysis_center
+    attempted = [
+        (attempt.source, attempt.url)
+        for attempt in facts.attempts
+        if attempt.url is not None
+    ]
+    if not _ftp_center(center):
+        for description, url in (
+            ("original URL", facts.original_url),
+            ("final URL", facts.final_url),
+            *(("source failure URL", url) for _, url in attempted),
+        ):
+            if url is not None and _is_ftp_url(url):
+                raise ValueError(f"{description} is not of the center's archive")
+        return
+    archive_url, _, _ = distribution._distribution_location(
+        requested, artifact.distribution_source
+    )
+    if facts.original_url != archive_url:
+        raise ValueError("original URL is not the catalog address of the product")
+    if facts.final_url not in (None, archive_url):
+        raise ValueError("final URL is not the catalog address of the product")
+    for source, url in attempted:
+        filename = url.rpartition("/")[2].removesuffix(".gz")
+        if (
+            source is not distribution.DistributionSource.DIRECT
+            or not _is_catalog_sp3_address(center, filename, url)
+        ):
+            raise ValueError("source failure URL is not a catalog address of a product")
+
+
+def _validate_contributor_compression(artifact: "ArtifactIdentity") -> None:
+    """Check the archive compression a contributor states against the catalog.
+
+    The catalog states it for the network sources. That of a local file or of
+    bytes in memory was read from the bytes.
+    """
+    from sidereon import distribution
+
+    if artifact.distribution_source not in (
+        distribution.DistributionSource.DIRECT,
+        distribution.DistributionSource.NASA_CDDIS,
+    ):
+        return
+    try:
+        _, _, compression = distribution._distribution_location(
+            artifact.requested_identity, artifact.distribution_source
+        )
+    except distribution.UnsupportedDistribution:
+        return
+    if artifact.compression != compression:
+        raise ValueError("archive compression is not that of the catalog")
+
+
+def _is_catalog_sp3_address(center: str, filename: str, url: str) -> bool:
+    """Whether `url` is where the catalog places the center's SP3 file."""
+    named = newest_published_product(center, "sp3", [PublishedObject(filename)])
+    return named is not None and any(
+        candidate.canonical_filename() == filename and candidate.archive_url() == url
+        for candidate in _sp3_products_for_issue(center, named.date, named.issue, None)
+    )
 
 
 def _exact_http_status(value: object, description: str) -> Optional[int]:
@@ -4597,6 +4692,20 @@ def _legacy_absence_reason(reason: str) -> bool:
     return False
 
 
+def _validate_absent_address(center: str, filename: str, url: str) -> None:
+    """Check the address of an absent center's candidate against its archive.
+
+    As for a contributor, a center with an FTP archive states the catalog
+    address of the named product, and no other center states an FTP address.
+    """
+    if not _ftp_center(center):
+        if _is_ftp_url(url):
+            raise ValueError("absent center URL is not of the center's archive")
+        return
+    if not _is_catalog_sp3_address(center, filename, url):
+        raise ValueError("absent center URL is not the catalog address of the product")
+
+
 def _validate_absent_center(value: object, schema: int) -> str:
     unclassified = isinstance(value, Mapping) and value.get("reason") == "unclassified"
     fields = _exact_fields(
@@ -4636,6 +4745,8 @@ def _validate_absent_center(value: object, schema: int) -> str:
         raise ValueError("absent center candidate metadata is incomplete")
     if filename is not None and ("/" in filename or "\\" in filename):
         raise ValueError("absent center filename must not be a path")
+    if filename is not None and url is not None:
+        _validate_absent_address(center, filename, url)
     return center
 
 
@@ -6513,6 +6624,8 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
             distribution._validate_requested_identity(artifact.requested_identity)
             if not _contributor_matches_catalog(contributor, artifact):
                 raise ValueError("contributor fields disagree with artifact identity")
+            _validate_contributor_addresses(artifact, facts)
+            _validate_contributor_compression(artifact)
             artifacts.append(artifact)
             contributor_centers.append(artifact.requested_identity.analysis_center)
         if not artifacts or len(set(contributor_centers)) != len(contributor_centers):
