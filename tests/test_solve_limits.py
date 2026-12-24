@@ -178,6 +178,33 @@ def test_the_broadcast_config_applies_to_the_broadcast_solve():
     )
 
 
+def test_each_source_of_a_fallback_has_the_geodetic_switch_of_its_config():
+    epoch = config()
+
+    def switched(on):
+        return s.SppConfig(
+            epoch.observations,
+            epoch.t_rx_j2000_s,
+            epoch.t_rx_second_of_day_s,
+            epoch.day_of_year,
+            epoch.initial_guess,
+            with_geodetic=on,
+        )
+
+    for products in ([], [sp3()]):
+        for on in (False, True):
+            of_precise = on if products else not on
+            fix = s.solve_with_fallback(
+                products,
+                nav(),
+                switched(of_precise),
+                broadcast_config=switched(not of_precise),
+            )
+            assert (fix.solution.geodetic is not None) is on
+            alone = s.solve_with_fallback(products, nav(), switched(on))
+            assert (alone.solution.geodetic is not None) is on
+
+
 def _sbas_source(epoch):
     path = Path(CORE_FIXTURES) / "rtk" / "rtklib_sbas_corrections.json"
     scenario = json.loads(path.read_text("utf-8"))["scenarios"][0]
@@ -228,6 +255,11 @@ def test_an_sbas_source_brings_its_ionosphere_grid():
             "corrections": s.SppCorrections(ionosphere=True),
             "klobuchar": coefficients,
         },
+        # Coefficients of zero are stated too.
+        {
+            "corrections": s.SppCorrections(ionosphere=True),
+            "klobuchar": s.SppKlobucharCoeffs(),
+        },
     ):
         assert len(solve(**options).used_sats) >= 5
 
@@ -235,13 +267,36 @@ def test_an_sbas_source_brings_its_ionosphere_grid():
 def test_the_start_of_a_ppp_solve_follows_its_troposphere():
     options = s.PppAutoInitOptions()
     assert options.follow_ppp_troposphere is True
-    assert options.spp_troposphere is False
+    assert options.spp_troposphere is None
     assert options.spp_validation.max_converged_residual_rms_m == 10_000.0
     assert options.spp_coarse_search_seeds is None
     assert s.PppAutoInitOptions(follow_ppp_troposphere=None).follow_ppp_troposphere
     assert not s.PppAutoInitOptions(follow_ppp_troposphere=False).follow_ppp_troposphere
     # A stated switch is the caller's own.
-    assert not s.PppAutoInitOptions(spp_troposphere=False).follow_ppp_troposphere
+    for on in (False, True):
+        stated = s.PppAutoInitOptions(spp_troposphere=on)
+        assert stated.spp_troposphere is on
+        assert not stated.follow_ppp_troposphere
+        with pytest.raises(
+            ValueError, match=f"^spp_troposphere={on} .*follow_ppp_troposphere=True"
+        ):
+            s.PppAutoInitOptions(spp_troposphere=on, follow_ppp_troposphere=True)
+    # The attributes go back into the constructor.
+    position = [3_582_105.0, 532_589.0, 5_232_754.0]
+    names = ("spp_troposphere", "follow_ppp_troposphere", "initial_guess_clock_m")
+    for kept in (
+        options,
+        s.PppAutoInitOptions(follow_ppp_troposphere=False),
+        s.PppAutoInitOptions(spp_troposphere=False),
+        s.PppAutoInitOptions(spp_troposphere=True),
+        s.PppAutoInitOptions(initial_guess_position_m=position),
+        s.PppAutoInitOptions(initial_guess_position_m=position, spp_troposphere=False),
+    ):
+        again = s.PppAutoInitOptions(
+            initial_guess_position_m=kept.initial_guess_position_m,
+            **{name: getattr(kept, name) for name in names},
+        )
+        assert again == kept
 
     fx = _load_fixture()
 

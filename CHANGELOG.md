@@ -153,8 +153,10 @@ All notable changes to the Sidereon Python interface are documented here.
     reference epoch, and none before its transmission while an earlier one is usable.
   - The pseudorange solves that start a PPP solve correct the troposphere where the
     PPP solve does. They did not, which left the start several metres off in height.
-    `PppAutoInitOptions(follow_ppp_troposphere=False)` or a stated
-    `spp_troposphere=False` leaves the correction out.
+    `PppAutoInitOptions(follow_ppp_troposphere=False)` or `spp_troposphere=False`
+    leaves the correction out. `spp_troposphere` is `None`, was `False`, as argument
+    and attribute, and a stated value beside `follow_ppp_troposphere=True` raises
+    `ValueError`. `initial_guess_clock_m` can be `None`.
   - `RtkArcPreprocessing()` splits the ambiguities at cycle slips and gaps, and drops
     a part of a single epoch that a slip or gap cut off (`min_ambiguity_epochs` is 2).
     Slips were not looked for, and one ambiguity was kept across them.
@@ -188,7 +190,10 @@ All notable changes to the Sidereon Python interface are documented here.
   - The nonlinear fits use `TrustRegionSubproblem.MINPACK_LMPAR`, was `SCIPY`. The
     minimum is the same, its last digits differ. TLE fits of a geostationary orbit
     move by up to 1 m at a cost that is no higher. The functions `least_squares` and
-    `least_squares_drop_one` are included.
+    `least_squares_drop_one` are included. Receiver positions move too: with
+    `robust`, and in `qc_fde`, by up to 0.4 mm for a single epoch and 0.5 mm for
+    `solve_static`, otherwise by up to 8e-9 m. Only `StaticSolveOptions` has an option
+    for the earlier step; the single-epoch solves and `qc_fde` have none.
   - `TrustRegionSolve.default()` is `OWNED_GAUSSIAN_FIRST_TIE`, was `NALGEBRA_LU`.
     Last bits can change.
   - An orbit fit with a trust-region estimator that states no method integrates with
@@ -228,6 +233,11 @@ All notable changes to the Sidereon Python interface are documented here.
   `ValueError`: that shadow has no lunar occultation. The later call switched the
   earlier one off. Without a stated `with_moon_eclipse`, `CONICAL` switches the Moon
   off as before.
+- The type stubs name `cache_lock_timeout_s` of `distribution.acquire`,
+  `glonass_channel` of `PppCorrectionObservation`, `SsrCorrectionStore.ingest`,
+  `PppCodeBiasOptions.default_system_count`, `data.NominalIssue` and
+  `data.next_issue_due`, and the parameters of `Ionex.parse` and
+  `TdmMetadata.set_mode_with_policy` and its siblings as the functions do.
 - Downloads are repeated for the statuses 408, 429 and 500 to 599. `data.fetch` and
   the CelesTrak functions also repeated them for 600 and above. More than 32 attempts
   raise `ValueError`.
@@ -279,7 +289,8 @@ All notable changes to the Sidereon Python interface are documented here.
   switch: `True` applies them, `False` keeps them unused. The cases are:
   - in `SppConfig`, `klobuchar`, `beidou_klobuchar`, `galileo_nequick` and
     `sbas_iono` without `SppCorrections(ionosphere=...)`, `met` and
-    `troposphere_model` without `SppCorrections(troposphere=...)`;
+    `troposphere_model` without `SppCorrections(troposphere=...)`. Coefficients
+    of zero count as stated, `None` does not;
   - in `RinexSppOptions`, `galileo_ionosphere`, `met` and `troposphere_model` with
     a `corrections` that leaves out the switch;
   - `NequickGArithmetic.FAST` in a solve whose configs do not state the ionosphere

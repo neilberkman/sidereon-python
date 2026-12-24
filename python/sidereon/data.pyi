@@ -541,6 +541,14 @@ def predicted_ionex_line_candidates(
 ) -> list[Product]: ...
 
 @dataclass(frozen=True)
+class NominalIssue:
+    identity: ProductIdentity
+    due_at: _dt.datetime
+    covers: Mapping[str, Optional[Mapping[str, _dt.datetime]]]
+
+def next_issue_due(center: str, content: str, now: _dt.datetime) -> NominalIssue: ...
+
+@dataclass(frozen=True)
 class PublishedObject:
     path: str
     observed_at: Optional[str] = ...

@@ -600,6 +600,8 @@ pub(crate) struct StatedModels {
     pub(crate) troposphere: bool,
     /// NeQuick-G for Galileo, by its coefficients or by the assembly option.
     pub(crate) nequick_g: bool,
+    /// The GPS Klobuchar coefficients of a config.
+    pub(crate) klobuchar: bool,
 }
 
 /// An argument that was given; its default is `None`.
@@ -625,7 +627,8 @@ impl PySppConfig {
     /// `klobuchar`, `beidou_klobuchar`, `galileo_nequick` and `sbas_iono` belong
     /// to the ionosphere correction, `met` and `troposphere_model` to the
     /// troposphere correction. When `corrections` does not state that switch, a
-    /// value other than the default raises `ValueError`; with the switch stated
+    /// value other than the default raises `ValueError`, as do Klobuchar
+    /// coefficients of zero, which are a statement too; with the switch stated
     /// as `False` the values are kept and not used. With the correction on, the
     /// coefficients of another model beside `sbas_iono`, and `met` beside a stated
     /// `troposphere_model` of `RTKLIB`, raise `ValueError`: nothing reads them.
@@ -678,6 +681,7 @@ impl PySppConfig {
             ionosphere: switches.ionosphere.is_some(),
             troposphere: switches.troposphere.is_some(),
             nequick_g: galileo_nequick.is_some(),
+            klobuchar: klobuchar.is_some(),
         };
         let qzss_clock = qzss_clock.unwrap_or_default();
         let troposphere_model = troposphere_model.unwrap_or_default();
@@ -703,10 +707,7 @@ impl PySppConfig {
             check_unused(
                 "ionosphere",
                 &[
-                    (
-                        "klobuchar",
-                        klobuchar != PySppKlobucharCoeffs::default().inner,
-                    ),
+                    ("klobuchar", stated.klobuchar),
                     ("galileo_nequick", galileo_nequick.is_some()),
                     ("beidou_klobuchar", beidou_klobuchar.is_some()),
                     ("sbas_iono", sbas_iono.is_some()),
@@ -727,10 +728,7 @@ impl PySppConfig {
         }
         if switches.to_core().ionosphere && sbas_iono.is_some() {
             for (name, given) in [
-                (
-                    "klobuchar",
-                    klobuchar != PySppKlobucharCoeffs::default().inner,
-                ),
+                ("klobuchar", stated.klobuchar),
                 ("galileo_nequick", galileo_nequick.is_some()),
                 ("beidou_klobuchar", beidou_klobuchar.is_some()),
             ] {
@@ -915,7 +913,9 @@ impl PySppConfig {
         self.inputs.sbas_iono.is_some()
             || self.inputs.galileo_nequick.is_some()
             || self.inputs.beidou_klobuchar.is_some()
-            || self.inputs.klobuchar != PySppKlobucharCoeffs::default().inner
+            || self.stated.klobuchar
+            // Those of a navigation file; zero where it has none.
+            || (self.assembled && self.inputs.klobuchar != PySppKlobucharCoeffs::default().inner)
     }
 
     pub(crate) fn stated_models(&self) -> StatedModels {
@@ -1141,6 +1141,7 @@ impl PyRinexSppOptions {
             ionosphere: !ionosphere_left_out,
             troposphere: !troposphere_left_out,
             nequick_g: galileo_ionosphere == PyGalileoIonosphereModel::NEQUICK_G,
+            klobuchar: false,
         };
         let qzss_clock = qzss_clock.unwrap_or_default();
         let troposphere_model = troposphere_model.unwrap_or_default();

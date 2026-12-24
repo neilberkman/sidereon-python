@@ -3212,8 +3212,9 @@ impl PyPppAutoInitOptions {
     ///
     /// The pseudorange solve corrects the troposphere where the PPP solve does, with
     /// the weather of its `PppTroposphereOptions`. `follow_ppp_troposphere=False` or
-    /// a stated `spp_troposphere=False` switches that off; `spp_troposphere=True`
-    /// corrects it with the surface values given here instead. `spp_validation`, a
+    /// `spp_troposphere=False` switches that off; `spp_troposphere=True` corrects it
+    /// with the surface values given here instead. A stated `spp_troposphere` beside
+    /// `follow_ppp_troposphere=True` raises `ValueError`. `spp_validation`, a
     /// `SolutionValidationOptions`, sets the limits its solution has to meet, and
     /// `spp_coarse_search_seeds` starts it from that many points near the surface
     /// too.
@@ -3225,12 +3226,12 @@ impl PyPppAutoInitOptions {
         temperature_k=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,
         relative_humidity=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity,
         initial_guess_position_m=None,
-        initial_guess_clock_m=0.0,
+        initial_guess_clock_m=None,
         *,
         follow_ppp_troposphere=None,
         spp_coarse_search_seeds=None,
         spp_validation=None,
-    ), text_signature = "(spp_initial_guess=..., spp_troposphere=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=0.0, *, follow_ppp_troposphere=None, spp_coarse_search_seeds=None, spp_validation=None)")]
+    ), text_signature = "(spp_initial_guess=..., spp_troposphere=None, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=None, *, follow_ppp_troposphere=None, spp_coarse_search_seeds=None, spp_validation=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         spp_initial_guess: [f64; 4],
@@ -3239,11 +3240,18 @@ impl PyPppAutoInitOptions {
         temperature_k: f64,
         relative_humidity: f64,
         initial_guess_position_m: Option<[f64; 3]>,
-        initial_guess_clock_m: f64,
+        initial_guess_clock_m: Option<f64>,
         follow_ppp_troposphere: Option<bool>,
         spp_coarse_search_seeds: Option<usize>,
         spp_validation: Option<&crate::qc::PySolutionValidationOptions>,
     ) -> PyResult<Self> {
+        if let (Some(on), Some(true)) = (spp_troposphere, follow_ppp_troposphere) {
+            let on = if on { "True" } else { "False" };
+            return Err(PyValueError::new_err(format!(
+                "spp_troposphere={on} contradicts follow_ppp_troposphere=True: state one of them"
+            )));
+        }
+        let initial_guess_clock_m = initial_guess_clock_m.unwrap_or(0.0);
         let spp_policy = crate::spp::solve_policy(spp_coarse_search_seeds, spp_validation)?;
         let mut inner = PppAutoInitOptions::default();
         if spp_troposphere.is_none() && !inner.spp_troposphere {
@@ -3280,7 +3288,9 @@ impl PyPppAutoInitOptions {
                     ),
                     (
                         "follow_ppp_troposphere",
-                        follow_ppp_troposphere.is_some_and(|on| on != inner.follow_ppp_troposphere),
+                        spp_troposphere.is_none()
+                            && follow_ppp_troposphere
+                                .is_some_and(|on| on != inner.follow_ppp_troposphere),
                     ),
                     ("spp_coarse_search_seeds", spp_coarse_search_seeds.is_some()),
                     (
@@ -3299,10 +3309,10 @@ impl PyPppAutoInitOptions {
         if let Some(spp_troposphere) = spp_troposphere {
             inner.spp_troposphere = spp_troposphere;
         }
-        match (follow_ppp_troposphere, spp_troposphere) {
-            (Some(follow), _) => inner.follow_ppp_troposphere = follow,
-            (None, Some(false)) => inner.follow_ppp_troposphere = false,
-            _ => {}
+        if spp_troposphere.is_some() {
+            inner.follow_ppp_troposphere = false;
+        } else if let Some(follow) = follow_ppp_troposphere {
+            inner.follow_ppp_troposphere = follow;
         }
         inner.spp_policy = spp_policy;
         inner.spp_met = SurfaceMet {
@@ -3318,9 +3328,11 @@ impl PyPppAutoInitOptions {
         self.inner.spp_initial_guess
     }
 
+    /// Whether the pseudorange solve corrects the troposphere, or `None` where it
+    /// follows the PPP solve.
     #[getter]
-    fn spp_troposphere(&self) -> bool {
-        self.inner.spp_troposphere
+    fn spp_troposphere(&self) -> Option<bool> {
+        (!self.inner.follow_ppp_troposphere).then_some(self.inner.spp_troposphere)
     }
 
     /// Whether the pseudorange solve corrects the troposphere where the PPP solve
@@ -3357,7 +3369,11 @@ impl PyPppAutoInitOptions {
     fn __repr__(&self) -> String {
         format!(
             "PppAutoInitOptions(spp_troposphere={}, has_initial_guess={})",
-            self.inner.spp_troposphere,
+            match self.spp_troposphere() {
+                None => "None",
+                Some(true) => "True",
+                Some(false) => "False",
+            },
             self.inner.initial_guess.is_some()
         )
     }

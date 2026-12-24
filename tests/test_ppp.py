@@ -551,7 +551,7 @@ def test_ppp_auto_init_explicit_guess_matches_spp_seed():
 def test_ppp_auto_init_options_defaults():
     options = sidereon.PppAutoInitOptions()
     assert options.initial_guess_position_m is None
-    assert options.spp_troposphere is False
+    assert options.spp_troposphere is None
     assert list(options.spp_initial_guess) == [0.0, 0.0, 0.0, 0.0]
 
 

@@ -189,6 +189,7 @@ def acquire(
     earthdata_auth: Optional[EarthdataAuth] = ...,
     sha256: Optional[str] = ...,
     timeout_s: float = ...,
+    cache_lock_timeout_s: float = ...,
     retries: int = ...,
     backoff_s: float = ...,
     max_archive_bytes: int = ...,

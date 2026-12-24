@@ -275,8 +275,6 @@ fn shown_defaults_are_the_engine_defaults() {
                 ztd_tolerance_m = sidereon_core::precise_positioning::defaults::ZTD_TOLERANCE_M;
             "PppFixedAmbiguityOptions":
                 ratio_threshold = sidereon_core::precise_positioning::defaults::RATIO_THRESHOLD;
-            "PppAutoInitOptions":
-                spp_troposphere = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_troposphere;
             "PppCorrectionsOptions":
                 solid_earth_tide = sidereon_core::ppp_corrections::PppCorrectionsOptions::new().solid_earth_tide,
                 phase_windup = sidereon_core::ppp_corrections::PppCorrectionsOptions::new().phase_windup;

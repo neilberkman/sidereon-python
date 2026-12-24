@@ -479,19 +479,28 @@ fn solve_with_fallback(
     };
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
-    let inner = detached(|| {
+    let of_broadcast = broadcast_config.unwrap_or(config).with_geodetic_flag();
+    let mut inner = detached(|| {
         solve_with_fallback_with_options(
             &owned,
             &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
             &inputs,
             FallbackOptions::default()
                 .with_staleness(resolved)
-                .with_geodetic(config.with_geodetic_flag())
+                .with_geodetic(config.with_geodetic_flag() || of_broadcast)
                 .with_policy(Some(limits))
                 .with_broadcast_inputs(broadcast_inputs.as_ref()),
         )
     })
     .map_err(|err| fallback_error(py, err))?;
+    // Each source has the switch of its own config.
+    let with_geodetic = match inner.source {
+        FixSource::Broadcast(_) => of_broadcast,
+        FixSource::Precise(_) => config.with_geodetic_flag(),
+    };
+    if !with_geodetic {
+        inner.solution.geodetic = None;
+    }
     Ok(PySourcedSolution { inner })
 }
 

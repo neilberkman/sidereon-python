@@ -71,7 +71,8 @@ class SingleFlightOptions:
                 or value < 0
                 or (value == 0 and name != "wait_timeout_s")
             ):
-                raise ValueError(f"{name} must be finite and positive")
+                allowed = "not negative" if name == "wait_timeout_s" else "positive"
+                raise ValueError(f"{name} must be finite and {allowed}")
         if self.heartbeat_interval_s >= self.liveness_timeout_s:
             raise ValueError(
                 "heartbeat_interval_s must be shorter than liveness_timeout_s"
