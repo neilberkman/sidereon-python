@@ -10,6 +10,6 @@ description = "Writes the binding-level PPP solutions of tests/fixtures/ppp_esbc
 [dependencies]
 flate2 = "1"
 sha2 = "0.10"
-sidereon = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "6da0a06b79c24a4d336e3017fc855acb06faa56e" }
-sidereon-core = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "6da0a06b79c24a4d336e3017fc855acb06faa56e" }
+sidereon = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "f87ac9c7704bcc79e30bd78c1342888a73d92d24" }
+sidereon-core = { version = "=4.7.0", git = "https://github.com/neilberkman/sidereon", rev = "f87ac9c7704bcc79e30bd78c1342888a73d92d24" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
