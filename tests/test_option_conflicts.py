@@ -112,13 +112,14 @@ def test_correction_data_need_a_stated_switch(switch, name, value):
 
 def test_correction_data_at_their_default_need_no_switch():
     _spp_config(
-        klobuchar=s.SppKlobucharCoeffs(),
+        klobuchar=None,
         beidou_klobuchar=None,
         galileo_nequick=None,
         sbas_iono=None,
         met=s.SppSurfaceMet(),
         troposphere_model=NIELL,
     )
+    _refused("klobuchar", lambda: _spp_config(klobuchar=s.SppKlobucharCoeffs()))
     assert not s.SppCorrections().ionosphere
     assert not s.SppCorrections().troposphere
 

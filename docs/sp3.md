@@ -35,7 +35,7 @@ records.
 
 ## Interpolation
 
-Sidereon 4.7.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
+The interpolation is RTKLIB's over eleven epochs of the orbit, with Earth
 rotation correction and linear clocks. A query before the first or after the
 last record of a satellite raises `SolveError`. `with_extrapolate(True)` allows
 queries up to 900 seconds past either end, where the orbit error can reach

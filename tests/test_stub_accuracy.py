@@ -3,6 +3,7 @@
 import ast
 import datetime as dt
 import enum
+import importlib
 import importlib.util
 import inspect
 import os
@@ -555,6 +556,95 @@ def test_selector_stub_variants_typecheck_with_mypy(tmp_path: pathlib.Path):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+STUB_MODULES = ("", "data", "distribution", "exact_cache", "exact_sp3", "ntrip")
+KINDS = {
+    inspect.Parameter.VAR_POSITIONAL: "*",
+    inspect.Parameter.KEYWORD_ONLY: "keyword",
+    inspect.Parameter.VAR_KEYWORD: "**",
+}
+
+
+def _stub_functions(body, owner):
+    """Every function of a stub with its runtime object and owning class."""
+    for node in body:
+        value = getattr(owner, node.name, None) if hasattr(node, "name") else None
+        if isinstance(node, ast.ClassDef) and value is not None:
+            yield from _stub_functions(node.body, value)
+        elif isinstance(node, ast.FunctionDef):
+            marks = {ast.unparse(mark).split(".")[-1] for mark in node.decorator_list}
+            if marks & {"overload", "property", "setter"}:
+                continue
+            bound = inspect.isclass(owner) and "staticmethod" not in marks
+            if node.name == "__init__":
+                yield node, owner, owner, bound
+            elif not node.name.startswith("__"):
+                yield node, value, owner, bound
+
+
+def _stub_parameters(node, bound):
+    args = node.args
+    positional = [*args.posonlyargs, *args.args]
+    blank = [None] * (len(positional) - len(args.defaults))
+    rows = [
+        (arg.arg, "", default)
+        for arg, default in zip(positional, [*blank, *args.defaults])
+    ][bound:]
+    if args.vararg:
+        rows.append((args.vararg.arg, "*", None))
+    rows += [
+        (arg.arg, "keyword", default)
+        for arg, default in zip(args.kwonlyargs, args.kw_defaults)
+    ]
+    if args.kwarg:
+        rows.append((args.kwarg.arg, "**", None))
+    return rows
+
+
+@needs_class_signatures
+@pytest.mark.parametrize("name", STUB_MODULES)
+def test_stub_parameters_and_defaults_match_the_runtime(name):
+    module = importlib.import_module(f"sidereon.{name}" if name else "sidereon")
+    path = STUB.with_name(f"{name or '__init__'}.pyi")
+    wrong = []
+    for node, function, owner, bound in _stub_functions(
+        ast.parse(path.read_text(encoding="utf-8")).body, module
+    ):
+        where = f"{path.name}:{node.lineno} {node.name}"
+        if function is None:
+            wrong.append(f"{where} does not exist")
+            continue
+        try:
+            signature = inspect.signature(function)
+        except (TypeError, ValueError):
+            continue
+        runtime = {
+            key: (KINDS.get(value.kind, ""), value.default)
+            for key, value in signature.parameters.items()
+            if key not in ("self", "cls")
+        }
+        stub = _stub_parameters(node, bound)
+        if "**" in {kind for kind, _ in runtime.values()}:
+            # The stub names options that the function passes on.
+            stub = [row for row in stub if row[0] in runtime]
+        if [row[:2] for row in stub] != [(key, runtime[key][0]) for key in runtime]:
+            wrong.append(f"{where}: {[row[0] for row in stub]} != {list(runtime)}")
+            continue
+        for parameter, _, default in stub:
+            actual = runtime[parameter][1]
+            if (default is None) != (actual is inspect.Parameter.empty):
+                wrong.append(f"{where}: {parameter} has a default on one side only")
+            elif default is None or ast.unparse(default) == "...":
+                continue
+            elif actual is ... and node.name == "__init__":
+                # The signature cannot show the value, the default object can.
+                stated = eval(ast.unparse(default), vars(module))
+                if getattr(owner(), parameter) != stated:
+                    wrong.append(f"{where}: {parameter} is not {stated!r}")
+            elif actual is ... or ast.literal_eval(default) != actual:
+                wrong.append(f"{where}: {parameter} = {ast.unparse(default)}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_enum_declarations_match_runtime_classes():

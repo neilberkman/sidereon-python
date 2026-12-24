@@ -537,6 +537,8 @@ def test_a_polled_flight_never_waits(tmp_path):
     wait_s = waiting.poll()
     assert isinstance(wait_s, float) and 0.0 < wait_s <= 5.0
     once = public_exact_cache.SingleFlightOptions(wait_timeout_s=0)
+    with pytest.raises(ValueError, match="wait_timeout_s must be finite and not neg"):
+        public_exact_cache.SingleFlightOptions(wait_timeout_s=-1)
     with pytest.raises(public_exact_cache.CacheSingleFlightTimeout):
         public_exact_cache.ExactCacheFlight(*entry, once).poll()
     published = owner.publish(b"product", b"archive", b"provenance")

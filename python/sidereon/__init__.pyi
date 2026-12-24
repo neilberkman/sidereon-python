@@ -2113,11 +2113,11 @@ class Ionex:
         header: IonexHeader | None = ...,
     ) -> Ionex: ...
     @staticmethod
-    def parse(source: bytes | bytearray) -> Ionex: ...
+    def parse(bytes: bytes | bytearray) -> Ionex: ...
     @staticmethod
     def parse_str(text: str) -> Ionex: ...
     @staticmethod
-    def parse_with_warnings(source: bytes | bytearray) -> IonexParseResult: ...
+    def parse_with_warnings(bytes: bytes | bytearray) -> IonexParseResult: ...
     @staticmethod
     def parse_str_with_warnings(text: str) -> IonexParseResult: ...
     @property
@@ -10239,7 +10239,7 @@ def propagate_state(
     mu_km3_s2: float | None = ...,
     drag: DragParameters | None = ...,
     space_weather_table: SpaceWeatherTable | None = ...,
-    additional_forces: Sequence[_ForceModelObject] = (),
+    additional_forces: Sequence[_ForceModelObject] = ...,
 ) -> Ephemeris: ...
 def solve_spp(
     sp3: Sp3,
@@ -10646,7 +10646,11 @@ class PppAutoInitOptions:
     The surface values belong to ``spp_troposphere``. When it is left out, a value
     other than the default raises ``ValueError``. ``initial_guess_clock_m`` raises
     it without ``initial_guess_position_m``. With that position no pseudorange
-    solve runs, and ``spp_initial_guess`` and ``spp_troposphere=True`` raise it."""
+    solve runs, and ``spp_initial_guess`` and ``spp_troposphere=True`` raise it.
+
+    ``spp_troposphere`` is ``None`` by default: the start corrects the troposphere
+    where the PPP solve does. A stated value beside ``follow_ppp_troposphere=True``
+    raises ``ValueError``."""
 
     def __init__(
         self,
@@ -10656,7 +10660,7 @@ class PppAutoInitOptions:
         temperature_k: float = ...,
         relative_humidity: float = ...,
         initial_guess_position_m: Sequence[float] | None = ...,
-        initial_guess_clock_m: float = ...,
+        initial_guess_clock_m: float | None = ...,
         *,
         follow_ppp_troposphere: bool | None = ...,
         spp_coarse_search_seeds: int | None = ...,
@@ -10665,7 +10669,7 @@ class PppAutoInitOptions:
     @property
     def spp_initial_guess(self) -> list[float]: ...
     @property
-    def spp_troposphere(self) -> bool: ...
+    def spp_troposphere(self) -> bool | None: ...
     @property
     def follow_ppp_troposphere(self) -> bool: ...
     @property
@@ -11759,7 +11763,7 @@ class TdmMetadata:
     @mode.setter
     def mode(self, val: str | None) -> None: ...
     def set_mode_with_policy(
-        self, val: str | None, policy: TdmWritePolicy
+        self, mode: str | None, policy: TdmWritePolicy
     ) -> list[TdmDeparture]: ...
     @property
     def paths(self) -> list[TdmPath]: ...
@@ -11768,21 +11772,21 @@ class TdmMetadata:
     @timetag_ref.setter
     def timetag_ref(self, val: str | None) -> None: ...
     def set_timetag_ref_with_policy(
-        self, val: str | None, policy: TdmWritePolicy
+        self, timetag_ref: str | None, policy: TdmWritePolicy
     ) -> list[TdmDeparture]: ...
     @property
     def time_system(self) -> str | None: ...
     @time_system.setter
     def time_system(self, val: str | None) -> None: ...
     def set_time_system_with_policy(
-        self, val: str | None, policy: TdmWritePolicy
+        self, time_system: str | None, policy: TdmWritePolicy
     ) -> list[TdmDeparture]: ...
     @property
     def range_units(self) -> TdmUnit: ...
     @range_units.setter
     def range_units(self, val: TdmUnit) -> None: ...
     def set_range_units_with_policy(
-        self, val: TdmUnit, policy: TdmWritePolicy
+        self, range_units: TdmUnit, policy: TdmWritePolicy
     ) -> list[TdmDeparture]: ...
     def get_last(self, key: str) -> str | None: ...
     def set_field(self, key: str, value: str) -> None: ...
@@ -13338,7 +13342,13 @@ def broadcast_comparison_window(
 class PppCorrectionObservation:
     """One satellite frequency row for the PPP correction precompute."""
 
-    def __init__(self, sat: str, freq1_hz: float, freq2_hz: float) -> None: ...
+    def __init__(
+        self,
+        sat: str,
+        freq1_hz: float,
+        freq2_hz: float,
+        glonass_channel: int | None = None,
+    ) -> None: ...
 
 class PppCorrectionEpoch:
     """One receiver epoch and its visible-satellite frequency rows."""
@@ -20767,6 +20777,8 @@ class PppCodeBiasOptions:
         used_observables_per_sat: Sequence[tuple[str, str, str]] | None = ...,
         clock_reference: Sequence[tuple[GnssSystem, str, str]] | None = ...,
     ) -> None: ...
+    @property
+    def default_system_count(self) -> int: ...
 
 def solve_spp_robust_fde(
     sp3: Sp3,
@@ -21734,6 +21746,9 @@ class SsrCorrectionStore:
     def __init__(self, reference_point: OrbitReferencePoint = ...) -> None: ...
     def ingest_ssr(
         self, message: SsrMessage, week: int, tow_s: float, time_scale: TimeScale = ...
+    ) -> None: ...
+    def ingest(
+        self, message: RtcmMessage, week: int, tow_s: float, time_scale: TimeScale = ...
     ) -> None: ...
     def ingest_has_mt1(
         self, message: HasMt1Message, reception_gst: GnssWeekTow
@@ -25082,13 +25097,16 @@ class EcksteinHechlerTerms:
     PUBLISHED: EcksteinHechlerTerms
 
 class EcksteinHechlerPropagator:
+    """Analytic propagation by Eckstein and Hechler. ``terms`` is
+    ``EcksteinHechlerTerms.PUBLISHED`` by default."""
+
     def __init__(
         self,
         initial: CartesianState,
         gravity: ZonalHarmonics,
         options: MeanConversionOptions,
         *,
-        terms: EcksteinHechlerTerms = EcksteinHechlerTerms.OREKIT,
+        terms: EcksteinHechlerTerms = ...,
     ) -> None: ...
     @staticmethod
     def from_mean_elements(
@@ -25096,7 +25114,7 @@ class EcksteinHechlerPropagator:
         mean: CircularElements,
         gravity: ZonalHarmonics,
         *,
-        terms: EcksteinHechlerTerms = EcksteinHechlerTerms.OREKIT,
+        terms: EcksteinHechlerTerms = ...,
     ) -> EcksteinHechlerPropagator: ...
     @property
     def terms(self) -> EcksteinHechlerTerms: ...
@@ -26328,7 +26346,7 @@ class SisreWeightSelection:
 class Sp3FrameReconciliationOptions:
     def __init__(
         self,
-        asserted_equivalent_label_sets: Sequence[Sequence[str]] = (),
+        asserted_equivalent_label_sets: Sequence[Sequence[str]] = ...,
         helmert: bool | None = None,
     ) -> None: ...
     @property
@@ -26553,14 +26571,14 @@ class StatePropagator:
         epoch_tdb_seconds: float,
         context: PropagationContext | None = None,
         *,
-        additional_forces: Sequence[_ForceModelObject] = (),
+        additional_forces: Sequence[_ForceModelObject] = ...,
     ) -> PropagationResult: ...
     def ephemeris_with_context(
         self,
         epochs_tdb_seconds: Sequence[float],
         context: PropagationContext,
         *,
-        additional_forces: Sequence[_ForceModelObject] = (),
+        additional_forces: Sequence[_ForceModelObject] = ...,
     ) -> list[CartesianState]: ...
     def state_transition_matrix_to_with_context(
         self, epoch_tdb_seconds: float, context: PropagationContext
@@ -26661,8 +26679,8 @@ class OrbitParameterFitOptions:
         force_model: ForceModelKind | None = None,
         drag: DragParameters | None = None,
         space_weather: SpaceWeatherTable | None = None,
-        additional_forces: Sequence[_ForceModelObject] = (),
-        estimated_parameters: Sequence[str] = (),
+        additional_forces: Sequence[_ForceModelObject] = ...,
+        estimated_parameters: Sequence[str] = ...,
         integrator: Integrator | None = None,
         integrator_options: IntegratorOptions | None = None,
         propagation_context: PropagationContext | None = None,
@@ -29337,14 +29355,14 @@ class EclipseEventJd:
 def moon_phase_deg_jd(
     at: JulianDate,
     *,
-    scale: AlmanacTimeScale = AlmanacTimeScale.TT,
+    scale: AlmanacTimeScale = ...,
     spk: Spk | None = None,
 ) -> float: ...
 def seasons_jd(
     start: JulianDate,
     end: JulianDate,
     *,
-    scale: AlmanacTimeScale = AlmanacTimeScale.TT,
+    scale: AlmanacTimeScale = ...,
     step_seconds: float = 86_400.0,
     time_tolerance_seconds: float = 60.0,
     spk: Spk | None = None,
@@ -29353,7 +29371,7 @@ def moon_phases_jd(
     start: JulianDate,
     end: JulianDate,
     *,
-    scale: AlmanacTimeScale = AlmanacTimeScale.TT,
+    scale: AlmanacTimeScale = ...,
     step_seconds: float = 86_400.0,
     time_tolerance_seconds: float = 60.0,
     spk: Spk | None = None,
@@ -29362,7 +29380,7 @@ def lunar_solar_eclipses_jd(
     start: JulianDate,
     end: JulianDate,
     *,
-    scale: AlmanacTimeScale = AlmanacTimeScale.TT,
+    scale: AlmanacTimeScale = ...,
     step_seconds: float = 86_400.0,
     time_tolerance_seconds: float = 60.0,
     spk: Spk | None = None,
@@ -29671,8 +29689,8 @@ class GeoidGridSpec:
         n_lat: int,
         n_lon: int,
         *,
-        registration: GridRegistration = GridRegistration.NODE_CENTERED,
-        row_order: GridRowOrder = GridRowOrder.SOUTH_TO_NORTH,
+        registration: GridRegistration = ...,
+        row_order: GridRowOrder = ...,
         unit: GeoidLengthUnit = ...,
         reference: GeoidReference | None = None,
     ) -> None: ...
@@ -30349,13 +30367,13 @@ class IgsErpFile:
     ) -> ErpValue: ...
     def to_iers2010_eop_samples(
         self,
-        tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED,
+        tide_policy: ErpZonalTidePolicy = ...,
         *,
         missing_celestial_pole: MissingFieldPolicy = ...,
     ) -> list[Iers2010EopSample]: ...
     def to_iers2010_provider(
         self,
-        tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED,
+        tide_policy: ErpZonalTidePolicy = ...,
         *,
         missing_celestial_pole: MissingFieldPolicy = ...,
     ) -> Iers2010EarthOrientationProvider: ...
@@ -30904,7 +30922,7 @@ class DopplerVelocityOptions:
     def __init__(
         self,
         *,
-        earth_rotation: DopplerEarthRotation = DopplerEarthRotation.RTKLIB_RESDOP,
+        earth_rotation: DopplerEarthRotation = DopplerEarthRotation.RANGE_DERIVATIVE,
     ) -> None: ...
     @property
     def earth_rotation(self) -> DopplerEarthRotation: ...
