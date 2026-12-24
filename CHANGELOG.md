@@ -20,6 +20,13 @@ All notable changes to the Sidereon Python interface are documented here.
   compression than the catalog has for the product at its source. It now returns
   `False` for it. The compression of a local file or of bytes in memory is not in
   the catalog and is not compared.
+- `data.verify_merge_report` compared the original address of a contributor with the
+  catalog for `wum_nrt` only. It now does so for every center: a report that states
+  another address, or none, for a product from the center's archive or from NASA CDDIS
+  is refused, and so is one that states an address for a local file or for bytes in
+  memory. The final address after a redirect is not compared. The address from
+  which 0.31.2 and 0.32.0 fetched the products of `cod`, on `http://ftp.aiub.unibe.ch`,
+  is still accepted: their reports have it, and later ones that used their cache.
 - A download from an FTP archive, as for `wum_nrt`, raised an error of `ftplib` or an
   `EOFError` when the server refused the connection in its greeting, closed it or sent
   a malformed greeting. It now raises `TransportFailure` as for the later replies, and

@@ -3177,20 +3177,44 @@ def _on_catalog_ftp_host(url: str) -> bool:
     )
 
 
-def _validate_contributor_addresses(
+def _validate_contributor_location(
     artifact: "ArtifactIdentity", facts: "AcquisitionFacts"
 ) -> None:
-    """Check the addresses a contributor states against its center's archive.
+    """Check the addresses and the compression a contributor states.
 
-    An FTP transfer is not redirected, so a center with an FTP archive states
-    the catalog address of the exact product and no other. A failed attempt may
-    be at an earlier candidate, so its address is that of any product of the
-    center. FTP addresses belong to no other center.
+    The original address is that of the exact product in the catalog, at the
+    source the contributor names; a local file or bytes in memory have none.
+    The catalog states the archive compression of the network sources, that of
+    a local file or of bytes in memory was read from the bytes.
+
+    A redirect may lead to any address, except from an FTP archive, which knows
+    none. A failed attempt at an FTP archive may be at an earlier candidate, so
+    its address is that of any product of the center. FTP addresses belong to
+    no other center.
     """
     from sidereon import distribution
 
     requested = artifact.requested_identity
     center = requested.analysis_center
+    archive_url, _, compression = distribution._distribution_location(
+        requested, artifact.distribution_source
+    )
+    addresses = {archive_url}
+    if (
+        center == "cod"
+        and artifact.distribution_source is distribution.DistributionSource.DIRECT
+    ):
+        # Where 0.31.2 and 0.32.0 fetched the daily products of CODE. A cache
+        # they filled hands the address on to the reports of later versions.
+        addresses.add(
+            archive_url.replace(
+                "https://www.aiub.unibe.ch/download/", "http://ftp.aiub.unibe.ch/"
+            )
+        )
+    if facts.original_url not in addresses:
+        raise ValueError("original URL is not the catalog address of the product")
+    if archive_url is not None and artifact.compression != compression:
+        raise ValueError("archive compression is not that of the catalog")
     attempted = [
         (attempt.source, attempt.url)
         for attempt in facts.attempts
@@ -3198,18 +3222,12 @@ def _validate_contributor_addresses(
     ]
     if not _ftp_center(center):
         for description, url in (
-            ("original URL", facts.original_url),
             ("final URL", facts.final_url),
             *(("source failure URL", url) for _, url in attempted),
         ):
             if url is not None and _is_ftp_url(url):
                 raise ValueError(f"{description} is not of the center's archive")
         return
-    archive_url, _, _ = distribution._distribution_location(
-        requested, artifact.distribution_source
-    )
-    if facts.original_url != archive_url:
-        raise ValueError("original URL is not the catalog address of the product")
     if facts.final_url not in (None, archive_url):
         raise ValueError("final URL is not the catalog address of the product")
     for source, url in attempted:
@@ -3219,29 +3237,6 @@ def _validate_contributor_addresses(
             or not _is_catalog_sp3_address(center, filename, url)
         ):
             raise ValueError("source failure URL is not a catalog address of a product")
-
-
-def _validate_contributor_compression(artifact: "ArtifactIdentity") -> None:
-    """Check the archive compression a contributor states against the catalog.
-
-    The catalog states it for the network sources. That of a local file or of
-    bytes in memory was read from the bytes.
-    """
-    from sidereon import distribution
-
-    if artifact.distribution_source not in (
-        distribution.DistributionSource.DIRECT,
-        distribution.DistributionSource.NASA_CDDIS,
-    ):
-        return
-    try:
-        _, _, compression = distribution._distribution_location(
-            artifact.requested_identity, artifact.distribution_source
-        )
-    except distribution.UnsupportedDistribution:
-        return
-    if artifact.compression != compression:
-        raise ValueError("archive compression is not that of the catalog")
 
 
 def _is_catalog_sp3_address(center: str, filename: str, url: str) -> bool:
@@ -6629,8 +6624,7 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
             distribution._validate_requested_identity(artifact.requested_identity)
             if not _contributor_matches_catalog(contributor, artifact):
                 raise ValueError("contributor fields disagree with artifact identity")
-            _validate_contributor_addresses(artifact, facts)
-            _validate_contributor_compression(artifact)
+            _validate_contributor_location(artifact, facts)
             artifacts.append(artifact)
             contributor_centers.append(artifact.requested_identity.analysis_center)
         if not artifacts or len(set(contributor_centers)) != len(contributor_centers):

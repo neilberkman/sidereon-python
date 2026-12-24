@@ -2157,6 +2157,45 @@ def test_unclassifiable_failures_are_recorded_as_unclassified_with_their_text():
     assert "detail" not in data.AbsentCenter("esa", None, "no_candidate").to_dict()
 
 
+def test_a_report_may_have_the_former_address_of_code():
+    with open(os.path.join(FIXTURES, "sp3-merge-report-v3.json")) as handle:
+        record = json.load(handle)
+    contributor = record["contributors"][0]
+    product = data.mgex_sp3("cod", dt.date.fromisoformat(contributor["date"]))
+    identity = distribution.identity(product).to_dict()
+    record["requested_centers"] = ["cod"]
+    record["absent"] = []
+    contributor.update(center="cod", filename=product.canonical_filename())
+    contributor["artifact_identity"].update(
+        requested_identity=identity,
+        resolved_identity=dict(identity, format_version="d"),
+        official_filename=product.canonical_filename(),
+    )
+    contributor["acquisition_facts"]["attempts"] = []
+    name = product.canonical_filename()
+    former = f"http://ftp.aiub.unibe.ch/CODE_MGEX/CODE/2026/{name}.gz"
+
+    def accepted(schema, url, source="direct"):
+        contributor["acquisition_facts"]["original_url"] = url
+        contributor["artifact_identity"]["distribution_source"] = source
+        artifact = data.ArtifactIdentity.from_dict(contributor["artifact_identity"])
+        options = data._merge_options_from_policy(record["merge_policy"])
+        identity = data.sp3_merge_input_identity([artifact], options)
+        record["stable_input_identity"] = identity.stable_id
+        stored = _as_schema(record, schema)
+        if schema == 1:  # It spelled an epoch without a spread as 0.0.
+            for epoch in stored["merge_report"]["agreement"]["epochs"]:
+                epoch.update(position_rms_m=0.0, position_max_m=0.0)
+        return data.verify_merge_report(stored)
+
+    for schema in (1, 2, 3):
+        assert accepted(schema, product.archive_url())
+        assert accepted(schema, former)
+        assert not accepted(schema, former, source="nasa_cddis")
+        assert not accepted(schema, former.replace("2026/", "2025/"))
+        assert not accepted(schema, former.replace("http://", "https://"))
+
+
 def test_merge_report_schema_3_fixture_from_the_elixir_interface():
     """The schema 3 record the Elixir interface writes verifies here, and a
     tampered copy does not."""
