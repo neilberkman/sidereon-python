@@ -131,7 +131,8 @@ fn plan_error(error: CommonIssueError) -> PyErr {
 /// Step kind, issue date and time, and the centers of the step.
 type Step = (&'static str, Option<(Date, String)>, Vec<&'static str>);
 
-/// Search for the newest issue that enough ultra-rapid centers have.
+/// Search for the newest issue that enough centers have. Every center whose
+/// catalog entry lists issues takes part: the ultra-rapid ones and `wum_nrt`.
 #[pyclass(name = "_CommonIssuePlan")]
 struct PyCommonIssuePlan(CommonIssuePlan);
 

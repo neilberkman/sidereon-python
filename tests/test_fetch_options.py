@@ -20,10 +20,11 @@ import sidereon.data as data
 import sidereon.distribution as distribution
 import sidereon.exact_cache as exact_cache
 from _helpers import CORE_FIXTURES
+from test_ftp_transport import _FakeFtp
 
 DIRECT = distribution.DistributionSource.DIRECT
 CDDIS = distribution.DistributionSource.NASA_CDDIS
-AGENCY = {"cod": "AIUB", "esa": "ESOC", "gfz": "GFZ", "igs": "IGS"}
+AGENCY = {"cod": "AIUB", "esa": "ESOC", "gfz": "GFZ", "igs": "IGS", "wum": "WHU"}
 SECONDS = {"M": 60, "H": 3600, "D": 86_400}
 
 
@@ -848,6 +849,22 @@ def test_a_late_center_selects_the_newest_common_issue(tmp_path):
     assert (late.center, late.reason) == ("gfz_ult", "product_not_published")
     assert "1200" in late.filename
     assert data.verify_merge_report(json.loads(json.dumps(report.to_dict())))
+
+
+def test_the_near_real_time_center_takes_part_in_a_common_issue(tmp_path, monkeypatch):
+    # Its issues are hourly, and its archive is an FTP server.
+    archive = _issues(
+        wum_nrt=[(DAY, "1300"), (DAY, "1200")], igs_ult=[(DAY, "1200"), (DAY, "0600")]
+    )
+    host = "ftp://igs.gnsswhu.cn"
+    tree = {url.removeprefix(host): body for url, body in archive.answers.items()}
+    monkeypatch.setattr(_FakeFtp, "tree", tree)
+    monkeypatch.setattr(distribution, "_ftp_connect", _FakeFtp)
+    centers = ["wum_nrt", "igs_ult"]
+    _, report = _merge(archive, tmp_path / "a", NOON, centers)
+    assert [issue for _, _, issue in _served(report)] == ["1300", "1200"]
+    _, report = _merge(archive, tmp_path / "b", NOON, centers, common_issue="all")
+    assert _served(report) == [(center, DAY, "1200") for center in centers]
 
 
 def test_a_center_without_separate_issues_is_fetched_as_usual(tmp_path):

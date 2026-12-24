@@ -2,6 +2,15 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- The documentation of `common_issue`, `NoCommonIssue`, `ops_ultra_sp3` and
+  `sp3_content_start_convention` named only ultra-rapid centers. Every center whose
+  catalog entry lists issues takes part, the near-real-time center `wum_nrt` with
+  its hourly issues included. Which centers are asked is unchanged.
+
 ## [4.8.0] - 2026-12-24
 
 ### Added
