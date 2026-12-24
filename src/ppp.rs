@@ -46,6 +46,7 @@ use crate::marshal::{
 };
 use crate::ppp_corrections::{PyPppCorrections, PyPppCorrectionsOptions};
 use crate::sbas_ssr::{PySsrCorrectionSize, PySsrSolution};
+use crate::spp::stated_surface_met;
 use sidereon_core::GnssSatelliteId;
 
 fn parse_sat(token: &str) -> PyResult<GnssSatelliteId> {
@@ -1166,45 +1167,49 @@ pub struct PyPppTroposphereOptions {
     pub(crate) inner: TroposphereOptions,
 }
 
+impl PyPppTroposphereOptions {
+    /// The surface weather, unless none is stated.
+    fn stated_met(&self) -> Option<Met> {
+        (self.inner.met != Met::UNSTATED).then_some(self.inner.met)
+    }
+}
+
 #[pymethods]
 impl PyPppTroposphereOptions {
     /// Create PPP troposphere controls.
     ///
     /// The model is off when `enabled` is left out or `False`; the estimates then
-    /// raise `ValueError`. The surface values and `vmf1_samples` raise it when
-    /// `enabled` is left out and they are not the default; with `enabled=False`
-    /// stated they are accepted and not used.
+    /// raise `ValueError`. The surface values, which are stated together, and
+    /// `vmf1_samples` raise it when `enabled` is left out; with `enabled=False`
+    /// stated they are accepted and not used. Without them the standard atmosphere
+    /// at the height of the receiver applies, and their attributes are `None`.
     #[new]
     #[pyo3(signature = (
         enabled=None,
         estimate_ztd=false,
         estimate_tropo_gradients=false,
-        pressure_hpa=SurfaceMet::default().pressure_hpa,
-        temperature_k=SurfaceMet::default().temperature_k,
-        relative_humidity=SurfaceMet::default().relative_humidity,
+        pressure_hpa=None,
+        temperature_k=None,
+        relative_humidity=None,
         vmf1_samples=None,
-    ), text_signature = "(enabled=False, estimate_ztd=False, estimate_tropo_gradients=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, vmf1_samples=None)")]
+    ), text_signature = "(enabled=False, estimate_ztd=False, estimate_tropo_gradients=False, pressure_hpa=None, temperature_k=None, relative_humidity=None, vmf1_samples=None)")]
     fn new(
         enabled: Option<bool>,
         estimate_ztd: bool,
         estimate_tropo_gradients: bool,
-        pressure_hpa: f64,
-        temperature_k: f64,
-        relative_humidity: f64,
+        pressure_hpa: Option<f64>,
+        temperature_k: Option<f64>,
+        relative_humidity: Option<f64>,
         vmf1_samples: Option<Vec<(f64, f64, f64)>>,
     ) -> PyResult<Self> {
+        let met = stated_surface_met(pressure_hpa, temperature_k, relative_humidity)?;
         if enabled.is_none() {
-            let met = SurfaceMet::default();
+            let weather = met.is_some_and(|met| met != SurfaceMet::UNSTATED);
             check_switch_stated(
                 "enabled",
                 "",
                 &[
-                    ("pressure_hpa", pressure_hpa != met.pressure_hpa),
-                    ("temperature_k", temperature_k != met.temperature_k),
-                    (
-                        "relative_humidity",
-                        relative_humidity != met.relative_humidity,
-                    ),
+                    ("pressure_hpa", weather),
                     (
                         "vmf1_samples",
                         vmf1_samples.as_ref().is_some_and(|rows| !rows.is_empty()),
@@ -1242,8 +1247,13 @@ impl PyPppTroposphereOptions {
                     }
                     None => TropoMapping::Niell,
                 };
-                let met = Met::new(pressure_hpa, temperature_k, relative_humidity)
-                    .map_err(|err| PyValueError::new_err(err.to_string()))?;
+                let met = match met.filter(|met| *met != SurfaceMet::UNSTATED) {
+                    Some(met) => {
+                        Met::new(met.pressure_hpa, met.temperature_k, met.relative_humidity)
+                            .map_err(|err| PyValueError::new_err(err.to_string()))?
+                    }
+                    None => TroposphereOptions::disabled().met,
+                };
                 TroposphereOptions::new(met)
                     .with_enabled(true)
                     .with_estimate_ztd(estimate_ztd)
@@ -1272,18 +1282,18 @@ impl PyPppTroposphereOptions {
     }
 
     #[getter]
-    fn pressure_hpa(&self) -> f64 {
-        self.inner.met.pressure_hpa
+    fn pressure_hpa(&self) -> Option<f64> {
+        self.stated_met().map(|met| met.pressure_hpa)
     }
 
     #[getter]
-    fn temperature_k(&self) -> f64 {
-        self.inner.met.temperature_k
+    fn temperature_k(&self) -> Option<f64> {
+        self.stated_met().map(|met| met.temperature_k)
     }
 
     #[getter]
-    fn relative_humidity(&self) -> f64 {
-        self.inner.met.relative_humidity
+    fn relative_humidity(&self) -> Option<f64> {
+        self.stated_met().map(|met| met.relative_humidity)
     }
 
     /// The tropospheric mapping function in effect: `"niell"` or `"vmf1"`.
@@ -2004,6 +2014,13 @@ pub struct PyPppFloatConfig {
 #[pymethods]
 impl PyPppFloatConfig {
     /// Create a PPP float solve configuration.
+    ///
+    /// `estimate_residual_ionosphere` estimates one residual ionospheric delay for each
+    /// arc. The observations do not separate a common shift of these states from the
+    /// receiver clocks and the ambiguities, so the solve sets their sum to zero over the
+    /// arcs connected by common epochs. The clocks then hold the mean of the delays. An
+    /// arc whose satellites move too little to determine the position raises
+    /// `SolveError`.
     #[new]
     #[pyo3(signature = (
         weights=None,
@@ -2182,6 +2199,10 @@ pub struct PyPppFixedConfig {
 #[pymethods]
 impl PyPppFixedConfig {
     /// Create a PPP fixed solve configuration.
+    ///
+    /// The fixed solves refuse `estimate_residual_ionosphere=True` with `SolveError`, and
+    /// so they do a float solution that estimated these states: the ambiguities are then
+    /// not integers.
     #[new]
     #[pyo3(signature = (
         ambiguity,
@@ -2468,6 +2489,8 @@ impl PyPppFloatSolution {
         self.inner.ztd_residual_m
     }
 
+    /// Residual ionospheric delays in metres, keyed by ambiguity id. Those of the arcs
+    /// connected by common epochs sum to zero. Empty unless they are estimated.
     #[getter]
     fn residual_ionosphere_m(&self) -> BTreeMap<String, f64> {
         self.inner.residual_ionosphere_m.clone()
@@ -2723,6 +2746,7 @@ impl PyPppFixedSolution {
         self.inner.ztd_residual_m
     }
 
+    /// Always empty: a fixed solve does not estimate residual ionosphere states.
     #[getter]
     fn residual_ionosphere_m(&self) -> BTreeMap<String, f64> {
         self.inner.residual_ionosphere_m.clone()
@@ -3203,9 +3227,10 @@ impl PyPppVelocitySolution {
 impl PyPppAutoInitOptions {
     /// Create PPP auto-init controls.
     ///
-    /// The surface values belong to `spp_troposphere`. When it is left out, a
-    /// value other than the default raises `ValueError`; with
-    /// `spp_troposphere=False` stated they are kept and not used.
+    /// The three surface values are stated together and belong to `spp_troposphere`.
+    /// When it is left out, they raise `ValueError`; with `spp_troposphere=False`
+    /// stated they are kept and not used. Without them the standard atmosphere at
+    /// the height of the receiver applies.
     /// `initial_guess_clock_m` raises it without `initial_guess_position_m`. With
     /// that position no pseudorange solve runs, and a value other than the default
     /// raises it for every option of that solve.
@@ -3222,23 +3247,23 @@ impl PyPppAutoInitOptions {
     #[pyo3(signature = (
         spp_initial_guess=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_initial_guess,
         spp_troposphere=None,
-        pressure_hpa=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.pressure_hpa,
-        temperature_k=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,
-        relative_humidity=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity,
+        pressure_hpa=None,
+        temperature_k=None,
+        relative_humidity=None,
         initial_guess_position_m=None,
         initial_guess_clock_m=None,
         *,
         follow_ppp_troposphere=None,
         spp_coarse_search_seeds=None,
         spp_validation=None,
-    ), text_signature = "(spp_initial_guess=..., spp_troposphere=None, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=None, *, follow_ppp_troposphere=None, spp_coarse_search_seeds=None, spp_validation=None)")]
+    ), text_signature = "(spp_initial_guess=..., spp_troposphere=None, pressure_hpa=None, temperature_k=None, relative_humidity=None, initial_guess_position_m=None, initial_guess_clock_m=None, *, follow_ppp_troposphere=None, spp_coarse_search_seeds=None, spp_validation=None)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         spp_initial_guess: [f64; 4],
         spp_troposphere: Option<bool>,
-        pressure_hpa: f64,
-        temperature_k: f64,
-        relative_humidity: f64,
+        pressure_hpa: Option<f64>,
+        temperature_k: Option<f64>,
+        relative_humidity: Option<f64>,
         initial_guess_position_m: Option<[f64; 3]>,
         initial_guess_clock_m: Option<f64>,
         follow_ppp_troposphere: Option<bool>,
@@ -3254,20 +3279,10 @@ impl PyPppAutoInitOptions {
         let initial_guess_clock_m = initial_guess_clock_m.unwrap_or(0.0);
         let spp_policy = crate::spp::solve_policy(spp_coarse_search_seeds, spp_validation)?;
         let mut inner = PppAutoInitOptions::default();
+        let met = stated_surface_met(pressure_hpa, temperature_k, relative_humidity)?;
         if spp_troposphere.is_none() && !inner.spp_troposphere {
-            let met = inner.spp_met;
-            check_switch_stated(
-                "spp_troposphere",
-                "",
-                &[
-                    ("pressure_hpa", pressure_hpa != met.pressure_hpa),
-                    ("temperature_k", temperature_k != met.temperature_k),
-                    (
-                        "relative_humidity",
-                        relative_humidity != met.relative_humidity,
-                    ),
-                ],
-            )?;
+            let weather = met.is_some_and(|met| met != SurfaceMet::UNSTATED);
+            check_switch_stated("spp_troposphere", "", &[("pressure_hpa", weather)])?;
         }
         if initial_guess_position_m.is_none() && initial_guess_clock_m != 0.0 {
             return Err(PyValueError::new_err(
@@ -3315,11 +3330,9 @@ impl PyPppAutoInitOptions {
             inner.follow_ppp_troposphere = follow;
         }
         inner.spp_policy = spp_policy;
-        inner.spp_met = SurfaceMet {
-            pressure_hpa,
-            temperature_k,
-            relative_humidity,
-        };
+        if let Some(met) = met {
+            inner.spp_met = met;
+        }
         Ok(Self { inner })
     }
 

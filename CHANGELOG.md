@@ -131,7 +131,15 @@ All notable changes to the Sidereon Python interface are documented here.
     delay by the sine of the elevation. At 5 degrees the delay is 24.25 m, was
     27.84 m, and single-point positions move up by 0.2 to 0.5 m. Without stated
     weather the standard atmosphere at the receiver height applies, not that at sea
-    level. Stated weather takes effect.
+    level. Stated weather takes effect: the values 1013.25 hPa, 288.15 K and 0.5
+    give the results of 4.7.0 with that model.
+  - `pressure_hpa`, `temperature_k` and `relative_humidity` of `SppSurfaceMet`,
+    `PppTroposphereOptions` and `PppAutoInitOptions` are `None`, not stated, were
+    1013.25, 288.15 and 0.5. The precise point solves take the standard atmosphere at
+    the receiver height then, too. The three are stated together: one or two of them
+    raise `ValueError`, where the others took those values. The attributes of
+    `SppSurfaceMet` and `PppTroposphereOptions` are `None` where nothing is stated.
+    The constants `SURFACE_MET_DEFAULT_...` keep the values at sea level.
   - Every receiver solve refuses a position whose distance from the center of the
     Earth is below 6,344,752 m or above 8,378,137 m, whose residual RMS is above
     10 km, or whose geometry lacks rank. `solve_spp` had these limits;
@@ -140,7 +148,8 @@ All notable changes to the Sidereon Python interface are documented here.
     every position. `validation=SolutionValidationOptions.none()` gives it.
   - `solve_with_placement_pseudoranges` with an `SbasCorrectedEphemeris` corrects
     the ionosphere with the grid of the GEO, where the store holds a usable one and
-    the config has no ionosphere coefficients. State
+    the config states neither the correction nor coefficients. The correction was off
+    without `SppCorrections(ionosphere=True)`. State
     `SppCorrections(ionosphere=False)` to leave it out.
   - The variance of an SBAS ionosphere grid is that of DO-229
     (`SbasIonoVarianceModel.DO229`), was `RTKLIB_AGE_SCALED`, which multiplies it by
@@ -163,8 +172,10 @@ All notable changes to the Sidereon Python interface are documented here.
     `cycle_slip="off"` gives the earlier solve. `None` is the default, and
     `RtkArcPreprocessing.cycle_slip` is `"off"` without a search, was `None`.
   - `solve_wide_lane_fixed_rinex_rtk_baseline` splits the arc of a satellite at a
-    slip; it dropped the satellite. The solve needs 10 epochs for a wide-lane
-    ambiguity, was 2, and leaves shorter parts out.
+    slip (`"split_arc"`); it dropped the satellite (`"drop_satellite"`). A wide-lane
+    ambiguity needs 10 epochs, was 2, and shorter parts are left out, where they
+    raised an error. The function has no argument for these values;
+    `solve_wide_lane_fixed_rtk_arc` takes them for an arc that is built already.
   - `RtkWideLaneOptions`: `skip_short_fragments` is `True`, was `False`.
   - `StaticSolveOptions` and `solve_static_reference_station_rinex`: `with_geodetic`
     is `True`, was `False`. The position is the same.
@@ -363,6 +374,16 @@ All notable changes to the Sidereon Python interface are documented here.
 - The Saastamoinen troposphere of the receiver, PPP and RTK solves holds from 5000 m
   below the ellipsoid to 84,852 m above it. Below -100 m and above 10,000 m the delay
   was zero, which put a receiver at the Dead Sea about 7 m off in height.
+- PPP float solves with `estimate_residual_ionosphere=True` give one receiver clock.
+  The observations do not separate a common shift of the clocks, the states and the
+  ambiguities, and the solve returned a shift that depended on the start, up to 8 km,
+  or failed. The states of the arcs connected by common epochs now sum to zero, and
+  the clocks hold their mean. The position is the same to 0.1 mm; the scaled
+  covariances count one more degree of freedom. An arc whose satellites move too
+  little to determine the position raises `SolveError`; rounding decided that before.
+- PPP fixed solves refuse `estimate_residual_ionosphere=True`, and a float solution
+  that estimated these states, with a `SolveError` that names it. The shift moved the
+  ambiguities, which are then not integers.
 - `SppSurfaceMet(0, 0, 0)` means that no weather is stated. It was refused.
 - An RTK arc and the filter updates go on through an epoch with fewer than three
   double differences. Whether such an epoch raised an error depended on rounding.

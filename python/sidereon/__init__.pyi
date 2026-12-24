@@ -3140,7 +3140,8 @@ class SignalPolicy:
     """Per-constellation pseudorange code-selection policy.
 
     ``None`` is the default policy for the RINEX version of the file it is used
-    with. An empty list selects no system."""
+    with. An empty list selects no system. The codes of a system are an order of
+    preference, so a system with an empty list of codes is left out."""
 
     def __init__(
         self,
@@ -6018,20 +6019,25 @@ class SppKlobucharCoeffs:
     def __repr__(self) -> str: ...
 
 class SppSurfaceMet:
-    """Surface meteorology for troposphere-corrected SPP."""
+    """Surface meteorology for troposphere-corrected SPP.
+
+    Without values, or with three zeros, no weather is stated: a solve takes the
+    standard atmosphere at the height of the receiver, and the attributes are
+    ``None``. Stated values hold at the receiver. One or two of the three raise
+    ``ValueError``."""
 
     def __init__(
         self,
-        pressure_hpa: float = ...,
-        temperature_k: float = ...,
-        relative_humidity: float = ...,
+        pressure_hpa: float | None = ...,
+        temperature_k: float | None = ...,
+        relative_humidity: float | None = ...,
     ) -> None: ...
     @property
-    def pressure_hpa(self) -> float: ...
+    def pressure_hpa(self) -> float | None: ...
     @property
-    def temperature_k(self) -> float: ...
+    def temperature_k(self) -> float | None: ...
     @property
-    def relative_humidity(self) -> float: ...
+    def relative_humidity(self) -> float | None: ...
     def __repr__(self) -> str: ...
 
 class SppRobustConfig:
@@ -8408,17 +8414,19 @@ class PppTroposphereOptions:
     """PPP troposphere controls.
 
     The model is off when ``enabled`` is left out or ``False``; the estimates then
-    raise ``ValueError``. The surface values and ``vmf1_samples`` raise it when
-    ``enabled`` is left out and they are not the default."""
+    raise ``ValueError``. The surface values, which are stated together, and
+    ``vmf1_samples`` raise it when ``enabled`` is left out. Without surface values
+    the standard atmosphere at the height of the receiver applies, and their
+    attributes are ``None``."""
 
     def __init__(
         self,
         enabled: bool | None = ...,
         estimate_ztd: bool = ...,
         estimate_tropo_gradients: bool = ...,
-        pressure_hpa: float = ...,
-        temperature_k: float = ...,
-        relative_humidity: float = ...,
+        pressure_hpa: float | None = ...,
+        temperature_k: float | None = ...,
+        relative_humidity: float | None = ...,
         vmf1_samples: Sequence[tuple[float, float, float]] | None = ...,
     ) -> None: ...
     @property
@@ -8428,11 +8436,11 @@ class PppTroposphereOptions:
     @property
     def estimate_tropo_gradients(self) -> bool: ...
     @property
-    def pressure_hpa(self) -> float: ...
+    def pressure_hpa(self) -> float | None: ...
     @property
-    def temperature_k(self) -> float: ...
+    def temperature_k(self) -> float | None: ...
     @property
-    def relative_humidity(self) -> float: ...
+    def relative_humidity(self) -> float | None: ...
     @property
     def mapping(self) -> str: ...
     def __repr__(self) -> str: ...
@@ -8626,7 +8634,15 @@ class PppRangeCorrections:
     def __eq__(self, other: object) -> bool: ...
 
 class PppFloatConfig:
-    """Complete typed configuration for a PPP float solve."""
+    """Complete typed configuration for a PPP float solve.
+
+    ``estimate_residual_ionosphere`` estimates one residual ionospheric delay for each
+    arc. The observations do not separate a common shift of these states from the
+    receiver clocks and the ambiguities, so the solve sets their sum to zero over the
+    arcs connected by common epochs. The clocks then hold the mean of the delays. An
+    arc whose satellites move too little to determine the position raises
+    ``SolveError``.
+    """
 
     def __init__(
         self,
@@ -8674,7 +8690,12 @@ class PppFixedAmbiguityOptions:
     def __eq__(self, other: object) -> bool: ...
 
 class PppFixedConfig:
-    """Complete typed configuration for a PPP fixed solve."""
+    """Complete typed configuration for a PPP fixed solve.
+
+    The fixed solves refuse ``estimate_residual_ionosphere=True`` with ``SolveError``,
+    and so they do a float solution that estimated these states: the ambiguities are
+    then not integers.
+    """
 
     def __init__(
         self,
@@ -10643,8 +10664,8 @@ VMF_SITE_SINGLE_SAMPLE_CLAMP_DAYS: float
 class PppAutoInitOptions:
     """SPP-seeded auto-initialization policy for the raw-epochs PPP drivers.
 
-    The surface values belong to ``spp_troposphere``. When it is left out, a value
-    other than the default raises ``ValueError``. ``initial_guess_clock_m`` raises
+    The three surface values are stated together and belong to ``spp_troposphere``.
+    When it is left out, they raise ``ValueError``. ``initial_guess_clock_m`` raises
     it without ``initial_guess_position_m``. With that position no pseudorange
     solve runs, and ``spp_initial_guess`` and ``spp_troposphere=True`` raise it.
 
@@ -10656,9 +10677,9 @@ class PppAutoInitOptions:
         self,
         spp_initial_guess: Sequence[float] = ...,
         spp_troposphere: bool | None = ...,
-        pressure_hpa: float = ...,
-        temperature_k: float = ...,
-        relative_humidity: float = ...,
+        pressure_hpa: float | None = ...,
+        temperature_k: float | None = ...,
+        relative_humidity: float | None = ...,
         initial_guess_position_m: Sequence[float] | None = ...,
         initial_guess_clock_m: float | None = ...,
         *,
@@ -15660,6 +15681,7 @@ ATMOSPHERE_DEFAULT_F107: float
 ATMOSPHERE_DEFAULT_F107A: float
 ATMOSPHERE_DEFAULT_AP: float
 HATCH_DEFAULT_WINDOW_CAP: int
+# The standard atmosphere at sea level. A solve uses it only where it is stated.
 SURFACE_MET_DEFAULT_PRESSURE_HPA: float
 SURFACE_MET_DEFAULT_TEMPERATURE_K: float
 SURFACE_MET_DEFAULT_RELATIVE_HUMIDITY: float

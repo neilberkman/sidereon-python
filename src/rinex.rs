@@ -2944,8 +2944,8 @@ impl PyRinexObs {
     ///
     /// For each satellite, the first code in its system's preference list whose
     /// value is present at the epoch. Satellites whose system has no policy
-    /// entry, or that lack every preferred code, are left out. An event epoch
-    /// and a cycle slip epoch give an empty series.
+    /// entry or an empty list, or that lack every preferred code, are left out. An
+    /// event epoch and a cycle slip epoch give an empty series.
     #[pyo3(signature = (epoch_index, policy=None))]
     fn pseudoranges(
         &self,

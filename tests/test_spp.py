@@ -51,6 +51,14 @@ def _load_sp3_and_config(
     ]
     initial_guess = [hex_to_f64(x) for x in fx["frozen"]["initial_guess_x0"]]
 
+    models.setdefault(
+        "met",
+        sidereon.SppSurfaceMet(
+            pressure_hpa=hex_to_f64(inp["met"]["pressure_hpa"]),
+            temperature_k=hex_to_f64(inp["met"]["temperature_k"]),
+            relative_humidity=hex_to_f64(inp["met"]["relative_humidity"]),
+        ),
+    )
     config = sidereon.SppConfig(
         observations=observations,
         t_rx_j2000_s=hex_to_f64(inp["t_rx_j2000_s"]),
@@ -65,11 +73,6 @@ def _load_sp3_and_config(
         klobuchar=sidereon.SppKlobucharCoeffs(
             alpha=[hex_to_f64(x) for x in inp["klobuchar_alpha"]],
             beta=[hex_to_f64(x) for x in inp["klobuchar_beta"]],
-        ),
-        met=sidereon.SppSurfaceMet(
-            pressure_hpa=hex_to_f64(inp["met"]["pressure_hpa"]),
-            temperature_k=hex_to_f64(inp["met"]["temperature_k"]),
-            relative_humidity=hex_to_f64(inp["met"]["relative_humidity"]),
         ),
         with_geodetic=with_geodetic,
         robust=robust,
@@ -284,7 +287,10 @@ def test_a_static_solve_refuses_epochs_that_state_different_settings(
     epochs = []
     for value in (None, first, first, second):
         stated = {} if value is None else {field: value}
-        sp3, config = _load_sp3_and_config(fixture, apply_troposphere=True, **stated)
+        # RTKLIB's model reads no weather.
+        sp3, config = _load_sp3_and_config(
+            fixture, apply_troposphere=True, met=None, **stated
+        )
         epochs.append(sidereon.StaticEpoch(config))
     with pytest.raises(
         ValueError, match=f"^epoch 3: the config states {field} other than epoch 1;"
@@ -330,8 +336,11 @@ def test_a_static_solve_sees_a_stated_value_that_the_options_override(
     field, stated, of_options
 ):
     fixture = _load_fixture()
-    sp3, plain = _load_sp3_and_config(fixture, apply_troposphere=True)
-    _, config = _load_sp3_and_config(fixture, apply_troposphere=True, **{field: stated})
+    # RTKLIB's model reads no weather.
+    sp3, plain = _load_sp3_and_config(fixture, apply_troposphere=True, met=None)
+    _, config = _load_sp3_and_config(
+        fixture, apply_troposphere=True, met=None, **{field: stated}
+    )
     # The value reads the same, stated or not, where it is the default.
     if field != "robust":
         assert getattr(config, field) == getattr(plain, field) == stated
@@ -344,6 +353,22 @@ def test_a_static_solve_sees_a_stated_value_that_the_options_override(
         )
     epochs = [sidereon.StaticEpoch(plain)] * 2
     assert sidereon.solve_static(sp3, epochs, options).metadata.converged
+
+
+def test_weather_at_sea_level_is_weather_when_it_is_stated():
+    fixture = _load_fixture()
+
+    def solve(met):
+        sp3, config = _load_sp3_and_config(fixture, apply_troposphere=True, met=met)
+        return sidereon.solve_spp(sp3, config).position
+
+    left_out = solve(None)
+    for not_stated in (sidereon.SppSurfaceMet(), sidereon.SppSurfaceMet(0, 0, 0)):
+        assert solve(not_stated).tobytes() == left_out.tobytes()
+    sea_level = solve(sidereon.SppSurfaceMet(1013.25, 288.15, 0.5))
+    near = solve(sidereon.SppSurfaceMet(1013.2501, 288.15, 0.5))
+    assert np.abs(sea_level - near).max() < 1e-4
+    assert np.abs(sea_level - left_out).max() > 1e-2
 
 
 @pytest.mark.parametrize("field", ["qzss_clock", "troposphere_model"])
