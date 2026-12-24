@@ -13,8 +13,9 @@
 //! independent decomposition, not bit-identical to SciPy). `backend="lapack"`
 //! injects the crate's [`LapackSvd`], which loads the host LAPACK/BLAS configured
 //! through the crate's environment variables
-//! (`TRUST_REGION_LEAST_SQUARES_LAPACK_PATH` and the numpy BLAS path) to
-//! reproduce a pinned SciPy runtime bit-for-bit.
+//! (`TRUST_REGION_LEAST_SQUARES_LAPACK_PATH` and the numpy BLAS path). With
+//! `subproblem=TrustRegionSubproblem.SCIPY` it reproduces a pinned SciPy runtime
+//! bit-for-bit; the default step is that of MINPACK's `lmpar`.
 
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, ToPyArray};
@@ -377,8 +378,10 @@ fn build_problem(
 /// `f_scale` rescales the residual for a robust loss, and one other than `1.0`
 /// raises `ValueError` with the linear loss; `x_scale` is `1.0`,
 /// `'jac'`, or a per-parameter sequence. `backend='native'` uses the in-crate
-/// SVD; `backend='lapack'` injects the host LAPACK/BLAS for bit-for-bit SciPy
-/// parity (configured via the crate's environment variables).
+/// SVD; `backend='lapack'` injects the host LAPACK/BLAS (configured via the crate's
+/// environment variables). `subproblem` is the method of the trust-region step, by
+/// default that of MINPACK's `lmpar`. The results equal those of SciPy bit for bit
+/// with `backend='lapack'` and `subproblem=TrustRegionSubproblem.SCIPY`.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
@@ -553,7 +556,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
-/// Trust-region subproblem solver used by the nonlinear least-squares fit.
+/// Method of the trust-region step of a nonlinear least-squares fit:
+/// `MINPACK_LMPAR`, the default, or `SCIPY`, that of SciPy's `least_squares`.
 #[pyclass(
     module = "sidereon._sidereon",
     name = "TrustRegionSubproblem",
