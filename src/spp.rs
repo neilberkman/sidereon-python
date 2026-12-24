@@ -312,6 +312,8 @@ impl Default for PySppKlobucharCoeffs {
 }
 
 /// The surface weather of three optional arguments: `None` where none is stated.
+/// Three zeros, which mark that inside the engine, are refused like any other
+/// invalid pressure.
 pub(crate) fn stated_surface_met(
     pressure_hpa: Option<f64>,
     temperature_k: Option<f64>,
@@ -320,11 +322,17 @@ pub(crate) fn stated_surface_met(
     match (pressure_hpa, temperature_k, relative_humidity) {
         (None, None, None) => Ok(None),
         (Some(pressure_hpa), Some(temperature_k), Some(relative_humidity)) => {
-            Ok(Some(SurfaceMet {
+            let met = SurfaceMet {
                 pressure_hpa,
                 temperature_k,
                 relative_humidity,
-            }))
+            };
+            if met == SurfaceMet::UNSTATED {
+                return Err(PyValueError::new_err(
+                    "pressure_hpa and temperature_k have to be positive; leave the weather out where none is stated",
+                ));
+            }
+            Ok(Some(met))
         }
         _ => Err(PyValueError::new_err(
             "pressure_hpa, temperature_k and relative_humidity have to be stated together",
@@ -334,10 +342,9 @@ pub(crate) fn stated_surface_met(
 
 /// Surface meteorology for troposphere-corrected SPP.
 ///
-/// Without values, or with three zeros, no weather is stated: a solve takes the
-/// standard atmosphere at the height of the receiver, and the attributes are
-/// `None`. Stated values hold at the receiver. One or two of the three raise
-/// `ValueError`.
+/// Without values no weather is stated: a solve takes the standard atmosphere at
+/// the height of the receiver, and the attributes are `None`. Stated values hold at
+/// the receiver. One or two of the three, or three zeros, raise `ValueError`.
 #[pyclass(module = "sidereon._sidereon", name = "SppSurfaceMet")]
 #[derive(Clone, Copy, Default)]
 pub struct PySppSurfaceMet {

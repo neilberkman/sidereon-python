@@ -18,6 +18,7 @@ from _helpers import CORE_FIXTURES, sp3_bytes_for_date
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STUB = ROOT / "python" / "sidereon" / "__init__.pyi"
+STUB_MODULES = ("", "data", "distribution", "exact_cache", "exact_sp3", "ntrip")
 INSTANCE_ONLY_STUB_ATTRIBUTES = {
     "AlmanacError": {"detail"},
     "EopFileError": {"detail"},
@@ -106,14 +107,21 @@ def _runtime_param_names(obj):
     return [name for name in names if name not in {"self", "cls"}]
 
 
-def test_exported_names_are_stubbed():
-    functions, classes, variables = _stub_defs()
-    missing = [
-        name
-        for name in sidereon.__all__
-        if name not in functions and name not in classes and name not in variables
-    ]
-    assert missing == []
+@pytest.mark.parametrize("name", STUB_MODULES)
+def test_exported_names_are_stubbed(name):
+    module = importlib.import_module(f"sidereon.{name}" if name else "sidereon")
+    path = STUB.with_name(f"{name or '__init__'}.pyi")
+    declared = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            declared |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.Assign):
+            declared |= {ast.unparse(target) for target in node.targets}
+        elif isinstance(node, ast.AnnAssign):
+            declared.add(ast.unparse(node.target))
+        else:
+            declared.add(getattr(node, "name", None))
+    assert not set(module.__all__) - declared
 
 
 def test_stub_function_parameter_names_match_runtime():
@@ -558,7 +566,6 @@ def test_selector_stub_variants_typecheck_with_mypy(tmp_path: pathlib.Path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-STUB_MODULES = ("", "data", "distribution", "exact_cache", "exact_sp3", "ntrip")
 KINDS = {
     inspect.Parameter.VAR_POSITIONAL: "*",
     inspect.Parameter.KEYWORD_ONLY: "keyword",

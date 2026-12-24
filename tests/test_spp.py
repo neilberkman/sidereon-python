@@ -363,8 +363,7 @@ def test_weather_at_sea_level_is_weather_when_it_is_stated():
         return sidereon.solve_spp(sp3, config).position
 
     left_out = solve(None)
-    for not_stated in (sidereon.SppSurfaceMet(), sidereon.SppSurfaceMet(0, 0, 0)):
-        assert solve(not_stated).tobytes() == left_out.tobytes()
+    assert solve(sidereon.SppSurfaceMet()).tobytes() == left_out.tobytes()
     sea_level = solve(sidereon.SppSurfaceMet(1013.25, 288.15, 0.5))
     near = solve(sidereon.SppSurfaceMet(1013.2501, 288.15, 0.5))
     assert np.abs(sea_level - near).max() < 1e-4

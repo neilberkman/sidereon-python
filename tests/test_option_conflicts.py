@@ -94,16 +94,20 @@ def test_the_three_surface_values_are_stated_together(build):
         for partial in (values, {**values, left_out: None}, {left_out: 0.5}):
             with pytest.raises(ValueError, match="have to be stated together$"):
                 build(**partial)
+    # Zeros are values, and no weather has them.
+    for zero in (0, 0.0, -0.0):
+        with pytest.raises(ValueError, match="have to be positive"):
+            build(**dict.fromkeys(WEATHER, zero))
     build(**WEATHER)
     build(**dict.fromkeys(WEATHER))
 
 
 def test_surface_weather_that_is_not_stated_reads_as_none():
-    for met in (s.SppSurfaceMet(), s.SppSurfaceMet(0.0, 0.0, 0.0)):
-        assert met.pressure_hpa is None
-        assert met.temperature_k is None
-        assert met.relative_humidity is None
-        assert repr(met) == "SppSurfaceMet()"
+    met = s.SppSurfaceMet()
+    assert met.pressure_hpa is None
+    assert met.temperature_k is None
+    assert met.relative_humidity is None
+    assert repr(met) == "SppSurfaceMet()"
     # The standard atmosphere at sea level is weather like any other.
     sea_level = s.SppSurfaceMet(1013.25, 288.15, 0.5)
     assert sea_level.pressure_hpa == 1013.25
