@@ -433,6 +433,8 @@ fn solve_broadcast(
 /// product-staleness selection layer; `broadcast` is the fallback source;
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
 /// may be before broadcast is preferred (default: a three-day cap).
+/// The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
+/// RINEX config, less than a microsecond away, is not used.
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated in the precise and in the broadcast solve. `FAST` raises `ValueError`
 /// unless `config` corrects the ionosphere of Galileo satellites with
@@ -449,7 +451,8 @@ fn solve_broadcast(
 /// `coarse_search_seeds` starts each solve from that many points near the surface
 /// too. `broadcast_config` replaces `config` in the broadcast solve, for corrections
 /// that depend on the source; it has to state the same pseudoranges and epoch, or
-/// the call raises `ValueError`.
+/// the call raises `ValueError`. Its epoch is taken in seconds too, without the exact
+/// epoch of an assembled RINEX config.
 #[pyfunction]
 #[pyo3(signature = (precise, broadcast, config, policy=None, *, broadcast_config=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
