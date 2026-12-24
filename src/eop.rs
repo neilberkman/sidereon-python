@@ -615,12 +615,13 @@ impl TryFrom<core::LeapSecondFileFormat> for PyLeapSecondFileFormat {
 #[pyclass(module = "sidereon._sidereon", name = "MissingFieldPolicy", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
-enum PyMissingFieldPolicy {
+pub(crate) enum PyMissingFieldPolicy {
     SKIP_ROW,
     ZERO,
+    KEEP,
 }
 
-crate::engine_default!(PyMissingFieldPolicy: sidereon_core::astro::time::eop::MissingFieldPolicy = sidereon_core::astro::time::eop::MissingFieldPolicy::default(), [SKIP_ROW, ZERO]);
+crate::engine_default!(PyMissingFieldPolicy: sidereon_core::astro::time::eop::MissingFieldPolicy = sidereon_core::astro::time::eop::MissingFieldPolicy::default(), [SKIP_ROW, ZERO, KEEP]);
 
 impl TryFrom<core::MissingFieldPolicy> for PyMissingFieldPolicy {
     type Error = PyErr;
@@ -629,6 +630,7 @@ impl TryFrom<core::MissingFieldPolicy> for PyMissingFieldPolicy {
         match value {
             core::MissingFieldPolicy::SkipRow => Ok(Self::SKIP_ROW),
             core::MissingFieldPolicy::Zero => Ok(Self::ZERO),
+            core::MissingFieldPolicy::Keep => Ok(Self::KEEP),
             _ => Err(EopFileError::new_err("unrecognized MissingFieldPolicy")),
         }
     }
@@ -639,6 +641,7 @@ impl From<PyMissingFieldPolicy> for core::MissingFieldPolicy {
         match policy {
             PyMissingFieldPolicy::SKIP_ROW => Self::SkipRow,
             PyMissingFieldPolicy::ZERO => Self::Zero,
+            PyMissingFieldPolicy::KEEP => Self::Keep,
         }
     }
 }

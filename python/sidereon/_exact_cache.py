@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import json
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional, Union
@@ -12,6 +14,10 @@ from typing import Iterator, Optional, Union
 from . import _sidereon  # type: ignore[attr-defined]
 
 CONTROL_DIRECTORY = _sidereon._EXACT_CACHE_CONTROL_DIRECTORY
+LOCK_TIMEOUT_S: float = _sidereon._EXACT_CACHE_LOCK_TIMEOUT_S
+_TIMING_S: tuple[float, float, float, float] = (
+    _sidereon._EXACT_CACHE_SINGLE_FLIGHT_TIMING_S
+)
 
 
 class CacheLockTimeout(OSError):
@@ -41,12 +47,15 @@ class CacheFiles:
 
 @dataclass(frozen=True)
 class SingleFlightOptions:
-    """Bounded timing policy for exact-cache single-flight coordination."""
+    """Bounded timing policy for exact-cache single-flight coordination.
 
-    poll_interval_s: float = 0.05
-    heartbeat_interval_s: float = 5.0
-    liveness_timeout_s: float = 30.0
-    wait_timeout_s: float = 30.0 * 60.0
+    ``wait_timeout_s=0`` is for :class:`ExactCacheFlight` only: its first poll then
+    does not ask to wait."""
+
+    poll_interval_s: float = _TIMING_S[0]
+    heartbeat_interval_s: float = _TIMING_S[1]
+    liveness_timeout_s: float = _TIMING_S[2]
+    wait_timeout_s: float = _TIMING_S[3]
 
     def __post_init__(self) -> None:
         values = (
@@ -59,7 +68,8 @@ class SingleFlightOptions:
             if (
                 not isinstance(value, (int, float))
                 or not math.isfinite(value)
-                or value <= 0
+                or value < 0
+                or (value == 0 and name != "wait_timeout_s")
             ):
                 raise ValueError(f"{name} must be finite and positive")
         if self.heartbeat_interval_s >= self.liveness_timeout_s:
@@ -154,6 +164,140 @@ class ExactCacheOwner:
 
     def close(self) -> None:
         self._native.close()
+
+
+class ExactCacheFlight:
+    """Single-flight open that never sleeps, for callers with a scheduler of their own.
+
+    The protocol is that of :func:`open_single_flight`. ``replace_entry`` names a
+    committed entry, by its ``entry_id``, that the caller read and refused; it counts
+    as a miss. With ``replace_unreadable`` so does an entry that cannot be read or
+    verified, which otherwise raises.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        identity,
+        source,
+        options: Optional[SingleFlightOptions] = None,
+        *,
+        replace_entry: Optional[str] = None,
+        replace_unreadable: bool = False,
+    ) -> None:
+        timing = SingleFlightOptions() if options is None else options
+        self._native = _sidereon._ExactCacheFlight(
+            str(path),
+            identity_json(identity),
+            source.value,
+            timing._timing_s(),
+            replace_entry,
+            replace_unreadable,
+        )
+
+    def poll(self) -> Union[CacheFiles, ExactCacheOwner, float]:
+        """Return a hit, the owner of a miss, or the seconds until the next poll.
+
+        The caller has to fetch and publish with an owner, or close it. Raises
+        :class:`CacheSingleFlightTimeout` when the total wait is over.
+        """
+        try:
+            hit, owner, wait_s = self._native.poll()
+        except TimeoutError as error:
+            raise CacheSingleFlightTimeout(str(error)) from None
+        if hit is not None:
+            return _files(hit)
+        return wait_s if owner is None else ExactCacheOwner(owner)
+
+
+@dataclass(frozen=True)
+class PruneItem:
+    """One entry that a prune selected.
+
+    ``reason`` is ``"age"``, ``"total_size"`` or ``"abandoned"``. ``action`` is
+    ``"retired"``, ``"removed"``, ``"skipped_locked"``, ``"skipped_in_flight"``,
+    ``"skipped_changed"`` or ``"failed"``. ``committed_at`` is ``None`` for an entry
+    that is not committed, ``detail`` the error of a failed operation.
+    """
+
+    relative_path: str
+    source: str
+    bytes: int
+    committed_at: Optional[datetime.datetime]
+    reason: str
+    action: str
+    detail: Optional[str]
+
+
+@dataclass(frozen=True)
+class PruneUntouched:
+    """A path below the cache layout that a prune leaves alone, and why."""
+
+    relative_path: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class PruneReport:
+    """What :func:`prune` did, or would do with ``dry_run``.
+
+    ``bytes_before`` and ``bytes_after`` count committed entries, ``bytes_retired``
+    those this call retired, ``bytes_removed`` what it deleted from disk.
+    ``bytes_over_limit`` remains because entries were skipped or failed.
+    ``bytes_uncommitted`` is on disk in entries that are not committed; a later prune
+    deletes them.
+    """
+
+    dry_run: bool
+    entries_seen: int
+    bytes_before: int
+    bytes_after: int
+    bytes_retired: int
+    bytes_removed: int
+    bytes_over_limit: int
+    bytes_uncommitted: int
+    items: tuple[PruneItem, ...]
+    untouched: tuple[PruneUntouched, ...]
+
+
+def prune(
+    cache_dir: Optional[Union[str, os.PathLike[str]]] = None,
+    *,
+    max_age_s: Optional[float] = None,
+    max_total_bytes: Optional[int] = None,
+    path_grace_s: float = _sidereon._EXACT_CACHE_PATH_GRACE_S,
+    dry_run: bool = False,
+) -> PruneReport:
+    """Remove committed entries of the exact-product cache by age and total size.
+
+    ``cache_dir`` is that of the fetch functions. Entries committed at least
+    ``max_age_s`` ago are selected, then the oldest until the rest has at most
+    ``max_total_bytes``; without either limit the call raises ``ValueError``. A
+    selected entry is retired: new opens miss, and its files stay for
+    ``path_grace_s``, one hour by default, for callers that hold only their path. The
+    first prune after that time deletes them. Entries that are locked or being
+    fetched are skipped. ``dry_run`` makes the same selection and changes nothing.
+    """
+    if cache_dir is None:
+        from . import data
+
+        cache_dir = data.default_cache_dir()
+    counts, items, untouched = _sidereon.data_exact_cache_prune(
+        os.fspath(cache_dir), max_age_s, max_total_bytes, path_grace_s, dry_run
+    )
+    seen, before, after, retired, removed, over_limit, uncommitted = counts
+    return PruneReport(
+        dry_run=dry_run,
+        entries_seen=seen,
+        bytes_before=before,
+        bytes_after=after,
+        bytes_retired=retired,
+        bytes_removed=removed,
+        bytes_over_limit=over_limit,
+        bytes_uncommitted=uncommitted,
+        items=tuple(PruneItem(*item) for item in items),
+        untouched=tuple(PruneUntouched(*path) for path in untouched),
+    )
 
 
 @contextlib.contextmanager

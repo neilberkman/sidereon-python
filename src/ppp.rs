@@ -3207,8 +3207,16 @@ impl PyPppAutoInitOptions {
     /// value other than the default raises `ValueError`; with
     /// `spp_troposphere=False` stated they are kept and not used.
     /// `initial_guess_clock_m` raises it without `initial_guess_position_m`. With
-    /// that position no pseudorange solve runs, and `spp_initial_guess` and
-    /// `spp_troposphere=True` raise it.
+    /// that position no pseudorange solve runs, and a value other than the default
+    /// raises it for every option of that solve.
+    ///
+    /// The pseudorange solve corrects the troposphere where the PPP solve does, with
+    /// the weather of its `PppTroposphereOptions`. `follow_ppp_troposphere=False` or
+    /// a stated `spp_troposphere=False` switches that off; `spp_troposphere=True`
+    /// corrects it with the surface values given here instead. `spp_validation`, a
+    /// `SolutionValidationOptions`, sets the limits its solution has to meet, and
+    /// `spp_coarse_search_seeds` starts it from that many points near the surface
+    /// too.
     #[new]
     #[pyo3(signature = (
         spp_initial_guess=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_initial_guess,
@@ -3218,7 +3226,12 @@ impl PyPppAutoInitOptions {
         relative_humidity=sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity,
         initial_guess_position_m=None,
         initial_guess_clock_m=0.0,
-    ), text_signature = "(spp_initial_guess=..., spp_troposphere=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=0.0)")]
+        *,
+        follow_ppp_troposphere=None,
+        spp_coarse_search_seeds=None,
+        spp_validation=None,
+    ), text_signature = "(spp_initial_guess=..., spp_troposphere=False, pressure_hpa=1013.25, temperature_k=288.15, relative_humidity=0.5, initial_guess_position_m=None, initial_guess_clock_m=0.0, *, follow_ppp_troposphere=None, spp_coarse_search_seeds=None, spp_validation=None)")]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         spp_initial_guess: [f64; 4],
         spp_troposphere: Option<bool>,
@@ -3227,7 +3240,11 @@ impl PyPppAutoInitOptions {
         relative_humidity: f64,
         initial_guess_position_m: Option<[f64; 3]>,
         initial_guess_clock_m: f64,
+        follow_ppp_troposphere: Option<bool>,
+        spp_coarse_search_seeds: Option<usize>,
+        spp_validation: Option<&crate::qc::PySolutionValidationOptions>,
     ) -> PyResult<Self> {
+        let spp_policy = crate::spp::solve_policy(spp_coarse_search_seeds, spp_validation)?;
         let mut inner = PppAutoInitOptions::default();
         if spp_troposphere.is_none() && !inner.spp_troposphere {
             let met = inner.spp_met;
@@ -3261,6 +3278,15 @@ impl PyPppAutoInitOptions {
                         "spp_troposphere",
                         spp_troposphere.is_some_and(|on| on != inner.spp_troposphere),
                     ),
+                    (
+                        "follow_ppp_troposphere",
+                        follow_ppp_troposphere.is_some_and(|on| on != inner.follow_ppp_troposphere),
+                    ),
+                    ("spp_coarse_search_seeds", spp_coarse_search_seeds.is_some()),
+                    (
+                        "spp_validation",
+                        spp_policy.validation != inner.spp_policy.validation,
+                    ),
                 ],
             )?;
         }
@@ -3273,6 +3299,12 @@ impl PyPppAutoInitOptions {
         if let Some(spp_troposphere) = spp_troposphere {
             inner.spp_troposphere = spp_troposphere;
         }
+        match (follow_ppp_troposphere, spp_troposphere) {
+            (Some(follow), _) => inner.follow_ppp_troposphere = follow,
+            (None, Some(false)) => inner.follow_ppp_troposphere = false,
+            _ => {}
+        }
+        inner.spp_policy = spp_policy;
         inner.spp_met = SurfaceMet {
             pressure_hpa,
             temperature_k,
@@ -3289,6 +3321,27 @@ impl PyPppAutoInitOptions {
     #[getter]
     fn spp_troposphere(&self) -> bool {
         self.inner.spp_troposphere
+    }
+
+    /// Whether the pseudorange solve corrects the troposphere where the PPP solve
+    /// does.
+    #[getter]
+    fn follow_ppp_troposphere(&self) -> bool {
+        self.inner.follow_ppp_troposphere
+    }
+
+    /// Limits the solution of the pseudorange solve has to meet.
+    #[getter]
+    fn spp_validation(&self) -> crate::qc::PySolutionValidationOptions {
+        crate::qc::PySolutionValidationOptions {
+            inner: self.inner.spp_policy.validation,
+        }
+    }
+
+    /// Number of further starting points of the pseudorange solve, if any.
+    #[getter]
+    fn spp_coarse_search_seeds(&self) -> Option<usize> {
+        self.inner.spp_policy.coarse_search_seeds
     }
 
     #[getter]
@@ -3419,6 +3472,26 @@ fn solve_ppp_float(
     })
     .map_err(|error| crate::solve_error_detail::ppp_float_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
+}
+
+/// The satellites of each epoch whose state a PPP solve of `sp3` and `epochs`
+/// extrapolates: the receive and the transmission epoch both lie outside the
+/// records of the satellite. The PPP solves take a product up to 900 seconds past
+/// its end, where the orbit error can reach decimetres.
+#[pyfunction]
+fn ppp_extrapolated_sats(
+    py: Python<'_>,
+    sp3: &PySp3,
+    epochs: Vec<Py<PyPppEpoch>>,
+) -> Vec<Vec<String>> {
+    let epochs: Vec<FloatEpoch> = epochs
+        .iter()
+        .map(|epoch| epoch.borrow(py).to_core())
+        .collect();
+    sidereon_core::precise_positioning::extrapolated_sats(&sp3.inner, &epochs)
+        .into_iter()
+        .map(|epoch| epoch.iter().map(ToString::to_string).collect())
+        .collect()
 }
 
 /// Solve one float PPP epoch with the core single-epoch state shape.
@@ -3790,6 +3863,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPppSsrBiasExclusion>()?;
     m.add_class::<PyPppTemporalCorrelationSummary>()?;
     m.add_function(wrap_pyfunction!(solve_ppp_float, m)?)?;
+    m.add_function(wrap_pyfunction!(ppp_extrapolated_sats, m)?)?;
     m.add_function(wrap_pyfunction!(solve_float_epoch, m)?)?;
     m.add_class::<PyPppCivilDateTime>()?;
     m.add_class::<PyPppObservation>()?;

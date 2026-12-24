@@ -3,6 +3,7 @@
 import datetime as dt
 import gzip
 import hashlib
+import inspect
 import json
 import multiprocessing
 import os
@@ -511,3 +512,106 @@ def test_abandoned_cleanup_waits_for_live_writer_lock(tmp_path):
     ) as cache:
         cache.cleanup_abandoned()
     assert not orphan.exists()
+
+
+def _published(tmp_path, name="cache"):
+    request = _sp3_request(distribution.Distribution.in_memory(_sp3_bytes()))
+    source = distribution.DistributionSource.IN_MEMORY
+    path = distribution.cache_path(request.identity, source, tmp_path / name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with public_exact_cache.entry_lock(path, request.identity, source) as cache:
+        files = cache.publish(b"product", b"archive", b"provenance")
+    return path, request.identity, source, files
+
+
+def test_a_polled_flight_never_waits(tmp_path):
+    request = _sp3_request(distribution.Distribution.in_memory(_sp3_bytes()))
+    entry = (
+        tmp_path / request.identity.key / request.identity.official_filename,
+        request.identity,
+        distribution.DistributionSource.IN_MEMORY,
+    )
+    owner = public_exact_cache.ExactCacheFlight(*entry).poll()
+    assert isinstance(owner, public_exact_cache.ExactCacheOwner)
+    waiting = public_exact_cache.ExactCacheFlight(*entry)
+    wait_s = waiting.poll()
+    assert isinstance(wait_s, float) and 0.0 < wait_s <= 5.0
+    once = public_exact_cache.SingleFlightOptions(wait_timeout_s=0)
+    with pytest.raises(public_exact_cache.CacheSingleFlightTimeout):
+        public_exact_cache.ExactCacheFlight(*entry, once).poll()
+    published = owner.publish(b"product", b"archive", b"provenance")
+    owner.close()
+    hit = waiting.poll()
+    assert isinstance(hit, public_exact_cache.CacheFiles)
+    assert hit.entry_id == published.entry_id
+    assert hit.product_bytes == b"product"
+
+    replacing = public_exact_cache.ExactCacheFlight(
+        *entry, replace_entry=published.entry_id
+    ).poll()
+    assert isinstance(replacing, public_exact_cache.ExactCacheOwner)
+    second = replacing.publish(b"product 2", b"archive", b"provenance")
+    replacing.close()
+    hit = public_exact_cache.ExactCacheFlight(
+        *entry, replace_entry=published.entry_id
+    ).poll()
+    assert hit.entry_id == second.entry_id
+
+
+def test_a_polled_flight_replaces_an_unreadable_entry_on_request(tmp_path):
+    path, identity, source, files = _published(tmp_path)
+    files.product.write_bytes(b"changed")
+    with pytest.raises((ValueError, OSError)):
+        public_exact_cache.ExactCacheFlight(path, identity, source).poll()
+    owner = public_exact_cache.ExactCacheFlight(
+        path, identity, source, replace_unreadable=True
+    ).poll()
+    assert isinstance(owner, public_exact_cache.ExactCacheOwner)
+    owner.close()
+
+
+def test_a_blocking_single_flight_needs_a_wait(tmp_path):
+    path, identity, source, _files = _published(tmp_path)
+    options = public_exact_cache.SingleFlightOptions(wait_timeout_s=0)
+    with pytest.raises(ValueError):
+        with public_exact_cache.open_single_flight(path, identity, source, options):
+            pytest.fail("the option belongs to the polled flight")
+
+
+def test_prune_retires_and_then_deletes(tmp_path):
+    root = tmp_path / "cache"
+    path, identity, source, files = _published(tmp_path)
+    with pytest.raises(ValueError):
+        public_exact_cache.prune(root)
+    dry = public_exact_cache.prune(root, max_total_bytes=0, dry_run=True)
+    assert dry.dry_run and dry.entries_seen == 1
+    assert public_exact_cache.read(path, identity, source) is not None
+
+    kept = public_exact_cache.prune(root, max_age_s=3600.0)
+    assert kept.items == () and kept.bytes_after == kept.bytes_before > 0
+
+    retired = public_exact_cache.prune(root, max_total_bytes=0)
+    (item,) = retired.items
+    assert (item.reason, item.action) == ("total_size", "retired")
+    assert item.source == source.value
+    assert item.committed_at.tzinfo is not None
+    assert retired.bytes_retired == item.bytes == dry.items[0].bytes
+    assert retired.bytes_after == 0
+    # New opens miss, and the path of the earlier hit stays valid for the grace.
+    assert public_exact_cache.read(path, identity, source) is None
+    assert files.product.read_bytes() == b"product"
+
+    removed = public_exact_cache.prune(root, max_total_bytes=0, path_grace_s=0)
+    assert removed.bytes_removed > 0
+    assert not files.product.exists()
+
+
+def test_the_lock_waits_as_long_as_a_download_may_take():
+    assert public_exact_cache.LOCK_TIMEOUT_S == 1800.0
+    for function, name in (
+        (distribution.acquire, "cache_lock_timeout_s"),
+        (public_exact_cache.entry_lock, "timeout_s"),
+        (public_exact_cache.ExactProductCache, "timeout_s"),
+    ):
+        parameters = inspect.signature(function).parameters
+        assert parameters[name].default == 1800.0

@@ -695,10 +695,10 @@ def acquire(
     offline: bool = False,
     earthdata_auth: Optional[EarthdataAuth] = None,
     sha256: Optional[str] = None,
-    timeout_s: float = 30.0,
-    cache_lock_timeout_s: float = 30.0,
-    retries: int = 3,
-    backoff_s: float = 0.5,
+    timeout_s: float = _data._DEFAULT_TIMEOUT_S,
+    cache_lock_timeout_s: float = _exact_cache.LOCK_TIMEOUT_S,
+    retries: int = _data._DEFAULT_RETRIES,
+    backoff_s: float = _data._DEFAULT_BACKOFF_S,
     max_archive_bytes: int = _DEFAULT_MAX_ARCHIVE_BYTES,
     max_product_bytes: int = _DEFAULT_MAX_PRODUCT_BYTES,
     http_client: Optional[httpx.Client] = None,
@@ -812,10 +812,10 @@ def _acquire_impl(
     offline: bool = False,
     earthdata_auth: Optional[EarthdataAuth] = None,
     sha256: Optional[str] = None,
-    timeout_s: float = 30.0,
-    cache_lock_timeout_s: float = 30.0,
-    retries: int = 3,
-    backoff_s: float = 0.5,
+    timeout_s: float = _data._DEFAULT_TIMEOUT_S,
+    cache_lock_timeout_s: float = _exact_cache.LOCK_TIMEOUT_S,
+    retries: int = _data._DEFAULT_RETRIES,
+    backoff_s: float = _data._DEFAULT_BACKOFF_S,
     max_archive_bytes: int = _DEFAULT_MAX_ARCHIVE_BYTES,
     max_product_bytes: int = _DEFAULT_MAX_PRODUCT_BYTES,
     http_client: Optional[httpx.Client] = None,
@@ -828,6 +828,7 @@ def _acquire_impl(
     _validate_requested_identity(exact_request.identity)
     if retries < 1:
         raise ValueError("retries must be at least one")
+    _data._check_retries(retries)
     if timeout_s <= 0 or backoff_s < 0 or cache_lock_timeout_s < 0:
         raise ValueError(
             "timeouts must be non-negative, timeout_s must be positive, "
@@ -1493,12 +1494,9 @@ def _reject_error_document(
 def _retryable(error: AcquisitionError) -> bool:
     if isinstance(error, TransportFailure):
         status = getattr(error, "status", None)
-        return error.kind in {
-            "timeout",
-            "connection",
-            "http_408",
-            "http_429",
-        } or (isinstance(status, int) and 500 <= status <= 599)
+        return error.kind in {"timeout", "connection"} or (
+            isinstance(status, int) and _data._retryable_status(status)
+        )
     return False
 
 

@@ -103,6 +103,10 @@ def test_scalar_sample_epochs_preserve_extrapolation_limit(first_epoch_ns, query
         )
     scalar = sidereon.PreciseEphemerisInterpolant.from_samples(scalar_samples)
     exact = sidereon.PreciseEphemerisInterpolant.from_samples(exact_samples)
+    for without in (scalar, exact):
+        with pytest.raises(sidereon.SolveError, match="epoch out of range"):
+            without.position_at_j2000_seconds("G01", query_s)
+    scalar, exact = scalar.with_extrapolate(True), exact.with_extrapolate(True)
     expected = exact.position_at_j2000_seconds("G01", query_s)
     actual = scalar.position_at_j2000_seconds("G01", query_s)
     assert actual.position_m.tobytes() == expected.position_m.tobytes()
@@ -126,6 +130,7 @@ def test_fractional_scalar_sample_extrapolation_limit(first_epoch_s):
         for index in range(17)
     ]
     interpolant = sidereon.PreciseEphemerisInterpolant.from_samples(samples)
+    interpolant = interpolant.with_extrapolate(True)
     limit = first_epoch_s - STEP_S
     assert first_epoch_s - limit == STEP_S
     state = interpolant.position_at_j2000_seconds("G01", limit)

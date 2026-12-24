@@ -233,7 +233,7 @@ fn lambda_ils_search_with_options(
 /// shape or a non-finite / out-of-domain input, and `SolveError` on a singular
 /// covariance or a lattice that exceeds `candidate_limit`.
 #[pyfunction]
-#[pyo3(signature = (float_cycles, covariance, radius=1, candidate_limit=100_000, ratio_threshold=sidereon_core::rtk_filter::defaults::RATIO_THRESHOLD), text_signature = "(float_cycles, covariance, radius=1, candidate_limit=100000, ratio_threshold=3.0)")]
+#[pyo3(signature = (float_cycles, covariance, radius=1, candidate_limit=sidereon_core::ils::DEFAULT_CANDIDATE_LIMIT, ratio_threshold=sidereon_core::rtk_filter::defaults::RATIO_THRESHOLD), text_signature = "(float_cycles, covariance, radius=1, candidate_limit=200000, ratio_threshold=3.0)")]
 fn bounded_ils_search(
     float_cycles: PyReadonlyArray1<'_, f64>,
     covariance: PyReadonlyArray2<'_, f64>,

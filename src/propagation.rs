@@ -417,6 +417,8 @@ pub(crate) fn extract_force_model(obj: &Bound<'_, PyAny>) -> PyResult<PyForceMod
 #[derive(Clone, Copy)]
 pub struct PySolarRadiationPressure {
     pub(crate) inner: SolarRadiationPressure,
+    /// Lunar occultation was switched on by name.
+    moon_stated: bool,
 }
 
 impl PySolarRadiationPressure {
@@ -428,24 +430,34 @@ impl PySolarRadiationPressure {
 #[pymethods]
 impl PySolarRadiationPressure {
     /// Select the eclipse lighting function.
-    fn with_shadow_function(&self, function: PyShadowFunction) -> Self {
-        Self {
+    ///
+    /// `CONICAL` has no lunar occultation and switches it off. Raises
+    /// `ValueError` after `with_moon_eclipse(True)`.
+    fn with_shadow_function(&self, function: PyShadowFunction) -> PyResult<Self> {
+        crate::force_models::check_conical_shadow(function, self.moon_stated)?;
+        Ok(Self {
             inner: self.inner.with_shadow_function(function.into()),
-        }
+            ..*self
+        })
     }
 
     /// Select the Earth figure for occultation.
     fn with_earth_shadow_model(&self, model: PyEarthShadowModel) -> Self {
         Self {
             inner: self.inner.with_earth_shadow_model(model.into()),
+            ..*self
         }
     }
 
     /// Enable or disable lunar occultation.
-    fn with_moon_eclipse(&self, enabled: bool) -> Self {
-        Self {
+    ///
+    /// Raises `ValueError` for `True` with `ShadowFunction.CONICAL`.
+    fn with_moon_eclipse(&self, enabled: bool) -> PyResult<Self> {
+        crate::force_models::check_conical_shadow(self.shadow_function()?, enabled)?;
+        Ok(Self {
             inner: self.inner.with_moon_eclipse(enabled),
-        }
+            moon_stated: enabled,
+        })
     }
 
     /// Configured eclipse lighting function.
@@ -574,7 +586,10 @@ impl PySolarRadiationPressure {
     #[new]
     fn new(cr: f64, area_to_mass_m2_kg: f64) -> PyResult<Self> {
         SolarRadiationPressure::new(cr, area_to_mass_m2_kg)
-            .map(|inner| Self { inner })
+            .map(|inner| Self {
+                inner,
+                moon_stated: false,
+            })
             .map_err(|err| PyValueError::new_err(err.to_string()))
     }
 
@@ -587,7 +602,10 @@ impl PySolarRadiationPressure {
         au_km: f64,
     ) -> PyResult<Self> {
         SolarRadiationPressure::with_pressure(cr, area_to_mass_m2_kg, pressure_n_m2, au_km)
-            .map(|inner| Self { inner })
+            .map(|inner| Self {
+                inner,
+                moon_stated: false,
+            })
             .map_err(|err| PyValueError::new_err(err.to_string()))
     }
 
@@ -607,7 +625,10 @@ impl PySolarRadiationPressure {
             pressure_n_m2,
             reference_distance_m,
         )
-        .map(|inner| Self { inner })
+        .map(|inner| Self {
+            inner,
+            moon_stated: false,
+        })
         .map_err(propagation_error)
     }
 
@@ -2348,6 +2369,7 @@ impl PyFitOmmHeader {
 ///
 /// `f_scale` applies only with a `loss` other than linear and `velocity_weight_s`
 /// only with `use_velocity`; a value stated without them raises `ValueError`.
+/// `subproblem` is the method of the trust-region step.
 #[pyfunction]
 #[pyo3(signature = (
     samples,
@@ -2368,7 +2390,8 @@ impl PyFitOmmHeader {
     f_scale = sidereon_core::astro::sgp4::FitConfig::default().f_scale,
     metadata = None,
     omm_header = None,
-), text_signature = "(samples, *, epoch=None, fit_bstar=True, bstar_seed=0.0, use_velocity=True, velocity_weight_s=None, weights=None, opsmode=..., ftol=None, xtol=None, gtol=None, max_nfev=None, x_scale=None, loss=..., f_scale=1.0, metadata=None, omm_header=None)")]
+    subproblem = crate::least_squares::PyTrustRegionSubproblem::default(),
+), text_signature = "(samples, *, epoch=None, fit_bstar=True, bstar_seed=0.0, use_velocity=True, velocity_weight_s=None, weights=None, opsmode=..., ftol=None, xtol=None, gtol=None, max_nfev=None, x_scale=None, loss=..., f_scale=1.0, metadata=None, omm_header=None, subproblem=...)")]
 #[allow(clippy::too_many_arguments)]
 fn fit_tle(
     py: Python<'_>,
@@ -2389,6 +2412,7 @@ fn fit_tle(
     f_scale: f64,
     metadata: Option<Py<PyTleFitMetadata>>,
     omm_header: Option<Py<PyFitOmmHeader>>,
+    subproblem: crate::least_squares::PyTrustRegionSubproblem,
 ) -> PyResult<PyTleFit> {
     check_loss_scale(
         "f_scale",
@@ -2432,7 +2456,8 @@ fn fit_tle(
             omm_header
                 .as_ref()
                 .map(|value| value.borrow(py).inner.clone()),
-        );
+        )
+        .with_subproblem(subproblem.into());
     let inner = crate::gil::release(py, move || core_fit_tle(&samples, &config))
         .map_err(|error| crate::tle_fit_error_detail::tle_fit_error(py, error))?;
     Ok(PyTleFit { inner })
@@ -3633,7 +3658,7 @@ fn unwrap_batch<T, E: std::fmt::Display>(results: Vec<Result<Vec<T>, E>>) -> PyR
 /// `SidereonError` (naming the index) if a satellite fails to parse or
 /// propagate.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
 fn propagate_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3679,7 +3704,7 @@ fn propagate_batch(
 /// (`parallel=True` by default), bit-identical to the serial path. Returns a
 /// [`BatchLookAngles`] with `(n_satellites, n_epochs)` az/el/range arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
+#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, station, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
 fn look_angles_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -3731,7 +3756,7 @@ fn look_angles_batch(
 /// with `(n_satellites, n_epochs)` geodetic latitude/longitude (degrees) and
 /// altitude (kilometres) arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
+#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
 fn ground_tracks_batch(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -4790,7 +4815,7 @@ fn find_exact_passes_with_validity(
     elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    parallel = true,
+    parallel = sidereon_core::DEFAULT_PARALLEL,
 ), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn find_exact_passes_batch(
@@ -4859,7 +4884,7 @@ fn find_exact_passes_batch(
     elevation_mask_deg = sidereon_core::astro::passes::PassFinderOptions::default().elevation_mask_deg,
     step_seconds = PassFinderOptions::default().coarse_step_seconds,
     time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
-    parallel = true,
+    parallel = sidereon_core::DEFAULT_PARALLEL,
     validity = PyValidityMode::default(),
 ), text_signature = "(elements, station, start_unix_us, end_unix_us, *, opsmode=..., elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=..., parallel=True, validity=...)")]
 #[allow(clippy::too_many_arguments)]
@@ -4997,7 +5022,7 @@ fn look_angle_arc_at_instants_with_validity(
 /// defaults to the core's `OpsMode.IMPROVED`, as the other full-precision
 /// pass and look-angle calls do.
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default()))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, station, instants, *, opsmode=..., parallel=True, policy=...)")]
 fn look_angles_batch_at_instants(
     py: Python<'_>,
     tles: Vec<(String, String)>,
@@ -5045,7 +5070,7 @@ fn look_angles_batch_at_instants(
 
 /// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=true, policy=PyTlePolicy::default(), validity=PyValidityMode::default()))]
+#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default(), validity=PyValidityMode::default()), text_signature = "(tles, station, instants, *, opsmode=..., parallel=True, policy=..., validity=...)")]
 #[allow(clippy::too_many_arguments)]
 fn look_angles_batch_at_instants_with_validity(
     py: Python<'_>,

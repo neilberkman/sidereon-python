@@ -158,7 +158,7 @@ fn default_rtk_model() -> MeasModel {
     MeasModel {
         code_sigma_m: sidereon_core::rtk_filter::defaults::CODE_SIGMA_M,
         phase_sigma_m: sidereon_core::rtk_filter::defaults::PHASE_SIGMA_M,
-        sagnac: true,
+        sagnac: sidereon_core::rtk_filter::defaults::SAGNAC,
         stochastic: StochasticModel::Rtklib,
     }
 }
@@ -377,10 +377,10 @@ impl PyRtkMeasurementModel {
     #[pyo3(signature = (
         code_sigma_m,
         phase_sigma_m,
-        sagnac=true,
+        sagnac=sidereon_core::rtk_filter::defaults::SAGNAC,
         stochastic=PyRtkStochasticModel::SIMPLE,
         elevation_weighting=false,
-    ))]
+    ), text_signature = "(code_sigma_m, phase_sigma_m, sagnac=True, stochastic=..., elevation_weighting=False)")]
     fn new(
         code_sigma_m: f64,
         phase_sigma_m: f64,
@@ -1723,36 +1723,83 @@ impl Default for PyRtkArcUpdateOptions {
 
 /// Optional preprocessing chained ahead of the sequential RTK arc solve.
 #[pyclass(module = "sidereon._sidereon", name = "RtkArcPreprocessing")]
-#[derive(Clone, Default)]
+#[derive(Clone, PartialEq)]
 pub struct PyRtkArcPreprocessing {
     inner: RtkArcPreprocessing,
+    /// `RtkArcConfig::min_ambiguity_epochs`, kept here because every solve that
+    /// splits arcs takes this class.
+    min_ambiguity_epochs: usize,
+}
+
+impl Default for PyRtkArcPreprocessing {
+    fn default() -> Self {
+        Self {
+            inner: RtkArcPreprocessing::default(),
+            min_ambiguity_epochs: sidereon_core::rtk_filter::defaults::MIN_AMBIGUITY_EPOCHS,
+        }
+    }
+}
+
+/// The label that switches the search for cycle slips off.
+const NO_CYCLE_SLIP_SEARCH: &str = "off";
+
+fn cycle_slip_label(policy: Option<CycleSlipPolicy>) -> &'static str {
+    policy.map_or(NO_CYCLE_SLIP_SEARCH, cycle_slip_policy_label)
+}
+
+fn default_cycle_slip_label() -> &'static str {
+    cycle_slip_label(RtkArcPreprocessing::default().cycle_slip)
 }
 
 #[pymethods]
 impl PyRtkArcPreprocessing {
     /// Create optional RTK arc preprocessing controls.
     ///
-    /// Every stage is opt-in; the all-default value leaves the solve identical to
-    /// the bare core solve. When set, stages run before the sequential filter in
-    /// this fixed order: cycle-slip handling, then Hatch code smoothing, then
-    /// elevation masking.
+    /// Stages run before the solve in this fixed order: cycle-slip handling, then
+    /// Hatch code smoothing, then elevation masking.
     ///
-    /// `cycle_slip` is `"error"`, `"drop_satellite"`, or `"split_arc"` (or `None`
-    /// to skip cycle-slip handling); it reads each observation's `lli`.
+    /// `cycle_slip` reads each observation's `lli` and the gaps of a satellite.
+    /// `"split_arc"`, the default and the meaning of `None`, starts a new
+    /// ambiguity at a slip or after a gap, `"drop_satellite"` leaves the
+    /// satellite out, `"error"` raises, and `"off"` does not look for slips.
+    /// `min_ambiguity_epochs` is the least number of epochs of a part that a slip
+    /// or a gap has cut off; shorter parts are left out unless an epoch or a
+    /// constellation needs them, and 1 keeps every part. It applies only with
+    /// `"split_arc"` and raises `ValueError` otherwise.
     /// `hatch_window_cap` is the code-smoothing window cap (`None` skips
     /// smoothing). `elevation_mask_deg` masks satellites at the base receiver below
     /// the given elevation (`None` skips masking).
     #[new]
-    #[pyo3(signature = (cycle_slip=None, hatch_window_cap=None, elevation_mask_deg=None))]
+    #[pyo3(signature = (
+        cycle_slip=Some(default_cycle_slip_label()),
+        hatch_window_cap=None,
+        elevation_mask_deg=None,
+        min_ambiguity_epochs=Some(sidereon_core::rtk_filter::defaults::MIN_AMBIGUITY_EPOCHS),
+    ), text_signature = "(cycle_slip='split_arc', hatch_window_cap=None, elevation_mask_deg=None, min_ambiguity_epochs=2)")]
     fn new(
-        cycle_slip: Option<String>,
+        cycle_slip: Option<&str>,
         hatch_window_cap: Option<usize>,
         elevation_mask_deg: Option<f64>,
+        min_ambiguity_epochs: Option<usize>,
     ) -> PyResult<Self> {
-        let cycle_slip = cycle_slip
-            .map(|label| extract_cycle_slip_policy(&label))
-            .transpose()?;
+        let default = Self::default();
+        let cycle_slip = match cycle_slip {
+            None => default.inner.cycle_slip,
+            Some(NO_CYCLE_SLIP_SEARCH) => None,
+            Some(label) => Some(extract_cycle_slip_policy(label)?),
+        };
+        let min_ambiguity_epochs = min_ambiguity_epochs.unwrap_or(default.min_ambiguity_epochs);
+        if cycle_slip != Some(CycleSlipPolicy::SplitArc) {
+            check_applies(
+                "cycle_slip=\"split_arc\"",
+                &[(
+                    "min_ambiguity_epochs",
+                    min_ambiguity_epochs != default.min_ambiguity_epochs,
+                )],
+            )?;
+        }
         Ok(Self {
+            min_ambiguity_epochs,
             inner: RtkArcPreprocessing {
                 cycle_slip,
                 hatch_window_cap,
@@ -1762,8 +1809,14 @@ impl PyRtkArcPreprocessing {
     }
 
     #[getter]
-    fn cycle_slip(&self) -> Option<&'static str> {
-        self.inner.cycle_slip.map(cycle_slip_policy_label)
+    fn cycle_slip(&self) -> &'static str {
+        cycle_slip_label(self.inner.cycle_slip)
+    }
+
+    /// Least number of epochs of a part of an arc that a slip or a gap has cut off.
+    #[getter]
+    fn min_ambiguity_epochs(&self) -> usize {
+        self.min_ambiguity_epochs
     }
 
     #[getter]
@@ -1778,10 +1831,11 @@ impl PyRtkArcPreprocessing {
 
     fn __repr__(&self) -> String {
         format!(
-            "RtkArcPreprocessing(cycle_slip={:?}, hatch_window_cap={:?}, elevation_mask_deg={:?})",
-            self.inner.cycle_slip.map(cycle_slip_policy_label),
+            "RtkArcPreprocessing(cycle_slip={:?}, hatch_window_cap={:?}, elevation_mask_deg={:?}, min_ambiguity_epochs={})",
+            cycle_slip_label(self.inner.cycle_slip),
             self.inner.hatch_window_cap,
             self.inner.elevation_mask_deg,
+            self.min_ambiguity_epochs,
         )
     }
 }
@@ -1907,12 +1961,10 @@ impl PyRtkArcConfig {
             |value| value.inner.clone(),
             || PyRtkArcUpdateOptions::default().inner,
         );
-        let preprocessing = option_py_or_default(
-            py,
-            preprocessing.as_ref(),
-            |value| value.inner.clone(),
-            RtkArcPreprocessing::default,
-        );
+        let PyRtkArcPreprocessing {
+            inner: preprocessing,
+            min_ambiguity_epochs,
+        } = preprocessing_from_optional(py, preprocessing);
         let mut inner = RtkArcConfig::new(
             base,
             reference.clone(),
@@ -1935,6 +1987,7 @@ impl PyRtkArcConfig {
         inner.offsets_m = offsets_m;
         inner.update_opts = update_opts;
         inner.preprocessing = preprocessing;
+        inner.min_ambiguity_epochs = min_ambiguity_epochs;
         Ok(Self { inner })
     }
 
@@ -1953,6 +2006,7 @@ impl PyRtkArcConfig {
     fn preprocessing(&self) -> PyRtkArcPreprocessing {
         PyRtkArcPreprocessing {
             inner: self.inner.preprocessing.clone(),
+            min_ambiguity_epochs: self.inner.min_ambiguity_epochs,
         }
     }
 
@@ -3251,12 +3305,12 @@ fn arc_update_options_from_optional(
 fn preprocessing_from_optional(
     py: Python<'_>,
     preprocessing: Option<Py<PyRtkArcPreprocessing>>,
-) -> RtkArcPreprocessing {
+) -> PyRtkArcPreprocessing {
     option_py_or_default(
         py,
         preprocessing.as_ref(),
-        |value| value.inner.clone(),
-        RtkArcPreprocessing::default,
+        PyRtkArcPreprocessing::clone,
+        PyRtkArcPreprocessing::default,
     )
 }
 
@@ -3279,7 +3333,10 @@ fn static_arc_config_from_parts(
     let update_opts = arc_update_options_from_optional(py, update_options);
     check_static_update_options(&update_opts)?;
     check_static_priors(baseline_prior_sigma_m, ambiguity_prior_sigma_m)?;
-    let preprocessing = preprocessing_from_optional(py, preprocessing);
+    let PyRtkArcPreprocessing {
+        inner: preprocessing,
+        min_ambiguity_epochs,
+    } = preprocessing_from_optional(py, preprocessing);
     let mut arc = RtkArcConfig::new(
         base,
         BaselineReferenceSelection::Auto,
@@ -3302,6 +3359,7 @@ fn static_arc_config_from_parts(
     arc.offsets_m = offsets_m;
     arc.update_opts = update_opts;
     arc.preprocessing = preprocessing;
+    arc.min_ambiguity_epochs = min_ambiguity_epochs;
 
     let opts = validated_fixed_opts_from_py(
         py,
@@ -3952,6 +4010,10 @@ impl PyStaticReferenceStationSolution {
 /// that is not its default, raises `ValueError`.
 /// Without `enable_carrier_rtk` so does every option of the carrier solve that is
 /// not its default.
+///
+/// `validation`, a `SolutionValidationOptions`, sets the limits the solution of the
+/// code solve has to meet, and `coarse_search_seeds` starts it from that many points
+/// near the surface too. Without `enable_code_dgnss` they raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -3972,7 +4034,9 @@ impl PyStaticReferenceStationSolution {
     enable_code_dgnss=true,
     enable_carrier_rtk=true,
     with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
-), text_signature = "(sp3, reference_obs, rover_obs, reference_position_m, *, model=None, arc_options=None, preprocessing=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, enable_code_dgnss=True, enable_carrier_rtk=True, with_geodetic=False)")]
+    coarse_search_seeds=None,
+    validation=None,
+), text_signature = "(sp3, reference_obs, rover_obs, reference_position_m, *, model=None, arc_options=None, preprocessing=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, enable_code_dgnss=True, enable_carrier_rtk=True, with_geodetic=True, coarse_search_seeds=None, validation=None)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_static_reference_station_rinex(
     py: Python<'_>,
@@ -3993,7 +4057,20 @@ fn solve_static_reference_station_rinex(
     enable_code_dgnss: bool,
     enable_carrier_rtk: bool,
     with_geodetic: bool,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&crate::qc::PySolutionValidationOptions>,
 ) -> PyResult<PyStaticReferenceStationSolution> {
+    let code_policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
+    if !enable_code_dgnss && code_policy != sidereon_core::positioning::SolvePolicy::default() {
+        let name = if coarse_search_seeds.is_some() {
+            "coarse_search_seeds"
+        } else {
+            "validation"
+        };
+        return Err(PyValueError::new_err(format!(
+            "{name} applies only with enable_code_dgnss=True"
+        )));
+    }
     let model = model_from_optional(py, model);
     let arc_options = rinex_arc_options_from_py(py, arc_options);
     if !enable_carrier_rtk {
@@ -4079,7 +4156,8 @@ fn solve_static_reference_station_rinex(
         code_options.clone(),
         carrier_options.clone(),
         with_geodetic,
-    );
+    )
+    .with_code_policy(code_policy);
     options.code_options = code_options;
     options.carrier_options = carrier_options;
     options.with_geodetic = with_geodetic;
@@ -4214,6 +4292,9 @@ impl PyRinexWideLaneFixedRtkSolution {
 
 /// Solve a static dual-frequency wide-lane fixed RTK baseline from RINEX OBS.
 ///
+/// A cycle slip or a gap starts a new ambiguity, and the wide lane of a part is
+/// fixed from at least 10 epochs; shorter parts are left out.
+///
 /// A static solve takes `receiver_antenna_corrections` and `float_only_systems`
 /// of `update_options`; any other one that is not its default, and a prior sigma
 /// that is not its default, raises `ValueError`.
@@ -4232,8 +4313,8 @@ impl PyRinexWideLaneFixedRtkSolution {
     initial_baseline_m=[0.0; 3],
     baseline_prior_sigma_m=30.0,
     ambiguity_prior_sigma_m=30.0,
-    apply_troposphere=true,
-))]
+    apply_troposphere=sidereon_core::rtk_filter::defaults::APPLY_TROPOSPHERE,
+), text_signature = "(ephemeris, base_obs, rover_obs, base, model=None, arc_options=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, apply_troposphere=True)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_wide_lane_fixed_rinex_rtk_baseline(
     py: Python<'_>,
@@ -4278,15 +4359,8 @@ fn solve_wide_lane_fixed_rinex_rtk_baseline(
         fixed_options,
         residual_options,
     )?;
-    let mut wl_options = WideLaneOptions::new(2, 0.5);
-    wl_options.min_epochs = 2;
-    wl_options.tolerance_cycles = 0.5;
-    wl_options.skip_short_fragments = false;
-
-    let cs_options = CycleSlipOptions::default();
-    let mut cs_config = RtkDualCycleSlipConfig::new(CycleSlipPolicy::DropSatellite, cs_options);
-    cs_config.policy = CycleSlipPolicy::DropSatellite;
-    cs_config.options = cs_options;
+    let wl_options = WideLaneOptions::default();
+    let cs_config = RtkDualCycleSlipConfig::default();
 
     let mut wide_lane = RtkWideLaneArcConfig::new(
         base,
@@ -4616,7 +4690,15 @@ pub struct PyRtkWideLaneOptions {
 impl PyRtkWideLaneOptions {
     /// Create wide-lane integer estimation controls.
     #[new]
-    #[pyo3(signature = (min_epochs, tolerance_cycles, skip_short_fragments=false))]
+    ///
+    /// The defaults are those for arcs split at cycle slips: at least 10 epochs, a
+    /// tolerance of half a cycle, and shorter parts left out. With
+    /// `skip_short_fragments=False` a shorter part raises.
+    #[pyo3(signature = (
+        min_epochs=WideLaneOptions::default().min_epochs,
+        tolerance_cycles=WideLaneOptions::default().tolerance_cycles,
+        skip_short_fragments=WideLaneOptions::default().skip_short_fragments,
+    ), text_signature = "(min_epochs=10, tolerance_cycles=0.5, skip_short_fragments=True)")]
     fn new(min_epochs: usize, tolerance_cycles: f64, skip_short_fragments: bool) -> Self {
         let mut inner = WideLaneOptions::new(min_epochs, tolerance_cycles);
         inner.min_epochs = min_epochs;
@@ -4661,18 +4743,18 @@ impl PyRtkDualCycleSlipConfig {
     /// Create dual-frequency cycle-slip preprocessing controls.
     #[new]
     #[pyo3(signature = (
-        policy,
+        policy=cycle_slip_policy_label(CycleSlipPolicy::default()),
         gf_threshold_m=sidereon_core::carrier_phase::CycleSlipOptions::default().gf_threshold_m,
         mw_threshold_cycles=sidereon_core::carrier_phase::CycleSlipOptions::default().mw_threshold_cycles,
         min_arc_gap_s=sidereon_core::carrier_phase::CycleSlipOptions::default().min_arc_gap_s,
-    ), text_signature = "(policy, gf_threshold_m=0.05, mw_threshold_cycles=4.0, min_arc_gap_s=300.0)")]
+    ), text_signature = "(policy='split_arc', gf_threshold_m=0.05, mw_threshold_cycles=4.0, min_arc_gap_s=300.0)")]
     fn new(
-        policy: String,
+        policy: &str,
         gf_threshold_m: f64,
         mw_threshold_cycles: f64,
         min_arc_gap_s: f64,
     ) -> PyResult<Self> {
-        let policy = extract_cycle_slip_policy(&policy)?;
+        let policy = extract_cycle_slip_policy(policy)?;
         let mut options = CycleSlipOptions::default();
         options.gf_threshold_m = gf_threshold_m;
         options.mw_threshold_cycles = mw_threshold_cycles;

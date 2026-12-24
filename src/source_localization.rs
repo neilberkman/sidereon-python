@@ -209,8 +209,9 @@ impl PySourceLocateOptions {
     /// `timing_sigma_s` and `f_scale_s` are seconds. The optional tolerances and
     /// `max_nfev` are passed to the trust-region least-squares solver.
     /// `f_scale_s` applies only with a `loss` other than linear; stated without
-    /// one, it raises `ValueError`. `include_influence` controls whether per-sensor leave-one-out diagnostics
-    /// are computed.
+    /// one, it raises `ValueError`. `include_influence` controls whether per-sensor
+    /// leave-one-out diagnostics are computed. `subproblem` is the method of the
+    /// trust-region step.
     #[new]
     #[pyo3(signature = (
         mode=None,
@@ -222,7 +223,9 @@ impl PySourceLocateOptions {
         gtol=None,
         max_nfev=None,
         include_influence=sidereon_core::source_localization::SourceLocateConfig::default().include_influence,
-    ), text_signature = "(mode=None, timing_sigma_s=1.0, loss=..., f_scale_s=1.0, ftol=None, xtol=None, gtol=None, max_nfev=None, include_influence=True)")]
+        *,
+        subproblem=crate::least_squares::PyTrustRegionSubproblem::default(),
+    ), text_signature = "(mode=None, timing_sigma_s=1.0, loss=..., f_scale_s=1.0, ftol=None, xtol=None, gtol=None, max_nfev=None, include_influence=True, *, subproblem=...)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
@@ -235,6 +238,7 @@ impl PySourceLocateOptions {
         gtol: Option<f64>,
         max_nfev: Option<usize>,
         include_influence: bool,
+        subproblem: crate::least_squares::PyTrustRegionSubproblem,
     ) -> PyResult<Self> {
         let mode = mode
             .as_ref()
@@ -256,6 +260,7 @@ impl PySourceLocateOptions {
         inner.options.gtol = gtol;
         inner.options.max_nfev = max_nfev;
         inner.include_influence = include_influence;
+        inner.subproblem = subproblem.into();
         Ok(Self { inner })
     }
 
@@ -311,6 +316,12 @@ impl PySourceLocateOptions {
     #[getter]
     fn include_influence(&self) -> bool {
         self.inner.include_influence
+    }
+
+    /// Method of the trust-region step.
+    #[getter]
+    fn subproblem(&self) -> crate::least_squares::PyTrustRegionSubproblem {
+        self.inner.subproblem.into()
     }
 
     fn __repr__(&self) -> String {

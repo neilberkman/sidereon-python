@@ -18,13 +18,19 @@ from typing import Iterator, Optional, Union
 
 from ._exact_cache import (
     CONTROL_DIRECTORY,
+    LOCK_TIMEOUT_S,
     CacheFiles,
     CacheFormatError,
     CacheLockTimeout,
     CacheSingleFlightTimeout,
+    ExactCacheFlight,
     ExactCacheOwner,
+    PruneItem,
+    PruneReport,
+    PruneUntouched,
     SingleFlightOptions,
     committed_files,
+    prune,
 )
 from ._exact_cache import (
     ExactCache as _ExactCache,
@@ -37,13 +43,15 @@ from ._exact_cache import (
 class ExactProductCache(_ExactCache):
     """One lock-owning native exact-product cache transaction."""
 
-    def __init__(self, path: Path, identity, source, timeout_s: float = 30.0) -> None:
+    def __init__(
+        self, path: Path, identity, source, timeout_s: float = LOCK_TIMEOUT_S
+    ) -> None:
         super().__init__(path, identity, source, timeout_s)
 
 
 @contextlib.contextmanager
 def entry_lock(
-    path: Path, identity, source, timeout_s: float = 30.0
+    path: Path, identity, source, timeout_s: float = LOCK_TIMEOUT_S
 ) -> Iterator[ExactProductCache]:
     """Hold the bounded cross-process writer lock for one exact cache entry."""
     cache = ExactProductCache(path, identity, source, timeout_s)
@@ -76,10 +84,15 @@ __all__ = [
     "CacheFormatError",
     "CacheLockTimeout",
     "CacheSingleFlightTimeout",
+    "ExactCacheFlight",
     "ExactCacheOwner",
     "ExactProductCache",
+    "PruneItem",
+    "PruneReport",
+    "PruneUntouched",
     "SingleFlightOptions",
     "entry_lock",
     "open_single_flight",
+    "prune",
     "read",
 ]

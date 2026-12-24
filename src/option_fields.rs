@@ -59,6 +59,7 @@ fn every_engine_option_is_passed_on() {
             "gtol",
             "max_nfev",
             "x_scale",
+            "subproblem",
             "loss",
             "f_scale",
             "metadata",
@@ -133,7 +134,8 @@ fn every_engine_option_is_passed_on() {
         sidereon_core::geodetic_time_series::TrajectoryFitOptions::default() => [
             "loss",
             "f_scale_m",
-            "max_nfev"
+            "max_nfev",
+            "subproblem"
         ];
         sidereon_core::geoid::GeoidGridSpec::new(0.0, 0.0, 1.0, 1.0, 2, 2) => [
             "lat_min_deg",
@@ -163,7 +165,8 @@ fn every_engine_option_is_passed_on() {
         sidereon_core::observables::PredictOptions::default() => [
             "carrier_hz",
             "light_time",
-            "sagnac"
+            "sagnac",
+            "extrapolate"
         ];
         sidereon_core::ppp_corrections::PppCorrectionsOptions::new() => [
             "solid_earth_tide",
@@ -185,7 +188,8 @@ fn every_engine_option_is_passed_on() {
         ];
         sidereon_core::source_localization::SourceLocateConfig::default() => [
             "options",
-            "include_influence"
+            "include_influence",
+            "subproblem"
         ];
         sidereon_core::terrain::DtedLookupOptions::default() => [
             "interpolation"

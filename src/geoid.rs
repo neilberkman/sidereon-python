@@ -17,6 +17,11 @@ use pyo3::types::PyModule;
 use pyo3::Bound;
 
 use sidereon_core::geoid::{
+    coarse_ellipsoidal_height_m as core_coarse_ellipsoidal_height_m,
+    coarse_geoid_undulation as core_coarse_geoid_undulation,
+    coarse_geoid_undulations_deg as core_coarse_geoid_undulations_deg,
+    coarse_geoid_undulations_rad as core_coarse_geoid_undulations_rad,
+    coarse_orthometric_height_m as core_coarse_orthometric_height_m,
     egm96_ellipsoidal_height_m as core_egm96_ellipsoidal_height_m,
     egm96_orthometric_height_m as core_egm96_orthometric_height_m,
     egm96_undulation as core_egm96_undulation, egm96_undulations_deg as core_egm96_undulations_deg,
@@ -778,14 +783,16 @@ impl PyGeoidGrid {
 }
 
 /// Geoid undulation `N` (metres above the WGS84 ellipsoid) at a geodetic
-/// position in radians, from the coarse built-in global grid.
+/// position in radians, from the embedded EGM96 1-degree grid, as
+/// [`egm96_undulation`].
 #[pyfunction]
 #[pyo3(signature = (lat_rad, lon_rad))]
 fn geoid_undulation(lat_rad: f64, lon_rad: f64) -> f64 {
     core_geoid_undulation(lat_rad, lon_rad)
 }
 
-/// Batch geoid undulations for `(lat_rad, lon_rad)` rows from the built-in grid.
+/// Batch geoid undulations for `(lat_rad, lon_rad)` rows from the embedded
+/// EGM96 1-degree grid.
 #[pyfunction]
 fn geoid_undulations_rad<'py>(
     py: Python<'py>,
@@ -795,7 +802,8 @@ fn geoid_undulations_rad<'py>(
     Ok(PyArray1::from_vec(py, core_geoid_undulations_rad(&points)))
 }
 
-/// Batch geoid undulations for `(lat_deg, lon_deg)` rows from the built-in grid.
+/// Batch geoid undulations for `(lat_deg, lon_deg)` rows from the embedded
+/// EGM96 1-degree grid.
 #[pyfunction]
 fn geoid_undulations_deg<'py>(
     py: Python<'py>,
@@ -806,8 +814,8 @@ fn geoid_undulations_deg<'py>(
 }
 
 /// Orthometric height `H = h - N` (metres above mean sea level) from an
-/// ellipsoidal height and a geodetic position in radians, using the built-in
-/// grid's undulation.
+/// ellipsoidal height and a geodetic position in radians, using the embedded
+/// EGM96 1-degree grid.
 #[pyfunction]
 #[pyo3(signature = (ellipsoidal_height_m, lat_rad, lon_rad))]
 fn orthometric_height_m(ellipsoidal_height_m: f64, lat_rad: f64, lon_rad: f64) -> f64 {
@@ -815,8 +823,8 @@ fn orthometric_height_m(ellipsoidal_height_m: f64, lat_rad: f64, lon_rad: f64) -
 }
 
 /// Ellipsoidal height `h = H + N` (metres above the WGS84 ellipsoid) from an
-/// orthometric height and a geodetic position in radians, using the built-in
-/// grid's undulation.
+/// orthometric height and a geodetic position in radians, using the embedded
+/// EGM96 1-degree grid.
 #[pyfunction]
 #[pyo3(signature = (orthometric_height_m, lat_rad, lon_rad))]
 fn ellipsoidal_height_m(orthometric_height_m: f64, lat_rad: f64, lon_rad: f64) -> f64 {
@@ -824,12 +832,66 @@ fn ellipsoidal_height_m(orthometric_height_m: f64, lat_rad: f64, lon_rad: f64) -
 }
 
 /// Geoid undulation `N` (metres above the WGS84 ellipsoid) at a geodetic
+/// position in radians, from the built-in 30-degree grid. It is up to 78 m
+/// from [`geoid_undulation`].
+#[pyfunction]
+#[pyo3(signature = (lat_rad, lon_rad))]
+fn coarse_geoid_undulation(lat_rad: f64, lon_rad: f64) -> f64 {
+    core_coarse_geoid_undulation(lat_rad, lon_rad)
+}
+
+/// Batch geoid undulations for `(lat_rad, lon_rad)` rows from the built-in
+/// 30-degree grid.
+#[pyfunction]
+fn coarse_geoid_undulations_rad<'py>(
+    py: Python<'py>,
+    points_rad: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let points = points2_from_array("points_rad", &points_rad)?;
+    Ok(PyArray1::from_vec(
+        py,
+        core_coarse_geoid_undulations_rad(&points),
+    ))
+}
+
+/// Batch geoid undulations for `(lat_deg, lon_deg)` rows from the built-in
+/// 30-degree grid.
+#[pyfunction]
+fn coarse_geoid_undulations_deg<'py>(
+    py: Python<'py>,
+    points_deg: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let points = points2_from_array("points_deg", &points_deg)?;
+    Ok(PyArray1::from_vec(
+        py,
+        core_coarse_geoid_undulations_deg(&points),
+    ))
+}
+
+/// Orthometric height `H = h - N` (metres above mean sea level) from an
+/// ellipsoidal height and a geodetic position in radians, using the built-in
+/// 30-degree grid.
+#[pyfunction]
+#[pyo3(signature = (ellipsoidal_height_m, lat_rad, lon_rad))]
+fn coarse_orthometric_height_m(ellipsoidal_height_m: f64, lat_rad: f64, lon_rad: f64) -> f64 {
+    core_coarse_orthometric_height_m(ellipsoidal_height_m, lat_rad, lon_rad)
+}
+
+/// Ellipsoidal height `h = H + N` (metres above the WGS84 ellipsoid) from an
+/// orthometric height and a geodetic position in radians, using the built-in
+/// 30-degree grid.
+#[pyfunction]
+#[pyo3(signature = (orthometric_height_m, lat_rad, lon_rad))]
+fn coarse_ellipsoidal_height_m(orthometric_height_m: f64, lat_rad: f64, lon_rad: f64) -> f64 {
+    core_coarse_ellipsoidal_height_m(orthometric_height_m, lat_rad, lon_rad)
+}
+
+/// Geoid undulation `N` (metres above the WGS84 ellipsoid) at a geodetic
 /// position in radians, from the embedded GENUINE EGM96 1-degree global grid.
 ///
-/// Latitude positive north, longitude positive east, both radians. This is the
-/// recommended zero-setup default for metre-class datum work: the bilinear lookup
-/// tracks the full 15-arcminute EGM96 grid to ~0.4 m RMS. The coarse 30-degree
-/// [`geoid_undulation`] is only a sanity-check fallback.
+/// Latitude positive north, longitude positive east, both radians. The
+/// bilinear lookup tracks the full 15-arcminute EGM96 grid to ~0.4 m RMS.
+/// [`geoid_undulation`] gives the same value.
 #[pyfunction]
 #[pyo3(signature = (lat_rad, lon_rad))]
 fn egm96_undulation(lat_rad: f64, lon_rad: f64) -> f64 {
@@ -884,6 +946,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(geoid_undulations_deg, m)?)?;
     m.add_function(wrap_pyfunction!(orthometric_height_m, m)?)?;
     m.add_function(wrap_pyfunction!(ellipsoidal_height_m, m)?)?;
+    m.add_function(wrap_pyfunction!(coarse_geoid_undulation, m)?)?;
+    m.add_function(wrap_pyfunction!(coarse_geoid_undulations_rad, m)?)?;
+    m.add_function(wrap_pyfunction!(coarse_geoid_undulations_deg, m)?)?;
+    m.add_function(wrap_pyfunction!(coarse_orthometric_height_m, m)?)?;
+    m.add_function(wrap_pyfunction!(coarse_ellipsoidal_height_m, m)?)?;
     m.add_function(wrap_pyfunction!(egm96_undulation, m)?)?;
     m.add_function(wrap_pyfunction!(egm96_undulations_rad, m)?)?;
     m.add_function(wrap_pyfunction!(egm96_undulations_deg, m)?)?;

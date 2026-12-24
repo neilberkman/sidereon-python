@@ -15,9 +15,12 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use sidereon_core::dgnss::{
-    apply_corrections, pseudorange_corrections, solve_position, CodeObservation, DgnssError,
+    apply_corrections, pseudorange_corrections, solve_position_with_policy, CodeObservation,
+    DgnssError, DgnssPolicyError,
 };
+use sidereon_core::positioning::SolvePolicyError;
 
+use crate::qc::PySolutionValidationOptions;
 use crate::spp::PySppConfig;
 use crate::{np_array, PySp3};
 
@@ -186,7 +189,14 @@ impl PyDgnssSolution {
 /// malformed input or on a config that switches on one of these corrections, and
 /// `SolveError` if the corrected solve fails. The `inputs` of an assembled RINEX or
 /// RTCM epoch are accepted whatever their corrections.
+///
+/// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+/// meet; those of `SolutionValidationOptions()` apply when it is left out.
+/// `coarse_search_seeds` starts the solve from that many points near the surface
+/// too, for a config without a usable `initial_guess`.
 #[pyfunction]
+#[pyo3(signature = (sp3, base_position_m, base_observations, rover_observations, config, *, coarse_search_seeds=None, validation=None))]
+#[allow(clippy::too_many_arguments)]
 fn dgnss_solve(
     py: Python<'_>,
     sp3: &PySp3,
@@ -194,7 +204,10 @@ fn dgnss_solve(
     base_observations: Vec<(String, f64)>,
     rover_observations: Vec<(String, f64)>,
     config: &PySppConfig,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
 ) -> PyResult<PyDgnssSolution> {
+    let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
     let corrections = config.requested_corrections();
     for (switch, on) in [
         ("ionosphere", corrections.ionosphere),
@@ -206,15 +219,23 @@ fn dgnss_solve(
             )));
         }
     }
-    let inner = solve_position(
+    let inner = solve_position_with_policy(
         &sp3.inner,
         base_position_m,
         &to_code_observations(&base_observations),
         &to_code_observations(&rover_observations),
         config.to_inputs(),
         config.with_geodetic_flag(),
+        policy,
     )
-    .map_err(|err| to_py_err(py, err))?;
+    .map_err(|err| match err {
+        DgnssPolicyError::Dgnss(err) => to_py_err(py, err),
+        DgnssPolicyError::Rover(SolvePolicyError::Solve(err)) => {
+            to_py_err(py, DgnssError::Spp(err))
+        }
+        DgnssPolicyError::Rover(err) => crate::spp_error_detail::policy_error(py, err, "", None),
+        err => crate::SolveError::new_err(err.to_string()),
+    })?;
     Ok(PyDgnssSolution { inner })
 }
 

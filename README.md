@@ -349,7 +349,8 @@ The Python package mirrors the full breadth of the engine.
   precise sources with batched multi-satellite interpolation, configurable
   SP3 gap policy (`gap_threshold_factor`) and window-scoped continuity
   verification (`check_continuity` and `continuity_verdict`, with an
-  orbit-class or explicit `max_speed_m_s` speed bound), scale-aware time
+  orbit-class or explicit `max_speed_m_s` speed bound and a residual tolerance
+  that follows the orbit), scale-aware time
   (UTC/TAI/TT/TDB/UT1 and the GNSS system times) with leap-second handling,
   ISO 8601 / RFC 3339 parsing and formatting (`Iso8601DateTime`,
   `ClockInstant.parse_iso8601`, `ClockInstant.from_datetime`,
@@ -773,8 +774,8 @@ independently.
   A singular innovation covariance raises `PppFilterError` with
   `singular_innovation` detail and leaves both outputs unchanged.
   For static or kinematic RTK, construct `RtklibRelpos` with
-  `RelposOptions`, setting `base_ecef_m`, `dynamics=False` and
-  `glonass_ambiguity_mode=RelposGlonassAmbiguityMode.OFF`. Pass each
+  `RelposOptions`, setting `base_ecef_m`. GLONASS ambiguities stay float
+  unless `glonass_ambiguity_mode` is `RelposGlonassAmbiguityMode.ON`. Pass each
   `RelposEpoch` to `update` with rover observations first, then base
   observations, and a `RelposRoverFix`. Check `status` before reading the
   fixed solution. The state and covariance arrays are independent copies.

@@ -197,9 +197,6 @@ def test_016_spherical_harmonic_force_selection_matches_explicit_composite():
     kwargs = dict(
         integrator=sidereon.Integrator.RK4,
         initial_step_s=30.0,
-        max_step_s=30.0,
-        abs_tol=1.0e-9,
-        rel_tol=1.0e-12,
     )
 
     phase_b = sidereon.propagate_state(

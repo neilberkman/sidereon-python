@@ -446,8 +446,13 @@ impl PyTrajectoryFitOptions {
     /// Build trajectory least-squares options. `f_scale_m` applies only with a
     /// `loss` other than linear; stated without one, it raises `ValueError`.
     #[new]
-    #[pyo3(signature = (loss=PyLoss::default(), f_scale_m=sidereon_core::geodetic_time_series::TrajectoryFitOptions::default().f_scale_m, max_nfev=None), text_signature = "(loss=..., f_scale_m=1.0, max_nfev=None)")]
-    fn new(loss: PyLoss, f_scale_m: f64, max_nfev: Option<usize>) -> PyResult<Self> {
+    #[pyo3(signature = (loss=PyLoss::default(), f_scale_m=sidereon_core::geodetic_time_series::TrajectoryFitOptions::default().f_scale_m, max_nfev=None, *, subproblem=crate::least_squares::PyTrustRegionSubproblem::default()), text_signature = "(loss=..., f_scale_m=1.0, max_nfev=None, *, subproblem=...)")]
+    fn new(
+        loss: PyLoss,
+        f_scale_m: f64,
+        max_nfev: Option<usize>,
+        subproblem: crate::least_squares::PyTrustRegionSubproblem,
+    ) -> PyResult<Self> {
         crate::propagation::check_loss_scale(
             "f_scale_m",
             f_scale_m,
@@ -457,7 +462,8 @@ impl PyTrajectoryFitOptions {
         let inner = TrajectoryFitOptions::default()
             .with_loss(loss.to_trf_loss())
             .with_f_scale_m(f_scale_m)
-            .with_max_nfev(max_nfev);
+            .with_max_nfev(max_nfev)
+            .with_subproblem(subproblem.into());
         Ok(Self { inner })
     }
 
@@ -471,6 +477,12 @@ impl PyTrajectoryFitOptions {
     #[getter]
     fn max_nfev(&self) -> Option<usize> {
         self.inner.max_nfev
+    }
+
+    /// Method of the trust-region step.
+    #[getter]
+    fn subproblem(&self) -> crate::least_squares::PyTrustRegionSubproblem {
+        self.inner.subproblem.into()
     }
 }
 

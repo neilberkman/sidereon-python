@@ -561,6 +561,15 @@ impl PySolutionValidationOptions {
         Self { inner }
     }
 
+    /// No limits: every solution with a finite position, finite residuals and
+    /// geometry of full rank is accepted.
+    #[staticmethod]
+    fn none() -> Self {
+        Self {
+            inner: SolutionValidationOptions::none(),
+        }
+    }
+
     #[getter]
     fn max_gdop(&self) -> Option<f64> {
         self.inner.max_gdop
@@ -588,7 +597,7 @@ impl PySolutionValidationOptions {
 
     fn __repr__(&self) -> String {
         format!(
-            "SolutionValidationOptions(max_gdop={:?}, max_pdop={:?}, min_plausible_radius_m={}, max_plausible_radius_m={}, max_converged_residual_rms_m={})",
+            "SolutionValidationOptions(max_gdop={:?}, max_pdop={:?}, min_plausible_radius_m={:?}, max_plausible_radius_m={:?}, max_converged_residual_rms_m={:?})",
             self.inner.max_gdop,
             self.inner.max_pdop,
             self.inner.min_plausible_radius_m,
@@ -641,7 +650,9 @@ fn fde_spp_options(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
 ) -> PyResult<FdeSppOptions> {
+    crate::spp::check_coarse_search_seeds(coarse_search_seeds)?;
     let resolved = resolve_validation_options(
         max_pdop,
         max_gdop,
@@ -655,7 +666,7 @@ fn fde_spp_options(
         exclusion_budget(max_exclusions),
     );
     fde.max_exclusion_rms_m = max_exclusion_rms_m;
-    Ok(FdeSppOptions::new(fde, resolved))
+    Ok(FdeSppOptions::new(fde, resolved).with_coarse_search_seeds(coarse_search_seeds))
 }
 
 /// Fault detection and exclusion over an SPP solve.
@@ -675,8 +686,9 @@ fn fde_spp_options(
 /// test and the search on the remaining set. A full-set solve that fails as
 /// RTKLIB `estpos` can fail (no settling, singular geometry, a refused
 /// geometry) with at least six observations is searched the same way.
-/// `max_pdop` optionally caps the accepted geometry. `nequick_g_arithmetic`, a
-/// `NequickGArithmetic`, chooses how NeQuick-G is evaluated in every solve of the
+/// `max_pdop` optionally caps the accepted geometry. `coarse_search_seeds` starts
+/// the solve of the full set from that many points near the surface too.
+/// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is evaluated in every solve of the
 /// search. `FAST` raises `ValueError` unless `config` corrects the ionosphere of
 /// Galileo satellites with `galileo_nequick` coefficients and has no `sbas_iono`
 /// grid, or states that the correction is off.
@@ -702,8 +714,9 @@ fn fde_spp_options(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+), text_signature = "(sp3, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde(
     py: Python<'_>,
@@ -720,6 +733,7 @@ fn qc_fde(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
@@ -735,6 +749,7 @@ fn qc_fde(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
+        coarse_search_seeds,
     )?;
     fde_outcome(
         py,
@@ -772,8 +787,9 @@ fn qc_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
     py: Python<'_>,
@@ -790,6 +806,7 @@ fn qc_fde_broadcast(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
@@ -805,6 +822,7 @@ fn qc_fde_broadcast(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
+        coarse_search_seeds,
     )?;
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
@@ -843,8 +861,9 @@ fn qc_fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+), text_signature = "(broadcast, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
     py: Python<'_>,
@@ -861,6 +880,7 @@ fn fde_broadcast(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     qc_fde_broadcast(
@@ -878,6 +898,7 @@ fn fde_broadcast(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
+        coarse_search_seeds,
         nequick_g_arithmetic,
     )
 }
@@ -903,8 +924,9 @@ fn fde_broadcast(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Run robust SPP with RAIM fault detection and exclusion.
 ///
@@ -929,6 +951,7 @@ fn solve_spp_robust_fde(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     solve_spp_robust_fde_impl(
@@ -948,6 +971,7 @@ fn solve_spp_robust_fde(
             max_plausible_radius_m,
             max_converged_residual_rms_m,
             validation,
+            coarse_search_seeds,
         )?,
         nequick_g_arithmetic,
     )
@@ -974,8 +998,9 @@ fn solve_spp_robust_fde(
     max_plausible_radius_m=None,
     max_converged_residual_rms_m=None,
     validation=None,
+    coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Deprecated alias for `solve_spp_robust_fde`.
 fn spp_robust_fde_driver(
@@ -994,6 +1019,7 @@ fn spp_robust_fde_driver(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
+    coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
     let warning = py.get_type::<PyDeprecationWarning>();
@@ -1020,6 +1046,7 @@ fn spp_robust_fde_driver(
             max_plausible_radius_m,
             max_converged_residual_rms_m,
             validation,
+            coarse_search_seeds,
         )?,
         nequick_g_arithmetic,
     )

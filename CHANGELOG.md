@@ -19,6 +19,50 @@ All notable changes to the Sidereon Python interface are documented here.
 - `distribution.cache_path` and `distribution.cache_layout_root`, also in
   `sidereon.data`, give the cache path of an identity and the folder of the
   current layout.
+- `exact_cache.prune` removes entries of the exact-product cache by age and total
+  size and reports each one (`PruneReport`, `PruneItem`, `PruneUntouched`). An entry
+  is retired first; its files are deleted by the first prune after `path_grace_s`,
+  one hour by default. Entries that are locked or being fetched are skipped.
+- `exact_cache.ExactCacheFlight` coordinates one fetch among several processes by
+  polling and never sleeps. `replace_entry` and `replace_unreadable` replace an entry
+  the caller does not accept.
+- Limits and a coarse search for every receiver solve: `validation` and
+  `coarse_search_seeds` of `solve_broadcast`, `solve_with_fallback`,
+  `solve_with_placement_pseudoranges`, `solve_spp_with_doppler_velocity`,
+  `dgnss_solve`, `StaticSolveOptions` and `solve_static_reference_station_rinex`,
+  `coarse_search_seeds` of `qc_fde`, `qc_fde_broadcast`, `fde_broadcast` and
+  `solve_spp_robust_fde` (and the deprecated `spp_robust_fde_driver`), and
+  `spp_validation` and `spp_coarse_search_seeds` of `PppAutoInitOptions`.
+  `SolutionValidationOptions.none()` switches the limits off.
+- `solve_with_fallback` takes `broadcast_config`, the config of the broadcast solve,
+  for example with the ionosphere coefficients of the navigation file.
+- `PppAutoInitOptions.follow_ppp_troposphere`.
+- `PropagationResult.points`: the initial and the final state, and with
+  `dense_output=True` also the end of every accepted step.
+- `subproblem` of `fit_tle`, `BroadcastFitOptions`, `TrajectoryFitOptions`,
+  `StaticSolveOptions` and `SourceLocateOptions` selects the trust-region step.
+- `with_extrapolate` and `extrapolate` of `Sp3`, `PreciseEphemerisSamples` and
+  `PreciseEphemerisInterpolant`, and `extrapolate` of the functions that open a
+  `PreciseInterpolantArtifact` and of `observe`, `observe_batch`, `predict_ranges`,
+  `predict_batch`, `predict_with_media` and `predict_batch_with_media`, allow states
+  outside the records of a precise product.
+- `extrapolated_sats` of `SppSolution`, `StaticSolution` and `VelocitySolution`, and
+  `ppp_extrapolated_sats`, name the satellites whose state a solve took from outside
+  the records.
+- `coarse_geoid_undulation`, `coarse_geoid_undulations_rad`,
+  `coarse_geoid_undulations_deg`, `coarse_orthometric_height_m` and
+  `coarse_ellipsoidal_height_m` read the 30-degree geoid grid.
+- `MissingFieldPolicy.KEEP`, and `missing_celestial_pole` of
+  `IgsErpFile.to_iers2010_eop_samples` and `to_iers2010_provider`. `lod_s`,
+  `dx_arcsec` and `dy_arcsec` of `Iers2010EopSample` can be `None`.
+- `orbit_residual_tolerance` of `Sp3ContinuityOptions` and the continuity functions,
+  with `Sp3OrbitResidualTolerance` and `Sp3OrbitLimits`, judges a held-out sample by
+  the error the interpolation can have on the orbit of the satellite. The reports
+  list the samples they did not judge as `untested` and `untested_influencing`
+  (`Sp3UntestedContinuitySample`).
+- `min_ambiguity_epochs` of `RtkArcPreprocessing`, and defaults for `min_epochs` (10)
+  and `tolerance_cycles` (0.5) of `RtkWideLaneOptions` and for `policy`
+  (`"split_arc"`) of `RtkDualCycleSlipConfig`.
 
 ### Changed
 
@@ -78,9 +122,125 @@ All notable changes to the Sidereon Python interface are documented here.
   - `predict_batch` and `predict_batch_with_media`: `parallel` is `True`, was
     `False`. The results are the same.
   - `IntegratorOptions(dense_output=True)` no longer selects the 5(4) method;
-    dense output does not change the propagated state. State
-    `method=IntegrationMethod.DORMAND_PRINCE_54` to get
-    `PropagationResult.dense`.
+    dense output does not change the propagated state. With the 8(5,3) method,
+    stated or automatic, the accepted steps are in `PropagationResult.points` and
+    `PropagationResult.dense` is `None`; the stated 8(5,3) method was refused. State
+    `method=IntegrationMethod.DORMAND_PRINCE_54` to get `dense`.
+  - The troposphere model of the receiver solves is
+    `TroposphereModel.SAASTAMOINEN_NIELL`, was `RTKLIB`, which divides the zenith
+    delay by the sine of the elevation. At 5 degrees the delay is 24.25 m, was
+    27.84 m, and single-point positions move up by 0.2 to 0.5 m. Without stated
+    weather the standard atmosphere at the receiver height applies, not that at sea
+    level. Stated weather takes effect.
+  - Every receiver solve refuses a position whose distance from the center of the
+    Earth is below 6,344,752 m or above 8,378,137 m, whose residual RMS is above
+    10 km, or whose geometry lacks rank. `solve_spp` had these limits;
+    `solve_broadcast`, `solve_with_fallback`, `solve_with_placement_pseudoranges`,
+    `solve_spp_with_doppler_velocity`, `dgnss_solve` and `solve_static` returned
+    every position. `validation=SolutionValidationOptions.none()` gives it.
+  - `solve_with_placement_pseudoranges` with an `SbasCorrectedEphemeris` corrects
+    the ionosphere with the grid of the GEO, where the store holds a usable one and
+    the config has no ionosphere coefficients. State
+    `SppCorrections(ionosphere=False)` to leave it out.
+  - The variance of an SBAS ionosphere grid is that of DO-229
+    (`SbasIonoVarianceModel.DO229`), was `RTKLIB_AGE_SCALED`, which multiplies it by
+    9e-8 times the age of the grid point. A satellite in a cell without a variance is
+    rejected.
+  - `DopplerEarthRotation.RANGE_DERIVATIVE`, was `RTKLIB_RESDOP`, whose term has the
+    opposite sign. The range rate of a GPS satellite changes by 2 to 12 mm/s.
+  - `BroadcastSelectionPolicy.LATEST_USABLE`, was `RTKLIB_NEAREST_REFERENCE`. The
+    usable record that was transmitted last is taken, not the one with the nearest
+    reference epoch, and none before its transmission while an earlier one is usable.
+  - The pseudorange solves that start a PPP solve correct the troposphere where the
+    PPP solve does. They did not, which left the start several metres off in height.
+    `PppAutoInitOptions(follow_ppp_troposphere=False)` or a stated
+    `spp_troposphere=False` leaves the correction out.
+  - `RtkArcPreprocessing()` splits the ambiguities at cycle slips and gaps, and drops
+    a part of a single epoch that a slip or gap cut off (`min_ambiguity_epochs` is 2).
+    Slips were not looked for, and one ambiguity was kept across them.
+    `cycle_slip="off"` gives the earlier solve. `None` is the default, and
+    `RtkArcPreprocessing.cycle_slip` is `"off"` without a search, was `None`.
+  - `solve_wide_lane_fixed_rinex_rtk_baseline` splits the arc of a satellite at a
+    slip; it dropped the satellite. The solve needs 10 epochs for a wide-lane
+    ambiguity, was 2, and leaves shorter parts out.
+  - `RtkWideLaneOptions`: `skip_short_fragments` is `True`, was `False`.
+  - `StaticSolveOptions` and `solve_static_reference_station_rinex`: `with_geodetic`
+    is `True`, was `False`. The position is the same.
+  - `bounded_ils_search`: `candidate_limit` is 200,000, was 100,000.
+  - `geoid_undulation`, `geoid_undulations_rad`, `geoid_undulations_deg`,
+    `orthometric_height_m` and `ellipsoidal_height_m` read the EGM96 grid of 1 degree,
+    was the grid of 30 degrees. They differ by 20.3 m RMS and up to 78.1 m. The
+    functions named `coarse_...` read the grid of 30 degrees.
+  - A blank `LOD`, `dX` or `dY` of an EOP file stays missing
+    (`MissingFieldPolicy.KEEP`); it was read as zero. The provider takes a missing
+    `LOD` from the slope of UT1 and gives nothing next to a row without `dX` and `dY`.
+    This includes most IGS ERP files, which have no such columns. State
+    `missing_celestial_pole=MissingFieldPolicy.ZERO` for the earlier results; the
+    omitted offsets reach about 0.45 mas, 14 mm on the ground.
+  - Eclipse seasons use the shadow of the WGS84 ellipsoid
+    (`EarthShadowModel.WGS84_OBLATE`), was that of a sphere. The ends of a season move
+    by about 1 hour for GPS and 2 hours for geostationary orbits.
+  - `estimate_decay` propagates with `ForceModel.TWO_BODY_J2`, was `TWO_BODY`. The
+    decay time of low circular orbits changed by -34 to +63 percent in the cases tried.
+  - The Eckstein-Hechler functions use `EcksteinHechlerTerms.PUBLISHED`, was `OREKIT`,
+    which has a wrong constant and leaves out two terms. Positions move by about 21 m
+    at an eccentricity of 0.001.
+  - The nonlinear fits use `TrustRegionSubproblem.MINPACK_LMPAR`, was `SCIPY`. The
+    minimum is the same, its last digits differ. TLE fits of a geostationary orbit
+    move by up to 1 m at a cost that is no higher. The functions `least_squares` and
+    `least_squares_drop_one` are included.
+  - `TrustRegionSolve.default()` is `OWNED_GAUSSIAN_FIRST_TIE`, was `NALGEBRA_LU`.
+    Last bits can change.
+  - An orbit fit with a trust-region estimator that states no method integrates with
+    the 8(5,3) method, was 5(4). On days of seven GPS satellites the state moves by at
+    most 0.3 mm.
+  - `Sp3.check_continuity` and merges with continuity options judge a held-out
+    sample by its orbit (`Sp3OrbitResidualTolerance()`), was a flat 1.0 m for every
+    orbit, so `residual_tolerance_m` is `None`, was 1.0. A stated
+    `residual_tolerance_m` applies as before. `residual_tolerance_m=None` alone no
+    longer switches the residual check off; state `orbit_residual_tolerance=None`.
+  - `cache_lock_timeout_s` of `distribution.acquire` and
+    `timeout_s` of `exact_cache.entry_lock` and `ExactProductCache` are 1800 s, were
+    30 s. The lock is held during a download, so a waiting process failed while the
+    other was still fetching.
+- `Sp3.interpolate` and the other functions that return the state of a precise
+  product, and the predictions from one, raise `SolveError` for a time before the
+  first or after the last record of the satellite. They extrapolated by up to 900 s
+  with errors of decimetres. `with_extrapolate(True)` or `extrapolate=True` gives those
+  states. The solves extrapolate as before and name the satellites.
+- `IntegratorOptions`: an option that the running method does not read raises an error,
+  `SolveError` in a propagation, with its name if it is not the default. It had no
+  effect. These are `rel_tol` and `initial_step` with the 8(5,3) method, stated or
+  automatic, and `abs_tol`, `rel_tol`, `min_step` and `max_step` with RK4. A parameter
+  fit refuses `abs_tol` beside `position_tolerance_m`, which replaces it.
+- A continuity report is `attested` only when every sample was judged. It was also
+  `True` for a series of which nothing had been judged. A window that rests on a
+  sample that was not judged is refused. The first or last sample beside a gap is
+  not judged when its prediction would extrapolate.
+- `SignalPolicy()` and `SignalPolicy(None)` are the default policy for the RINEX
+  version of the file they are used with, and their `entries` is `None`. They selected
+  no system. `SignalPolicy([])` still selects none. `with_override` raises
+  `ValueError` for them, since the lists depend on the version; use
+  `SignalPolicy.default_for(version)`.
+- `ObservationFilter.all().entries` and `ObservationFilter().entries` are `None`, were
+  `[]`, so that `ObservationFilter(filter.entries)` is the same filter.
+- `ShadowFunction.CONICAL` together with `with_moon_eclipse(True)` raises
+  `ValueError`: that shadow has no lunar occultation. The later call switched the
+  earlier one off. Without a stated `with_moon_eclipse`, `CONICAL` switches the Moon
+  off as before.
+- Downloads are repeated for the statuses 408, 429 and 500 to 599. `data.fetch` and
+  the CelesTrak functions also repeated them for 600 and above. More than 32 attempts
+  raise `ValueError`.
+- A count or list size that no memory holds raises an error before the memory is
+  taken, in the functions that sample an orbit, a scenario, a DOP, visibility or
+  comparison series or a code replica, and in `bounded_ils_search`. It ended the
+  process or did not end. `coarse_search_seeds` is at most 10,000.
+- `RelposOptions()` is accepted by `RtklibRelpos`, which refused it: `dynamics` is
+  `False`, was `True`, and `glonass_ambiguity_mode` is `OFF`, was `FIX_AND_HOLD`.
+  `OFF` now uses GLONASS observations and leaves their ambiguities float; it resolved
+  them as `ON` does.
+- NeQuick-G takes about a fifth of its earlier time and VMF1 about a third, with the
+  same results.
 - `CoverageGrid.visible_mask` and `CoverageGrid.access_counts` raise
   `ValueError` for a threshold that is not finite. They returned `False` and 0.
 - `solve_static` takes a `robust`, `qzss_clock` or `troposphere_model` that the
@@ -160,6 +320,10 @@ All notable changes to the Sidereon Python interface are documented here.
 - `data.prefetch_dted_bbox`, `data.prefetch_dted_tiles` and
   `data.populate_terrain_cache` raise `TypeError` for an option they do not have.
   They ignored it.
+- `least_squares` and the other nonlinear fits raise `SolveError` when the cost is
+  beyond the range of a double. A result with an infinite cost was returned.
+- The message of a failed solve in `solve_broadcast` and `solve_with_fallback` names
+  the step before the cause, `SPP solve failed: ...`, as that of `solve_spp` does.
 - Two `IntegratorOptions` are equal when their attributes are equal and an orbit
   parameter fit uses the same values for both. `IntegratorOptions()` and one that
   states a general default were equal, though a fit uses its own default for the
@@ -173,6 +337,33 @@ All notable changes to the Sidereon Python interface are documented here.
   config. That of the first config applied to all.
 - Seconds since J2000 of an epoch stored with second 60 were one second early.
   They are those of the following second.
+- An epoch of an SP3 or RINEX clock product with second 60, in UTC or GLONASS time,
+  has a place of its own between the seconds 59 and 0. It was read as second 59. This
+  concerns merges, clock alignment, continuity, exact validation, look angles, orbit
+  scoring, `to_iso8601` and the time conversions. Intervals across a leap second are
+  measured in elapsed time.
+- `UT1 - UTC` of an IGS ERP file, the code bias epochs of the PPP corrections and the
+  epochs of GLONASS records in the last 20 microseconds before a leap second used the
+  offset of the next day, one second off.
+- `PreciseEphemerisSamples.from_cubic_clock_samples` keeps a sample at a fractional
+  second at the time it states. It put the sample on the whole second before, 1.4 to
+  1.6 km off for a GPS satellite sampled at 0.5 s. An artifact written from such
+  samples has to be written again.
+- The Saastamoinen troposphere of the receiver, PPP and RTK solves holds from 5000 m
+  below the ellipsoid to 84,852 m above it. Below -100 m and above 10,000 m the delay
+  was zero, which put a receiver at the Dead Sea about 7 m off in height.
+- `SppSurfaceMet(0, 0, 0)` means that no weather is stated. It was refused.
+- An RTK arc and the filter updates go on through an epoch with fewer than three
+  double differences. Whether such an epoch raised an error depended on rounding.
+- Atmospheric drag has a density where the temperature of NRLMSISE-00 leaves its
+  range, at high latitudes between about 108 and 119 km with a daily Ap above 200. The
+  density fell towards zero there, or the propagation failed.
+- The lighting ratio with the Earth and Moon terms of Orekit is never below zero.
+- `parse_navcen` counts an active outage of the type `UNUSUFN` that states no time,
+  and does not count forecasts without a time.
+- A coarse search that finds no solution names the limit that refused the position.
+- Cleaning up or pruning the product cache deletes nothing through a symbolic link,
+  and a process that waits long for the lock to publish keeps its claim on the fetch.
 - `OrbitParameterFitOptions(integrator_options=IntegratorOptions(...))` changes
   only the options that are given. Every option that was not given replaced the
   fit's own default by that of `IntegratorOptions`: `max_step`, 300 s in a fit,

@@ -110,3 +110,64 @@ def test_coverage_threshold_must_be_finite(method):
     grid = s.coverage_look_angles([tle], [s.GroundStation(0.0, 0.0)], int(EPOCHS[0]))
     with pytest.warns(DeprecationWarning), pytest.raises(ValueError):
         getattr(grid, method)(float("nan"))
+
+
+def test_signatures_show_the_values_of_the_solves():
+    for function, name, value in (
+        (s.solve_spp_batch, "parallel", True),
+        (s.propagate_batch, "parallel", True),
+        (s.solve_spp_from_rinex_obs, "with_geodetic", True),
+        (s.solve_static_reference_station_rinex, "with_geodetic", True),
+        (s.StaticSolveOptions, "with_geodetic", True),
+        (s.observe, "extrapolate", False),
+        (s.bounded_ils_search, "candidate_limit", 200_000),
+        (s.RtkArcPreprocessing, "cycle_slip", "split_arc"),
+        (s.RtkArcPreprocessing, "min_ambiguity_epochs", 2),
+        (s.RtkWideLaneOptions, "min_epochs", 10),
+        (s.RtkDualCycleSlipConfig, "policy", "split_arc"),
+        (s.Sp3OrbitResidualTolerance, "base_m", 0.2),
+        (s.Sp3OrbitResidualTolerance, "maximum_m", 1.0),
+    ):
+        assert default_of(function, name) == value, f"{function.__name__}.{name}"
+
+
+def test_models_that_are_not_stated_are_those_of_the_engine():
+    config = s.SppConfig(
+        observations=[],
+        t_rx_j2000_s=0.0,
+        t_rx_second_of_day_s=0.0,
+        day_of_year=1.0,
+        initial_guess=[6_378_137.0, 0.0, 0.0, 0.0],
+    )
+    assert config.troposphere_model == s.TroposphereModel.SAASTAMOINEN_NIELL
+    velocity = s.DopplerVelocityOptions()
+    assert velocity.earth_rotation == s.DopplerEarthRotation.RANGE_DERIVATIVE
+    assert s.SeasonOptions().earth == s.EarthShadowModel.WGS84_OBLATE
+    assert s.FinalsConversionOptions().missing_lod == s.MissingFieldPolicy.KEEP
+    relpos = s.RelposOptions()
+    assert relpos.dynamics is False
+    assert relpos.glonass_ambiguity_mode == s.RelposGlonassAmbiguityMode.OFF
+    s.RtklibRelpos(relpos)
+
+
+def test_an_option_the_method_does_not_read_is_refused():
+    def run(method, integrator=s.Integrator.DP54, **options):
+        return s.StatePropagator(
+            s.CartesianState(0.0, [7000.0, 0.0, 0.0], [0.0, 7.5, 0.5]),
+            s.ForceModelKind.two_body(398600.4418),
+            integrator,
+            s.IntegratorOptions(method=method, **options),
+        ).propagate_to(600.0)
+
+    automatic = s.IntegrationMethod.AUTOMATIC
+    for method in (automatic, s.IntegrationMethod.DORMAND_PRINCE_853):
+        for name in ("rel_tol", "initial_step"):
+            with pytest.raises(s.SolveError, match=rf"\b{name}\b"):
+                run(method, **{name: 1e-3})
+            run(method, **{name: getattr(s.IntegratorOptions(), name)})
+        run(method, abs_tol=1e-10)
+    run(s.IntegrationMethod.DORMAND_PRINCE_54, rel_tol=1e-10, initial_step=5.0)
+    for name in ("abs_tol", "rel_tol", "min_step", "max_step"):
+        with pytest.raises(s.SolveError, match=rf"\b{name}\b"):
+            run(automatic, s.Integrator.RK4, **{name: 0.5})
+    run(automatic, s.Integrator.RK4, initial_step=5.0)

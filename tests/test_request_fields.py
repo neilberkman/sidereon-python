@@ -811,12 +811,18 @@ def test_tca_pc_defaults_each_missing_covariance_on_its_own():
     )
 
 
-def test_static_solve_leaves_geodetic_off_by_default():
+def test_static_solve_returns_geodetic_unless_it_is_off():
     sp3, config0 = _spp_config()
-    options = sidereon.StaticSolveOptions(initial_position_m=config0.initial_guess[:3])
-    assert options.with_geodetic is False
-    solution = sidereon.solve_static(sp3, [sidereon.StaticEpoch(config0)], options)
-    assert solution.geodetic is None
+    guess = config0.initial_guess[:3]
+    epochs = [sidereon.StaticEpoch(config0)]
+    options = sidereon.StaticSolveOptions(initial_position_m=guess)
+    assert options.with_geodetic is True
+    solution = sidereon.solve_static(sp3, epochs, options)
+    assert solution.geodetic is not None
+    off = sidereon.StaticSolveOptions(initial_position_m=guess, with_geodetic=False)
+    without = sidereon.solve_static(sp3, epochs, off)
+    assert without.geodetic is None
+    assert without.position.tobytes() == solution.position.tobytes()
 
 
 def test_placement_codes_refuse_one_satellite_named_twice():
@@ -1055,11 +1061,10 @@ def test_sp3_continuity_takes_an_explicit_speed_bound():
     g = _golden("continuity_speed_bound")
     product = _load_sp3(SP3_DAILY)
     bound_m_s = hex_to_f64(g["bound_m_s"])
+    speed_only = {"residual_tolerance_m": None, "orbit_residual_tolerance": None}
     from_s, through_s = (hex_to_f64(value) for value in g["window"])
 
-    report = product.check_continuity(
-        max_speed_m_s=bound_m_s, residual_tolerance_m=None
-    )
+    report = product.check_continuity(max_speed_m_s=bound_m_s, **speed_only)
     assert report["pairs_checked"] == g["pairs_checked"]
     assert [defect["kind"] for defect in report["defects"]] == ["speed_bound"] * len(
         g["defects"]
@@ -1072,25 +1077,21 @@ def test_sp3_continuity_takes_an_explicit_speed_bound():
         _assert_bits(defect["implied_speed_m_s"], expected["implied_speed_m_s"])
         _assert_bits(defect["bound"], expected["bound_m_s"])
         _assert_bits(defect["bound_m_s"], expected["bound_m_s"])
-    every_pair = product.check_continuity(max_speed_m_s=0.0, residual_tolerance_m=None)
+    every_pair = product.check_continuity(max_speed_m_s=0.0, **speed_only)
     assert len(every_pair["defects"]) == g["every_pair_defects"]
 
     # The bound changes the window verdict: the class bound flags no pair.
     explicit = product.continuity_verdict(
-        from_s, through_s, max_speed_m_s=bound_m_s, residual_tolerance_m=None
+        from_s, through_s, max_speed_m_s=bound_m_s, **speed_only
     )
-    class_bound = product.continuity_verdict(
-        from_s, through_s, residual_tolerance_m=None
-    )
+    class_bound = product.continuity_verdict(from_s, through_s, **speed_only)
     assert explicit["decision"] == g["explicit_decision"] == "refuse"
     assert class_bound["decision"] == g["class_decision"] == "accept"
     assert class_bound == product.continuity_verdict(
-        from_s, through_s, orbit_class="meo_gnss", residual_tolerance_m=None
+        from_s, through_s, orbit_class="meo_gnss", **speed_only
     )
 
-    options = sidereon.Sp3ContinuityOptions(
-        max_speed_m_s=bound_m_s, residual_tolerance_m=None
-    )
+    options = sidereon.Sp3ContinuityOptions(max_speed_m_s=bound_m_s, **speed_only)
     assert options.orbit_class is None
     assert _bits(options.max_speed_m_s) == _bits(bound_m_s)
     assert repr(options).startswith("Sp3ContinuityOptions(max_speed_m_s=")
@@ -1099,7 +1100,7 @@ def test_sp3_continuity_takes_an_explicit_speed_bound():
     assert default.max_speed_m_s is None
     assert repr(default) == (
         'Sp3ContinuityOptions(orbit_class=Some("meo_gnss"), '
-        "residual_tolerance_m=Some(1.0), gap_threshold_factor=None)"
+        "residual_tolerance_m=None, gap_threshold_factor=None)"
     )
 
     # An explicit bound and any orbit_class argument, None included, are refused.

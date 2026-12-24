@@ -640,7 +640,7 @@ impl PySppConfig {
         klobuchar=None,
         glonass_channels=None,
         met=None,
-        with_geodetic=true,
+        with_geodetic=sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
         robust=None,
         pseudorange_code=PyPseudorangeCode::default(),
         qzss_clock=None,
@@ -910,6 +910,14 @@ impl PySppConfig {
         }
     }
 
+    /// Whether the config has coefficients or a grid of its own.
+    fn states_ionosphere_model(&self) -> bool {
+        self.inputs.sbas_iono.is_some()
+            || self.inputs.galileo_nequick.is_some()
+            || self.inputs.beidou_klobuchar.is_some()
+            || self.inputs.klobuchar != PySppKlobucharCoeffs::default().inner
+    }
+
     pub(crate) fn stated_models(&self) -> StatedModels {
         self.stated
     }
@@ -924,6 +932,15 @@ impl PySppConfig {
             receive_epoch,
         })
     }
+}
+
+pub(crate) fn check_coarse_search_seeds(coarse_search_seeds: Option<usize>) -> PyResult<()> {
+    if coarse_search_seeds == Some(0) {
+        return Err(PyValueError::new_err(
+            "coarse_search_seeds must be a positive integer",
+        ));
+    }
+    Ok(())
 }
 
 /// Build the SPP solve policy from the boundary's optional gates: the
@@ -950,13 +967,7 @@ fn build_policy(
             )));
         }
     }
-    if let Some(seeds) = coarse_search_seeds {
-        if seeds == 0 {
-            return Err(PyValueError::new_err(
-                "coarse_search_seeds must be a positive integer",
-            ));
-        }
-    }
+    check_coarse_search_seeds(coarse_search_seeds)?;
     let validation = resolve_validation_options(
         max_pdop,
         max_gdop,
@@ -969,6 +980,22 @@ fn build_policy(
         validation,
         coarse_search_seeds,
     })
+}
+
+/// The solve policy of a function that takes its limits as `validation` only.
+pub(crate) fn solve_policy(
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
+) -> PyResult<SolvePolicy> {
+    build_policy(
+        None,
+        coarse_search_seeds,
+        None,
+        None,
+        None,
+        None,
+        validation,
+    )
 }
 
 fn parse_satellite_token(token: &str) -> PyResult<GnssSatelliteId> {
@@ -989,11 +1016,15 @@ fn rinex_spp_options(
     qzss_clock: PyQzssClock,
     troposphere_model: PyTroposphereModel,
 ) -> PyResult<RinexSppOptions> {
-    let mut options = match (signal_policy, obs) {
-        (Some(policy), _) => RinexSppOptions::new(policy.inner()),
+    let mut options = match (signal_policy.and_then(PySignalPolicy::stated), obs) {
+        (Some(policy), _) => RinexSppOptions::new(policy),
         (None, Some(obs)) => RinexSppOptions::default_for(obs.inner())
             .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?,
-        (None, None) => return Err(PyValueError::new_err("supply obs or signal_policy")),
+        (None, None) => {
+            return Err(PyValueError::new_err(
+                "supply obs or a signal_policy with entries",
+            ))
+        }
     };
     if let Some(corrections) = corrections {
         options = options.with_corrections(corrections.to_core());
@@ -1227,7 +1258,7 @@ impl PyRinexSppEpochInputs {
             receive_epoch,
             stated: self.stated,
             assembled: true,
-            with_geodetic: true,
+            with_geodetic: sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
         }
     }
 
@@ -1483,6 +1514,19 @@ impl PySppSolution {
             .collect()
     }
 
+    /// The satellites of `used_sats` whose state the solve extrapolated: the
+    /// receive and the transmission epoch both lie outside the records of the
+    /// satellite in a precise product. A solve takes a product up to 900 seconds
+    /// past its end, where the orbit error can reach decimetres.
+    #[getter]
+    fn extrapolated_sats(&self) -> Vec<String> {
+        self.inner
+            .extrapolated_sats
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
     /// Post-fit residuals in metres, index-aligned to `used_sats`.
     #[getter]
     fn residuals_m(&self) -> Vec<f64> {
@@ -1701,43 +1745,60 @@ impl PySppPlacementOptions {
 
 /// Place satellites using the raw codes while fitting the configured observations.
 ///
+/// With an `SbasCorrectedEphemeris` and a config that has no ionosphere
+/// coefficients or grid, the ionosphere is corrected with the grid of the GEO where
+/// the store holds a usable one at the receive time, unless the config states that
+/// the correction is off.
+///
+/// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+/// meet; those of `SolutionValidationOptions()` apply when it is left out.
+/// `coarse_search_seeds` starts the solve from that many points near the surface
+/// too, for a config without a usable `initial_guess`.
+///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
 /// of Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (source, config, placement, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (source, config, placement, *, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_with_placement_pseudoranges(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     placement: &PySppPlacementOptions,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    let policy = solve_policy(coarse_search_seeds, validation)?;
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
     options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
-    let inputs = config.to_inputs();
+    let mut inputs = config.to_inputs();
+    if !config.states_ionosphere_model() {
+        if let Ok(sbas) = source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>() {
+            let stated = config
+                .stated
+                .ionosphere
+                .then_some(inputs.corrections.ionosphere);
+            sbas.source(&sbas.broadcast.borrow(py), &sbas.store.borrow(py))
+                .apply_ionosphere(&mut inputs, stated);
+        }
+    }
     let with_geodetic = config.with_geodetic;
     crate::ephemeris::with_detached_ephemeris_source(py, source, |ephemeris| {
         let ephemeris = NequickGArithmeticSource::new(ephemeris, nequick_g_arithmetic.into());
-        sidereon_core::positioning::solve_with_placement_pseudoranges(
+        sidereon_core::positioning::solve_with_placement_pseudoranges_and_policy(
             &ephemeris,
             &inputs,
             options,
             with_geodetic,
+            policy,
         )
     })?
     .map(|inner| PySppSolution { inner })
-    .map_err(|error| {
-        crate::spp_error_detail::facade_spp_error(
-            py,
-            sidereon::Error::Spp(sidereon_core::positioning::SolvePolicyError::Solve(error)),
-            "",
-            None,
-        )
-    })
+    .map_err(|error| crate::spp_error_detail::policy_error(py, error, "", None))
 }
 
 /// Run single-point positioning.
@@ -1867,7 +1928,7 @@ fn solve_spp_exact(
 /// of Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid, or every config states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, *, parallel=true, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (sp3, configs, *, parallel=sidereon_core::DEFAULT_PARALLEL, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()), text_signature = "(sp3, configs, *, parallel=True, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch(
     py: Python<'_>,
@@ -2141,7 +2202,7 @@ impl PyRtcmSppEpochInputs {
             receive_epoch: None,
             stated: self.1,
             assembled: true,
-            with_geodetic: true,
+            with_geodetic: sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
         }
     }
 }
@@ -2212,7 +2273,7 @@ fn spp_inputs_from_rtcm_msm(
     obs,
     options=None,
     *,
-    with_geodetic=true,
+    with_geodetic=sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
     max_pdop=None,
     coarse_search_seeds=None,
     broadcast_context=None,
@@ -2222,7 +2283,7 @@ fn spp_inputs_from_rtcm_msm(
     max_converged_residual_rms_m=None,
     validation=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-))]
+), text_signature = "(source, obs, options=None, *, with_geodetic=True, max_pdop=None, coarse_search_seeds=None, broadcast_context=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_from_rinex_obs(
     py: Python<'_>,

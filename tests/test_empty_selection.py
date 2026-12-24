@@ -214,3 +214,37 @@ def test_an_orbit_score_of_no_satellite_scores_no_epoch():
     source = s.PredictedSp3.with_cutoff(sp3(), sp3().epoch_instants[0])
     for score in (s.score_orbit, s.score_orbit_with_hermite_reference):
         assert score(source, sp3(), [], options).coverage.scored == 0
+
+
+def test_a_filter_goes_back_into_its_constructor():
+    codes = [(s.GnssSystem.GPS, ["C1C"])]
+    for entries in (None, [], codes, [(s.GnssSystem.GPS, [])]):
+        kept = s.ObservationFilter(entries)
+        assert kept.entries == entries
+    assert s.ObservationFilter.all().entries is None
+
+
+def test_a_signal_policy_without_entries_is_the_default_for_the_file():
+    default = s.SignalPolicy()
+    assert default.entries is None
+    assert s.SignalPolicy(None).entries is None
+    assert s.SignalPolicy([]).entries == []
+    stated = s.SignalPolicy.default_for(3.05)
+    assert s.SignalPolicy(stated.entries).entries == stated.entries
+
+    path = f"{CORE_FIXTURES}/obs/ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
+    obs = s.load_rinex_obs(path)
+
+    def rows(*policy):
+        series = obs.pseudoranges(0, *policy)
+        return list(zip(series.satellites, series.ranges_m))
+
+    omitted = rows()
+    assert omitted
+    assert rows(default) == omitted
+    assert rows(s.SignalPolicy.default_for(obs.header.version)) == omitted
+    assert rows(s.SignalPolicy([])) == []
+    with pytest.raises(ValueError, match="default_for"):
+        default.with_override(s.GnssSystem.GPS, ["C1W"])
+    with pytest.raises(ValueError, match="signal_policy with entries"):
+        s.RinexSppOptions(signal_policy=default)

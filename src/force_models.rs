@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use nalgebra::Matrix3;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use sidereon_core::astro::error::PropagationError;
@@ -511,6 +511,18 @@ fn ecom_geometry_with_shadow(
     .map_err(propagation_error)
 }
 
+/// Refuse the conical shadow together with a stated lunar occultation, which it
+/// has not got.
+pub(crate) fn check_conical_shadow(function: PyShadowFunction, moon_stated: bool) -> PyResult<()> {
+    if moon_stated && function == PyShadowFunction::CONICAL {
+        return Err(PyValueError::new_err(
+            "ShadowFunction.CONICAL has no lunar occultation and cannot be combined with \
+             with_moon_eclipse(True)",
+        ));
+    }
+    Ok(())
+}
+
 /// ECOM1 empirical solar radiation pressure.
 #[pyclass(
     module = "sidereon._sidereon",
@@ -518,8 +530,18 @@ fn ecom_geometry_with_shadow(
     eq,
     frozen
 )]
-#[derive(Clone, PartialEq)]
-pub struct PyEcom1SolarRadiationPressure(pub(crate) forces::Ecom1SolarRadiationPressure);
+#[derive(Clone)]
+pub struct PyEcom1SolarRadiationPressure(
+    pub(crate) forces::Ecom1SolarRadiationPressure,
+    /// Lunar occultation was switched on by name.
+    bool,
+);
+
+impl PartialEq for PyEcom1SolarRadiationPressure {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 #[pymethods]
 impl PyEcom1SolarRadiationPressure {
@@ -532,23 +554,30 @@ impl PyEcom1SolarRadiationPressure {
     #[new]
     fn new(coefficients: &PyEcom1Coefficients) -> PyResult<Self> {
         forces::Ecom1SolarRadiationPressure::new(coefficients.0)
-            .map(Self)
+            .map(|model| Self(model, false))
             .map_err(propagation_error)
     }
 
     /// Select the eclipse lighting function.
-    fn with_shadow_function(&self, function: PyShadowFunction) -> Self {
-        Self(self.0.with_shadow_function(function.into()))
+    ///
+    /// `CONICAL` has no lunar occultation and switches it off. Raises
+    /// `ValueError` after `with_moon_eclipse(True)`.
+    fn with_shadow_function(&self, function: PyShadowFunction) -> PyResult<Self> {
+        check_conical_shadow(function, self.1)?;
+        Ok(Self(self.0.with_shadow_function(function.into()), self.1))
     }
 
     /// Select the Earth figure for occultation.
     fn with_earth_shadow_model(&self, model: PyEarthShadowModel) -> Self {
-        Self(self.0.with_earth_shadow_model(model.into()))
+        Self(self.0.with_earth_shadow_model(model.into()), self.1)
     }
 
     /// Enable or disable lunar occultation.
-    fn with_moon_eclipse(&self, enabled: bool) -> Self {
-        Self(self.0.with_moon_eclipse(enabled))
+    ///
+    /// Raises `ValueError` for `True` with `ShadowFunction.CONICAL`.
+    fn with_moon_eclipse(&self, enabled: bool) -> PyResult<Self> {
+        check_conical_shadow(self.shadow_function()?, enabled)?;
+        Ok(Self(self.0.with_moon_eclipse(enabled), enabled))
     }
 
     /// Configured eclipse lighting function.
@@ -755,8 +784,18 @@ impl PyEcom1SolarRadiationPressure {
     eq,
     frozen
 )]
-#[derive(Clone, PartialEq)]
-pub struct PyEcom2SolarRadiationPressure(pub(crate) forces::Ecom2SolarRadiationPressure);
+#[derive(Clone)]
+pub struct PyEcom2SolarRadiationPressure(
+    pub(crate) forces::Ecom2SolarRadiationPressure,
+    /// Lunar occultation was switched on by name.
+    bool,
+);
+
+impl PartialEq for PyEcom2SolarRadiationPressure {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 #[pymethods]
 impl PyEcom2SolarRadiationPressure {
@@ -776,7 +815,7 @@ impl PyEcom2SolarRadiationPressure {
     #[staticmethod]
     fn d2b1(coefficients: &PyEcom2D2b1Coefficients) -> PyResult<Self> {
         forces::Ecom2SolarRadiationPressure::d2b1(coefficients.0)
-            .map(Self)
+            .map(|model| Self(model, false))
             .map_err(propagation_error)
     }
 
@@ -784,7 +823,7 @@ impl PyEcom2SolarRadiationPressure {
     #[staticmethod]
     fn d4b1(coefficients: &PyEcom2D4b1Coefficients) -> PyResult<Self> {
         forces::Ecom2SolarRadiationPressure::d4b1(coefficients.0)
-            .map(Self)
+            .map(|model| Self(model, false))
             .map_err(propagation_error)
     }
 
@@ -807,23 +846,33 @@ impl PyEcom2SolarRadiationPressure {
     #[new]
     fn new(n_d: usize, n_b: usize, coefficients: Vec<f64>) -> PyResult<Self> {
         forces::Ecom2SolarRadiationPressure::new(n_d, n_b, coefficients)
-            .map(Self)
+            .map(|model| Self(model, false))
             .map_err(propagation_error)
     }
 
     /// Select the eclipse lighting function.
-    fn with_shadow_function(&self, function: PyShadowFunction) -> Self {
-        Self(self.0.clone().with_shadow_function(function.into()))
+    ///
+    /// `CONICAL` has no lunar occultation and switches it off. Raises
+    /// `ValueError` after `with_moon_eclipse(True)`.
+    fn with_shadow_function(&self, function: PyShadowFunction) -> PyResult<Self> {
+        check_conical_shadow(function, self.1)?;
+        Ok(Self(
+            self.0.clone().with_shadow_function(function.into()),
+            self.1,
+        ))
     }
 
     /// Select the Earth figure for occultation.
     fn with_earth_shadow_model(&self, model: PyEarthShadowModel) -> Self {
-        Self(self.0.clone().with_earth_shadow_model(model.into()))
+        Self(self.0.clone().with_earth_shadow_model(model.into()), self.1)
     }
 
     /// Enable or disable lunar occultation.
-    fn with_moon_eclipse(&self, enabled: bool) -> Self {
-        Self(self.0.clone().with_moon_eclipse(enabled))
+    ///
+    /// Raises `ValueError` for `True` with `ShadowFunction.CONICAL`.
+    fn with_moon_eclipse(&self, enabled: bool) -> PyResult<Self> {
+        check_conical_shadow(self.shadow_function()?, enabled)?;
+        Ok(Self(self.0.clone().with_moon_eclipse(enabled), enabled))
     }
 
     /// Configured eclipse lighting function.
