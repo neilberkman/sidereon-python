@@ -387,6 +387,12 @@ All notable changes to the Sidereon Python interface are documented here.
   geosynchronous and eccentric orbits; all other passes keep their bits. Dips and
   passes of at most 0.5 s can still be missed, and with a positive `time_tolerance_s`
   those between two samples, which a smaller `step_seconds` finds.
+- With a positive `time_tolerance_s` the pass searches of `Tle`, `Constellation` and
+  the `find_exact_passes` functions give the crest as culmination where it lies in
+  the first or last sampling step of a pass. They gave the start or end of the pass,
+  or a lower maximum, up to 710 s and 2.23 degrees off, mostly for a pass open at the
+  window start with its crest soon after. A crest within a second of a window end can
+  still be given about half a second off. All other culminations keep their bits.
 - PPP float solves with `estimate_residual_ionosphere=True` give one receiver clock.
   The observations do not separate a common shift of the clocks, the states and the
   ambiguities, and the solve returned a shift that depended on the start, up to 8 km,
@@ -394,8 +400,9 @@ All notable changes to the Sidereon Python interface are documented here.
   the clocks hold their mean. The position is the same to 0.1 mm where the arc
   determines it. In 7 of 1,783 short arcs, all with a formal error of 300 m or more,
   it moved further: six by up to 38 mm, one that two positions fit equally well by
-  465 m. The scaled covariances count one more degree of freedom. An arc whose satellites move too
-  little to determine the position raises `SolveError`; rounding decided that before.
+  465 m. The scaled covariances count one more degree of freedom. An arc whose
+  satellites move too little to determine the position raises `SolveError`; rounding
+  decided that before.
 - PPP fixed solves refuse `estimate_residual_ionosphere=True`, and a float solution
   that estimated these states, with a `SolveError` that names it. The shift moved the
   ambiguities, which are then not integers.
