@@ -233,25 +233,31 @@ fn shown_defaults_are_the_engine_defaults() {
                 hatch_window_cap = sidereon_core::carrier_phase::DEFAULT_HATCH_WINDOW_CAP;
             "observe":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "observe_broadcast":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
                 sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
             "predict_ranges":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "observe_batch":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "predict_with_media":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "predict_batch":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "predict_batch_with_media":
                 light_time = sidereon_core::observables::PredictOptions::default().light_time,
-                sagnac = sidereon_core::observables::PredictOptions::default().sagnac;
+                sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
+                extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate;
             "OrbitFitOptions":
                 abs_tol = sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.abs_tol,
                 rel_tol = sidereon_core::orbit_determination::OrbitFitOptions::default().integrator_options.rel_tol,
@@ -550,6 +556,28 @@ fn shown_defaults_are_the_engine_defaults() {
                 pressure_hpa = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.pressure_hpa,
                 temperature_k = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.temperature_k,
                 relative_humidity = sidereon_core::precise_positioning::PppAutoInitOptions::default().spp_met.relative_humidity;
+            "RtkWideLaneOptions":
+                min_epochs = sidereon_core::rtk::WideLaneOptions::default().min_epochs,
+                tolerance_cycles = sidereon_core::rtk::WideLaneOptions::default().tolerance_cycles,
+                skip_short_fragments = sidereon_core::rtk::WideLaneOptions::default().skip_short_fragments;
+            "RtkArcPreprocessing":
+                min_ambiguity_epochs = sidereon_core::rtk_filter::defaults::MIN_AMBIGUITY_EPOCHS;
+            "bounded_ils_search":
+                candidate_limit = sidereon_core::ils::DEFAULT_CANDIDATE_LIMIT;
+            "SppConfig":
+                with_geodetic = sidereon_core::positioning::DEFAULT_WITH_GEODETIC;
+            "solve_spp_from_rinex_obs":
+                with_geodetic = sidereon_core::positioning::DEFAULT_WITH_GEODETIC;
+            "solve_spp_batch":
+                parallel = sidereon_core::DEFAULT_PARALLEL;
+            "propagate_batch":
+                parallel = sidereon_core::DEFAULT_PARALLEL;
+            "predict_batch":
+                parallel = sidereon_core::DEFAULT_PARALLEL;
+            "Sp3OrbitResidualTolerance":
+                base_m = sidereon_core::ephemeris::OrbitResidualTolerance::default().base_m,
+                bound_factor = sidereon_core::ephemeris::OrbitResidualTolerance::default().bound_factor,
+                maximum_m = sidereon_core::ephemeris::OrbitResidualTolerance::default().maximum_m;
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
     });

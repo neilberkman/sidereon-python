@@ -36,9 +36,10 @@ use sidereon_core::observables::{
     PredictedObservables, RangePrediction, RangePredictionRequest,
 };
 use sidereon_core::positioning::{
-    solve_with_doppler_velocity_with_options as core_solve_with_doppler_velocity,
-    solve_with_exact_epoch, DopplerEarthRotation, DopplerObservation as CoreDopplerObservation,
-    DopplerVelocityOptions, NequickGArithmeticSource, ReceiverSolution,
+    solve_with_doppler_velocity_with_policy as core_solve_with_doppler_velocity,
+    solve_with_exact_epoch_and_policy, DopplerEarthRotation,
+    DopplerObservation as CoreDopplerObservation, DopplerVelocityOptions, NequickGArithmeticSource,
+    ReceiverSolution,
 };
 use sidereon_core::quality::{
     self, PseudorangeVarianceModel, PseudorangeVarianceOptions, RaimWeights, WeightEntry,
@@ -61,6 +62,7 @@ use crate::marshal::{
     aligned_f64_copy, check_applies, fixed_array, mat3_to_array, option_py_or_default,
     rows3_from_array, rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
 };
+use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{PySppConfig, PySppSolution};
 use crate::tropo::{PyMappingModel, PyMet};
@@ -1246,6 +1248,19 @@ impl PyVelocitySolution {
             .collect()
     }
 
+    /// The satellites of `used_sats` whose state the solve extrapolated: the
+    /// receive and the transmission epoch both lie outside the records of the
+    /// satellite in a precise product. A solve takes a product up to 900 seconds
+    /// past its end, where the orbit error can reach decimetres.
+    #[getter]
+    fn extrapolated_sats(&self) -> Vec<String> {
+        self.inner
+            .extrapolated_sats
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
     /// Post-fit range-rate residuals as numpy `(n,)`, metres per second.
     #[getter]
     fn residuals_m_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
@@ -2047,6 +2062,14 @@ fn velocity_error_detail<'py>(
     Ok(payload)
 }
 
+/// A refused position keeps the detail of the solve error where it has one.
+fn spp_policy_error(py: Python<'_>, error: sidereon_core::positioning::SolvePolicyError) -> PyErr {
+    match error {
+        sidereon_core::positioning::SolvePolicyError::Solve(error) => spp_solve_error(py, error),
+        error => crate::spp_error_detail::policy_error(py, error, "", None),
+    }
+}
+
 fn spp_solve_error(py: Python<'_>, error: sidereon_core::positioning::SppError) -> PyErr {
     let message = error.to_string();
     let detail = match crate::spp_error_detail::spp_detail(py, &error) {
@@ -2179,27 +2202,42 @@ impl PyDopplerVelocityOptions {
 
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
 ///
+/// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+/// meet; those of `SolutionValidationOptions()` apply when it is left out.
+/// `coarse_search_seeds` starts the solve from that many points near the surface
+/// too, for a config without a usable `initial_guess`.
+///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
 /// of Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[allow(clippy::too_many_arguments)]
 fn solve_spp_with_doppler_velocity(
     py: Python<'_>,
     sp3: &PySp3,
     config: &PySppConfig,
     doppler_observations: Vec<Py<PyVelocityObservation>>,
     options: Option<&PyDopplerVelocityOptions>,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
     crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
     let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {
         if let Some(inputs) = config.exact_inputs() {
-            let receiver =
-                detached(|| solve_with_exact_epoch(&source, &inputs, config.with_geodetic_flag()))
-                    .map_err(|error| spp_solve_error(py, error))?;
+            let receiver = detached(|| {
+                solve_with_exact_epoch_and_policy(
+                    &source,
+                    &inputs,
+                    config.with_geodetic_flag(),
+                    policy,
+                )
+            })
+            .map_err(|error| spp_policy_error(py, error))?;
             return Ok(PySppDopplerSolution {
                 receiver,
                 velocity: None,
@@ -2222,9 +2260,10 @@ fn solve_spp_with_doppler_velocity(
             &observations,
             config.with_geodetic_flag(),
             options,
+            policy,
         )
     })
-    .map_err(|error| spp_solve_error(py, error))?;
+    .map_err(|error| spp_policy_error(py, error))?;
     Ok(PySppDopplerSolution {
         receiver: result.receiver,
         velocity: result.velocity,
@@ -2346,8 +2385,14 @@ fn observables_error(err: ObservablesError) -> PyErr {
 }
 
 /// Predict geometric observables for one satellite from an SP3 precise product.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac), text_signature = "(sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True)")]
+#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, *, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True, *, extrapolate=False)")]
+#[allow(clippy::too_many_arguments)]
 fn observe(
     sp3: &PySp3,
     satellite_id: &str,
@@ -2356,6 +2401,7 @@ fn observe(
     carrier_hz: f64,
     light_time: bool,
     sagnac: bool,
+    extrapolate: bool,
 ) -> PyResult<PyPredictedObservables> {
     let sat = parse_satellite(satellite_id)?;
     let receiver_ecef_m = fixed_array::<3>(
@@ -2366,7 +2412,8 @@ fn observe(
     let options = PredictOptions::default()
         .with_carrier_hz(carrier_hz)
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     let inner = predict(&sp3.inner, sat, receiver_ecef_m, t_rx_j2000_s, options)
         .map_err(observables_error)?;
     Ok(PyPredictedObservables { inner })
@@ -2536,20 +2583,27 @@ impl OwnedRangeSource {
 /// Raises `ValueError` on a malformed request input and `SolveError` on a
 /// structured ephemeris failure (a missing or out-of-coverage satellite/epoch),
 /// which aborts the batch on the first failing request.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction(name = "predict_ranges")]
-#[pyo3(signature = (source, requests, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac), text_signature = "(source, requests, *, light_time=True, sagnac=True)")]
+#[pyo3(signature = (source, requests, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(source, requests, *, light_time=True, sagnac=True, extrapolate=False)")]
 fn predict_ranges_py(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
     requests: Vec<Py<PyRangePredictionRequest>>,
     light_time: bool,
     sagnac: bool,
+    extrapolate: bool,
 ) -> PyResult<Vec<PyRangePrediction>> {
     let requests: Vec<RangePredictionRequest> =
         requests.iter().map(|r| r.borrow(py).inner).collect();
     let options = PredictOptions::default()
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     let mut out = vec![
         RangePrediction {
             geometric_range_m: 0.0,
@@ -2600,8 +2654,13 @@ fn predict_ranges_py(
 /// rather than being masked as a missing entry. With `parallel=True` the
 /// independent requests fan across a thread pool; each value is bit-identical to
 /// the serial path.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, parallel=true), text_signature = "(sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True)")]
+#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, parallel=sidereon_core::DEFAULT_PARALLEL, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn observe_batch(
     sp3: &PySp3,
@@ -2612,6 +2671,7 @@ fn observe_batch(
     light_time: bool,
     sagnac: bool,
     parallel: bool,
+    extrapolate: bool,
 ) -> PyResult<Vec<Option<PyPredictedObservables>>> {
     let receivers = rows3_from_array(
         "receivers_ecef_m",
@@ -2637,7 +2697,8 @@ fn observe_batch(
     let options = PredictOptions::default()
         .with_carrier_hz(carrier_hz)
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     let results = if parallel {
         core_predict_batch_parallel(&sp3.inner, &requests, options)
     } else {
@@ -2887,6 +2948,14 @@ impl ObservableEphemerisSource for BorrowedSyncSbas<'_> {
         self.borrowed().observable_state_at_j2000_s(sat, t_j2000_s)
     }
 
+    fn extrapolates_at_j2000_s(&self, sat: GnssSatelliteId, t_j2000_s: f64) -> bool {
+        ObservableEphemerisSource::extrapolates_at_j2000_s(&self.borrowed(), sat, t_j2000_s)
+    }
+
+    fn allows_extrapolation(&self) -> bool {
+        ObservableEphemerisSource::allows_extrapolation(&self.borrowed())
+    }
+
     fn velocity_at_j2000_s(
         &self,
         sat: GnssSatelliteId,
@@ -3125,6 +3194,11 @@ fn with_media_options<R>(
 
 /// Predict observables and add optional troposphere and ionosphere range delays
 /// for one `(satellite, receiver, epoch)` request from any ephemeris source.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction(name = "predict_with_media")]
 #[pyo3(signature = (
     source,
@@ -3137,7 +3211,8 @@ fn with_media_options<R>(
     sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
     troposphere = None,
     ionosphere = None,
-), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None)")]
+    extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate,
+), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_with_media_py(
     py: Python<'_>,
@@ -3150,6 +3225,7 @@ fn predict_with_media_py(
     sagnac: bool,
     troposphere: Option<&PyObservableTroposphereCorrection>,
     ionosphere: Option<&PyObservableIonosphereCorrection>,
+    extrapolate: bool,
 ) -> PyResult<PyMediaPredictedObservables> {
     let sat = parse_satellite(satellite_id)?;
     let receiver = fixed_array::<3>(
@@ -3160,7 +3236,8 @@ fn predict_with_media_py(
     let prediction = PredictOptions::default()
         .with_carrier_hz(carrier_hz)
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     with_sync_observable_source(py, source, |src| {
         with_media_options(py, prediction, troposphere, ionosphere, |options| {
             let inner = core_predict_with_media(src, sat, receiver, t_rx_j2000_s, options)
@@ -3172,6 +3249,11 @@ fn predict_with_media_py(
 
 /// Predict geometric observables for many `(satellite, receiver, epoch)` requests
 /// from any ephemeris source, bit-for-bit identical to scalar prediction.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction(name = "predict_batch")]
 #[pyo3(signature = (
     source,
@@ -3182,8 +3264,9 @@ fn predict_with_media_py(
     *,
     light_time = sidereon_core::observables::PredictOptions::default().light_time,
     sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
-    parallel = true,
-), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True)")]
+    parallel = sidereon_core::DEFAULT_PARALLEL,
+    extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate,
+), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_batch_py(
     py: Python<'_>,
@@ -3195,12 +3278,14 @@ fn predict_batch_py(
     light_time: bool,
     sagnac: bool,
     parallel: bool,
+    extrapolate: bool,
 ) -> PyResult<Vec<Option<PyPredictedObservables>>> {
     let requests = build_predict_requests(&satellite_ids, &receivers_ecef_m, &t_rx_j2000_s)?;
     let options = PredictOptions::default()
         .with_carrier_hz(carrier_hz)
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     let results = with_sync_observable_source(py, source, |src| {
         Ok(if parallel {
             crate::gil::release(py, || core_predict_batch_parallel(src, &requests, options))
@@ -3221,6 +3306,11 @@ fn predict_batch_py(
 /// Predict media-corrected observables for many `(satellite, receiver, epoch)`
 /// requests from any ephemeris source, bit-for-bit identical to scalar
 /// `predict_with_media`.
+///
+/// A satellite state outside the records of an interpolated product raises
+/// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+/// seconds outside by the default gap policy, with an error that can reach
+/// decimetres.
 #[pyfunction(name = "predict_batch_with_media")]
 #[pyo3(signature = (
     source,
@@ -3233,8 +3323,9 @@ fn predict_batch_py(
     sagnac = sidereon_core::observables::PredictOptions::default().sagnac,
     troposphere = None,
     ionosphere = None,
-    parallel = true,
-), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None, parallel=True)")]
+    parallel = sidereon_core::DEFAULT_PARALLEL,
+    extrapolate = sidereon_core::observables::PredictOptions::default().extrapolate,
+), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, troposphere=None, ionosphere=None, parallel=True, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_batch_with_media_py(
     py: Python<'_>,
@@ -3248,12 +3339,14 @@ fn predict_batch_with_media_py(
     troposphere: Option<&PyObservableTroposphereCorrection>,
     ionosphere: Option<&PyObservableIonosphereCorrection>,
     parallel: bool,
+    extrapolate: bool,
 ) -> PyResult<Vec<Option<PyMediaPredictedObservables>>> {
     let requests = build_predict_requests(&satellite_ids, &receivers_ecef_m, &t_rx_j2000_s)?;
     let prediction = PredictOptions::default()
         .with_carrier_hz(carrier_hz)
         .with_light_time(light_time)
-        .with_sagnac(sagnac);
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
     let results = with_sync_observable_source(py, source, |src| {
         with_media_options(py, prediction, troposphere, ionosphere, |options| {
             Ok(if parallel {

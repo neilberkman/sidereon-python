@@ -17,18 +17,20 @@ use sidereon_core::positioning::{
     RejectedSat, RobustConfig, StaticCovariance, StaticEpoch, StaticInfluenceStatus,
     StaticSolution, StaticSolveOptions, TroposphereModel,
 };
-use sidereon_core::GnssSystem;
+use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::gil::detached;
 use crate::ionex::PyNequickGArithmetic;
+use crate::least_squares::PyTrustRegionSubproblem;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
+use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
     check_met_is_read, check_nequick_g_arithmetic, check_unused, given, rejected_rows,
-    rejected_rows_with_details, IonosphereSwitch, PyQzssClock, PySppConfig, PySppRobustConfig,
-    PyTroposphereModel, StatedModels,
+    rejected_rows_with_details, solve_policy, IonosphereSwitch, PyQzssClock, PySppConfig,
+    PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
 use crate::{np_array, PySp3};
 
@@ -330,6 +332,10 @@ impl PyStaticSolveOptions {
     ///
     /// A `robust`, `qzss_clock` or `troposphere_model` that is left out is the one
     /// the configs of the epochs state, and the default when none does.
+    /// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    /// meet; those of `SolutionValidationOptions()` apply when it is left out.
+    /// `coarse_search_seeds` starts the solve from that many points near the
+    /// surface too. `subproblem` is the method of the trust-region step.
     #[new]
     #[pyo3(signature = (
         initial_position_m=[0.0; 3],
@@ -337,26 +343,38 @@ impl PyStaticSolveOptions {
         robust=None,
         qzss_clock=None,
         troposphere_model=None,
-    ), text_signature = "(initial_position_m=..., with_geodetic=False, robust=None, qzss_clock=..., troposphere_model=...)")]
+        *,
+        coarse_search_seeds=None,
+        validation=None,
+        subproblem=PyTrustRegionSubproblem::default(),
+    ), text_signature = "(initial_position_m=..., with_geodetic=True, robust=None, qzss_clock=..., troposphere_model=..., *, coarse_search_seeds=None, validation=None, subproblem=...)")]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         initial_position_m: [f64; 3],
         with_geodetic: bool,
         robust: Option<&PySppRobustConfig>,
         #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
         #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
-    ) -> Self {
+        coarse_search_seeds: Option<usize>,
+        validation: Option<&PySolutionValidationOptions>,
+        subproblem: PyTrustRegionSubproblem,
+    ) -> PyResult<Self> {
+        let policy = solve_policy(coarse_search_seeds, validation)?;
         let stated = StatedModels {
             qzss_clock: qzss_clock.is_some(),
             troposphere_model: troposphere_model.is_some(),
             ..StatedModels::default()
         };
-        let mut inner = StaticSolveOptions::default();
+        let mut inner = StaticSolveOptions::default()
+            .with_validation(policy.validation)
+            .with_coarse_search_seeds(policy.coarse_search_seeds)
+            .with_subproblem(subproblem.into());
         inner.initial_position_m = initial_position_m;
         inner.with_geodetic = with_geodetic;
         inner.robust = robust.map(PySppRobustConfig::inner);
         inner.qzss_clock = qzss_clock.unwrap_or_default().into();
         inner.troposphere_model = troposphere_model.unwrap_or_default().into();
-        Self { inner, stated }
+        Ok(Self { inner, stated })
     }
 
     /// Initial shared receiver ECEF position, metres.
@@ -387,6 +405,26 @@ impl PyStaticSolveOptions {
     #[getter]
     fn troposphere_model(&self) -> PyTroposphereModel {
         self.inner.troposphere_model.into()
+    }
+
+    /// Limits the fix has to meet.
+    #[getter]
+    fn validation(&self) -> PySolutionValidationOptions {
+        PySolutionValidationOptions {
+            inner: self.inner.validation,
+        }
+    }
+
+    /// Number of further starting points near the surface, if any.
+    #[getter]
+    fn coarse_search_seeds(&self) -> Option<usize> {
+        self.inner.coarse_search_seeds
+    }
+
+    /// Method of the trust-region step.
+    #[getter]
+    fn subproblem(&self) -> PyTrustRegionSubproblem {
+        self.inner.subproblem.into()
     }
 
     fn __repr__(&self) -> String {
@@ -520,6 +558,7 @@ impl PyStaticSolutionMetadata {
 #[pyclass(module = "sidereon._sidereon", name = "StaticSolution")]
 pub struct PyStaticSolution {
     inner: StaticSolution,
+    extrapolated_sats: Vec<Vec<GnssSatelliteId>>,
 }
 
 #[pymethods]
@@ -607,6 +646,17 @@ impl PyStaticSolution {
     fn used_sats(&self) -> Vec<Vec<String>> {
         self.inner
             .used_sats
+            .iter()
+            .map(|epoch| epoch.iter().map(ToString::to_string).collect())
+            .collect()
+    }
+
+    /// The used satellites of each epoch whose state the solve extrapolated from
+    /// outside the records of a precise product, as in
+    /// `SppSolution.extrapolated_sats`.
+    #[getter]
+    fn extrapolated_sats(&self) -> Vec<Vec<String>> {
+        self.extrapolated_sats
             .iter()
             .map(|epoch| epoch.iter().map(ToString::to_string).collect())
             .collect()
@@ -755,12 +805,18 @@ fn solve_static(
         .iter()
         .map(PyStaticEpoch::to_core)
         .collect::<Vec<_>>();
-    let inner = with_static_ephemeris_source(source, |source| {
+    let (inner, extrapolated_sats) = with_static_ephemeris_source(source, |source| {
         let source = NequickGArithmeticSource::new(source, nequick_g_arithmetic.into());
-        core_solve_static(&source, &epochs, options)
+        core_solve_static(&source, &epochs, options).map(|solution| {
+            let extrapolated_sats = solution.extrapolated_sats(&source, &epochs);
+            (solution, extrapolated_sats)
+        })
     })?
     .map_err(crate::static_solve_err)?;
-    Ok(PyStaticSolution { inner })
+    Ok(PyStaticSolution {
+        inner,
+        extrapolated_sats,
+    })
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

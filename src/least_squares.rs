@@ -6,8 +6,8 @@
 //! the residual and its 2-point Jacobian are evaluated entirely inside the crate,
 //! so there is NO per-iteration Python callback on this path. The binding only
 //! marshals the inputs into a [`DataProblem`], picks the SVD backend, calls
-//! [`solve_data_problem`] / [`solve_data_problem_drop_one`], and packages the
-//! [`TrfResult`]. No solver logic lives here.
+//! [`solve_model_with_host_and_options`] / [`solve_drop_one_with_options`], and
+//! packages the [`TrfResult`]. No solver logic lives here.
 //!
 //! The default `backend="native"` uses the in-crate `nalgebra` SVD (a legitimate
 //! independent decomposition, not bit-identical to SciPy). `backend="lapack"`
@@ -22,26 +22,22 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use trust_region_least_squares::batch::{
-    solve_data_problem_drop_one, solve_data_problem_drop_one_with, DropOneReport,
-};
-use trust_region_least_squares::data::{
-    solve_data_problem, solve_data_problem_with, BuiltinResidual, DataProblem,
-};
+use trust_region_least_squares::batch::solve_drop_one_with_options;
+use trust_region_least_squares::data::{BuiltinResidual, DataProblem};
 use trust_region_least_squares::hostlapack::LapackSvd;
 use trust_region_least_squares::loss::Loss;
 use trust_region_least_squares::lsq_linear::{
     lsq_linear_bvls as core_lsq_linear_bvls, BvlsOptions, BvlsResult, LeastSquaresStart,
     LinearLeastSquaresError,
 };
-use trust_region_least_squares::model::{solve_model_with_host_and_options, ResidualModel};
+use trust_region_least_squares::model::solve_model_with_host_and_options;
 use trust_region_least_squares::nnls::{nnls_with_options, NnlsOptions, NnlsResult};
 use trust_region_least_squares::numdiff::{DiffStep, FiniteDiffScaling};
 use trust_region_least_squares::qp::{
     solve_dense_qp as core_solve_dense_qp, QpConstraint, QpError, QpOptions, QpResult, QpStatus,
 };
 use trust_region_least_squares::trf::{
-    BackendError, HostNumerics, TrfError, TrfResult, TrfSolveOptions, TrustRegionSubproblem, XScale,
+    HostNumerics, TrfError, TrfResult, TrfSolveOptions, TrustRegionSubproblem, XScale,
 };
 use trust_region_least_squares::NetlibNumerics;
 
@@ -436,31 +432,20 @@ fn least_squares(
     // under the GIL), so the trust-region iteration runs with the GIL released
     // and reacquires it only to package the result.
     let options = solve_options(&problem, subproblem, diff_step, diff_step_scaling);
-    let extended = !matches!(options.subproblem, TrustRegionSubproblem::SciPy)
-        || !matches!(options.diff_step, DiffStep::Default)
-        || !matches!(options.diff_step_scaling, FiniteDiffScaling::Unscaled);
     let solve = |host: &dyn HostNumerics| {
         problem.kind.validate(&problem.x0)?;
         solve_model_with_host_and_options(&problem.kind, &problem.x0, host, &options)
     };
     let result = match backend {
-        "native" if extended => {
-            crate::gil::release(py, || solve(&NetlibNumerics)).map_err(to_trf_err)?
-        }
-        "lapack" if extended => {
-            crate::gil::release(py, || solve(&LapackSvd::from_env())).map_err(to_trf_err)?
-        }
-        "native" => crate::gil::release(py, || solve_data_problem(&problem)).map_err(to_trf_err)?,
-        "lapack" => crate::gil::release(py, || {
-            solve_data_problem_with(&problem, &LapackSvd::from_env())
-        })
-        .map_err(to_trf_err)?,
+        "native" => crate::gil::release(py, || solve(&NetlibNumerics)),
+        "lapack" => crate::gil::release(py, || solve(&LapackSvd::from_env())),
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown backend {other:?}; expected 'native' or 'lapack'"
             )))
         }
-    };
+    }
+    .map_err(to_trf_err)?;
     Ok(PyLeastSquaresResult::from_result(result))
 }
 
@@ -523,31 +508,20 @@ fn least_squares_drop_one(
     // re-solve per masked row) runs with the GIL released and reacquires it only
     // to package the report.
     let options = solve_options(&problem, subproblem, diff_step, diff_step_scaling);
-    let extended = !matches!(options.subproblem, TrustRegionSubproblem::SciPy)
-        || !matches!(options.diff_step, DiffStep::Default)
-        || !matches!(options.diff_step_scaling, FiniteDiffScaling::Unscaled);
+    let solve = |host: &(dyn HostNumerics + Sync)| {
+        problem.kind.validate(&problem.x0)?;
+        solve_drop_one_with_options(&problem.kind, &problem.x0, host, &options)
+    };
     let report = match backend {
-        "native" if extended => crate::gil::release(py, || {
-            drop_one_with_options(&problem, &NetlibNumerics, &options)
-        })
-        .map_err(to_trf_err)?,
-        "lapack" if extended => crate::gil::release(py, || {
-            drop_one_with_options(&problem, &LapackSvd::from_env(), &options)
-        })
-        .map_err(to_trf_err)?,
-        "native" => {
-            crate::gil::release(py, || solve_data_problem_drop_one(&problem)).map_err(to_trf_err)?
-        }
-        "lapack" => crate::gil::release(py, || {
-            solve_data_problem_drop_one_with(&problem, &LapackSvd::from_env())
-        })
-        .map_err(to_trf_err)?,
+        "native" => crate::gil::release(py, || solve(&NetlibNumerics)),
+        "lapack" => crate::gil::release(py, || solve(&LapackSvd::from_env())),
         other => {
             return Err(PyValueError::new_err(format!(
                 "unknown backend {other:?}; expected 'native' or 'lapack'"
             )))
         }
-    };
+    }
+    .map_err(to_trf_err)?;
     Ok(PyLeastSquaresDropOneReport {
         base: PyLeastSquaresResult::from_result(report.base),
         drops: report
@@ -588,7 +562,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 )]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
-enum PyTrustRegionSubproblem {
+pub enum PyTrustRegionSubproblem {
     SCIPY,
     MINPACK_LMPAR,
 }
@@ -638,6 +612,15 @@ impl From<PyTrustRegionSubproblem> for TrustRegionSubproblem {
     }
 }
 
+impl From<TrustRegionSubproblem> for PyTrustRegionSubproblem {
+    fn from(value: TrustRegionSubproblem) -> Self {
+        match value {
+            TrustRegionSubproblem::SciPy => Self::SCIPY,
+            _ => Self::MINPACK_LMPAR,
+        }
+    }
+}
+
 impl From<PyFiniteDiffScaling> for FiniteDiffScaling {
     fn from(value: PyFiniteDiffScaling) -> Self {
         match value {
@@ -658,57 +641,6 @@ fn solve_options(
         .with_subproblem(subproblem.into())
         .with_diff_step(diff_step.map_or_else(DiffStep::default, |step| step.0.clone()))
         .with_diff_step_scaling(diff_step_scaling.into())
-}
-
-struct OmitResidual<'a> {
-    model: &'a BuiltinResidual,
-    row: usize,
-}
-
-impl ResidualModel for OmitResidual<'_> {
-    fn residual(&self, x: &[f64], out: &mut Vec<f64>) {
-        self.model.residual(x, out);
-        out.remove(self.row);
-    }
-}
-
-fn drop_one_with_options(
-    problem: &DataProblem,
-    host: &(dyn HostNumerics + Sync),
-    options: &TrfSolveOptions,
-) -> Result<DropOneReport, TrfError> {
-    use rayon::prelude::*;
-    problem.kind.validate(&problem.x0)?;
-    let base = solve_model_with_host_and_options(&problem.kind, &problem.x0, host, options)?;
-    let runs: Vec<_> = (0..base.fun.len())
-        .into_par_iter()
-        .map(|row| {
-            let model = OmitResidual {
-                model: &problem.kind,
-                row,
-            };
-            solve_model_with_host_and_options(&model, &problem.x0, host, options)
-        })
-        .collect();
-    let drops = runs.into_iter().collect::<Result<Vec<_>, _>>()?;
-    let cost_delta = drops
-        .iter()
-        .map(|drop| {
-            let delta = drop.cost - base.cost;
-            if delta.is_nan() {
-                Err(TrfError::Backend(BackendError::Failed(
-                    "undefined cost difference".to_string(),
-                )))
-            } else {
-                Ok(delta)
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(DropOneReport {
-        base,
-        drops,
-        cost_delta,
-    })
 }
 
 /// A prior parameter vector or active bounds from a related linear fit.

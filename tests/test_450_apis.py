@@ -187,7 +187,10 @@ def test_orbit_fit_estimator_and_trust_region_options():
     sp3 = sidereon.load_sp3(SP3_GPS_PATH.read_bytes())
 
     assert sidereon.OrbitFitEstimator.default() == sidereon.OrbitFitEstimator.AUTO
-    assert sidereon.TrustRegionSolve.default() == sidereon.TrustRegionSolve.NALGEBRA_LU
+    assert (
+        sidereon.TrustRegionSolve.default()
+        == sidereon.TrustRegionSolve.OWNED_GAUSSIAN_FIRST_TIE
+    )
     assert (
         len(
             {

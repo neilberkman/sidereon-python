@@ -10,6 +10,7 @@ use pyo3::types::PyModule;
 use sidereon_core::igs_erp as core;
 
 use crate::earth_orientation::{PyIers2010EarthOrientationProvider, PyIers2010EopSample};
+use crate::eop::PyMissingFieldPolicy;
 use crate::eop::PyPolarMotionSample;
 use crate::rinex_clock::PyClockInstant;
 use crate::{binding_error, np_array};
@@ -189,24 +190,33 @@ impl PyIgsErpFile {
             .map_err(erp_error)
     }
 
-    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default()))]
+    /// `missing_celestial_pole` says what happens to a day without `dX`/`dY`, as
+    /// in most IGS files: `KEEP` marks it as missing, `ZERO`
+    /// reads 0 and `SKIP_ROW` leaves the day out.
+    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default(), *, missing_celestial_pole=PyMissingFieldPolicy::default()))]
     fn to_iers2010_eop_samples(
         &self,
         tide_policy: PyErpZonalTidePolicy,
+        missing_celestial_pole: PyMissingFieldPolicy,
     ) -> PyResult<Vec<PyIers2010EopSample>> {
         self.0
-            .to_iers2010_eop_samples(tide_policy.into())
+            .to_iers2010_eop_samples_with_policy(tide_policy.into(), missing_celestial_pole.into())
             .map(|samples| samples.into_iter().map(PyIers2010EopSample).collect())
             .map_err(erp_error)
     }
 
-    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default()))]
+    /// `missing_celestial_pole` says what happens to a day without `dX`/`dY`, as
+    /// in most IGS files: `KEEP` marks it as missing, and the provider
+    /// refuses the epochs next to it, `ZERO`
+    /// reads 0 and `SKIP_ROW` leaves the day out.
+    #[pyo3(signature = (tide_policy=PyErpZonalTidePolicy::default(), *, missing_celestial_pole=PyMissingFieldPolicy::default()))]
     fn to_iers2010_provider(
         &self,
         tide_policy: PyErpZonalTidePolicy,
+        missing_celestial_pole: PyMissingFieldPolicy,
     ) -> PyResult<PyIers2010EarthOrientationProvider> {
         self.0
-            .to_iers2010_provider(tide_policy.into())
+            .to_iers2010_provider_with_policy(tide_policy.into(), missing_celestial_pole.into())
             .map(Arc::new)
             .map(PyIers2010EarthOrientationProvider)
             .map_err(erp_error)

@@ -67,7 +67,11 @@ def test_a_hold_out_residual_is_attributed_to_every_node_its_prediction_used():
     case = coverage_case("hold_out_attribution")
     options = _precedence("cell", verify=True)
     assert options.verify_continuity.orbit_class == "meo_gnss"
-    assert options.verify_continuity.residual_tolerance_m == 1.0
+    assert options.verify_continuity.residual_tolerance_m is None
+    assert (
+        options.verify_continuity.orbit_residual_tolerance
+        == sidereon.Sp3OrbitResidualTolerance()
+    )
     merged_product, report = _merge(case["merge"], [_a(), _b(0.8)], options)
 
     start = float(merged_product.epochs_j2000_seconds[0])
@@ -302,7 +306,7 @@ def test_merge_window_verdicts_refuse_only_windows_that_use_the_handover():
         verdict = report.continuity_verdict(merged_product, epoch, epoch)
         typed = report.continuity.verdict(epoch, epoch)
         assert verdict == typed
-        expected = "refuse" if index >= 68 else "accept"
+        expected = "refuse" if index >= 67 else "accept"
         assert verdict["decision"] == expected, index
         decisions.append(verdict["decision"])
     assert decisions == case["merge_single_epoch_decisions"]

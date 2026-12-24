@@ -225,10 +225,19 @@ fn policy_from_optional(
     obs: &CoreRinexObs,
     policy: Option<Py<PySignalPolicy>>,
 ) -> PyResult<CoreSignalPolicy> {
-    match policy {
-        Some(policy) => Ok(policy.borrow(py).inner.clone()),
+    match policy.and_then(|policy| policy.borrow(py).stated()) {
+        Some(policy) => Ok(policy),
         None => CoreSignalPolicy::default_for(obs.header().version).map_err(to_obs_err),
     }
+}
+
+fn obs_entries_to_py(
+    codes: &BTreeMap<GnssSystem, Vec<String>>,
+) -> Vec<(PyGnssSystem, Vec<String>)> {
+    codes
+        .iter()
+        .map(|(&system, codes)| (system.into(), codes.clone()))
+        .collect()
 }
 
 fn obs_entries_from_py(
@@ -1765,18 +1774,20 @@ impl PyObservationFilter {
         }
     }
 
-    /// Filter entries as `(GnssSystem, [code, ...])` pairs.
+    /// Filter entries as `(GnssSystem, [code, ...])` pairs, `None` for a filter
+    /// that keeps every observation. `ObservationFilter(filter.entries)` is the same
+    /// filter.
     #[getter]
-    fn entries(&self) -> Vec<(PyGnssSystem, Vec<String>)> {
-        self.inner
-            .codes
-            .iter()
-            .map(|(&system, codes)| (system.into(), codes.clone()))
-            .collect()
+    fn entries(&self) -> Option<Vec<(PyGnssSystem, Vec<String>)>> {
+        (self.selects_nothing || !self.inner.codes.is_empty())
+            .then(|| obs_entries_to_py(&self.inner.codes))
     }
 
     fn __repr__(&self) -> String {
-        format!("ObservationFilter(entries={})", self.inner.codes.len())
+        match self.entries() {
+            Some(entries) => format!("ObservationFilter(entries={})", entries.len()),
+            None => "ObservationFilter(entries=None)".to_string(),
+        }
     }
 }
 
@@ -1784,11 +1795,12 @@ impl PyObservationFilter {
 #[pyclass(module = "sidereon._sidereon", name = "SignalPolicy")]
 #[derive(Clone)]
 pub struct PySignalPolicy {
-    inner: CoreSignalPolicy,
+    /// `None` is the default policy, which depends on the RINEX version of a file.
+    inner: Option<CoreSignalPolicy>,
 }
 
 impl PySignalPolicy {
-    pub(crate) fn inner(&self) -> CoreSignalPolicy {
+    pub(crate) fn stated(&self) -> Option<CoreSignalPolicy> {
         self.inner.clone()
     }
 }
@@ -1796,13 +1808,16 @@ impl PySignalPolicy {
 #[pymethods]
 impl PySignalPolicy {
     /// Build a pseudorange policy from `(GnssSystem, [code, ...])` entries.
+    ///
+    /// `None` is the default policy for the RINEX version of the file it is used
+    /// with. An empty list selects no system.
     #[new]
     #[pyo3(signature = (entries=None))]
     fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> Self {
         Self {
-            inner: CoreSignalPolicy {
-                codes: obs_entries_from_py(entries),
-            },
+            inner: entries.map(|entries| CoreSignalPolicy {
+                codes: obs_entries_from_py(Some(entries)),
+            }),
         }
     }
 
@@ -1810,29 +1825,40 @@ impl PySignalPolicy {
     #[staticmethod]
     fn default_for(version: f64) -> PyResult<Self> {
         Ok(Self {
-            inner: CoreSignalPolicy::default_for(version).map_err(to_obs_err)?,
+            inner: Some(CoreSignalPolicy::default_for(version).map_err(to_obs_err)?),
         })
     }
 
     /// Return a copy with one constellation preference list replaced.
-    fn with_override(&self, system: PyGnssSystem, codes: Vec<String>) -> Self {
-        Self {
-            inner: self.inner.clone().with_override(system.into(), codes),
-        }
+    ///
+    /// Raises `ValueError` for `SignalPolicy()`, whose lists depend on the RINEX
+    /// version; take `SignalPolicy.default_for(version)`.
+    fn with_override(&self, system: PyGnssSystem, codes: Vec<String>) -> PyResult<Self> {
+        let policy = self.stated().ok_or_else(|| {
+            PyValueError::new_err(
+                "the lists of the default policy depend on the RINEX version; \
+                 use SignalPolicy.default_for(version)",
+            )
+        })?;
+        Ok(Self {
+            inner: Some(policy.with_override(system.into(), codes)),
+        })
     }
 
-    /// Policy entries as `(GnssSystem, [code, ...])` pairs.
+    /// Policy entries as `(GnssSystem, [code, ...])` pairs, `None` for the default
+    /// policy. `SignalPolicy(policy.entries)` is the same policy.
     #[getter]
-    fn entries(&self) -> Vec<(PyGnssSystem, Vec<String>)> {
+    fn entries(&self) -> Option<Vec<(PyGnssSystem, Vec<String>)>> {
         self.inner
-            .codes
-            .iter()
-            .map(|(&system, codes)| (system.into(), codes.clone()))
-            .collect()
+            .as_ref()
+            .map(|policy| obs_entries_to_py(&policy.codes))
     }
 
     fn __repr__(&self) -> String {
-        format!("SignalPolicy(entries={})", self.inner.codes.len())
+        match &self.inner {
+            Some(policy) => format!("SignalPolicy(entries={})", policy.codes.len()),
+            None => "SignalPolicy(entries=None)".to_string(),
+        }
     }
 }
 

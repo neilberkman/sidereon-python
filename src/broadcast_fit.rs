@@ -278,8 +278,11 @@ impl PyBroadcastFitOptions {
         ftol=None,
         xtol=None,
         gtol=None,
-        max_nfev=None
+        max_nfev=None,
+        *,
+        subproblem=crate::least_squares::PyTrustRegionSubproblem::default(),
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         message: PyBroadcastFitMessage,
         fit_interval_s: Option<f64>,
@@ -288,8 +291,10 @@ impl PyBroadcastFitOptions {
         xtol: Option<f64>,
         gtol: Option<f64>,
         max_nfev: Option<usize>,
+        subproblem: crate::least_squares::PyTrustRegionSubproblem,
     ) -> Self {
-        let mut inner = BroadcastFitOptions::for_message(message.into());
+        let mut inner =
+            BroadcastFitOptions::for_message(message.into()).with_subproblem(subproblem.into());
         if let Some(value) = fit_interval_s {
             inner = inner.with_fit_interval_s(value);
         }
@@ -353,6 +358,12 @@ impl PyBroadcastFitOptions {
     #[getter]
     fn max_nfev(&self) -> usize {
         self.inner.max_nfev
+    }
+
+    /// Method of the trust-region step.
+    #[getter]
+    fn subproblem(&self) -> crate::least_squares::PyTrustRegionSubproblem {
+        self.inner.subproblem.into()
     }
 
     fn __repr__(&self) -> String {

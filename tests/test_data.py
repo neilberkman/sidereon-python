@@ -2350,8 +2350,16 @@ def test_merge_report_schema_3_round_trips_provenance_and_continuity(tmp_path):
     assert policy["provenance"] == "full"
     assert policy["verify_continuity"] == {
         "orbit_class": "meo_gnss",
-        "residual_tolerance_m": 1.0,
+        "residual_tolerance_m": None,
         "gap_threshold_factor": None,
+        "orbit_residual_tolerance": {
+            "base_m": 0.2,
+            "bound_factor": 1.0,
+            "maximum_m": 1.0,
+            "systems": {},
+            "satellites": {},
+            "built_in_limits": True,
+        },
     }
     assert data.verify_merge_report(persisted)
     assert data.verify_merge_report(json.loads(json.dumps(persisted)))
@@ -2382,6 +2390,14 @@ def test_merge_report_schema_3_round_trips_provenance_and_continuity(tmp_path):
     ]
     continuity = result["continuity"]
     assert continuity["attested"] == native.continuity.attested
+    assert continuity["residuals_skipped"] == len(continuity["untested"])
+    assert [
+        (item["satellite"], item["epoch_j2000_s"], item["reason"], item["tolerance_m"])
+        for item in continuity["untested"]
+    ] == [
+        (item.satellite, item.epoch_j2000_s, item.reason, item.tolerance_m)
+        for item in native.continuity.untested
+    ]
     assert len(continuity["defects"]) == len(native.continuity.defects)
     assert len(continuity["violations"]) == len(native.continuity.violations)
     for stored, violation in zip(
@@ -2435,8 +2451,15 @@ def test_merge_report_schema_3_round_trips_provenance_and_continuity(tmp_path):
         ),
         lambda value: value["merge_report"].__setitem__("continuity", None),
         lambda value: value["merge_policy"].__setitem__("verify_continuity", None),
-        lambda value: value["merge_policy"]["verify_continuity"].__setitem__(
-            "residual_tolerance_m", None
+        lambda value: value["merge_policy"]["verify_continuity"].pop(
+            "orbit_residual_tolerance"
+        ),
+        lambda value: value["merge_policy"]["verify_continuity"][
+            "orbit_residual_tolerance"
+        ].__setitem__("maximum_m", 0.1),
+        lambda value: value["merge_report"]["continuity"].__setitem__(
+            "residuals_skipped",
+            value["merge_report"]["continuity"]["residuals_skipped"] + 1,
         ),
         # The core's interpolation options take a factor greater than 1.
         lambda value: value["merge_policy"]["verify_continuity"].__setitem__(
@@ -2649,7 +2672,7 @@ def test_merge_report_schema_3_verifies_core_withheld_arcs_omissions_and_splices
             min_agree=1,
             position_tolerance_m=5.0,
             verify_continuity=sidereon.Sp3ContinuityOptions(
-                max_speed_m_s=0.0, residual_tolerance_m=None
+                max_speed_m_s=0.0, orbit_residual_tolerance=None
             ),
             provenance="summary",
         ),

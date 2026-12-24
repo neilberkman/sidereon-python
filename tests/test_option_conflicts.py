@@ -80,12 +80,13 @@ def test_troposphere_options_belong_to_an_enabled_troposphere(name, value):
 
 COEFFS = s.SppKlobucharCoeffs(alpha=[1e-8, 0.0, 0.0, 0.0], beta=[9e4, 0.0, 0.0, 0.0])
 NIELL = s.TroposphereModel.SAASTAMOINEN_NIELL
+RTKLIB = s.TroposphereModel.RTKLIB
 CONFIG_DATA = [
     ("ionosphere", "klobuchar", COEFFS),
     ("ionosphere", "beidou_klobuchar", COEFFS),
     ("ionosphere", "galileo_nequick", s.GalileoNequickCoeffs(100.0, 0.1, 0.01)),
     ("troposphere", "met", s.SppSurfaceMet(pressure_hpa=900.0)),
-    ("troposphere", "troposphere_model", NIELL),
+    ("troposphere", "troposphere_model", RTKLIB),
 ]
 
 
@@ -116,7 +117,7 @@ def test_correction_data_at_their_default_need_no_switch():
         galileo_nequick=None,
         sbas_iono=None,
         met=s.SppSurfaceMet(),
-        troposphere_model=s.TroposphereModel.RTKLIB,
+        troposphere_model=NIELL,
     )
     assert not s.SppCorrections().ionosphere
     assert not s.SppCorrections().troposphere
@@ -338,13 +339,13 @@ def test_every_solve_takes_the_epochs_of_rtcm_messages_unchanged(switches):
 def test_surface_weather_needs_a_model_that_reads_it(build):
     met = s.SppSurfaceMet(900.0, 300.0, 0.1)
     on, off = (s.SppCorrections(troposphere=state) for state in (True, False))
-    rtklib = {"troposphere_model": s.TroposphereModel.RTKLIB}
+    rtklib = {"troposphere_model": RTKLIB}
     with pytest.raises(ValueError, match="^met is not used: .* RTKLIB"):
         build(corrections=on, met=met, **rtklib)
     build(corrections=off, met=met, **rtklib)
     build(corrections=on, met=s.SppSurfaceMet(), **rtklib)
     build(corrections=on, met=met, troposphere_model=NIELL)
-    # The model is not stated: the weather may come with the measurements.
+    # The default model reads the weather.
     build(corrections=on, met=met)
 
 
@@ -361,7 +362,7 @@ def test_a_static_solve_reads_the_weather_of_its_epochs():
         met=met,
     )
     epochs = [s.StaticEpoch(config)]
-    options = s.StaticSolveOptions(troposphere_model=s.TroposphereModel.RTKLIB)
+    options = s.StaticSolveOptions(troposphere_model=RTKLIB)
     with pytest.raises(ValueError, match="^epoch 0: met is not used: .* RTKLIB"):
         s.solve_static(sp3, epochs, options)
     for accepted in (None, s.StaticSolveOptions(troposphere_model=NIELL)):
@@ -555,7 +556,7 @@ def test_a_robust_exclusion_solve_has_one_robust_setting():
 
 def test_a_static_model_needs_an_epoch_that_corrects_the_troposphere():
     sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
-    options = s.StaticSolveOptions(troposphere_model=NIELL)
+    options = s.StaticSolveOptions(troposphere_model=RTKLIB)
 
     def solve(*states):
         epochs = [

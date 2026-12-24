@@ -321,8 +321,8 @@ def test_the_model_of_an_epoch_without_the_correction_does_not_count():
         ),
         (
             "troposphere_model",
-            sidereon.TroposphereModel.RTKLIB,
             sidereon.TroposphereModel.SAASTAMOINEN_NIELL,
+            sidereon.TroposphereModel.RTKLIB,
         ),
     ],
 )

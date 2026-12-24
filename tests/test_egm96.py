@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 import sidereon
 
@@ -25,9 +26,26 @@ def test_undulation_in_plausible_global_band():
             assert -120.0 < n < 120.0
 
 
-def test_egm96_differs_from_coarse_builtin():
-    # The genuine 1-degree EGM96 model is a finer grid than the coarse 30-degree
-    # built-in, so they generally disagree at a mid-latitude point.
+def test_the_plain_functions_read_egm96_and_the_coarse_ones_the_30_degree_grid():
     lat = math.radians(37.0)
     lon = math.radians(-122.0)
-    assert sidereon.egm96_undulation(lat, lon) != sidereon.geoid_undulation(lat, lon)
+    fine = sidereon.egm96_undulation(lat, lon)
+    coarse = sidereon.coarse_geoid_undulation(lat, lon)
+    assert sidereon.geoid_undulation(lat, lon) == fine
+    assert coarse != fine
+    points = np.array([[lat, lon], [0.0, 0.0]])
+    degrees = np.degrees(points)
+    for function, scalar in (
+        (sidereon.geoid_undulations_rad, sidereon.geoid_undulation),
+        (sidereon.coarse_geoid_undulations_rad, sidereon.coarse_geoid_undulation),
+    ):
+        assert function(points).tolist() == [scalar(*point) for point in points]
+    np.testing.assert_allclose(
+        sidereon.coarse_geoid_undulations_deg(degrees),
+        sidereon.coarse_geoid_undulations_rad(points),
+        rtol=1e-12,
+    )
+    assert sidereon.orthometric_height_m(100.0, lat, lon) == 100.0 - fine
+    assert sidereon.ellipsoidal_height_m(100.0, lat, lon) == 100.0 + fine
+    assert sidereon.coarse_orthometric_height_m(100.0, lat, lon) == 100.0 - coarse
+    assert sidereon.coarse_ellipsoidal_height_m(100.0, lat, lon) == 100.0 + coarse

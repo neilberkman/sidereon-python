@@ -12,29 +12,40 @@
 
 use std::sync::Arc;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
 use sidereon_core::ephemeris::Sp3;
 use sidereon_core::positioning::{
-    solve, solve_with_fallback as core_solve_with_fallback, BroadcastReason, FallbackError,
-    FixSource, NequickGArithmeticSource, SourcedSolution,
+    solve_with_fallback_with_options, solve_with_policy, BroadcastReason, FallbackOptions,
+    FallbackPolicyError, FixSource, NequickGArithmeticSource, SolvePolicyError, SourcedSolution,
 };
 use sidereon_core::staleness::SelectionError;
 
 use crate::ephemeris::PySp3;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
+use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
-use crate::spp::{PySppConfig, PySppSolution};
+use crate::spp::{solve_policy, PySppConfig, PySppSolution};
 use crate::staleness::{PyStalenessMetadata, PyStalenessPolicy};
 use crate::{to_solve_err, FallbackError as PyFallbackError};
 
-fn fallback_error(py: Python<'_>, error: FallbackError) -> PyErr {
+/// The detail of a failed solve, or of a fix that the limits refuse.
+fn cause_detail<'py>(py: Python<'py>, error: &SolvePolicyError) -> PyResult<Bound<'py, PyDict>> {
+    match error {
+        SolvePolicyError::Solve(error) => crate::spp_error_detail::spp_detail(py, error),
+        error => crate::spp_error_detail::policy_detail(py, error, None, ""),
+    }
+}
+
+fn fallback_error(py: Python<'_>, error: FallbackPolicyError) -> PyErr {
     let message = error.to_string();
     let (kind, cause) = match error {
-        FallbackError::Precise(cause) => ("precise", cause),
-        FallbackError::Broadcast(cause) => ("broadcast", cause),
+        FallbackPolicyError::Precise(cause) => ("precise", cause),
+        FallbackPolicyError::Broadcast(cause) => ("broadcast", cause),
+        error => return PyValueError::new_err(error.to_string()),
     };
     let py_error = PyFallbackError::new_err(message.clone());
     let detail = PyDict::new(py);
@@ -42,7 +53,7 @@ fn fallback_error(py: Python<'_>, error: FallbackError) -> PyErr {
         detail.set_item("family", "FallbackError")?;
         detail.set_item("kind", kind)?;
         detail.set_item("message", &message)?;
-        detail.set_item("cause", crate::spp_error_detail::spp_detail(py, &cause)?)?;
+        detail.set_item("cause", cause_detail(py, &cause)?)?;
         py_error.exception(py).setattr("detail", detail)?;
         Ok(())
     })();
@@ -376,30 +387,38 @@ fn staleness_detail<'py>(
 /// `with_geodetic` is taken from it. Bit-for-bit identical to feeding the
 /// broadcast store to the generic solve. Raises `SolveError` on a solve failure.
 ///
+/// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+/// meet; those of `SolutionValidationOptions()` apply when it is left out.
+/// `coarse_search_seeds` starts the solve from that many points near the surface
+/// too, for a config without a usable `initial_guess`.
+///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
 /// of Galileo satellites with `galileo_nequick` coefficients and has no
 /// `sbas_iono` grid, or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (broadcast, config, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (broadcast, config, *, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_broadcast(
     py: Python<'_>,
     broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
     crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    let policy = solve_policy(coarse_search_seeds, validation)?;
     let inputs = config.to_inputs();
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
     let inner = match detached(|| {
         let source = NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into());
-        solve(&source, &inputs, config.with_geodetic_flag())
+        solve_with_policy(&source, &inputs, config.with_geodetic_flag(), policy)
     }) {
         Ok(inner) => inner,
         Err(error) => {
             let py_error = to_solve_err(error.to_string());
-            let detail = crate::spp_error_detail::spp_detail(py, &error)?;
+            let detail = cause_detail(py, &error)?;
             py_error.exception(py).setattr("detail", detail)?;
             return Err(py_error);
         }
@@ -423,17 +442,35 @@ fn solve_broadcast(
 /// Raises `FallbackError` when the selected precise product solve fails (a
 /// genuine error, not masked by a silent broadcast re-solve) or the broadcast
 /// fallback solve fails.
+///
+/// `validation`, a `SolutionValidationOptions`, sets the limits a fix of either
+/// source has to meet; those of `SolutionValidationOptions()` apply when it is left
+/// out. A refused fix raises `FallbackError`, the other source is not tried.
+/// `coarse_search_seeds` starts each solve from that many points near the surface
+/// too. `broadcast_config` replaces `config` in the broadcast solve, for corrections
+/// that depend on the source; it has to state the same pseudoranges and epoch, or
+/// the call raises `ValueError`.
 #[pyfunction]
-#[pyo3(signature = (precise, broadcast, config, policy=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (precise, broadcast, config, policy=None, *, broadcast_config=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[allow(clippy::too_many_arguments)]
 fn solve_with_fallback(
     py: Python<'_>,
     precise: Vec<PyRef<'_, PySp3>>,
     broadcast: PyRef<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     policy: Option<Py<PyStalenessPolicy>>,
+    broadcast_config: Option<&PySppConfig>,
+    coarse_search_seeds: Option<usize>,
+    validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySourcedSolution> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    let switches: Vec<_> = std::iter::once(config)
+        .chain(broadcast_config)
+        .map(PySppConfig::ionosphere_switch)
+        .collect();
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
+    let limits = solve_policy(coarse_search_seeds, validation)?;
+    let broadcast_inputs = broadcast_config.map(PySppConfig::to_inputs);
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();
     let inputs = config.to_inputs();
     let resolved = match policy {
@@ -443,12 +480,15 @@ fn solve_with_fallback(
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
     let inner = detached(|| {
-        core_solve_with_fallback(
+        solve_with_fallback_with_options(
             &owned,
             &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
             &inputs,
-            resolved,
-            config.with_geodetic_flag(),
+            FallbackOptions::default()
+                .with_staleness(resolved)
+                .with_geodetic(config.with_geodetic_flag())
+                .with_policy(Some(limits))
+                .with_broadcast_inputs(broadcast_inputs.as_ref()),
         )
     })
     .map_err(|err| fallback_error(py, err))?;

@@ -97,6 +97,7 @@ fn continuity_reason(reason: sidereon_core::ephemeris::ContinuityOptionRejection
     match reason {
         R::NotFinite => "not_finite",
         R::Negative => "negative",
+        R::OutOfRange => "out_of_range",
         _ => "unknown",
     }
 }

@@ -127,11 +127,13 @@ def test_parse_navcen_at_preserves_terminal_and_ambiguous_notices():
     assert {record.prn: record for record in merged}[19].usable is False
 
 
-def test_legacy_navcen_parser_keeps_preexisting_unusufn_behavior():
+def test_navcen_parser_counts_an_open_outage_and_no_forecast_without_a_time():
     statuses = sidereon.parse_navcen(_read("navcen_forecast_cases.html"))
     by_prn = {status.prn: status for status in statuses}
-    assert by_prn[7].usable is False
-    assert by_prn[20].usable is True
+    assert by_prn[7].nanu_type == "FCSTDV"
+    assert by_prn[7].usable is True
+    assert by_prn[20].nanu_type == "UNUSUFN"
+    assert by_prn[20].usable is False
 
 
 def test_merge_navcen_at_propagates_forecast_time_for_existing_record():

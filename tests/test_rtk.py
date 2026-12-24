@@ -1175,3 +1175,55 @@ def test_carried_hold_without_reference_column_refuses_as_singular():
             sidereon.RtkArcUpdateOptions(),
         )
     assert exc.value.detail["kind"] == "singular_geometry"
+
+
+def test_rtk_preprocessing_defaults_are_those_of_the_engine():
+    default = sidereon.RtkArcPreprocessing()
+    assert default.cycle_slip == "split_arc"
+    assert default.min_ambiguity_epochs == 2
+    stated_none = sidereon.RtkArcPreprocessing(
+        cycle_slip=None, min_ambiguity_epochs=None
+    )
+    assert stated_none.cycle_slip == default.cycle_slip
+    assert stated_none.min_ambiguity_epochs == default.min_ambiguity_epochs
+    assert sidereon.RtkArcPreprocessing(cycle_slip="off").cycle_slip == "off"
+    assert (
+        sidereon.RtkArcPreprocessing(min_ambiguity_epochs=1).min_ambiguity_epochs == 1
+    )
+    with pytest.raises(ValueError, match="^min_ambiguity_epochs applies only"):
+        sidereon.RtkArcPreprocessing(cycle_slip="off", min_ambiguity_epochs=1)
+    with pytest.raises(ValueError):
+        sidereon.RtkArcPreprocessing(cycle_slip="none")
+    wide_lane = sidereon.RtkWideLaneOptions()
+    assert wide_lane.min_epochs == 10
+    assert wide_lane.tolerance_cycles == 0.5
+    assert wide_lane.skip_short_fragments is True
+    assert sidereon.RtkDualCycleSlipConfig().policy == "split_arc"
+
+
+def test_a_static_rinex_solve_splits_the_ambiguities_at_slips():
+    sp3, base_obs, rover_obs, base_arp_m, _ = _wettzell_rinex_inputs()
+
+    def solve(**options):
+        return sidereon.solve_static_rinex_rtk_baseline(
+            sp3,
+            base_obs,
+            rover_obs,
+            base_arp_m.tolist(),
+            model=_real_arc_model(),
+            arc_options=sidereon.RtkRinexArcOptions(
+                max_epochs=120, include_prediction_time=False
+            ),
+            float_options=_real_arc_float_options(),
+            fixed_options=_real_arc_fixed_options(),
+            **options,
+        )
+
+    default = solve()
+    split = solve(preprocessing=sidereon.RtkArcPreprocessing(cycle_slip="split_arc"))
+    off = solve(preprocessing=sidereon.RtkArcPreprocessing(cycle_slip="off"))
+    assert default.float_solution.baseline.tolist() == (
+        split.float_solution.baseline.tolist()
+    )
+    assert len(default.split_cycle_slip_arcs) == 4
+    assert off.split_cycle_slip_arcs == []

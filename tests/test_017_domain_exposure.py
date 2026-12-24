@@ -305,7 +305,7 @@ def test_velocity_covariance_and_spp_doppler_bits():
         config,
         doppler_observations,
         options=sidereon.DopplerVelocityOptions(
-            earth_rotation=sidereon.DopplerEarthRotation.RANGE_DERIVATIVE
+            earth_rotation=sidereon.DopplerEarthRotation.RTKLIB_RESDOP
         ),
     )
     assert ranged.velocity_error is None

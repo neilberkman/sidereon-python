@@ -301,7 +301,8 @@ def test_direct_broadcast_failure_keeps_full_spp_cause(store):
     assert detail["kind"] == "too_few_satellites"
     assert detail["used"] == 0
     assert detail["required"] == 4
-    assert str(exc.value) == detail["message"]
+    # As in `solve_spp`, the text names the step before its cause.
+    assert str(exc.value) == f"SPP solve failed: {detail['message']}"
 
 
 def test_fallback_surfaces_precise_spp_failure_with_full_cause(store):
@@ -324,7 +325,7 @@ def test_fallback_surfaces_precise_spp_failure_with_full_cause(store):
     assert detail["family"] == "FallbackError"
     assert detail["kind"] == "precise"
     assert detail["message"] == str(exc.value)
-    assert detail["message"].startswith("precise SPP solve failed:")
+    assert detail["message"].startswith("precise solve: SPP solve failed:")
     assert detail["cause"]["family"] == "SppError"
     assert detail["cause"]["kind"] == "too_few_satellites"
     assert detail["cause"]["used"] == 0

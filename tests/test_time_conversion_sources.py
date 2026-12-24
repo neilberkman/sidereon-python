@@ -128,10 +128,56 @@ DAY_STEP = "default step of a search, a duration"
 STEP_LIMIT = "default limit on the number of integrator steps"
 INTEGRATOR = "default tolerance or step length of an integrator"
 EXPECTED = "expected value of a unit test, formed apart from the engine"
+WAIT = "waiting time or time limit in seconds, a duration"
 SAMPLE = "epoch of a sample, kept closer than the split at midnight of the engine"
 
 # (file, line without surrounding space, reason)
 ALLOWED: list[tuple[str, str, str]] = [
+    (
+        "src/acquisition.rs",
+        "DEFAULT_PRODUCT_RETRY_WAIT.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/acquisition.rs",
+        "DEFAULT_PRODUCT_STALL_TIMEOUT.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "ExactCacheFlightStep::Wait(delay) => Ok((None, None, Some(delay.as_secs_f64()))),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "DEFAULT_EXACT_CACHE_LOCK_TIMEOUT.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "ExactCachePruneOptions::default().path_grace.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "timing.poll_interval.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "timing.heartbeat_interval.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "timing.liveness_timeout.as_secs_f64(),",
+        WAIT,
+    ),
+    (
+        "src/exact_cache.rs",
+        "timing.wait_timeout.as_secs_f64(),",
+        WAIT,
+    ),
     (
         "src/almanac.rs",
         "#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]",

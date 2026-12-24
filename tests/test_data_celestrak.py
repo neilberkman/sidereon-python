@@ -1,5 +1,7 @@
 """CelesTrak and NAVCEN catalog and transport contracts."""
 
+import datetime as dt
+
 import httpx
 import pytest
 import sidereon
@@ -875,3 +877,47 @@ def test_gp_value_equality_and_inequality():
     assert malformed.rejected[0] != incomplete.rejected[0]
     assert malformed.rejected[0].reason == same.rejected[0].reason
     assert malformed.rejected[0].reason != incomplete.rejected[0].reason
+
+
+@pytest.mark.parametrize(
+    ("status", "calls_expected"), [(408, 2), (429, 2), (500, 2), (599, 2), (600, 1)]
+)
+def test_the_statuses_that_are_requested_again(
+    tmp_path, monkeypatch, status, calls_expected
+):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(status, content=b"unavailable", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        with pytest.raises(data.DataError):
+            data.fetch_celestrak_gp(
+                data.CelestrakGpQuery.group("stations"),
+                cache_dir=str(tmp_path),
+                retries=2,
+                backoff_s=0,
+            )
+    assert len(calls) == calls_expected
+
+
+def test_the_number_of_attempts_has_a_limit(tmp_path, monkeypatch):
+    def no_request(*_args, **_options):
+        pytest.fail("the option is checked before the request")
+
+    monkeypatch.setattr(data.httpx, "stream", no_request)
+    query = data.CelestrakGpQuery.group("stations")
+    with pytest.raises(ValueError, match="retries must be at most 32"):
+        data.fetch_celestrak_gp(query, cache_dir=str(tmp_path), retries=33)
+    with pytest.raises(ValueError, match="retries must be at most 32"):
+        data.fetch(
+            data.mgex_sp3("cod", dt.date(2024, 1, 1)),
+            cache_dir=str(tmp_path),
+            retries=33,
+        )
+    with pytest.raises(data.OfflineCacheMiss):
+        data.fetch_celestrak_gp(
+            query, cache_dir=str(tmp_path), retries=32, offline=True
+        )

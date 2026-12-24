@@ -452,6 +452,9 @@ class Sp3:
     @property
     def gap_threshold_factor(self) -> float: ...
     def with_interpolation_options(self, gap_threshold_factor: float) -> Sp3: ...
+    @property
+    def extrapolate(self) -> bool: ...
+    def with_extrapolate(self, extrapolate: bool) -> Sp3: ...
     def check_continuity(
         self,
         orbit_class: str | None = ...,
@@ -459,6 +462,7 @@ class Sp3:
         gap_threshold_factor: float | None = ...,
         *,
         max_speed_m_s: float | None = ...,
+        orbit_residual_tolerance: Sp3OrbitResidualTolerance | None = ...,
     ) -> dict[str, Any]: ...
     def stencil_extent(self) -> tuple[float, float]: ...
     def continuity_verdict(
@@ -470,6 +474,7 @@ class Sp3:
         gap_threshold_factor: float | None = ...,
         *,
         max_speed_m_s: float | None = ...,
+        orbit_residual_tolerance: Sp3OrbitResidualTolerance | None = ...,
     ) -> dict[str, Any]: ...
     @property
     def epochs_j2000_seconds(self) -> npt.NDArray[np.float64]: ...
@@ -941,6 +946,9 @@ class PreciseEphemerisSamples:
         self, gap_threshold_factor: float
     ) -> PreciseEphemerisSamples: ...
     @property
+    def extrapolate(self) -> bool: ...
+    def with_extrapolate(self, extrapolate: bool) -> PreciseEphemerisSamples: ...
+    @property
     def time_scale(self) -> TimeScale: ...
     @property
     def satellites(self) -> list[str]: ...
@@ -1346,6 +1354,9 @@ class PreciseEphemerisInterpolant:
         self, gap_threshold_factor: float
     ) -> PreciseEphemerisInterpolant: ...
     @property
+    def extrapolate(self) -> bool: ...
+    def with_extrapolate(self, extrapolate: bool) -> PreciseEphemerisInterpolant: ...
+    @property
     def time_scale(self) -> TimeScale: ...
     @property
     def satellites(self) -> list[str]: ...
@@ -1394,13 +1405,22 @@ class PreciseInterpolantArtifact:
     """Precise-interpolant artifact opened from canonical store bytes."""
 
     @staticmethod
-    def from_bytes(source: bytes | bytearray) -> PreciseInterpolantArtifact: ...
+    def from_bytes(
+        source: bytes | bytearray, *, extrapolate: bool = False
+    ) -> PreciseInterpolantArtifact: ...
     @staticmethod
-    def from_path(path: str | os.PathLike[str]) -> PreciseInterpolantArtifact: ...
+    def from_path(
+        path: str | os.PathLike[str], *, extrapolate: bool = False
+    ) -> PreciseInterpolantArtifact: ...
     @staticmethod
     def from_path_attested(
-        path: str | os.PathLike[str], claimed_checksum64: int
+        path: str | os.PathLike[str],
+        claimed_checksum64: int,
+        *,
+        extrapolate: bool = False,
     ) -> PreciseInterpolantArtifact: ...
+    @property
+    def extrapolate(self) -> bool: ...
     @property
     def byte_len(self) -> int: ...
     @property
@@ -3113,11 +3133,14 @@ class ObservationFilter:
     @staticmethod
     def all() -> ObservationFilter: ...
     @property
-    def entries(self) -> list[tuple[GnssSystem, list[str]]]: ...
+    def entries(self) -> list[tuple[GnssSystem, list[str]]] | None: ...
     def __repr__(self) -> str: ...
 
 class SignalPolicy:
-    """Per-constellation pseudorange code-selection policy."""
+    """Per-constellation pseudorange code-selection policy.
+
+    ``None`` is the default policy for the RINEX version of the file it is used
+    with. An empty list selects no system."""
 
     def __init__(
         self,
@@ -3129,7 +3152,7 @@ class SignalPolicy:
         self, system: GnssSystem, codes: Sequence[str]
     ) -> SignalPolicy: ...
     @property
-    def entries(self) -> list[tuple[GnssSystem, list[str]]]: ...
+    def entries(self) -> list[tuple[GnssSystem, list[str]]] | None: ...
     def __repr__(self) -> str: ...
 
 class PseudorangeSeries:
@@ -3542,13 +3565,79 @@ class Sp3ProvenanceMode:
     @property
     def label(self) -> str: ...
 
+class Sp3OrbitLimits:
+    """Smallest semi-major axis and largest eccentricity of a satellite's orbit."""
+
+    def __init__(
+        self, min_semi_major_axis_m: float, max_eccentricity: float
+    ) -> None: ...
+    @staticmethod
+    def built_in(satellite: str) -> Sp3OrbitLimits | None: ...
+    @property
+    def min_semi_major_axis_m(self) -> float: ...
+    @property
+    def max_eccentricity(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class Sp3OrbitResidualTolerance:
+    """Hold-out residual tolerance that follows the interpolation error.
+
+    The tolerance of a sample is `base_m + bound_factor * bound`, where `bound`
+    is the largest error the interpolation can have for an orbit within the
+    limits of the satellite. A residual below a tolerance above `maximum_m` is
+    not judged, and neither is a satellite without limits.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_m: float = 0.2,
+        bound_factor: float = 1.0,
+        maximum_m: float = 1.0,
+        systems: Mapping[str, Sp3OrbitLimits] | None = None,
+        satellites: Mapping[str, Sp3OrbitLimits] | None = None,
+        built_in_limits: bool = True,
+    ) -> None: ...
+    @property
+    def base_m(self) -> float: ...
+    @property
+    def bound_factor(self) -> float: ...
+    @property
+    def maximum_m(self) -> float: ...
+    @property
+    def systems(self) -> dict[str, Sp3OrbitLimits]: ...
+    @property
+    def satellites(self) -> dict[str, Sp3OrbitLimits]: ...
+    @property
+    def built_in_limits(self) -> bool: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class Sp3UntestedContinuitySample:
+    """A sample the hold-out residual check did not judge."""
+
+    @property
+    def satellite(self) -> str: ...
+    @property
+    def epoch_j2000_s(self) -> float: ...
+    @property
+    def reason(self) -> str: ...
+    @property
+    def tolerance_m(self) -> float | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
 class Sp3ContinuityOptions:
     """Continuity checks run on a merged product as a merge post-condition.
 
     The same checks and arguments as `Sp3.check_continuity`; the defaults are
-    the core GNSS MEO settings. A residual tolerance and an explicit speed
-    bound must be finite and non-negative; `None` turns the residual check
-    off. `max_speed_m_s` is refused together with an `orbit_class` argument.
+    the core GNSS MEO settings. The residual is judged by
+    `orbit_residual_tolerance`, which follows the orbit, or by the flat
+    `residual_tolerance_m` if one is stated; `orbit_residual_tolerance=None`
+    without a flat tolerance switches the residual check off. A residual
+    tolerance and an explicit speed bound must be finite and non-negative.
+    `max_speed_m_s` is refused together with an `orbit_class` argument.
     """
 
     def __init__(
@@ -3558,7 +3647,10 @@ class Sp3ContinuityOptions:
         gap_threshold_factor: float | None = ...,
         *,
         max_speed_m_s: float | None = ...,
+        orbit_residual_tolerance: Sp3OrbitResidualTolerance | None = ...,
     ) -> None: ...
+    @property
+    def orbit_residual_tolerance(self) -> Sp3OrbitResidualTolerance | None: ...
     @property
     def orbit_class(self) -> str | None: ...
     @property
@@ -4036,6 +4128,11 @@ class Sp3MergeContinuityReport:
     def residuals_checked(self) -> int: ...
     @property
     def residuals_skipped(self) -> int: ...
+    @property
+    def untested(self) -> list[Sp3UntestedContinuitySample]: ...
+    def untested_influencing(
+        self, from_j2000_s: float, through_j2000_s: float
+    ) -> list[Sp3UntestedContinuitySample]: ...
     @property
     def violations(self) -> list[Sp3MergeContinuityViolation]: ...
     @property
@@ -5634,11 +5731,15 @@ class TrajectoryFitOptions:
         loss: Loss = ...,
         f_scale_m: float = ...,
         max_nfev: int | None = ...,
+        *,
+        subproblem: TrustRegionSubproblem = ...,
     ) -> None: ...
     @property
     def f_scale_m(self) -> float: ...
     @property
     def max_nfev(self) -> int | None: ...
+    @property
+    def subproblem(self) -> TrustRegionSubproblem: ...
 
 class TrajectoryTerm:
     """One trajectory model term."""
@@ -5824,6 +5925,8 @@ class SppSolution:
     def geodetic(self) -> tuple[float, float, float] | None: ...
     @property
     def used_sats(self) -> list[str]: ...
+    @property
+    def extrapolated_sats(self) -> list[str]: ...
     @property
     def residuals_m(self) -> list[float]: ...
     @property
@@ -6198,6 +6301,10 @@ class StaticSolveOptions:
         robust: SppRobustConfig | None = ...,
         qzss_clock: QzssClock = ...,
         troposphere_model: TroposphereModel = ...,
+        *,
+        coarse_search_seeds: int | None = ...,
+        validation: SolutionValidationOptions | None = ...,
+        subproblem: TrustRegionSubproblem = ...,
     ) -> None: ...
     @property
     def initial_position_m(self) -> list[float]: ...
@@ -6209,6 +6316,12 @@ class StaticSolveOptions:
     def qzss_clock(self) -> QzssClock: ...
     @property
     def troposphere_model(self) -> TroposphereModel: ...
+    @property
+    def validation(self) -> SolutionValidationOptions: ...
+    @property
+    def coarse_search_seeds(self) -> int | None: ...
+    @property
+    def subproblem(self) -> TrustRegionSubproblem: ...
     def __repr__(self) -> str: ...
 
 class StaticCovariance:
@@ -6270,6 +6383,8 @@ class StaticSolution:
     def residual_rms_m(self) -> float: ...
     @property
     def used_sats(self) -> list[list[str]]: ...
+    @property
+    def extrapolated_sats(self) -> list[list[str]]: ...
     @property
     def rejected_sats(self) -> list[list[tuple[str, str]]]: ...
     @property
@@ -6754,12 +6869,15 @@ class RtkArcPreprocessing:
 
     def __init__(
         self,
-        cycle_slip: str | None = ...,
-        hatch_window_cap: int | None = ...,
-        elevation_mask_deg: float | None = ...,
+        cycle_slip: str | None = "split_arc",
+        hatch_window_cap: int | None = None,
+        elevation_mask_deg: float | None = None,
+        min_ambiguity_epochs: int | None = 2,
     ) -> None: ...
     @property
-    def cycle_slip(self) -> str | None: ...
+    def cycle_slip(self) -> str: ...
+    @property
+    def min_ambiguity_epochs(self) -> int: ...
     @property
     def hatch_window_cap(self) -> int | None: ...
     @property
@@ -7563,6 +7681,8 @@ def solve_static_reference_station_rinex(
     enable_code_dgnss: bool = ...,
     enable_carrier_rtk: bool = ...,
     with_geodetic: bool = ...,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
 ) -> StaticReferenceStationSolution: ...
 
 class RtkRinexDualSignalPair:
@@ -7773,9 +7893,9 @@ class RtkWideLaneOptions:
 
     def __init__(
         self,
-        min_epochs: int,
-        tolerance_cycles: float,
-        skip_short_fragments: bool = ...,
+        min_epochs: int = 10,
+        tolerance_cycles: float = 0.5,
+        skip_short_fragments: bool = True,
     ) -> None: ...
     @property
     def min_epochs(self) -> int: ...
@@ -7790,7 +7910,7 @@ class RtkDualCycleSlipConfig:
 
     def __init__(
         self,
-        policy: str,
+        policy: str = "split_arc",
         gf_threshold_m: float = ...,
         mw_threshold_cycles: float = ...,
         min_arc_gap_s: float = ...,
@@ -10292,6 +10412,7 @@ def ppp_filter_update(
     innovation: npt.NDArray[np.float64],
     noise: npt.NDArray[np.float64],
 ) -> None: ...
+def ppp_extrapolated_sats(sp3: Sp3, epochs: Sequence[PppEpoch]) -> list[list[str]]: ...
 def solve_ppp_float(
     sp3: Sp3,
     epochs: Sequence[PppEpoch],
@@ -10536,11 +10657,21 @@ class PppAutoInitOptions:
         relative_humidity: float = ...,
         initial_guess_position_m: Sequence[float] | None = ...,
         initial_guess_clock_m: float = ...,
+        *,
+        follow_ppp_troposphere: bool | None = ...,
+        spp_coarse_search_seeds: int | None = ...,
+        spp_validation: SolutionValidationOptions | None = ...,
     ) -> None: ...
     @property
     def spp_initial_guess(self) -> list[float]: ...
     @property
     def spp_troposphere(self) -> bool: ...
+    @property
+    def follow_ppp_troposphere(self) -> bool: ...
+    @property
+    def spp_validation(self) -> SolutionValidationOptions: ...
+    @property
+    def spp_coarse_search_seeds(self) -> int | None: ...
     @property
     def initial_guess_position_m(self) -> list[float] | None: ...
     @property
@@ -12794,6 +12925,8 @@ class VelocitySolution:
     @property
     def used_sats(self) -> list[str]: ...
     @property
+    def extrapolated_sats(self) -> list[str]: ...
+    @property
     def residuals_m_s(self) -> npt.NDArray[np.float64]: ...
     def __repr__(self) -> str: ...
 
@@ -12998,9 +13131,16 @@ def solve_spp_with_doppler_velocity(
     doppler_observations: Sequence[VelocityObservation],
     *,
     options: DopplerVelocityOptions | None = None,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppDopplerSolution:
     """Solve the position and attach the Doppler velocity when its rows are usable.
+
+    `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    meet; those of `SolutionValidationOptions()` apply when it is left out.
+    `coarse_search_seeds` also starts the solve from that many points near the
+    surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
@@ -13119,7 +13259,17 @@ def dgnss_solve(
     base_observations: Sequence[tuple[str, float]],
     rover_observations: Sequence[tuple[str, float]],
     config: SppConfig,
-) -> DgnssSolution: ...
+    *,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
+) -> DgnssSolution:
+    """Solve a rover position with the code corrections of a base.
+
+    `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    meet; those of `SolutionValidationOptions()` apply when it is left out.
+    `coarse_search_seeds` also starts the solve from that many points near the
+    surface, for a config without a usable `initial_guess`.
+    """
 
 # --- Broadcast-vs-precise accuracy (sidereon_core::broadcast_comparison) ------
 class BroadcastCompareStats:
@@ -13523,6 +13673,8 @@ class SolutionValidationOptions:
         max_plausible_radius_m: float | None = ...,
         max_converged_residual_rms_m: float | None = ...,
     ) -> None: ...
+    @staticmethod
+    def none() -> SolutionValidationOptions: ...
     @property
     def max_gdop(self) -> float | None: ...
     @property
@@ -13551,6 +13703,7 @@ def qc_fde(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    coarse_search_seeds: int | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Fault detection and exclusion over an SPP solve.
@@ -13585,6 +13738,7 @@ def qc_fde_broadcast(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    coarse_search_seeds: int | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Fault detection and exclusion over a solve using broadcast ephemeris.
@@ -13610,6 +13764,7 @@ def fde_broadcast(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    coarse_search_seeds: int | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Alias for `qc_fde_broadcast`.
@@ -14350,9 +14505,16 @@ def solve_broadcast(
     broadcast: BroadcastEphemeris,
     config: SppConfig,
     *,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution:
     """Solve a receiver position from broadcast ephemeris alone.
+
+    `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    meet; those of `SolutionValidationOptions()` apply when it is left out.
+    `coarse_search_seeds` also starts the solve from that many points near the
+    surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
@@ -14366,9 +14528,20 @@ def solve_with_fallback(
     config: SppConfig,
     policy: StalenessPolicy | None = ...,
     *,
+    broadcast_config: SppConfig | None = ...,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SourcedSolution:
     """Solve with precise products, or with broadcast ephemeris when none is usable.
+
+    `broadcast_config` is the config of the broadcast solve, for example with the
+    ionosphere coefficients of the navigation file; `config` when left out.
+
+    `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    meet; those of `SolutionValidationOptions()` apply when it is left out.
+    `coarse_search_seeds` also starts the solve from that many points near the
+    surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
@@ -14408,7 +14581,7 @@ def bounded_ils_search(
     float_cycles: npt.NDArray[np.float64],
     covariance: npt.NDArray[np.float64],
     radius: int = ...,
-    candidate_limit: int = ...,
+    candidate_limit: int = 200_000,
     ratio_threshold: float = ...,
 ) -> IlsResult: ...
 
@@ -14562,7 +14735,14 @@ def predict_ranges(
     *,
     light_time: bool = ...,
     sagnac: bool = ...,
-) -> list[RangePrediction]: ...
+    extrapolate: bool = False,
+) -> list[RangePrediction]:
+    """Predict geometric ranges for many satellite, receiver and epoch requests.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
 
 class PredictedObservables:
     """Predicted single-satellite geometric observables at a receive epoch."""
@@ -14599,7 +14779,16 @@ def observe(
     carrier_hz: float,
     light_time: bool = ...,
     sagnac: bool = ...,
-) -> PredictedObservables: ...
+    *,
+    extrapolate: bool = False,
+) -> PredictedObservables:
+    """Predict the observables of one satellite at a receiver.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
+
 def observe_broadcast(
     broadcast: BroadcastEphemeris,
     satellite_id: str,
@@ -15801,6 +15990,19 @@ class GeoidGrid:
     ) -> float | None: ...
     def __repr__(self) -> str: ...
 
+def coarse_geoid_undulation(lat_rad: float, lon_rad: float) -> float: ...
+def coarse_geoid_undulations_rad(
+    points_rad: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]: ...
+def coarse_geoid_undulations_deg(
+    points_deg: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]: ...
+def coarse_orthometric_height_m(
+    ellipsoidal_height_m: float, lat_rad: float, lon_rad: float
+) -> float: ...
+def coarse_ellipsoidal_height_m(
+    orthometric_height_m: float, lat_rad: float, lon_rad: float
+) -> float: ...
 def geoid_undulation(lat_rad: float, lon_rad: float) -> float: ...
 def orthometric_height_m(
     ellipsoidal_height_m: float, lat_rad: float, lon_rad: float
@@ -19014,6 +19216,8 @@ class SourceLocateOptions:
         gtol: float | None = ...,
         max_nfev: int | None = ...,
         include_influence: bool = ...,
+        *,
+        subproblem: TrustRegionSubproblem = ...,
     ) -> None: ...
     @property
     def mode(self) -> SourceSolveMode: ...
@@ -19033,6 +19237,8 @@ class SourceLocateOptions:
     def max_nfev(self) -> int | None: ...
     @property
     def include_influence(self) -> bool: ...
+    @property
+    def subproblem(self) -> TrustRegionSubproblem: ...
     def __repr__(self) -> str: ...
 
 class SourceInitialGuess:
@@ -19219,7 +19425,14 @@ def observe_batch(
     light_time: bool = ...,
     sagnac: bool = ...,
     parallel: bool = ...,
-) -> list[PredictedObservables | None]: ...
+    extrapolate: bool = False,
+) -> list[PredictedObservables | None]:
+    """Predict observables for every satellite, receiver and epoch.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
 
 # --- Leap-second accessors -------------------------------------------------
 
@@ -20571,6 +20784,7 @@ def solve_spp_robust_fde(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    coarse_search_seeds: int | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Run robust SPP with RAIM fault detection and exclusion.
@@ -20600,6 +20814,7 @@ def spp_robust_fde_driver(
     max_plausible_radius_m: float | None = ...,
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
+    coarse_search_seeds: int | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> FdeResult:
     """Deprecated alias for `solve_spp_robust_fde`.
@@ -22522,6 +22737,7 @@ def fit_tle(
     f_scale: float = ...,
     metadata: TleFitMetadata | None = ...,
     omm_header: FitOmmHeader | None = ...,
+    subproblem: TrustRegionSubproblem = ...,
 ) -> TleFit: ...
 def observation_qc(
     obs: RinexObs, interval_override_s: float | None = ..., gap_factor: float = ...
@@ -24964,9 +25180,9 @@ class Iers2010EopSample:
         xp_arcsec: float,
         yp_arcsec: float,
         ut1_minus_utc_s: float,
-        lod_s: float,
-        dx_arcsec: float,
-        dy_arcsec: float,
+        lod_s: float | None,
+        dx_arcsec: float | None,
+        dy_arcsec: float | None,
         pole_rates_rad_s: Sequence[float] | None = None,
     ) -> None: ...
     @property
@@ -24978,11 +25194,11 @@ class Iers2010EopSample:
     @property
     def ut1_minus_utc_s(self) -> float: ...
     @property
-    def lod_s(self) -> float: ...
+    def lod_s(self) -> float | None: ...
     @property
-    def dx_arcsec(self) -> float: ...
+    def dx_arcsec(self) -> float | None: ...
     @property
-    def dy_arcsec(self) -> float: ...
+    def dy_arcsec(self) -> float | None: ...
     @property
     def pole_rates_rad_s(self) -> list[float] | None: ...
 
@@ -26313,7 +26529,14 @@ class PropagationResult:
     @property
     def final_state(self) -> CartesianState: ...
     @property
-    def dense(self) -> DenseOutput | None: ...
+    def points(self) -> list[CartesianState]:
+        """The initial and the final state, and with `dense_output` also the end
+        of every accepted step between them."""
+
+    @property
+    def dense(self) -> DenseOutput | None:
+        """Continuous output with `dense_output` and `DORMAND_PRINCE_54`,
+        otherwise `None`. `StatePropagator.ephemeris` samples the other methods."""
 
 class StatePropagator:
     def __init__(
@@ -28065,6 +28288,8 @@ class BroadcastFitOptions:
         xtol: float | None = ...,
         gtol: float | None = ...,
         max_nfev: int | None = ...,
+        *,
+        subproblem: TrustRegionSubproblem = ...,
     ) -> None: ...
     @staticmethod
     def for_message(message: BroadcastFitMessage) -> BroadcastFitOptions: ...
@@ -28082,6 +28307,8 @@ class BroadcastFitOptions:
     def gtol(self) -> float: ...
     @property
     def max_nfev(self) -> int: ...
+    @property
+    def subproblem(self) -> TrustRegionSubproblem: ...
     def __eq__(self, other: object) -> bool: ...
     def __repr__(self) -> str: ...
 
@@ -30121,10 +30348,16 @@ class IgsErpFile:
         self, mjd_utc: float, *, options: ErpEvalOptions | None = None
     ) -> ErpValue: ...
     def to_iers2010_eop_samples(
-        self, tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED
+        self,
+        tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED,
+        *,
+        missing_celestial_pole: MissingFieldPolicy = ...,
     ) -> list[Iers2010EopSample]: ...
     def to_iers2010_provider(
-        self, tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED
+        self,
+        tide_policy: ErpZonalTidePolicy = ErpZonalTidePolicy.REFUSE_REGULARIZED,
+        *,
+        missing_celestial_pole: MissingFieldPolicy = ...,
     ) -> Iers2010EarthOrientationProvider: ...
     def to_polar_motion_samples(self) -> list[PolarMotionSample]: ...
 
@@ -30168,6 +30401,7 @@ class LeapSecondFileFormat:
 class MissingFieldPolicy:
     SKIP_ROW: MissingFieldPolicy
     ZERO: MissingFieldPolicy
+    KEEP: MissingFieldPolicy
 
 class Ut1Entry:
     def __init__(self, mjd: int, ut1_utc: float) -> None: ...
@@ -30460,8 +30694,8 @@ class FinalsConversionOptions:
         *,
         prefer_bulletin_b: bool = True,
         include_predictions: bool = True,
-        missing_lod: MissingFieldPolicy = MissingFieldPolicy.ZERO,
-        missing_celestial_pole: MissingFieldPolicy = MissingFieldPolicy.ZERO,
+        missing_lod: MissingFieldPolicy = MissingFieldPolicy.KEEP,
+        missing_celestial_pole: MissingFieldPolicy = MissingFieldPolicy.KEEP,
     ) -> None: ...
     @property
     def prefer_bulletin_b(self) -> bool: ...
@@ -30520,8 +30754,8 @@ class C04ConversionOptions:
         self,
         *,
         use_pole_rates: bool = True,
-        missing_lod: MissingFieldPolicy = MissingFieldPolicy.ZERO,
-        missing_celestial_pole: MissingFieldPolicy = MissingFieldPolicy.ZERO,
+        missing_lod: MissingFieldPolicy = MissingFieldPolicy.KEEP,
+        missing_celestial_pole: MissingFieldPolicy = MissingFieldPolicy.KEEP,
     ) -> None: ...
     @property
     def use_pole_rates(self) -> bool: ...
@@ -30702,9 +30936,20 @@ def solve_with_placement_pseudoranges(
     config: SppConfig,
     placement: SppPlacementOptions,
     *,
+    coarse_search_seeds: int | None = ...,
+    validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppSolution:
     """Place satellites using the raw codes while fitting the configured observations.
+
+    `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
+    meet; those of `SolutionValidationOptions()` apply when it is left out.
+    `coarse_search_seeds` also starts the solve from that many points near the
+    surface, for a config without a usable `initial_guess`.
+
+    With an `SbasCorrectedEphemeris` the grid of the GEO corrects the ionosphere
+    when the store holds a usable one, unless `config` states a model of its own
+    or that the correction is off.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
@@ -31549,7 +31794,15 @@ def predict_with_media(
     sagnac: bool = ...,
     troposphere: ObservableTroposphereCorrection | None = ...,
     ionosphere: ObservableIonosphereCorrection | None = ...,
-) -> MediaPredictedObservables: ...
+    extrapolate: bool = False,
+) -> MediaPredictedObservables:
+    """Predict the observables of one request with optional media delays.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
+
 def predict_batch(
     source: Sp3
     | PreciseEphemerisSamples
@@ -31566,7 +31819,15 @@ def predict_batch(
     light_time: bool = ...,
     sagnac: bool = ...,
     parallel: bool = ...,
-) -> list[PredictedObservables | None]: ...
+    extrapolate: bool = False,
+) -> list[PredictedObservables | None]:
+    """Predict the observables of many requests.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
+
 def predict_batch_with_media(
     source: Sp3
     | PreciseEphemerisSamples
@@ -31585,7 +31846,14 @@ def predict_batch_with_media(
     troposphere: ObservableTroposphereCorrection | None = ...,
     ionosphere: ObservableIonosphereCorrection | None = ...,
     parallel: bool = ...,
-) -> list[MediaPredictedObservables | None]: ...
+    extrapolate: bool = False,
+) -> list[MediaPredictedObservables | None]:
+    """Predict the observables of many requests with optional media delays.
+
+    A time before the first or after the last record of a satellite raises
+    `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
+    seconds past the records, where the orbit error can reach decimetres.
+    """
 
 class BodyFrameError(SidereonError, ValueError):
     """Raised on body-fixed frame, coordinate, ellipsoid, or frame-tag errors."""

@@ -34,9 +34,32 @@ pub(crate) fn frame_error(error: FrameTransformError) -> PyErr {
 }
 
 /// Daily Earth orientation sample for IERS 2010.
+///
+/// `lod_s`, `dx_arcsec` and `dy_arcsec` are `None` where they are missing, as in
+/// predicted rows of IERS files.
 #[pyclass(module = "sidereon._sidereon", name = "Iers2010EopSample", eq, frozen)]
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub struct PyIers2010EopSample(pub(crate) Iers2010EopSample);
+
+impl PartialEq for PyIers2010EopSample {
+    /// A missing value, which the engine marks with NaN, equals a missing value.
+    fn eq(&self, other: &Self) -> bool {
+        let values = |sample: &Iers2010EopSample| {
+            (
+                (sample.mjd_utc, sample.xp_arcsec, sample.yp_arcsec),
+                (sample.ut1_minus_utc_s, sample.lod()),
+                (stated(sample.dx_arcsec), stated(sample.dy_arcsec)),
+                sample.pole_rates_rad_s,
+            )
+        };
+        values(&self.0) == values(&other.0)
+    }
+}
+
+/// `None` for the engine's mark of a missing value.
+fn stated(value: f64) -> Option<f64> {
+    (!value.is_nan()).then_some(value)
+}
 
 #[pymethods]
 impl PyIers2010EopSample {
@@ -49,9 +72,9 @@ impl PyIers2010EopSample {
         xp_arcsec: f64,
         yp_arcsec: f64,
         ut1_minus_utc_s: f64,
-        lod_s: f64,
-        dx_arcsec: f64,
-        dy_arcsec: f64,
+        lod_s: Option<f64>,
+        dx_arcsec: Option<f64>,
+        dy_arcsec: Option<f64>,
         pole_rates_rad_s: Option<[f64; 2]>,
     ) -> Self {
         Self(Iers2010EopSample {
@@ -59,9 +82,9 @@ impl PyIers2010EopSample {
             xp_arcsec,
             yp_arcsec,
             ut1_minus_utc_s,
-            lod_s,
-            dx_arcsec,
-            dy_arcsec,
+            lod_s: lod_s.unwrap_or(Iers2010EopSample::MISSING),
+            dx_arcsec: dx_arcsec.unwrap_or(Iers2010EopSample::MISSING),
+            dy_arcsec: dy_arcsec.unwrap_or(Iers2010EopSample::MISSING),
             pole_rates_rad_s,
         })
     }
@@ -90,22 +113,24 @@ impl PyIers2010EopSample {
         self.0.ut1_minus_utc_s
     }
 
-    /// Excess length of day in seconds.
+    /// Excess length of day in seconds, or `None` if it is missing.
     #[getter]
-    fn lod_s(&self) -> f64 {
-        self.0.lod_s
+    fn lod_s(&self) -> Option<f64> {
+        self.0.lod()
     }
 
-    /// Celestial intermediate pole X correction in arcseconds.
+    /// Celestial intermediate pole X correction in arcseconds, or `None` if it is
+    /// missing.
     #[getter]
-    fn dx_arcsec(&self) -> f64 {
-        self.0.dx_arcsec
+    fn dx_arcsec(&self) -> Option<f64> {
+        stated(self.0.dx_arcsec)
     }
 
-    /// Celestial intermediate pole Y correction in arcseconds.
+    /// Celestial intermediate pole Y correction in arcseconds, or `None` if it is
+    /// missing.
     #[getter]
-    fn dy_arcsec(&self) -> f64 {
-        self.0.dy_arcsec
+    fn dy_arcsec(&self) -> Option<f64> {
+        stated(self.0.dy_arcsec)
     }
 
     /// Optional x and y pole rates in radians per second.

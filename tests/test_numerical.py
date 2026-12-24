@@ -155,7 +155,7 @@ def test_strided_propagation_epochs(stride):
     assert actual.states.tobytes() == expected.states.tobytes()
 
 
-def test_explicit_dp853_dense_output_requires_ephemeris_sampling():
+def test_dp853_returns_its_accepted_steps_without_an_interpolant():
     initial = sidereon.CartesianState(0.0, [7000.0, 0.0, 0.0], [0.0, 7.5, 0.0])
     force = sidereon.ForceModelKind.two_body(398600.4418)
     method = sidereon.IntegrationMethod.DORMAND_PRINCE_853
@@ -171,9 +171,23 @@ def test_explicit_dp853_dense_output_requires_ephemeris_sampling():
         sidereon.Integrator.DP54,
         sidereon.IntegratorOptions(method=method),
     )
-    with pytest.raises(sidereon.SolveError, match="dense interpolant") as caught:
-        dense.propagate_to(300.0)
-    assert caught.value.detail["kind"] == "invalid_input"
+    stepped = dense.propagate_to(300.0)
+    assert stepped.dense is None
+    ends = [point.epoch_tdb_seconds for point in stepped.points]
+    assert len(ends) > 2 and ends == sorted(ends)
+    assert (ends[0], ends[-1]) == (0.0, 300.0)
+    bare = plain.propagate_to(300.0)
+    assert [point.epoch_tdb_seconds for point in bare.points] == [0.0, 300.0]
+    end, expected = stepped.final_state, bare.final_state
+    assert end.position_km.tobytes() == expected.position_km.tobytes()
+    automatic = sidereon.StatePropagator(
+        initial,
+        force,
+        sidereon.Integrator.DP54,
+        sidereon.IntegratorOptions(dense_output=True),
+    ).propagate_to(300.0)
+    assert automatic.dense is None
+    assert [point.epoch_tdb_seconds for point in automatic.points] == ends
     context = sidereon.PropagationContext()
     states = dense.ephemeris_with_context([150.0, 300.0], context)
     assert [state.epoch_tdb_seconds for state in states] == [150.0, 300.0]

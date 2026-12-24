@@ -1852,3 +1852,28 @@ def test_general_integrator_options_are_the_attributes_without_a_fit():
     assert options.max_step == 3600.0
     assert options.abs_tol == 1.0e-9
     assert options.method == s.IntegrationMethod.AUTOMATIC
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        s.SolarRadiationPressure(1.3, 0.02),
+        s.Ecom1SolarRadiationPressure(s.Ecom1Coefficients(d0=1e-7)),
+        s.Ecom2SolarRadiationPressure(1, 1, [1e-7] * 7),
+    ],
+    ids=["cannonball", "ecom1", "ecom2"],
+)
+def test_the_conical_shadow_has_no_eclipse_by_the_moon(model):
+    conical = s.ShadowFunction.CONICAL
+    assert not model.with_shadow_function(conical).moon_eclipse_enabled()
+    off = model.with_moon_eclipse(False).with_shadow_function(conical)
+    assert not off.moon_eclipse_enabled()
+    for contradiction in (
+        lambda: model.with_moon_eclipse(True).with_shadow_function(conical),
+        lambda: model.with_shadow_function(conical).with_moon_eclipse(True),
+    ):
+        with pytest.raises(ValueError, match="CONICAL"):
+            contradiction()
+    # The last statement about the Moon counts.
+    changed = model.with_moon_eclipse(True).with_moon_eclipse(False)
+    assert not changed.with_shadow_function(conical).moon_eclipse_enabled()

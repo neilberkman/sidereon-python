@@ -42,10 +42,10 @@ use sidereon_core::ephemeris::{
     Sp3WriteError, OBSERVABLE_STATE_MISSING_POSITION_ECEF_M,
 };
 use sidereon_core::ephemeris::{
-    check_continuity, CellSelection, ContinuityDefect, ContinuityOptions, ContinuityOptionsError,
+    assess_continuity, CellSelection, ContinuityDefect, ContinuityOptions, ContinuityOptionsError,
     EpochWindow, MergeCombine, MergeContinuityViolation, OrbitClass, Sp3InterpolationOptions,
-    SpeedBound, StencilExtent, UnusableSampleReason, WindowContinuityDecision,
-    WindowContinuityVerdict,
+    SpeedBound, StencilExtent, UntestedContinuitySample, UntestedSampleReason,
+    UnusableSampleReason, WindowContinuityDecision, WindowContinuityVerdict,
 };
 use sidereon_core::positioning::{
     ClockRelativity as CoreClockRelativity, EphemerisSource, RinexSppAssemblySource,
@@ -61,7 +61,7 @@ use crate::exact_time::{PyExactEpochQuery, PyRtklibEpoch};
 use crate::frames::PyTimeScale;
 use crate::gil::{detached, detached_if, PyErrExt, LONG_TEXT};
 use crate::marshal::{rows3_to_array, PyGnssSystem};
-use crate::products::{continuity_cell_role, PySp3Coverage};
+use crate::products::{continuity_cell_role, PySp3Coverage, PySp3OrbitResidualTolerance};
 use crate::rinex::PyBroadcastEphemeris;
 use crate::rinex_clock::PyClockInstant;
 use crate::time_convert::split_epoch_j2000_seconds;
@@ -836,6 +836,26 @@ impl OrbitClassArgument {
     }
 }
 
+/// The `orbit_residual_tolerance` argument of the continuity calls: omitted
+/// (the engine default unless a flat tolerance is stated), `None` (off), or the
+/// tolerance.
+#[derive(Clone, Debug)]
+pub(crate) enum OrbitResidualArgument {
+    Omitted,
+    Disabled,
+    Stated(PySp3OrbitResidualTolerance),
+}
+
+impl<'py> FromPyObject<'py> for OrbitResidualArgument {
+    fn extract_bound(value: &Bound<'py, PyAny>) -> PyResult<Self> {
+        if value.is_none() {
+            Ok(Self::Disabled)
+        } else {
+            value.extract().map(Self::Stated)
+        }
+    }
+}
+
 /// The speed bound of the continuity calls: an explicit earth-fixed bound
 /// (`max_speed_m_s`, refused together with an `orbit_class` argument), the
 /// bound of the named orbit class, or none.
@@ -867,10 +887,26 @@ pub(crate) fn continuity_options(
     orbit_class: &OrbitClassArgument,
     max_speed_m_s: Option<f64>,
     residual_tolerance_m: Option<f64>,
+    orbit_residual_tolerance: OrbitResidualArgument,
     gap_threshold_factor: Option<f64>,
 ) -> PyResult<ContinuityOptions> {
     let speed_bound = continuity_speed_bound(orbit_class, max_speed_m_s)?;
     let mut options = ContinuityOptions::new(speed_bound, residual_tolerance_m)
+        .map_err(|error| continuity_options_error(py, error))?;
+    options.orbit_residual_tolerance = match (orbit_residual_tolerance, residual_tolerance_m) {
+        (OrbitResidualArgument::Stated(_), Some(_)) => {
+            return Err(PyValueError::new_err(
+                "pass either residual_tolerance_m or orbit_residual_tolerance, not both",
+            ))
+        }
+        (OrbitResidualArgument::Stated(tolerance), None) => Some(tolerance.inner),
+        (OrbitResidualArgument::Omitted, None) => {
+            ContinuityOptions::for_orbit_class(OrbitClass::MeoGnss).orbit_residual_tolerance
+        }
+        (OrbitResidualArgument::Omitted, Some(_)) | (OrbitResidualArgument::Disabled, _) => None,
+    };
+    options
+        .validate()
         .map_err(|error| continuity_options_error(py, error))?;
     if let Some(factor) = gap_threshold_factor {
         let interpolation = Sp3InterpolationOptions::new(factor)
@@ -880,7 +916,7 @@ pub(crate) fn continuity_options(
     Ok(options)
 }
 
-fn continuity_options_error(py: Python<'_>, error: ContinuityOptionsError) -> PyErr {
+pub(crate) fn continuity_options_error(py: Python<'_>, error: ContinuityOptionsError) -> PyErr {
     let python_error = PyValueError::new_err(error.to_string());
     let value = python_error.exception(py);
     let _ = value.setattr("kind", "continuity_options");
@@ -889,6 +925,16 @@ fn continuity_options_error(py: Python<'_>, error: ContinuityOptionsError) -> Py
     let _ = value.setattr("value", format!("{:?}", error.value));
     let _ = value.setattr("reason", format!("{:?}", error.reason));
     python_error
+}
+
+/// `options` with another gap threshold factor.
+fn with_gap_factor(
+    options: Sp3InterpolationOptions,
+    gap_threshold_factor: f64,
+) -> PyResult<Sp3InterpolationOptions> {
+    Sp3InterpolationOptions::new(gap_threshold_factor)
+        .map(|changed| changed.with_extrapolate(options.extrapolate()))
+        .map_err(|error| PyValueError::new_err(error.to_string()))
 }
 
 fn continuity_defect_to_dict<'py>(
@@ -1045,6 +1091,41 @@ fn continuity_defects_to_list<'py, 'a>(
     Ok(out)
 }
 
+fn untested_samples_to_list<'py, 'a>(
+    py: Python<'py>,
+    samples: impl IntoIterator<Item = &'a UntestedContinuitySample>,
+) -> PyResult<Bound<'py, PyList>> {
+    let out = PyList::empty(py);
+    for sample in samples {
+        let entry = PyDict::new(py);
+        entry.set_item("satellite", sample.sat.to_string())?;
+        entry.set_item("epoch_j2000_s", sample.epoch_j2000_s)?;
+        entry.set_item("reason", untested_reason(sample.reason))?;
+        entry.set_item("tolerance_m", untested_tolerance_m(sample.reason))?;
+        out.append(entry)?;
+    }
+    Ok(out)
+}
+
+/// Why the hold-out residual check did not judge a sample.
+pub(crate) fn untested_reason(reason: UntestedSampleReason) -> &'static str {
+    match reason {
+        UntestedSampleReason::NoPrediction => "no_prediction",
+        UntestedSampleReason::OutsideNodes => "outside_nodes",
+        UntestedSampleReason::ToleranceAboveMaximum { .. } => "tolerance_above_maximum",
+        UntestedSampleReason::NoOrbitLimits => "no_orbit_limits",
+        _ => "unknown",
+    }
+}
+
+/// The tolerance of a sample whose tolerance is above the largest one.
+pub(crate) fn untested_tolerance_m(reason: UntestedSampleReason) -> Option<f64> {
+    match reason {
+        UntestedSampleReason::ToleranceAboveMaximum { tolerance_m } => Some(tolerance_m),
+        _ => None,
+    }
+}
+
 fn continuity_violation_to_dict<'py>(
     py: Python<'py>,
     violation: &MergeContinuityViolation,
@@ -1086,6 +1167,7 @@ fn continuity_violations_to_list<'py, 'a>(
 pub(crate) fn continuity_verdict_to_py(
     py: Python<'_>,
     verdict: WindowContinuityVerdict<'_>,
+    untested_influencing: Vec<&UntestedContinuitySample>,
 ) -> PyResult<PyObject> {
     let out = PyDict::new(py);
     out.set_item(
@@ -1103,6 +1185,10 @@ pub(crate) fn continuity_verdict_to_py(
     out.set_item(
         "influencing_splices",
         continuity_violations_to_list(py, verdict.influencing_splices)?,
+    )?;
+    out.set_item(
+        "untested_influencing",
+        untested_samples_to_list(py, untested_influencing)?,
     )?;
     out.set_item(
         "all_defects",
@@ -1160,11 +1246,34 @@ impl PySp3 {
 
     /// Return a copy of this product with an explicit gap threshold factor.
     fn with_interpolation_options(&self, gap_threshold_factor: f64) -> PyResult<Self> {
-        let options = Sp3InterpolationOptions::new(gap_threshold_factor)
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        let options = with_gap_factor(self.inner.interpolation_options(), gap_threshold_factor)?;
         Ok(Self {
             inner: self.inner.clone().with_interpolation_options(options),
         })
+    }
+
+    /// Whether the functions that return a state give an extrapolated one
+    /// outside the records of a satellite.
+    #[getter]
+    fn extrapolate(&self) -> bool {
+        self.inner.interpolation_options().extrapolate()
+    }
+
+    /// Return a copy whose state functions extrapolate or not.
+    ///
+    /// Without extrapolation, the default, they raise `SolveError` before the
+    /// first and after the last record of a satellite. With it they reach 900
+    /// seconds outside by the default gap policy, with an error that can reach
+    /// decimetres. Positioning solves extrapolate in either case and name the
+    /// satellites in `extrapolated_sats`.
+    fn with_extrapolate(&self, extrapolate: bool) -> Self {
+        let options = self
+            .inner
+            .interpolation_options()
+            .with_extrapolate(extrapolate);
+        Self {
+            inner: self.inner.clone().with_interpolation_options(options),
+        }
     }
 
     /// The product's parsed epochs as seconds since J2000, in the file's own time
@@ -1193,13 +1302,19 @@ impl PySp3 {
     /// bound; it is refused together with an `orbit_class` argument, and a
     /// bound that is not finite or is negative raises the `continuity_options`
     /// error.
-    /// `residual_tolerance_m` enables the residual check; `None` disables it.
+    /// The residual of a sample is judged against a tolerance that follows the
+    /// interpolation error of its orbit, `orbit_residual_tolerance`, an
+    /// `Sp3OrbitResidualTolerance` with its defaults if it is left out.
+    /// `residual_tolerance_m` states one flat tolerance for all samples instead.
+    /// `orbit_residual_tolerance=None` without a flat tolerance switches the
+    /// residual check off.
     /// `gap_threshold_factor` configures the hold-out interpolation policy;
     /// `None` leaves the core default (1.5).
     ///
-    /// Returns a dict with `defects`, `attested`, and the counts of what was
-    /// examined, so "checked and clean" stays distinguishable from "not
-    /// checked". This reports rather than refuses: whether a product with
+    /// Returns a dict with `defects`, `attested`, the counts of what was
+    /// examined, and `untested`, the samples the residual check did not judge,
+    /// each with its `reason`. `attested` is true only without defects and
+    /// without such samples. This reports rather than refuses: whether a product with
     /// defects is acceptable is the caller's decision.
     #[pyo3(
         signature = (
@@ -1208,9 +1323,11 @@ impl PySp3 {
             gap_threshold_factor = None,
             *,
             max_speed_m_s = None,
+            orbit_residual_tolerance = OrbitResidualArgument::Omitted,
         ),
-        text_signature = "($self, orbit_class=\"meo_gnss\", residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)"
+        text_signature = "($self, orbit_class=\"meo_gnss\", residual_tolerance_m=None, gap_threshold_factor=None, *, max_speed_m_s=None, orbit_residual_tolerance=...)"
     )]
+    #[allow(clippy::too_many_arguments)]
     fn check_continuity(
         &self,
         py: Python<'_>,
@@ -1218,18 +1335,21 @@ impl PySp3 {
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
         max_speed_m_s: Option<f64>,
+        orbit_residual_tolerance: OrbitResidualArgument,
     ) -> PyResult<PyObject> {
         let options = continuity_options(
             py,
             &orbit_class,
             max_speed_m_s,
             residual_tolerance_m,
+            orbit_residual_tolerance,
             gap_threshold_factor,
         )?;
-        let report = detached_if(self.is_long(), || {
-            check_continuity(&self.inner.precise_ephemeris_samples(), &options)
+        let assessment = detached_if(self.is_long(), || {
+            assess_continuity(&self.inner.precise_ephemeris_samples(), &options)
         })
         .map_err(|error| continuity_options_error(py, error))?;
+        let report = &assessment.report;
 
         let defects = continuity_defects_to_list(py, &report.defects)?;
 
@@ -1239,6 +1359,10 @@ impl PySp3 {
         out.set_item("pairs_checked", report.pairs_checked)?;
         out.set_item("residuals_checked", report.residuals_checked)?;
         out.set_item("residuals_skipped", report.residuals_skipped)?;
+        out.set_item(
+            "untested",
+            untested_samples_to_list(py, &assessment.untested)?,
+        )?;
         Ok(out.into())
     }
 
@@ -1255,7 +1379,9 @@ impl PySp3 {
 
     /// Decide whether product-wide continuity findings can influence an
     /// inclusive evaluation window through this product's interpolation
-    /// stencil. The check arguments are those of `check_continuity`.
+    /// stencil. The check arguments are those of `check_continuity`. A window
+    /// that rests on a sample the residual check did not judge is refused too;
+    /// `untested_influencing` lists those samples.
     #[pyo3(
         signature = (
             from_j2000_s,
@@ -1265,8 +1391,9 @@ impl PySp3 {
             gap_threshold_factor = None,
             *,
             max_speed_m_s = None,
+            orbit_residual_tolerance = OrbitResidualArgument::Omitted,
         ),
-        text_signature = "($self, from_j2000_s, through_j2000_s, orbit_class=\"meo_gnss\", residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)"
+        text_signature = "($self, from_j2000_s, through_j2000_s, orbit_class=\"meo_gnss\", residual_tolerance_m=None, gap_threshold_factor=None, *, max_speed_m_s=None, orbit_residual_tolerance=...)"
     )]
     #[allow(clippy::too_many_arguments)]
     fn continuity_verdict(
@@ -1278,6 +1405,7 @@ impl PySp3 {
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
         max_speed_m_s: Option<f64>,
+        orbit_residual_tolerance: OrbitResidualArgument,
     ) -> PyResult<PyObject> {
         let window = EpochWindow::new(from_j2000_s, through_j2000_s)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
@@ -1288,11 +1416,16 @@ impl PySp3 {
             &orbit_class,
             max_speed_m_s,
             residual_tolerance_m,
+            orbit_residual_tolerance,
             gap_threshold_factor,
         )?;
-        let report = check_continuity(&self.inner.precise_ephemeris_samples(), &options)
+        let assessment = assess_continuity(&self.inner.precise_ephemeris_samples(), &options)
             .map_err(|error| continuity_options_error(py, error))?;
-        continuity_verdict_to_py(py, report.verdict_for_window(window, stencil))
+        continuity_verdict_to_py(
+            py,
+            assessment.verdict_for_window(window, stencil),
+            assessment.untested_influencing(window, stencil),
+        )
     }
 
     #[getter]
@@ -3416,8 +3549,7 @@ impl PyPreciseEphemerisSamples {
         let mut inner = PreciseEphemerisSamples::from_samples(samples)
             .map_err(|error| precise_samples_error(py, error))?;
         if let Some(factor) = gap_threshold_factor {
-            let options = Sp3InterpolationOptions::new(factor)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let options = with_gap_factor(inner.interpolation_options(), factor)?;
             inner = inner.with_interpolation_options(options);
         }
         Ok(Self { inner })
@@ -3436,7 +3568,8 @@ impl PyPreciseEphemerisSamples {
         Ok(Self { inner })
     }
 
-    /// Build a source with whole-second orbit nodes and per-arc cubic clocks.
+    /// Build a source with orbit nodes at the epochs of the samples and per-arc
+    /// cubic clocks.
     #[staticmethod]
     fn from_cubic_clock_samples(
         py: Python<'_>,
@@ -3471,11 +3604,34 @@ impl PyPreciseEphemerisSamples {
 
     /// Return a copy of these samples with an explicit gap threshold factor.
     fn with_interpolation_options(&self, gap_threshold_factor: f64) -> PyResult<Self> {
-        let options = Sp3InterpolationOptions::new(gap_threshold_factor)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let options = with_gap_factor(self.inner.interpolation_options(), gap_threshold_factor)?;
         Ok(Self {
             inner: self.inner.clone().with_interpolation_options(options),
         })
+    }
+
+    /// Whether the functions that return a state give an extrapolated one
+    /// outside the records of a satellite.
+    #[getter]
+    fn extrapolate(&self) -> bool {
+        self.inner.interpolation_options().extrapolate()
+    }
+
+    /// Return a copy whose state functions extrapolate or not.
+    ///
+    /// Without extrapolation, the default, they raise `SolveError` before the
+    /// first and after the last record of a satellite. With it they reach 900
+    /// seconds outside by the default gap policy, with an error that can reach
+    /// decimetres. Positioning solves extrapolate in either case and name the
+    /// satellites in `extrapolated_sats`.
+    fn with_extrapolate(&self, extrapolate: bool) -> Self {
+        let options = self
+            .inner
+            .interpolation_options()
+            .with_extrapolate(extrapolate);
+        Self {
+            inner: self.inner.clone().with_interpolation_options(options),
+        }
     }
 
     /// Time scale every sample epoch is expressed in.
@@ -3527,8 +3683,7 @@ impl PyPreciseEphemerisInterpolant {
     fn from_sp3(source: &PySp3, gap_threshold_factor: Option<f64>) -> PyResult<Self> {
         let mut inner = PreciseEphemerisInterpolant::from_sp3(&source.inner);
         if let Some(factor) = gap_threshold_factor {
-            let options = Sp3InterpolationOptions::new(factor)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let options = with_gap_factor(inner.interpolation_options(), factor)?;
             inner = inner.with_interpolation_options(options);
         }
         Ok(Self { inner })
@@ -3559,8 +3714,7 @@ impl PyPreciseEphemerisInterpolant {
         let mut inner = PreciseEphemerisInterpolant::from_samples(samples)
             .map_err(|error| precise_interpolant_error(py, error))?;
         if let Some(factor) = gap_threshold_factor {
-            let options = Sp3InterpolationOptions::new(factor)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let options = with_gap_factor(inner.interpolation_options(), factor)?;
             inner = inner.with_interpolation_options(options);
         }
         Ok(Self { inner })
@@ -3588,8 +3742,7 @@ impl PyPreciseEphemerisInterpolant {
     ) -> PyResult<Self> {
         let mut inner = PreciseEphemerisInterpolant::from_precise_ephemeris_samples(&source.inner);
         if let Some(factor) = gap_threshold_factor {
-            let options = Sp3InterpolationOptions::new(factor)
-                .map_err(|e| PyValueError::new_err(e.to_string()))?;
+            let options = with_gap_factor(inner.interpolation_options(), factor)?;
             inner = inner.with_interpolation_options(options);
         }
         Ok(Self { inner })
@@ -3603,11 +3756,34 @@ impl PyPreciseEphemerisInterpolant {
 
     /// Return a copy of this interpolant with an explicit gap threshold factor.
     fn with_interpolation_options(&self, gap_threshold_factor: f64) -> PyResult<Self> {
-        let options = Sp3InterpolationOptions::new(gap_threshold_factor)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let options = with_gap_factor(self.inner.interpolation_options(), gap_threshold_factor)?;
         Ok(Self {
             inner: self.inner.clone().with_interpolation_options(options),
         })
+    }
+
+    /// Whether the functions that return a state give an extrapolated one
+    /// outside the records of a satellite.
+    #[getter]
+    fn extrapolate(&self) -> bool {
+        self.inner.interpolation_options().extrapolate()
+    }
+
+    /// Return a copy whose state functions extrapolate or not.
+    ///
+    /// Without extrapolation, the default, they raise `SolveError` before the
+    /// first and after the last record of a satellite. With it they reach 900
+    /// seconds outside by the default gap policy, with an error that can reach
+    /// decimetres. Positioning solves extrapolate in either case and name the
+    /// satellites in `extrapolated_sats`.
+    fn with_extrapolate(&self, extrapolate: bool) -> Self {
+        let options = self
+            .inner
+            .interpolation_options()
+            .with_extrapolate(extrapolate);
+        Self {
+            inner: self.inner.clone().with_interpolation_options(options),
+        }
     }
 
     /// Time scale of the source epochs used to build this handle.
@@ -3764,10 +3940,12 @@ pub struct PyPreciseInterpolantArtifact {
 }
 
 impl PyPreciseInterpolantArtifact {
-    fn from_vec(bytes: Vec<u8>) -> PyResult<Self> {
+    fn from_vec(bytes: Vec<u8>, extrapolate: bool) -> PyResult<Self> {
         let truncated = artifact_looks_truncated(&bytes);
         MmapPreciseEphemerisInterpolant::from_vec(bytes)
-            .map(|inner| Self { inner })
+            .map(|inner| Self {
+                inner: inner.with_extrapolate(extrapolate),
+            })
             .map_err(|err| precise_artifact_error(err, truncated))
     }
 }
@@ -3775,14 +3953,18 @@ impl PyPreciseInterpolantArtifact {
 #[pymethods]
 impl PyPreciseInterpolantArtifact {
     /// Open an owned artifact from Python bytes.
+    ///
+    /// `extrapolate` is that of `PreciseEphemerisInterpolant.with_extrapolate`; the
+    /// artifact does not hold it.
     #[staticmethod]
-    fn from_bytes(source: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature = (source, *, extrapolate=sidereon_core::ephemeris::Sp3InterpolationOptions::default().extrapolate()), text_signature = "(source, *, extrapolate=False)")]
+    fn from_bytes(source: &Bound<'_, PyAny>, extrapolate: bool) -> PyResult<Self> {
         if let Ok(bytes) = source.downcast::<PyBytes>() {
-            return Self::from_vec(bytes.as_bytes().to_vec());
+            return Self::from_vec(bytes.as_bytes().to_vec(), extrapolate);
         }
         if let Ok(buf) = source.downcast::<PyByteArray>() {
             // SAFETY: the bytes are copied before control returns to Python.
-            return Self::from_vec(unsafe { buf.as_bytes() }.to_vec());
+            return Self::from_vec(unsafe { buf.as_bytes() }.to_vec(), extrapolate);
         }
         Err(PyTypeError::new_err(
             "PreciseInterpolantArtifact.from_bytes expects bytes or bytearray",
@@ -3791,9 +3973,10 @@ impl PyPreciseInterpolantArtifact {
 
     /// Read and open an artifact from a filesystem path.
     #[staticmethod]
-    fn from_path(path: PathBuf) -> PyResult<Self> {
+    #[pyo3(signature = (path, *, extrapolate=sidereon_core::ephemeris::Sp3InterpolationOptions::default().extrapolate()), text_signature = "(path, *, extrapolate=False)")]
+    fn from_path(path: PathBuf, extrapolate: bool) -> PyResult<Self> {
         let bytes = std::fs::read(&path)?;
-        Self::from_vec(bytes)
+        Self::from_vec(bytes, extrapolate)
     }
 
     /// Open an artifact from disk using a caller-attested checksum.
@@ -3802,10 +3985,17 @@ impl PyPreciseInterpolantArtifact {
     /// the artifact header. The payload is not hashed; call [`Self.verify`] to
     /// escalate the handle to verified provenance.
     #[staticmethod]
-    fn from_path_attested(path: PathBuf, claimed_checksum64: &Bound<'_, PyAny>) -> PyResult<Self> {
+    #[pyo3(signature = (path, claimed_checksum64, *, extrapolate=sidereon_core::ephemeris::Sp3InterpolationOptions::default().extrapolate()), text_signature = "(path, claimed_checksum64, *, extrapolate=False)")]
+    fn from_path_attested(
+        path: PathBuf,
+        claimed_checksum64: &Bound<'_, PyAny>,
+        extrapolate: bool,
+    ) -> PyResult<Self> {
         let claimed_checksum64 = parse_claimed_checksum64(claimed_checksum64)?;
         MmapPreciseEphemerisInterpolant::from_path_attested(path, claimed_checksum64)
-            .map(|inner| Self { inner })
+            .map(|inner| Self {
+                inner: inner.with_extrapolate(extrapolate),
+            })
             .map_err(precise_artifact_path_error)
     }
 
@@ -3850,6 +4040,12 @@ impl PyPreciseInterpolantArtifact {
     #[getter]
     fn gap_threshold_factor(&self) -> f64 {
         self.inner.interpolation_options().gap_threshold_factor()
+    }
+
+    /// Whether the state functions extrapolate outside the records of a satellite.
+    #[getter]
+    fn extrapolate(&self) -> bool {
+        self.inner.interpolation_options().extrapolate()
     }
 
     /// Satellite tokens present in the artifact.

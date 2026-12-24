@@ -89,7 +89,7 @@ def _options(profile, data, *, min_lock=None, systems=None):
         frequencies=2 if dual else 1,
         systems=systems,
         beidou_ambiguities=multi,
-        glonass_ambiguity_mode=s.RelposGlonassAmbiguityMode.OFF,
+        glonass_ambiguity_mode=s.RelposGlonassAmbiguityMode.ON,
         ambiguity_mode=(
             s.RelposAmbiguityMode.CONTINUOUS
             if dual
@@ -229,11 +229,18 @@ def test_relpos_rejects_unnegatable_lock():
 
 def test_relpos_options_and_satellite_numbers():
     defaults = s.RelposOptions.default()
-    assert defaults.dynamics
-    assert defaults.glonass_ambiguity_mode == s.RelposGlonassAmbiguityMode.FIX_AND_HOLD
-    with pytest.raises(s.RelposError) as failure:
-        s.RtklibRelpos(defaults)
-    assert failure.value.detail["kind"] == "invalid_options"
+    assert not defaults.dynamics
+    assert defaults.glonass_ambiguity_mode == s.RelposGlonassAmbiguityMode.OFF
+    s.RtklibRelpos(defaults)
+    for refused in (
+        s.RelposOptions(dynamics=True),
+        s.RelposOptions(
+            glonass_ambiguity_mode=s.RelposGlonassAmbiguityMode.FIX_AND_HOLD
+        ),
+    ):
+        with pytest.raises(s.RelposError) as failure:
+            s.RtklibRelpos(refused)
+        assert failure.value.detail["kind"] == "invalid_options"
     for sat in range(1, s.RTKLIB_MAXSAT + 1):
         assert s.rtklib_satellite_number(*s.rtklib_satellite_system(sat)) == sat
     assert s.rtklib_satellite_system(s.RTKLIB_MAXSAT + 1) is None

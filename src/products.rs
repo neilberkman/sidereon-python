@@ -3,7 +3,7 @@
 //! This module marshals Python inputs into core precise-product APIs. The SP3
 //! merge path returns the existing `Sp3` binding.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -18,16 +18,18 @@ use sidereon_core::ephemeris::{
     DroppedInputEpoch, EpochAgreement, EpochWindow, InterpolationNodes, MergeCombine,
     MergeContinuityCell, MergeContinuityCellRole, MergeContinuityReport, MergeContinuityViolation,
     MergeFlag, MergeOptions, MergePrecedenceScope, MergeProvenance, MergeReport, OrbitClass,
-    OutlierRejectOptions, PrecedenceTransition, ProvenanceMode, Sp3ArtifactIdentity,
-    Sp3ChannelCoverage, Sp3Coverage, Sp3CoverageGap, Sp3CoverageSpan, Sp3EpochGrid,
-    Sp3EpochIntervalError, Sp3FrameLabelSet, Sp3FrameReconciliation, Sp3FrameReconciliationOptions,
-    Sp3MergeInputIdentity, Sp3MergeInputIdentityError, Sp3SatelliteCoverage, TransitionReason,
+    OrbitLimits, OrbitResidualTolerance, OutlierRejectOptions, PrecedenceTransition,
+    ProvenanceMode, Sp3ArtifactIdentity, Sp3ChannelCoverage, Sp3Coverage, Sp3CoverageGap,
+    Sp3CoverageSpan, Sp3EpochGrid, Sp3EpochIntervalError, Sp3FrameLabelSet, Sp3FrameReconciliation,
+    Sp3FrameReconciliationOptions, Sp3MergeInputIdentity, Sp3MergeInputIdentityError,
+    Sp3SatelliteCoverage, TransitionReason, UntestedContinuitySample,
 };
 use sidereon_core::Error as CoreError;
 use sidereon_core::GnssSystem;
 
 use crate::ephemeris::{
-    continuity_options, continuity_verdict_to_py, parse_sat, OrbitClassArgument,
+    continuity_options, continuity_options_error, continuity_verdict_to_py, parse_sat,
+    untested_reason, untested_tolerance_m, OrbitClassArgument, OrbitResidualArgument,
 };
 use crate::gil::{detached, PyErrExt};
 use crate::marshal::{check_applies, option_py_or_default};
@@ -330,13 +332,180 @@ fn extract_provenance_mode(obj: &Bound<'_, PyAny>) -> PyResult<PySp3ProvenanceMo
     PySp3ProvenanceMode::from_label(&obj.extract::<String>()?)
 }
 
+/// Limits of a satellite's orbit, known from another source than the samples
+/// under test: the smallest semi-major axis, meters, and the largest
+/// eccentricity.
+#[pyclass(module = "sidereon._sidereon", name = "Sp3OrbitLimits", eq, frozen)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PySp3OrbitLimits {
+    inner: OrbitLimits,
+}
+
+#[pymethods]
+impl PySp3OrbitLimits {
+    #[new]
+    fn new(py: Python<'_>, min_semi_major_axis_m: f64, max_eccentricity: f64) -> PyResult<Self> {
+        OrbitLimits::new(min_semi_major_axis_m, max_eccentricity)
+            .map(|inner| Self { inner })
+            .map_err(|error| continuity_options_error(py, error))
+    }
+
+    /// The limits the default tolerance uses for a satellite, or `None` when
+    /// there are none, as for SBAS and NavIC satellites.
+    #[staticmethod]
+    fn built_in(satellite: &str) -> PyResult<Option<Self>> {
+        Ok(OrbitLimits::built_in(parse_sat(satellite)?).map(|inner| Self { inner }))
+    }
+
+    /// Smallest semi-major axis, meters.
+    #[getter]
+    fn min_semi_major_axis_m(&self) -> f64 {
+        self.inner.min_semi_major_axis_m
+    }
+
+    /// Largest eccentricity.
+    #[getter]
+    fn max_eccentricity(&self) -> f64 {
+        self.inner.max_eccentricity
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Sp3OrbitLimits(min_semi_major_axis_m={:?}, max_eccentricity={:?})",
+            self.inner.min_semi_major_axis_m, self.inner.max_eccentricity
+        )
+    }
+}
+
+/// Hold-out residual tolerance that follows the interpolation error of each
+/// sample: `base_m + bound_factor * bound`, where `bound` is the largest error
+/// the interpolation can have for an orbit within the limits of the satellite.
+///
+/// The limits are those of `satellites` (by token, such as `"G01"`), else those
+/// of `systems` (by letter), else `Sp3OrbitLimits.built_in` unless
+/// `built_in_limits` is false. A residual above its tolerance is a finding. A
+/// residual below a tolerance above `maximum_m`, and a sample of a satellite
+/// without limits, are not judged.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "Sp3OrbitResidualTolerance",
+    eq,
+    frozen
+)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct PySp3OrbitResidualTolerance {
+    pub(crate) inner: OrbitResidualTolerance,
+}
+
+#[pymethods]
+impl PySp3OrbitResidualTolerance {
+    #[new]
+    #[pyo3(signature = (
+        *,
+        base_m = OrbitResidualTolerance::default().base_m,
+        bound_factor = OrbitResidualTolerance::default().bound_factor,
+        maximum_m = OrbitResidualTolerance::default().maximum_m,
+        systems = None,
+        satellites = None,
+        built_in_limits = OrbitResidualTolerance::default().built_in_limits,
+    ), text_signature = "(*, base_m=0.2, bound_factor=1.0, maximum_m=1.0, systems=None, satellites=None, built_in_limits=True)")]
+    fn new(
+        py: Python<'_>,
+        base_m: f64,
+        bound_factor: f64,
+        maximum_m: f64,
+        systems: Option<BTreeMap<String, PySp3OrbitLimits>>,
+        satellites: Option<BTreeMap<String, PySp3OrbitLimits>>,
+        built_in_limits: bool,
+    ) -> PyResult<Self> {
+        let mut inner = OrbitResidualTolerance::default();
+        inner.base_m = base_m;
+        inner.bound_factor = bound_factor;
+        inner.maximum_m = maximum_m;
+        inner.built_in_limits = built_in_limits;
+        for (system, limits) in systems.unwrap_or_default() {
+            inner = inner.with_system(parse_system(&system)?, limits.inner);
+        }
+        for (satellite, limits) in satellites.unwrap_or_default() {
+            inner = inner.with_satellite(parse_sat(&satellite)?, limits.inner);
+        }
+        ContinuityOptions::for_orbit_class(OrbitClass::MeoGnss)
+            .with_orbit_residual_tolerance(inner.clone())
+            .validate()
+            .map_err(|error| continuity_options_error(py, error))?;
+        Ok(Self { inner })
+    }
+
+    /// Tolerance on top of the interpolation error, meters.
+    #[getter]
+    fn base_m(&self) -> f64 {
+        self.inner.base_m
+    }
+
+    /// Factor on the bound of the interpolation error.
+    #[getter]
+    fn bound_factor(&self) -> f64 {
+        self.inner.bound_factor
+    }
+
+    /// Largest tolerance a sample passes with, meters.
+    #[getter]
+    fn maximum_m(&self) -> f64 {
+        self.inner.maximum_m
+    }
+
+    /// Orbit limits by system letter.
+    #[getter]
+    fn systems(&self) -> BTreeMap<String, PySp3OrbitLimits> {
+        self.inner
+            .systems
+            .iter()
+            .map(|(system, inner)| {
+                (
+                    system.letter().to_string(),
+                    PySp3OrbitLimits { inner: *inner },
+                )
+            })
+            .collect()
+    }
+
+    /// Orbit limits by satellite token.
+    #[getter]
+    fn satellites(&self) -> BTreeMap<String, PySp3OrbitLimits> {
+        self.inner
+            .satellites
+            .iter()
+            .map(|(satellite, inner)| (satellite.to_string(), PySp3OrbitLimits { inner: *inner }))
+            .collect()
+    }
+
+    /// Whether the built-in limits apply to a satellite without stated ones.
+    #[getter]
+    fn built_in_limits(&self) -> bool {
+        self.inner.built_in_limits
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Sp3OrbitResidualTolerance(base_m={:?}, bound_factor={:?}, maximum_m={:?}, systems={}, satellites={}, built_in_limits={})",
+            self.inner.base_m,
+            self.inner.bound_factor,
+            self.inner.maximum_m,
+            self.inner.systems.len(),
+            self.inner.satellites.len(),
+            self.inner.built_in_limits,
+        )
+    }
+}
+
 /// Continuity checks run on a merged product as a merge post-condition.
 ///
 /// The same checks as `Sp3.check_continuity`, with the same arguments:
 /// `orbit_class` (`"meo_gnss"`, `"geosynchronous"`, `"leo"`, or `None` to
-/// disable the speed gate), `residual_tolerance_m` (`None` disables the
-/// hold-out residual check) and `gap_threshold_factor` (`None` keeps the core
-/// default). `max_speed_m_s` sets an explicit earth-fixed speed bound in
+/// disable the speed gate), `residual_tolerance_m` (one flat hold-out tolerance
+/// for all samples), `orbit_residual_tolerance` (the tolerance that follows the
+/// orbit, used without a flat one; `None` then switches the residual check off)
+/// and `gap_threshold_factor` (`None` keeps the core default). `max_speed_m_s` sets an explicit earth-fixed speed bound in
 /// place of a class bound and is refused together with an `orbit_class`
 /// argument. The defaults are the core `ContinuityOptions::for_orbit_class`
 /// settings for GNSS MEO. A residual tolerance and an explicit speed bound
@@ -360,13 +529,15 @@ impl PySp3ContinuityOptions {
         gap_threshold_factor = None,
         *,
         max_speed_m_s = None,
-    ), text_signature = "(orbit_class=..., residual_tolerance_m=1.0, gap_threshold_factor=None, *, max_speed_m_s=None)")]
+        orbit_residual_tolerance = OrbitResidualArgument::Omitted,
+    ), text_signature = "(orbit_class=..., residual_tolerance_m=None, gap_threshold_factor=None, *, max_speed_m_s=None, orbit_residual_tolerance=...)")]
     fn new(
         py: Python<'_>,
         orbit_class: OrbitClassArgument,
         residual_tolerance_m: Option<f64>,
         gap_threshold_factor: Option<f64>,
         max_speed_m_s: Option<f64>,
+        orbit_residual_tolerance: OrbitResidualArgument,
     ) -> PyResult<Self> {
         // A NaN or infinite bound, which no residual or speed exceeds, or a
         // negative one, which every one exceeds, would disable or saturate the
@@ -376,6 +547,7 @@ impl PySp3ContinuityOptions {
             &orbit_class,
             max_speed_m_s,
             residual_tolerance_m,
+            orbit_residual_tolerance,
             gap_threshold_factor,
         )?;
         let orbit_class = if max_speed_m_s.is_some() {
@@ -406,11 +578,21 @@ impl PySp3ContinuityOptions {
         self.max_speed_m_s
     }
 
-    /// Hold-out residual tolerance, metres, or `None` when the check is
-    /// disabled.
+    /// The flat hold-out residual tolerance, metres, or `None` when none is
+    /// stated.
     #[getter]
     fn residual_tolerance_m(&self) -> Option<f64> {
         self.residual_tolerance_m
+    }
+
+    /// The residual tolerance that follows the orbit, or `None` when a flat one
+    /// is used or the residual check is off.
+    #[getter]
+    fn orbit_residual_tolerance(&self) -> Option<PySp3OrbitResidualTolerance> {
+        self.inner
+            .orbit_residual_tolerance
+            .clone()
+            .map(|inner| PySp3OrbitResidualTolerance { inner })
     }
 
     /// Hold-out interpolation gap threshold factor, or `None` for the core
@@ -1558,6 +1740,56 @@ impl PySp3InterpolationNodes {
     }
 }
 
+/// A sample the hold-out residual check did not judge.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "Sp3UntestedContinuitySample",
+    eq,
+    frozen
+)]
+#[derive(Clone, Copy, PartialEq)]
+pub struct PySp3UntestedContinuitySample {
+    inner: UntestedContinuitySample,
+}
+
+#[pymethods]
+impl PySp3UntestedContinuitySample {
+    /// Satellite token.
+    #[getter]
+    fn satellite(&self) -> String {
+        self.inner.sat.to_string()
+    }
+
+    /// Epoch of the sample, seconds since J2000.
+    #[getter]
+    fn epoch_j2000_s(&self) -> f64 {
+        self.inner.epoch_j2000_s
+    }
+
+    /// `"no_prediction"` (too few samples, a short run or a gap),
+    /// `"outside_nodes"` (the prediction is an extrapolation),
+    /// `"tolerance_above_maximum"` or `"no_orbit_limits"`.
+    #[getter]
+    fn reason(&self) -> &'static str {
+        untested_reason(self.inner.reason)
+    }
+
+    /// The tolerance of the sample, meters, with `"tolerance_above_maximum"`.
+    #[getter]
+    fn tolerance_m(&self) -> Option<f64> {
+        untested_tolerance_m(self.inner.reason)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Sp3UntestedContinuitySample(satellite={}, epoch_j2000_s={:?}, reason={:?})",
+            self.inner.sat,
+            self.inner.epoch_j2000_s,
+            untested_reason(self.inner.reason)
+        )
+    }
+}
+
 /// Continuity verification of a merged product, run as a merge
 /// post-condition when `Sp3MergeOptions.verify_continuity` asked for it.
 ///
@@ -1571,7 +1803,8 @@ pub struct PySp3MergeContinuityReport {
 
 #[pymethods]
 impl PySp3MergeContinuityReport {
-    /// Whether the merged product is attested continuous.
+    /// Whether the merged product is attested continuous: no defect, and no
+    /// sample the residual check did not judge.
     #[getter]
     fn attested(&self) -> bool {
         self.inner.attested()
@@ -1602,10 +1835,36 @@ impl PySp3MergeContinuityReport {
         self.inner.report.residuals_checked
     }
 
-    /// Samples the residual check could not evaluate.
+    /// Samples the residual check did not judge.
     #[getter]
     fn residuals_skipped(&self) -> usize {
         self.inner.report.residuals_skipped
+    }
+
+    /// The samples the residual check did not judge, ordered by satellite then
+    /// epoch.
+    #[getter]
+    fn untested(&self) -> Vec<PySp3UntestedContinuitySample> {
+        self.inner
+            .untested()
+            .iter()
+            .map(|inner| PySp3UntestedContinuitySample { inner: *inner })
+            .collect()
+    }
+
+    /// The samples not judged that the interpolations of the inclusive window
+    /// rest on.
+    fn untested_influencing(
+        &self,
+        from_j2000_s: f64,
+        through_j2000_s: f64,
+    ) -> PyResult<Vec<PySp3UntestedContinuitySample>> {
+        Ok(self
+            .inner
+            .untested_influencing(window(from_j2000_s, through_j2000_s)?)
+            .into_iter()
+            .map(|inner| PySp3UntestedContinuitySample { inner: *inner })
+            .collect())
     }
 
     /// Each violation, attributed to the contributors it rests on.
@@ -1662,10 +1921,11 @@ impl PySp3MergeContinuityReport {
         from_j2000_s: f64,
         through_j2000_s: f64,
     ) -> PyResult<PyObject> {
+        let window = window(from_j2000_s, through_j2000_s)?;
         continuity_verdict_to_py(
             py,
-            self.inner
-                .verdict_for_window(window(from_j2000_s, through_j2000_s)?),
+            self.inner.verdict_for_window(window),
+            self.inner.untested_influencing(window),
         )
     }
 
@@ -2570,8 +2830,10 @@ impl PySp3MergeReport {
             return Ok(None);
         };
         let _ = merged;
-        let verdict = report.verdict_for_window(window(from_j2000_s, through_j2000_s)?);
-        continuity_verdict_to_py(py, verdict).map(Some)
+        let window = window(from_j2000_s, through_j2000_s)?;
+        let verdict = report.verdict_for_window(window);
+        let untested = report.untested_influencing(window);
+        continuity_verdict_to_py(py, verdict, untested).map(Some)
     }
 
     fn __repr__(&self) -> String {
@@ -3038,6 +3300,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySp3MergeReport>()?;
     m.add_class::<PySp3ProvenanceMode>()?;
     m.add_class::<PySp3ContinuityOptions>()?;
+    m.add_class::<PySp3OrbitLimits>()?;
+    m.add_class::<PySp3OrbitResidualTolerance>()?;
+    m.add_class::<PySp3UntestedContinuitySample>()?;
     m.add_class::<PySp3ClockOmission>()?;
     m.add_class::<PySp3DroppedInputEpoch>()?;
     m.add_class::<PySp3CellSelection>()?;

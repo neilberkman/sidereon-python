@@ -521,7 +521,8 @@ def test_sbas_variance_model_defaults_and_override():
         )
         store.ingest(block, geo, message["week"], float(message["tow"]))
     grid = store.iono_grid(geo)
-    assert grid.variance_model == sidereon.SbasIonoVarianceModel.RTKLIB_AGE_SCALED
+    assert grid.variance_model == sidereon.SbasIonoVarianceModel.DO229
+    rtklib = grid.with_variance_model(sidereon.SbasIonoVarianceModel.RTKLIB_AGE_SCALED)
     tested = 0
     for case in scenario["iono"]:
         receiver = scenario["receivers"][case["rx"]]
@@ -535,10 +536,9 @@ def test_sbas_variance_model_defaults_and_override():
         epoch = scenario["iono_times"][case["t"]]
         time = epoch["week"] * 604800 + hex_to_f64(epoch["tow"]) - 630763200
         args = (latitude, longitude, height, elevation, azimuth, 1575420000.0)
-        assert_bits(grid.slant_variance_m2(*args, time), reference["var"])
-        strict = grid.with_variance_model(sidereon.SbasIonoVarianceModel.DO229)
+        assert_bits(rtklib.slant_variance_m2(*args, time), reference["var"])
         expected = grid.slant_variance_do229_m2(*args)
-        result = strict.slant_variance_m2(*args, time)
+        result = grid.slant_variance_m2(*args, time)
         assert (result is None) == (expected is None)
         if expected is not None:
             assert bits(result) == bits(expected)
@@ -694,9 +694,9 @@ def test_extended_fits_refuse_costs_beyond_binary64():
         "a": np.ones((2, 1)),
         "b": np.array([1e200, -1e200]),
     }
-    assert sidereon.least_squares(**problem).cost == math.inf
-    with pytest.raises(sidereon.SolveError, match="cost at the initial parameters"):
-        sidereon.least_squares(**problem, diff_step=sidereon.DiffStep.scalar(1e-8))
+    for options in ({}, {"diff_step": sidereon.DiffStep.scalar(1e-8)}):
+        with pytest.raises(sidereon.SolveError, match="cost at the initial parameters"):
+            sidereon.least_squares(**problem, **options)
 
 
 @pytest.mark.parametrize(
@@ -716,7 +716,11 @@ def test_extended_fits_refuse_costs_beyond_binary64():
 def test_fits_name_the_number_beyond_binary64(problem, number):
     problem = {**problem, "x0": np.array(problem["x0"]), "b": np.array(problem["b"])}
     with pytest.raises(sidereon.SolveError, match=number):
-        sidereon.least_squares(kind="linear", **problem)
+        sidereon.least_squares(
+            kind="linear", subproblem=sidereon.TrustRegionSubproblem.SCIPY, **problem
+        )
+    # The default step has no such number here.
+    assert sidereon.least_squares(kind="linear", **problem).success
 
 
 def test_quadratic_and_extended_nonlinear_solvers():
@@ -781,7 +785,13 @@ def test_standard_atmosphere_and_published_eckstein_hechler():
         sidereon.eckstein_hechler_osculating_elements(
             mean, gravity
         ).mean_latitude_argument_rad
-    ) != bits(published.mean_latitude_argument_rad)
+    ) == bits(published.mean_latitude_argument_rad)
+    orekit = sidereon.eckstein_hechler_osculating_elements_with_terms(
+        mean, gravity, sidereon.EcksteinHechlerTerms.OREKIT
+    )
+    assert bits(orekit.mean_latitude_argument_rad) != bits(
+        published.mean_latitude_argument_rad
+    )
 
 
 def test_almanac_split_dates_retain_scale_and_precision():
@@ -1301,10 +1311,8 @@ def test_broadcast_selection_policy_and_rinex_nav_frames():
     )
     nav_text = v3_header + "\n".join(base_lines + unhealthy_lines) + "\n"
     eph = sidereon.parse_rinex_nav(nav_text)
-    assert (
-        eph.selection_policy
-        == sidereon.BroadcastSelectionPolicy.RTKLIB_NEAREST_REFERENCE
-    )
+    assert eph.selection_policy == sidereon.BroadcastSelectionPolicy.LATEST_USABLE
+    eph.set_selection_policy(sidereon.BroadcastSelectionPolicy.RTKLIB_NEAREST_REFERENCE)
     t_query = 2320 * 604_800 - 630_763_200 + 116_400.0
     assert eph.try_position_optional_clock_selected_at_j2000_s("G15", t_query) is None
 
@@ -1435,6 +1443,7 @@ def test_beidou_spp_signals_and_placement_pseudoranges_bits():
     nav_text = (FIXTURES / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx").read_text()
     eph = sidereon.parse_rinex_nav(nav_text)
     eph.set_beidou_spp_signals(sig.B1I, sig.B2I)
+    eph.set_selection_policy(sidereon.BroadcastSelectionPolicy.RTKLIB_NEAREST_REFERENCE)
     with pytest.raises(ValueError):
         eph.set_beidou_spp_signals(sig.B1I, sig.B1I)
 
@@ -1518,6 +1527,7 @@ def test_beidou_spp_signals_and_placement_pseudoranges_bits():
                 [seed[0], seed[1], seed[2], 0.0],
                 corrections=sidereon.SppCorrections(ionosphere=False, troposphere=True),
                 with_geodetic=False,
+                troposphere_model=sidereon.TroposphereModel.RTKLIB,
                 pseudorange_code=sidereon.PseudorangeCode.IONOSPHERE_FREE,
             )
 
@@ -1693,7 +1703,19 @@ def test_igs_erp_restoration_conversions_and_errors():
     samples = jpl.to_iers2010_eop_samples(sidereon.ErpZonalTidePolicy.RESTORE_IERS2010)
     assert len(samples) == len(jpl.records) - 1
     assert samples[0].mjd_utc == 51245
+    # The file has no celestial pole columns.
+    assert samples[0].dx_arcsec is None and samples[0].dy_arcsec is None
     provider = jpl.to_iers2010_provider(sidereon.ErpZonalTidePolicy.RESTORE_IERS2010)
+    with pytest.raises(sidereon.SolveError, match="dx_arcsec, dy_arcsec: missing"):
+        provider.orientation_at_utc_mjd(51245, 43_200.0)
+    zero = sidereon.MissingFieldPolicy.ZERO
+    zeroed = jpl.to_iers2010_eop_samples(
+        sidereon.ErpZonalTidePolicy.RESTORE_IERS2010, missing_celestial_pole=zero
+    )
+    assert (zeroed[0].dx_arcsec, zeroed[0].dy_arcsec) == (0.0, 0.0)
+    provider = jpl.to_iers2010_provider(
+        sidereon.ErpZonalTidePolicy.RESTORE_IERS2010, missing_celestial_pole=zero
+    )
     orient = provider.orientation_at_utc_mjd(51245, 43_200.0)
     assert orient.gcrf_to_itrf_matrix().shape == (3, 3)
 
@@ -1711,7 +1733,10 @@ def test_igs_erp_restoration_conversions_and_errors():
     assert not igs.has_zonal_tides_removed
     assert len(igs.to_iers2010_eop_samples()) == len(igs.records) - 1
     assert (
-        igs.to_iers2010_provider().orientation_at_utc_mjd(60345, 43_200.0) is not None
+        igs.to_iers2010_provider(missing_celestial_pole=zero).orientation_at_utc_mjd(
+            60345, 43_200.0
+        )
+        is not None
     )
 
     with pytest.raises(sidereon.ErpError) as empty_err:
@@ -1991,14 +2016,12 @@ def test_eckstein_hechler_mean_and_osculating_published_terms():
     orekit_explicit = sidereon.eckstein_hechler_mean_elements_with_terms(
         osc_state, gravity, conv_opts, sidereon.EcksteinHechlerTerms.OREKIT
     )
-    orekit_default = sidereon.eckstein_hechler_mean_elements(
-        osc_state, gravity, conv_opts
+    default = sidereon.eckstein_hechler_mean_elements(osc_state, gravity, conv_opts)
+    assert bits(recovered.elements.mean_latitude_argument_rad) == bits(
+        default.elements.mean_latitude_argument_rad
     )
-    assert bits(orekit_explicit.elements.mean_latitude_argument_rad) == bits(
-        orekit_default.elements.mean_latitude_argument_rad
-    )
-    assert bits(recovered.elements.mean_latitude_argument_rad) != bits(
-        orekit_default.elements.mean_latitude_argument_rad
+    assert bits(orekit_explicit.elements.mean_latitude_argument_rad) != bits(
+        default.elements.mean_latitude_argument_rad
     )
 
     from_osc = sidereon.EcksteinHechlerPropagator(

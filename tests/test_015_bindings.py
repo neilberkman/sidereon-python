@@ -187,6 +187,7 @@ def test_015_sparse_orbit_fit_reports_unbounded_covariance_and_low_sample_ledger
     options = sidereon.OrbitFitOptions(
         force_model=sidereon.ForceModelKind.two_body(),
         integrator=sidereon.Integrator.DP54,
+        method=sidereon.IntegrationMethod.DORMAND_PRINCE_54,
         abs_tol=1.0e-12,
         rel_tol=1.0e-13,
         initial_step_s=10.0,
@@ -212,7 +213,6 @@ def test_015_composite_force_selection_matches_two_body_bits():
     kwargs = dict(
         integrator=sidereon.Integrator.RK4,
         initial_step_s=30.0,
-        max_step_s=30.0,
     )
 
     legacy = sidereon.propagate_state(

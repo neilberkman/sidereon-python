@@ -4,15 +4,19 @@ use pyo3::exceptions::{PyOSError, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule};
 use serde::Deserialize;
+use sidereon_core::acquisition::DEFAULT_EXACT_CACHE_LOCK_TIMEOUT;
 use sidereon_core::data::{
     DistributionSource, ProductCampaign, ProductDate, ProductFormat, ProductIdentity,
     ProductPublisher, ProductType, SolutionClass,
 };
 use sidereon_core::exact_cache::{
-    ExactCacheError, ExactCacheGuard, ExactCacheOpen, ExactCacheOwner,
+    prune_exact_cache, ExactCacheError, ExactCacheFlight, ExactCacheFlightRequest,
+    ExactCacheFlightStep, ExactCacheGuard, ExactCacheOpen, ExactCacheOwner, ExactCachePruneAction,
+    ExactCachePruneError, ExactCachePruneOptions, ExactCachePruneReason,
     ExactCacheSingleFlightOptions, ExactProductCache, EXACT_CACHE_CONTROL_DIRECTORY,
 };
-use std::time::Duration;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 #[derive(Deserialize)]
 struct IdentityInput {
@@ -194,6 +198,22 @@ fn data_exact_cache_read<'py>(
     .map_err(cache_error)
 }
 
+fn single_flight_options(
+    (poll_interval_s, heartbeat_interval_s, liveness_timeout_s, wait_timeout_s): (
+        f64,
+        f64,
+        f64,
+        f64,
+    ),
+) -> PyResult<ExactCacheSingleFlightOptions> {
+    let mut options = ExactCacheSingleFlightOptions::default();
+    options.poll_interval = positive_duration("poll_interval_s", poll_interval_s)?;
+    options.heartbeat_interval = positive_duration("heartbeat_interval_s", heartbeat_interval_s)?;
+    options.liveness_timeout = positive_duration("liveness_timeout_s", liveness_timeout_s)?;
+    options.wait_timeout = age("wait_timeout_s", wait_timeout_s)?;
+    Ok(options)
+}
+
 #[pyfunction]
 fn data_exact_cache_open_single_flight<'py>(
     py: Python<'py>,
@@ -202,12 +222,7 @@ fn data_exact_cache_open_single_flight<'py>(
     distribution_source: &str,
     timing_s: (f64, f64, f64, f64),
 ) -> PyResult<(Option<CacheRead<'py>>, Option<Py<PyExactCacheOwner>>)> {
-    let (poll_interval_s, heartbeat_interval_s, liveness_timeout_s, wait_timeout_s) = timing_s;
-    let mut options = ExactCacheSingleFlightOptions::default();
-    options.poll_interval = positive_duration("poll_interval_s", poll_interval_s)?;
-    options.heartbeat_interval = positive_duration("heartbeat_interval_s", heartbeat_interval_s)?;
-    options.liveness_timeout = positive_duration("liveness_timeout_s", liveness_timeout_s)?;
-    options.wait_timeout = positive_duration("wait_timeout_s", wait_timeout_s)?;
+    let options = single_flight_options(timing_s)?;
     let cache = ExactProductCache::new(
         stable_path,
         identity(identity_json)?,
@@ -221,6 +236,155 @@ fn data_exact_cache_open_single_flight<'py>(
             Some(Py::new(py, PyExactCacheOwner { owner: Some(owner) })?),
         )),
     }
+}
+
+/// The entry of a hit, the owner of a miss, or the seconds to wait.
+type FlightStep<'py> = (
+    Option<CacheRead<'py>>,
+    Option<Py<PyExactCacheOwner>>,
+    Option<f64>,
+);
+
+/// Single-flight open that the caller drives by polling.
+#[pyclass(module = "sidereon._sidereon", name = "_ExactCacheFlight")]
+struct PyExactCacheFlight(ExactCacheFlight);
+
+#[pymethods]
+impl PyExactCacheFlight {
+    #[new]
+    fn new(
+        stable_path: String,
+        identity_json: &str,
+        distribution_source: &str,
+        timing_s: (f64, f64, f64, f64),
+        replace_entry: Option<String>,
+        replace_unreadable: bool,
+    ) -> PyResult<Self> {
+        let mut request = ExactCacheFlightRequest::default();
+        request.replace_entry = replace_entry;
+        request.replace_unreadable = replace_unreadable;
+        ExactProductCache::new(
+            stable_path,
+            identity(identity_json)?,
+            source(distribution_source)?,
+        )
+        .map_err(cache_error)?
+        .begin_single_flight(single_flight_options(timing_s)?, request)
+        .map(Self)
+        .map_err(|error| match error {
+            ExactCacheError::InvalidEntryId => value_error(error),
+            error => cache_error(error),
+        })
+    }
+
+    fn poll<'py>(&mut self, py: Python<'py>) -> PyResult<FlightStep<'py>> {
+        match crate::gil::release(py, || self.0.poll()).map_err(cache_error)? {
+            ExactCacheFlightStep::Hit(entry) => Ok((Some(entry_to_python(py, entry)), None, None)),
+            ExactCacheFlightStep::Owner(owner) => Ok((
+                None,
+                Some(Py::new(py, PyExactCacheOwner { owner: Some(owner) })?),
+                None,
+            )),
+            ExactCacheFlightStep::Wait(delay) => Ok((None, None, Some(delay.as_secs_f64()))),
+            _ => Err(PyOSError::new_err("unknown exact-cache single-flight step")),
+        }
+    }
+}
+
+const fn prune_reason(reason: ExactCachePruneReason) -> &'static str {
+    match reason {
+        ExactCachePruneReason::Age => "age",
+        ExactCachePruneReason::TotalSize => "total_size",
+        ExactCachePruneReason::Abandoned => "abandoned",
+        _ => "unknown",
+    }
+}
+
+const fn prune_action(action: ExactCachePruneAction) -> &'static str {
+    match action {
+        ExactCachePruneAction::Retired => "retired",
+        ExactCachePruneAction::Removed => "removed",
+        ExactCachePruneAction::SkippedLocked => "skipped_locked",
+        ExactCachePruneAction::SkippedInFlight => "skipped_in_flight",
+        ExactCachePruneAction::SkippedChanged => "skipped_changed",
+        ExactCachePruneAction::Failed => "failed",
+        _ => "unknown",
+    }
+}
+
+type PruneItem = (
+    String,
+    String,
+    u64,
+    Option<SystemTime>,
+    &'static str,
+    &'static str,
+    Option<String>,
+);
+
+/// Entries seen and the bytes before, after, retired, removed, over the limit and
+/// uncommitted; the items; the untouched paths.
+type PruneReport = ([u64; 7], Vec<PruneItem>, Vec<(String, String)>);
+
+fn age(name: &str, seconds: f64) -> PyResult<Duration> {
+    Duration::try_from_secs_f64(seconds)
+        .map_err(|_| value_error(format!("{name} must be finite and non-negative")))
+}
+
+#[pyfunction]
+fn data_exact_cache_prune(
+    py: Python<'_>,
+    cache_root: PathBuf,
+    max_age_s: Option<f64>,
+    max_total_bytes: Option<u64>,
+    path_grace_s: f64,
+    dry_run: bool,
+) -> PyResult<PruneReport> {
+    let mut options = ExactCachePruneOptions::default();
+    options.max_age = max_age_s
+        .map(|seconds| age("max_age_s", seconds))
+        .transpose()?;
+    options.max_total_bytes = max_total_bytes;
+    options.path_grace = age("path_grace_s", path_grace_s)?;
+    options.dry_run = dry_run;
+    let report =
+        crate::gil::release(py, || prune_exact_cache(&cache_root, &options)).map_err(|error| {
+            match error {
+                ExactCachePruneError::NoLimit => value_error(error),
+                error => PyOSError::new_err(error.to_string()),
+            }
+        })?;
+    Ok((
+        [
+            report.entries_seen,
+            report.bytes_before,
+            report.bytes_after,
+            report.bytes_retired,
+            report.bytes_removed,
+            report.bytes_over_limit,
+            report.bytes_uncommitted,
+        ],
+        report
+            .items
+            .into_iter()
+            .map(|item| {
+                (
+                    item.relative_path,
+                    item.source,
+                    item.bytes,
+                    item.committed_at,
+                    prune_reason(item.reason),
+                    prune_action(item.action),
+                    item.detail,
+                )
+            })
+            .collect(),
+        report
+            .untouched
+            .into_iter()
+            .map(|path| (path.relative_path, path.detail))
+            .collect(),
+    ))
 }
 
 #[pyfunction]
@@ -333,12 +497,32 @@ impl PyExactCacheOwner {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyExactProductCache>()?;
     m.add_class::<PyExactCacheOwner>()?;
+    m.add_class::<PyExactCacheFlight>()?;
+    m.add_function(wrap_pyfunction!(data_exact_cache_prune, m)?)?;
     m.add_function(wrap_pyfunction!(data_exact_cache_read, m)?)?;
     m.add_function(wrap_pyfunction!(data_exact_cache_open_single_flight, m)?)?;
     m.add_function(wrap_pyfunction!(data_validate_product_identity, m)?)?;
     m.add(
         "_EXACT_CACHE_CONTROL_DIRECTORY",
         EXACT_CACHE_CONTROL_DIRECTORY,
+    )?;
+    m.add(
+        "_EXACT_CACHE_LOCK_TIMEOUT_S",
+        DEFAULT_EXACT_CACHE_LOCK_TIMEOUT.as_secs_f64(),
+    )?;
+    m.add(
+        "_EXACT_CACHE_PATH_GRACE_S",
+        ExactCachePruneOptions::default().path_grace.as_secs_f64(),
+    )?;
+    let timing = ExactCacheSingleFlightOptions::default();
+    m.add(
+        "_EXACT_CACHE_SINGLE_FLIGHT_TIMING_S",
+        (
+            timing.poll_interval.as_secs_f64(),
+            timing.heartbeat_interval.as_secs_f64(),
+            timing.liveness_timeout.as_secs_f64(),
+            timing.wait_timeout.as_secs_f64(),
+        ),
     )?;
     Ok(())
 }

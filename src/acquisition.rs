@@ -4,10 +4,12 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use sidereon_core::acquisition::{
-    catalog_source_action, product_request_target, resolve_product_redirect,
-    summarize_catalog_sources, CenterAbsenceReason, CenterIssueOutcome, CommonIssueError,
-    CommonIssuePlan, CommonIssueRequirement, CommonIssueStep, ProductRequestRefusal,
-    ProductRequestTarget, ProductSourceAction, ProductSourceOutcome, ProductSourceSummary,
+    catalog_source_action, is_retryable_product_status, product_request_target,
+    resolve_product_redirect, summarize_catalog_sources, CenterAbsenceReason, CenterIssueOutcome,
+    CommonIssueError, CommonIssuePlan, CommonIssueRequirement, CommonIssueStep,
+    ProductRequestRefusal, ProductRequestTarget, ProductSourceAction, ProductSourceOutcome,
+    ProductSourceSummary, DEFAULT_PRODUCT_REQUEST_ATTEMPTS, DEFAULT_PRODUCT_RETRY_WAIT,
+    DEFAULT_PRODUCT_STALL_TIMEOUT, MAX_PRODUCT_REQUEST_ATTEMPTS,
 };
 use sidereon_core::data::{
     validate_exact_product_set, AnalysisCenter, ExactProductSetError, ProductDate, ProductDateTime,
@@ -253,6 +255,12 @@ fn _product_served_by_cached(
     ))
 }
 
+/// Whether a request that failed with this HTTP status is sent again.
+#[pyfunction]
+fn _is_retryable_product_status(status: u16) -> bool {
+    is_retryable_product_status(status)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCommonIssuePlan>()?;
     m.add_function(wrap_pyfunction!(_product_request_target, m)?)?;
@@ -264,6 +272,23 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_product_cache_relpath, m)?)?;
     m.add_function(wrap_pyfunction!(_product_cache_alternatives, m)?)?;
     m.add_function(wrap_pyfunction!(_product_served_by_cached, m)?)?;
+    m.add_function(wrap_pyfunction!(_is_retryable_product_status, m)?)?;
     m.add("_PRODUCT_CACHE_LAYOUT_ROOT", PRODUCT_CACHE_LAYOUT_ROOT)?;
+    m.add(
+        "_PRODUCT_REQUEST_ATTEMPTS",
+        DEFAULT_PRODUCT_REQUEST_ATTEMPTS,
+    )?;
+    m.add(
+        "_MAX_PRODUCT_REQUEST_ATTEMPTS",
+        MAX_PRODUCT_REQUEST_ATTEMPTS,
+    )?;
+    m.add(
+        "_PRODUCT_RETRY_WAIT_S",
+        DEFAULT_PRODUCT_RETRY_WAIT.as_secs_f64(),
+    )?;
+    m.add(
+        "_PRODUCT_STALL_TIMEOUT_S",
+        DEFAULT_PRODUCT_STALL_TIMEOUT.as_secs_f64(),
+    )?;
     Ok(())
 }

@@ -498,6 +498,7 @@ fn dense_output_error(error: DenseOutputError) -> PyErr {
 #[pyclass(module = "sidereon._sidereon", name = "PropagationResult", frozen)]
 pub struct PyPropagationResult {
     final_state: CartesianState,
+    points: Vec<CartesianState>,
     dense: Option<PyDenseOutput>,
 }
 
@@ -509,7 +510,19 @@ impl PyPropagationResult {
         PyCartesianState::from_inner(self.final_state)
     }
 
-    /// Continuous DP54 output if enabled in the integrator options.
+    /// The initial and the final state, and with `dense_output` also the end of
+    /// every accepted step between them.
+    #[getter]
+    fn points(&self) -> Vec<PyCartesianState> {
+        self.points
+            .iter()
+            .copied()
+            .map(PyCartesianState::from_inner)
+            .collect()
+    }
+
+    /// Continuous output with `dense_output` and `DORMAND_PRINCE_54`, otherwise
+    /// `None`. `StatePropagator.ephemeris` samples the other methods.
     #[getter]
     fn dense(&self) -> Option<PyDenseOutput> {
         self.dense.clone()
@@ -567,6 +580,17 @@ impl PyStatePropagator {
         })
         .map(|result| PyPropagationResult {
             final_state: result.final_state,
+            points: result
+                .points
+                .iter()
+                .map(|point| {
+                    CartesianState::new(
+                        point.epoch_tdb_seconds,
+                        point.position_km,
+                        point.velocity_km_s,
+                    )
+                })
+                .collect(),
             dense: result.dense.map(|output| PyDenseOutput(Arc::new(output))),
         })
         .map_err(propagation_error)

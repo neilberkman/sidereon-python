@@ -61,6 +61,7 @@ import httpx
 import platformdirs
 
 import sidereon
+from sidereon import _sidereon  # type: ignore[attr-defined]
 from sidereon._compression import GzipIntegrityError as _GzipIntegrityError
 from sidereon._compression import GzipSizeLimitError as _GzipSizeLimitError
 from sidereon._compression import gunzip_members as _gunzip_members
@@ -772,9 +773,20 @@ _ALLOWED_HOSTS = frozenset(_core_data_allowed_hosts())
 
 _DEFAULT_MAX_DECOMPRESSED_BYTES = 500 * 1024 * 1024
 _DEFAULT_MAX_COMPRESSED_BYTES = 64 * 1024 * 1024
-_DEFAULT_TIMEOUT_S = 30.0
-_DEFAULT_RETRIES = 3
-_DEFAULT_BACKOFF_S = 0.5
+_DEFAULT_TIMEOUT_S: float = _sidereon._PRODUCT_STALL_TIMEOUT_S
+_DEFAULT_RETRIES: int = _sidereon._PRODUCT_REQUEST_ATTEMPTS
+_DEFAULT_BACKOFF_S: float = _sidereon._PRODUCT_RETRY_WAIT_S
+
+
+def _retryable_status(status: int) -> bool:
+    return 0 <= status <= 65535 and _sidereon._is_retryable_product_status(status)
+
+
+def _check_retries(retries: int) -> None:
+    if retries > _sidereon._MAX_PRODUCT_REQUEST_ATTEMPTS:
+        raise ValueError(
+            f"retries must be at most {_sidereon._MAX_PRODUCT_REQUEST_ATTEMPTS}"
+        )
 
 
 @dataclass(frozen=True)
@@ -1971,6 +1983,7 @@ def _check_host(url: str, protocol: str) -> None:
 def _download(url: str, protocol: str, opts: dict) -> bytes:
     _check_host(url, protocol)
     retries = opts.get("retries", _DEFAULT_RETRIES)
+    _check_retries(retries)
     backoff = opts.get("backoff_s", _DEFAULT_BACKOFF_S)
     timeout = opts.get("timeout_s", _DEFAULT_TIMEOUT_S)
     max_bytes = opts.get("max_compressed_bytes", _DEFAULT_MAX_COMPRESSED_BYTES)
@@ -1983,8 +1996,7 @@ def _download(url: str, protocol: str, opts: dict) -> bytes:
         except (FileNotFoundOnArchive, DownloadSizeExceeded, RedirectNotAllowed):
             raise
         except HttpStatusError as exc:
-            transient = exc.status in (408, 429) or exc.status >= 500
-            if transient and attempt < retries:
+            if _retryable_status(exc.status) and attempt < retries:
                 _sleep(backoff * (2 ** (attempt - 1)))
                 continue
             raise
@@ -2350,6 +2362,7 @@ def _download_gp(
     """Read and classify each GP response before deciding whether to retry."""
     _check_host(url, celestrak_gp_source_entry().protocol)
     retries = opts["retries"]
+    _check_retries(retries)
     for attempt in range(1, max(1, retries) + 1):
         try:
             with httpx.stream(
@@ -2384,9 +2397,7 @@ def _download_gp(
                 raise HttpStatusError(status, url)
             return body, parsed
         except HttpStatusError as error:
-            if (
-                error.status in (408, 429) or error.status >= 500
-            ) and attempt < retries:
+            if _retryable_status(error.status) and attempt < retries:
                 _sleep(opts["backoff_s"] * (2 ** (attempt - 1)))
                 continue
             raise
@@ -3578,6 +3589,15 @@ def _merge_continuity_to_dict(
         "pairs_checked": continuity.pairs_checked,
         "residuals_checked": continuity.residuals_checked,
         "residuals_skipped": continuity.residuals_skipped,
+        "untested": [
+            {
+                "satellite": sample.satellite,
+                "epoch_j2000_s": sample.epoch_j2000_s,
+                "reason": sample.reason,
+                "tolerance_m": sample.tolerance_m,
+            }
+            for sample in continuity.untested
+        ],
         "violations": violations,
         "splices": [item for item in violations if item["crosses_contributors"]],
     }
@@ -4194,7 +4214,11 @@ def _continuity_options_from_policy(
         return None
     # `max_speed_m_s` is written only for an explicit speed bound, so a policy
     # with a class bound or no speed gate keeps the three original fields.
+    # `orbit_residual_tolerance` is written only when the residual was judged by
+    # it; a record without it had a flat tolerance or no residual check.
     expected = {"orbit_class", "residual_tolerance_m", "gap_threshold_factor"}
+    if isinstance(value, Mapping) and "orbit_residual_tolerance" in value:
+        expected = expected | {"orbit_residual_tolerance"}
     if isinstance(value, Mapping) and "max_speed_m_s" in value:
         expected = expected | {"max_speed_m_s"}
     fields = _exact_fields(
@@ -4218,6 +4242,11 @@ def _continuity_options_from_policy(
         _exact_float(factor, "merged-SP3 continuity gap threshold factor") > 1.0
     ):
         raise ValueError("invalid merged-SP3 continuity gap threshold factor")
+    orbit_tolerance = None
+    if "orbit_residual_tolerance" in fields:
+        orbit_tolerance = _orbit_residual_tolerance_from_policy(
+            fields["orbit_residual_tolerance"]
+        )
     if "max_speed_m_s" in fields:
         if orbit_class is not None:
             raise ValueError(
@@ -4225,6 +4254,7 @@ def _continuity_options_from_policy(
             )
         return sidereon.Sp3ContinuityOptions(
             residual_tolerance_m=tolerance,
+            orbit_residual_tolerance=orbit_tolerance,
             gap_threshold_factor=factor,
             max_speed_m_s=_exact_float(
                 fields["max_speed_m_s"],
@@ -4235,7 +4265,51 @@ def _continuity_options_from_policy(
     return sidereon.Sp3ContinuityOptions(
         orbit_class=orbit_class,
         residual_tolerance_m=tolerance,
+        orbit_residual_tolerance=orbit_tolerance,
         gap_threshold_factor=factor,
+    )
+
+
+def _orbit_residual_tolerance_from_policy(
+    value: object,
+) -> "sidereon.Sp3OrbitResidualTolerance":
+    description = "orbit residual tolerance of an SP3 merge"
+    fields = _exact_fields(
+        value,
+        {
+            "base_m",
+            "bound_factor",
+            "maximum_m",
+            "systems",
+            "satellites",
+            "built_in_limits",
+        },
+        description,
+    )
+    if type(fields["built_in_limits"]) is not bool:
+        raise ValueError(f"invalid {description}")
+
+    def limits(entries: object) -> dict:
+        if not isinstance(entries, Mapping):
+            raise ValueError(f"invalid {description}")
+        out = {}
+        for name, entry in entries.items():
+            stated = _exact_fields(
+                entry, {"min_semi_major_axis_m", "max_eccentricity"}, description
+            )
+            out[_exact_str(name, description)] = sidereon.Sp3OrbitLimits(
+                _exact_float(stated["min_semi_major_axis_m"], description),
+                _exact_float(stated["max_eccentricity"], description),
+            )
+        return out
+
+    return sidereon.Sp3OrbitResidualTolerance(
+        base_m=_exact_float(fields["base_m"], description),
+        bound_factor=_exact_float(fields["bound_factor"], description),
+        maximum_m=_exact_float(fields["maximum_m"], description),
+        systems=limits(fields["systems"]),
+        satellites=limits(fields["satellites"]),
+        built_in_limits=fields["built_in_limits"],
     )
 
 
@@ -5913,6 +5987,31 @@ def _continuity_defect_cells(defect: Mapping[str, object]) -> list[tuple]:
     return sorted(cells, key=lambda cell: cell[0])
 
 
+def _validate_untested_samples(value: object, skipped: int) -> None:
+    description = "SP3 continuity untested sample"
+    if type(value) is not list or len(value) != skipped:
+        raise ValueError("SP3 continuity untested samples disagree with their count")
+    for item in value:
+        fields = _exact_fields(
+            item, {"satellite", "epoch_j2000_s", "reason", "tolerance_m"}, description
+        )
+        _satellite_key(fields["satellite"])
+        _exact_float(fields["epoch_j2000_s"], f"{description} epoch")
+        if fields["reason"] not in {
+            "no_prediction",
+            "outside_nodes",
+            "tolerance_above_maximum",
+            "no_orbit_limits",
+        }:
+            raise ValueError(f"{description} reason is unknown")
+        if (fields["tolerance_m"] is None) is (
+            fields["reason"] == "tolerance_above_maximum"
+        ):
+            raise ValueError(f"{description} tolerance disagrees with its reason")
+        if fields["tolerance_m"] is not None:
+            _exact_float(fields["tolerance_m"], f"{description} tolerance")
+
+
 def _validate_merge_continuity(
     value: object,
     requested: Optional[Mapping[str, object]],
@@ -5926,19 +6025,22 @@ def _validate_merge_continuity(
         return
     if value is None or requested is None:
         raise ValueError("SP3 continuity record disagrees with the merge policy")
-    fields = _exact_fields(
-        value,
-        {
-            "defects",
-            "attested",
-            "pairs_checked",
-            "residuals_checked",
-            "residuals_skipped",
-            "violations",
-            "splices",
-        },
-        "SP3 continuity record",
-    )
+    expected = {
+        "defects",
+        "attested",
+        "pairs_checked",
+        "residuals_checked",
+        "residuals_skipped",
+        "violations",
+        "splices",
+    }
+    # `untested` names the samples counted in `residuals_skipped`. A record
+    # without it was written while a sample that was not judged did not keep a
+    # product from being attested.
+    names_untested = isinstance(value, Mapping) and "untested" in value
+    if names_untested:
+        expected = expected | {"untested"}
+    fields = _exact_fields(value, expected, "SP3 continuity record")
     defects_value = fields["defects"]
     if type(defects_value) is not list:
         raise ValueError("SP3 continuity defects must be a list")
@@ -5946,8 +6048,6 @@ def _validate_merge_continuity(
         _validate_continuity_defect(item, f"SP3 continuity defect {index}")
         for index, item in enumerate(defects_value)
     ]
-    if fields["attested"] is not (not defects):
-        raise ValueError("SP3 continuity attestation disagrees with its defects")
     pairs = _exact_int(fields["pairs_checked"], "SP3 continuity pairs checked")
     checked = _exact_int(
         fields["residuals_checked"], "SP3 continuity residuals checked"
@@ -5955,6 +6055,10 @@ def _validate_merge_continuity(
     skipped = _exact_int(
         fields["residuals_skipped"], "SP3 continuity residuals skipped"
     )
+    if names_untested:
+        _validate_untested_samples(fields["untested"], skipped)
+    if fields["attested"] is not (not defects and not (names_untested and skipped)):
+        raise ValueError("SP3 continuity attestation disagrees with its defects")
     violations_value = fields["violations"]
     if type(violations_value) is not list:
         raise ValueError("SP3 continuity violations must be a list")
@@ -6037,7 +6141,9 @@ def _validate_merge_continuity(
     # speed bound no pair is gated and no speed finding exists, and every speed
     # finding states the one requested bound; with no residual tolerance no
     # residual is checked or skipped and no residual finding exists, and every
-    # residual finding states it.
+    # residual finding states a flat one. A tolerance that follows the orbit is
+    # its base or more, and not judging a sample for its tolerance or for want of
+    # orbit limits happens only with it.
     speed = [defect for defect in defects if defect["kind"] == "speed_bound"]
     residual = [defect for defect in defects if defect["kind"] == "hold_out_residual"]
     # Each finding is on a pair or a sample its check examined.
@@ -6059,6 +6165,18 @@ def _validate_merge_continuity(
                 "SP3 continuity speed bound disagrees with the orbit class"
             )
     tolerance = requested["residual_tolerance_m"]
+    orbit_tolerance = requested.get("orbit_residual_tolerance")
+    if orbit_tolerance is not None:
+        if any(
+            defect["tolerance_m"] < orbit_tolerance["base_m"] for defect in residual
+        ):
+            raise ValueError("SP3 continuity tolerance disagrees with the request")
+        return
+    if names_untested and any(
+        sample["reason"] in {"tolerance_above_maximum", "no_orbit_limits"}
+        for sample in fields["untested"]
+    ):
+        raise ValueError("SP3 continuity tolerance disagrees with the request")
     if tolerance is None:
         if residual or checked != 0 or skipped != 0:
             raise ValueError("SP3 continuity residual check ran without a request")
@@ -6462,7 +6580,8 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
 
 def _continuity_policy_to_dict(continuity: "sidereon.Sp3ContinuityOptions") -> dict:
     """The persisted continuity request. `max_speed_m_s` is written only for an
-    explicit speed bound, so the record of a class bound keeps its fields."""
+    explicit speed bound, and `orbit_residual_tolerance` only when the residual is
+    judged by it, so the record of the other requests keeps its fields."""
     policy = {
         "orbit_class": continuity.orbit_class,
         "residual_tolerance_m": continuity.residual_tolerance_m,
@@ -6470,6 +6589,26 @@ def _continuity_policy_to_dict(continuity: "sidereon.Sp3ContinuityOptions") -> d
     }
     if continuity.max_speed_m_s is not None:
         policy["max_speed_m_s"] = continuity.max_speed_m_s
+    tolerance = continuity.orbit_residual_tolerance
+    if tolerance is not None:
+
+        def limits(entries: Mapping[str, "sidereon.Sp3OrbitLimits"]) -> dict:
+            return {
+                name: {
+                    "min_semi_major_axis_m": entry.min_semi_major_axis_m,
+                    "max_eccentricity": entry.max_eccentricity,
+                }
+                for name, entry in sorted(entries.items())
+            }
+
+        policy["orbit_residual_tolerance"] = {
+            "base_m": tolerance.base_m,
+            "bound_factor": tolerance.bound_factor,
+            "maximum_m": tolerance.maximum_m,
+            "systems": limits(tolerance.systems),
+            "satellites": limits(tolerance.satellites),
+            "built_in_limits": tolerance.built_in_limits,
+        }
     return policy
 
 

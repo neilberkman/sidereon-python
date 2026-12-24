@@ -73,14 +73,23 @@ def test_check_continuity_interpolation_policy():
     path = _gapped_sp3_path()
     sp3 = sidereon.load_sp3(path)
 
-    # Default policy checks residuals without bridging the gap.
+    # Without a bridge over the gap, the sample at its edge is not judged: its
+    # prediction from the samples before the gap would extrapolate.
     res_def = sp3.check_continuity(orbit_class=None, residual_tolerance_m=1.0)
-    d_def = next(
-        d
+    assert not any(
+        d["satellite"] == "G01" and d["from_j2000_s"] == 646_254_900.0
         for d in res_def["defects"]
-        if d["satellite"] == "G01" and d["from_j2000_s"] == 646_254_900.0
     )
-    assert d_def["magnitude"] > 20.0
+    untested = [
+        (sample["epoch_j2000_s"], sample["reason"])
+        for sample in res_def["untested"]
+        if sample["satellite"] == "G01"
+    ]
+    assert untested == [
+        (646_254_900.0, "outside_nodes"),
+        (646_265_700.0, "outside_nodes"),
+    ]
+    assert not res_def["attested"]
 
     # Wide policy bridges the gap, altering the hold-out replay.
     res_wide = sp3.check_continuity(
@@ -91,8 +100,8 @@ def test_check_continuity_interpolation_policy():
         for d in res_wide["defects"]
         if d["satellite"] == "G01" and d["from_j2000_s"] == 646_254_900.0
     )
-    assert d_wide["magnitude"] < 15.0
-    assert d_wide["magnitude"] != d_def["magnitude"]
+    assert 1.0 < d_wide["magnitude"] < 15.0
+    assert not any(sample["satellite"] == "G01" for sample in res_wide["untested"])
 
     with pytest.raises(ValueError, match="greater than 1.0"):
         sp3.check_continuity(

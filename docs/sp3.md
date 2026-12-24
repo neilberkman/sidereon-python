@@ -36,8 +36,10 @@ records.
 ## Interpolation
 
 Sidereon 4.7.0 uses RTKLIB's eleven-epoch orbit interpolation with Earth
-rotation correction and linear clocks. Queries can extend up to 900 seconds
-past either end of the retained epochs. A gap in the product timeline can
+rotation correction and linear clocks. A query before the first or after the
+last record of a satellite raises `SolveError`. `with_extrapolate(True)` allows
+queries up to 900 seconds past either end, where the orbit error can reach
+decimetres. A gap in the product timeline can
 be crossed when all eleven records contain the satellite. Beside a satellite
 outage, a query inside a gap falls back to an earlier complete eleven-node run
 that ends within one nominal spacing when the preferred later run is too short.
@@ -64,8 +66,8 @@ that grid. For those samples, `epoch_j2000_seconds` reports the scalar input
 and `epoch` retains the exact nanosecond count.
 
 `PreciseEphemerisSamples.from_cubic_clock_samples` and
-`from_cubic_clock_samples_with_accuracy` select whole-second orbit nodes
-and cubic clock splines. Version 1 and 2 stores retain cubic clocks.
+`from_cubic_clock_samples_with_accuracy` take the epochs of the samples as
+orbit nodes, fractions of a second included, and cubic clock splines. Version 1 and 2 stores retain cubic clocks.
 
 ## Header
 
