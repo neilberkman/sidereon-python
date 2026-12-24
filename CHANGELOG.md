@@ -10,6 +10,16 @@ All notable changes to the Sidereon Python interface are documented here.
   `sp3_content_start_convention` named only ultra-rapid centers. Every center whose
   catalog entry lists issues takes part, the near-real-time center `wum_nrt` with
   its hourly issues included. Which centers are asked is unchanged.
+- `data.verify_merge_report` returned `False` for every report with the center
+  `wum_nrt`, whether it took part or was absent, and `AcquisitionFacts.from_dict`
+  refused its record, because the center's archive is an FTP server. The address of
+  such a center is now compared with the address in the catalog. A report that names
+  another scheme, host or path for it is still refused, and so is an FTP address of
+  any other center.
+- `data.verify_merge_report` accepted a report that stated another archive
+  compression than the catalog has for the product at its source. It now returns
+  `False` for it. The compression of a local file or of bytes in memory is not in
+  the catalog and is not compared.
 
 ## [4.8.0] - 2026-12-24
 

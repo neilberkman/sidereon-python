@@ -1091,19 +1091,6 @@ def _acquire_one(
     return AcquiredProduct(str(committed_path), provenance)
 
 
-def _product_from_identity(value: ProductIdentity) -> _data.Product:
-    issue = value.issue if value.solution_class == "ultra_rapid" else None
-    return _data.Product(
-        value.analysis_center,
-        value.family,
-        value.date,
-        value.sample,
-        issue=issue,
-        span=value.span,
-        filename=value.official_filename,
-    )
-
-
 def _catalog_product_identity(product: _data.Product) -> ProductIdentity:
     try:
         return identity(product)
