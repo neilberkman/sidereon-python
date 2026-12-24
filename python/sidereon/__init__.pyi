@@ -3100,7 +3100,11 @@ class ObsHeaderTimeline:
     def __repr__(self) -> str: ...
 
 class ObservationFilter:
-    """Optional per-constellation observation-code allow-list."""
+    """Optional per-constellation observation-code allow-list.
+
+    ``None`` keeps all observations. An entry without codes keeps every code of its
+    system. An empty list selects no system, and the functions that take the filter
+    return no row."""
 
     def __init__(
         self,
