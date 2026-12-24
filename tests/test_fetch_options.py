@@ -283,7 +283,7 @@ def test_eight_redirects_are_followed(tmp_path, redirects, accepted):
     hops = [START] + [f"https://cddis.nasa.gov/{n}" for n in range(1, redirects + 1)]
     answers = {
         here: _redirect(after.replace("https:", "http:"))
-        for here, after in itertools.pairwise(hops)
+        for here, after in zip(hops, hops[1:])
     }
     archive = Archive({**answers, hops[-1]: _packed(SP3)})
     if accepted:
@@ -687,7 +687,7 @@ def test_a_plain_fetch_follows_eight_redirects(
     start = SP3.archive_url()
     base = start.rsplit("/", 1)[0]
     hops = [start] + [f"{base}/{n}" for n in range(1, redirects + 1)]
-    answers = {here: _redirect(after) for here, after in itertools.pairwise(hops)}
+    answers = {here: _redirect(after) for here, after in zip(hops, hops[1:])}
     archive = Archive({**answers, hops[-1]: _packed(SP3)})
     with archive.client() as client:
         monkeypatch.setattr(data.httpx, "stream", client.stream)

@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.8.0] - 2026-12-24
 
 ### Added
 
@@ -66,6 +66,10 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.8.0, `sidereon-core` 4.8.0, and
+  `trust-region-least-squares` 0.15.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.8.0 for identical inputs.
 - Time conversions are those of the engine. Results change in these cases:
   - `tropo_mapping_factors` and `tropo_slant_delay` refuse an epoch before 1960
     with `ValueError`. They counted no leap seconds there.

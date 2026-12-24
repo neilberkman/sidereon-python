@@ -43,11 +43,11 @@ def test_trust_region_accepts_only_exact_coordinated_candidate_revision() -> Non
     revision = "0123456789abcdef0123456789abcdef01234567"
     dependencies = candidate_dependencies(revision)
     validate = GUARD["validate_trust_region_dependency"]
-    validate("0.14.0", dependencies, "3.0.1", allow_candidate=False)
-    validate("=0.14.0", dependencies, "3.0.1", allow_candidate=False)
+    validate("0.15.0", dependencies, "3.0.1", allow_candidate=False)
+    validate("=0.15.0", dependencies, "3.0.1", allow_candidate=False)
     validate(
         {
-            "version": "=0.14.0",
+            "version": "=0.15.0",
             "git": "https://github.com/neilberkman/sidereon",
             "rev": revision,
         },
@@ -70,7 +70,7 @@ def test_trust_region_rejects_candidate_mismatches_and_extra_fields(mutation) ->
     revision = "0123456789abcdef0123456789abcdef01234567"
     dependencies = candidate_dependencies(revision)
     candidate = {
-        "version": "=0.14.0",
+        "version": "=0.15.0",
         "git": "https://github.com/neilberkman/sidereon",
         "rev": revision,
     }
@@ -86,7 +86,7 @@ def test_trust_region_candidate_is_rejected_in_registry_mode() -> None:
     with pytest.raises(ValueError):
         GUARD["validate_trust_region_dependency"](
             {
-                "version": "=0.14.0",
+                "version": "=0.15.0",
                 "git": "https://github.com/neilberkman/sidereon",
                 "rev": revision,
             },
