@@ -390,9 +390,9 @@ All notable changes to the Sidereon Python interface are documented here.
 - With a positive `time_tolerance_s` the pass searches of `Tle`, `Constellation` and
   the `find_exact_passes` functions give the crest as culmination where it lies in
   the first or last sampling step of a pass. They gave the start or end of the pass,
-  or a lower maximum, up to 710 s and 2.23 degrees off, mostly for a pass open at the
-  window start with its crest soon after. A crest within a second of a window end can
-  still be given about half a second off. All other culminations keep their bits.
+  or a lower maximum, mostly for a pass open at the window start with its crest soon
+  after. A crest within a second of a window end can still be given about half a
+  second off. All other culminations keep their bits.
 - PPP float solves with `estimate_residual_ionosphere=True` give one receiver clock.
   The observations do not separate a common shift of the clocks, the states and the
   ambiguities, and the solve returned a shift that depended on the start, up to 8 km,
