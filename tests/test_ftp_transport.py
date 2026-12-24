@@ -12,6 +12,8 @@ archive.
 import datetime as dt
 import ftplib
 import gzip
+import socket
+import threading
 
 import pytest
 from sidereon import data, distribution
@@ -179,3 +181,184 @@ def test_live_whu_listing_over_real_ftp():
     objects = data.parse_archive_listing(download.archive.decode())
     newest = data.newest_published_product("wum_nrt", "sp3", objects)
     assert newest is not None
+
+
+# --- replies of a server that misbehaves ---------------------------------
+
+
+class _Server:
+    """A local FTP server whose control connections run `script(connection)`."""
+
+    def __init__(self, script):
+        self.script = script
+        self.connections = 0
+        self.stopped = threading.Event()
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            self.connections += 1
+            with connection:
+                try:
+                    self.script(self, connection)
+                except OSError:
+                    pass  # The client has closed the connection.
+
+    def stop(self):
+        self.stopped.set()
+        self.listener.close()
+
+
+@pytest.fixture
+def ftp_server(monkeypatch):
+    servers = []
+
+    def start(script):
+        server = _Server(script)
+        servers.append(server)
+        monkeypatch.setattr(ftplib.FTP, "port", server.port)
+        return server
+
+    yield start
+    for server in servers:
+        server.stop()
+
+
+def _greets(greeting):
+    return lambda _server, connection: connection.sendall(greeting)
+
+
+def _repeats(part, pause=0.0):
+    def script(server, connection):
+        while not server.stopped.wait(pause):
+            connection.sendall(part)
+
+    return script
+
+
+def _given_up(**options):
+    """The transport failure of a fetch, which has to end within 5 s."""
+    outcome = []
+
+    def fetch():
+        try:
+            _fetch(retries=1, **options)
+        except Exception as error:  # noqa: BLE001 - the test looks at it
+            outcome.append(error)
+
+    worker = threading.Thread(target=fetch, daemon=True)
+    worker.start()
+    worker.join(5.0)
+    assert not worker.is_alive()
+    (error,) = outcome
+    assert isinstance(error, distribution.TransportFailure)
+    assert error.kind == "connection"
+
+
+def _fetch(retries=3, timeout_s=5.0):
+    return distribution._download_http(
+        "ftp://127.0.0.1/product.gz",
+        distribution.DistributionSource.DIRECT,
+        distribution.EarthdataAuth(),
+        timeout_s,
+        retries,
+        0.0,
+        1 << 20,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("greeting", "kind", "connections"),
+    [
+        (b"421 Too many users.\r\n", "connection", 3),
+        (b"", "connection", 3),
+        (b"220-Welcome\r\n", "connection", 3),
+        (b"garbage\r\n", "connection", 3),
+        (b"\xff\xfe\r\n", "connection", 3),
+        (b"2" * 9000 + b"\r\n", "connection", 3),
+        (b"530 No anonymous access.\r\n", "ftp_perm", 1),
+        # No product was asked for yet: not a missing file.
+        (b"550 Go away.\r\n", "ftp_perm", 1),
+    ],
+    ids=["421", "closed", "cut off", "garbage", "bytes", "long", "530", "550"],
+)
+def test_a_failed_greeting_is_a_transport_failure(
+    ftp_server, greeting, kind, connections
+):
+    server = ftp_server(_greets(greeting))
+    with pytest.raises(distribution.TransportFailure) as caught:
+        _fetch()
+    assert caught.value.kind == kind
+    assert server.connections == connections
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        _repeats(b"220-Welcome\r\n" * 100),
+        _repeats(b"220-Welcome\r\n", pause=0.05),
+        _repeats(b"2", pause=0.05),
+    ],
+    ids=["endless", "slow lines", "slow line"],
+)
+def test_a_greeting_without_an_end_is_given_up(ftp_server, script):
+    server = ftp_server(script)
+    _given_up(timeout_s=0.5)
+    assert server.connections == 1
+
+
+def test_a_reply_after_the_greeting_has_the_same_limits(ftp_server):
+    def script(server, connection):
+        connection.sendall(b"220-Welcome\r\n 220 inner line\r\n220 Ready.\r\n")
+        assert connection.recv(100) == b"USER anonymous\r\n"
+        _repeats(b"331-More\r\n" * 100)(server, connection)
+
+    ftp_server(script)
+    _given_up()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_whole_session_over_sockets(ftp_server, missing):
+    content = bytes(range(256)) * 64
+
+    def script(_server, connection):
+        replies = connection.makefile("rb")
+
+        def turn(reply, command):
+            connection.sendall(reply)
+            assert replies.readline() == command
+
+        turn(b"220-Welcome\r\n220 Ready.\r\n", b"USER anonymous\r\n")
+        turn(b"331 Password?\r\n", b"PASS anonymous@\r\n")
+        turn(b"230 In.\r\n", b"TYPE I\r\n")
+        turn(b"200 OK\r\n", b"TYPE I\r\n")
+        turn(b"200 OK\r\n", b"PASV\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            address = f"127,0,0,1,{port // 256},{port % 256}"
+            turn(f"227 ({address})\r\n".encode(), b"RETR /product.gz\r\n")
+            if missing:
+                connection.sendall(b"550 No such file.\r\n")
+            else:
+                with data_listener.accept()[0] as transfer:
+                    connection.sendall(b"150 Here it comes.\r\n")
+                    transfer.sendall(content)
+                connection.sendall(b"226 Done.\r\n")
+            assert replies.readline() == b"QUIT\r\n"
+            connection.sendall(b"221 Bye.\r\n")
+
+    server = ftp_server(script)
+    if missing:
+        with pytest.raises(distribution.ProductNotPublished):
+            _fetch()
+    else:
+        assert _fetch().archive == content
+    assert server.connections == 1

@@ -20,7 +20,7 @@ from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import Any, Callable, Mapping, Optional, Sequence, Tuple, Union, cast
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -1140,10 +1140,72 @@ def _validate_requested_identity(value: ProductIdentity) -> None:
         raise ProductValidationFailure("invalid requested product identity") from None
 
 
+# The bytes one reply of an FTP server may have, all its lines together.
+_FTP_REPLY_LIMIT = 64 * 1024
+
+
+class _FtpClient(ftplib.FTP):
+    """`ftplib.FTP` with a limit on the size and the time of every reply.
+
+    `ftplib` limits one line and one read, so a server that goes on sending
+    keeps it waiting without end, from the greeting on. Here a whole reply has
+    to be there within the timeout and within `_FTP_REPLY_LIMIT`.
+    """
+
+    def __init__(self, host: str, timeout: Optional[float]) -> None:
+        self._received = b""
+        self._reply_left = _FTP_REPLY_LIMIT
+        self._reply_deadline: Optional[float] = None
+        super().__init__(host, timeout=timeout)
+
+    def connect(self, *args: Any, **kwargs: Any) -> str:
+        try:
+            return super().connect(*args, **kwargs)
+        except BaseException:
+            self.close()
+            raise
+
+    def getresp(self) -> str:
+        self._reply_left = _FTP_REPLY_LIMIT
+        self._reply_deadline = (
+            None if self.timeout is None else time.monotonic() + self.timeout
+        )
+        try:
+            return super().getresp()
+        finally:
+            if self.sock is not None:
+                self.sock.settimeout(self.timeout)
+
+    def getline(self) -> str:
+        while b"\n" not in self._received:
+            if len(self._received) > min(self.maxline, self._reply_left):
+                raise ftplib.Error("reply is too long")
+            if self._reply_deadline is not None:
+                left = self._reply_deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("reply did not end in time")
+                self.sock.settimeout(left)
+            part = self.sock.recv(4096)
+            if not part:
+                if not self._received:
+                    raise EOFError
+                self._received += b"\n"
+                break
+            self._received += part
+        line, _, self._received = self._received.partition(b"\n")
+        self._reply_left -= len(line) + 1
+        if len(line) > self.maxline or self._reply_left < 0:
+            raise ftplib.Error("reply is too long")
+        return line.rstrip(b"\r").decode(self.encoding, "replace")
+
+
 # Anonymous-FTP connection factory. Module-level so tests substitute a fake
 # duck-typed client (login/voidcmd/retrbinary/retrlines/quit) without a
 # network; the transport semantics below stay under test either way.
-_ftp_connect = ftplib.FTP
+_ftp_connect = _FtpClient
+
+# What a broken connection or a malformed reply raises.
+_FTP_CONNECTION_ERRORS = (OSError, EOFError, OverflowError, *ftplib.all_errors)
 
 
 def _download_ftp_once(
@@ -1152,8 +1214,9 @@ def _download_ftp_once(
     """Bounded anonymous-FTP fetch for cataloged `ftp://` archives.
 
     Mirrors the Elixir interface's transport semantics: connect timeout, a
-    streamed byte cap, an FTP 550 mapped to archive absence exactly like an
-    HTTP 404, and a URL ending in `/` fetching the directory `LIST` text
+    limit on every reply, a streamed byte cap, an FTP 550 mapped to archive
+    absence exactly like an HTTP 404, and a URL ending in `/` fetching the
+    directory `LIST` text
     (interpreted by the core's closed-dialect listing parser).
     """
     parts = urlsplit(original_url)
@@ -1162,7 +1225,10 @@ def _download_ftp_once(
     sanitized = _sanitize_url(original_url)
     try:
         client = _ftp_connect(host, timeout=timeout_s)
-    except OSError as error:
+    except ftplib.error_perm as error:
+        # Also a 550: the server has not been asked for a product yet.
+        raise TransportFailure("ftp_perm", sanitized) from error
+    except _FTP_CONNECTION_ERRORS as error:
         raise TransportFailure("connection", sanitized) from error
     try:
         client.login()
@@ -1205,7 +1271,7 @@ def _download_ftp_once(
                 404, sanitized, "exact product is not published"
             ) from error
         raise TransportFailure("ftp_perm", sanitized) from error
-    except (OSError, EOFError, *ftplib.all_errors) as error:
+    except _FTP_CONNECTION_ERRORS as error:
         raise TransportFailure("connection", sanitized) from error
     finally:
         try:

@@ -20,6 +20,12 @@ All notable changes to the Sidereon Python interface are documented here.
   compression than the catalog has for the product at its source. It now returns
   `False` for it. The compression of a local file or of bytes in memory is not in
   the catalog and is not compared.
+- A download from an FTP archive, as for `wum_nrt`, raised an error of `ftplib` or an
+  `EOFError` when the server refused the connection in its greeting, closed it or sent
+  a malformed greeting. It now raises `TransportFailure` as for the later replies, and
+  is repeated like them unless the server refuses for good (5xx).
+- An FTP server that never ended a reply could hold a download without end. A whole
+  reply now has to arrive within the timeout and has at most 64 KiB.
 
 ## [4.8.0] - 2026-12-24
 

@@ -1415,6 +1415,11 @@ def parse_archive_listing(body: str) -> list[PublishedObject]:
     listing surfaces (Apache/XHTML autoindex, AIUB whole-tree CSV, FTP
     ``LIST``) raises instead of returning a best-effort empty result, which
     would be indistinguishable from "nothing published".
+
+    An FTP server may answer ``LIST`` of a directory that does not exist yet, as
+    that of a new GPS week, with an empty listing. That body is refused here too:
+    read it as nothing published in that directory and go on to the next address of
+    :func:`publication_listing_urls`.
     """
     try:
         rows = _core_data_parse_archive_listing(body)
