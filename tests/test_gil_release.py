@@ -742,9 +742,14 @@ def solves(n):
     s.solve_spp_batch(product, [config] * n, parallel=False)
 
 solves(1)
-start = time.monotonic()
-solves(50)
-many = max(1, int(150 / (time.monotonic() - start)))
+# One solve takes milliseconds in a release build, more than a second in a debug build.
+many, took = 0, 0.0
+while took < 0.2:
+    many = 4 * many or 1
+    start = time.monotonic()
+    solves(many)
+    took = time.monotonic() - start
+many = max(1, round(3 * many / took))
 
 def start_long():
     thread = threading.Thread(target=solves, args=(many,), daemon=True)
