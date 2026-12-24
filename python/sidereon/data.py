@@ -6591,6 +6591,13 @@ def fetch_merged_sp3(
         raise ValueError(
             "precedence_scope applies only with combine=Sp3MergeCombine.PRECEDENCE"
         )
+    if merge_options is not None and (
+        systems is not None or epoch_interval_s is not None
+    ):
+        raise UnsupportedProduct(
+            "merge_options cannot be combined with systems or epoch_interval_s"
+        )
+    options = merge_options or _merge_options(systems, epoch_interval_s)
     if on_center_error not in ("stop", "record"):
         raise UnsupportedProduct(
             f"on_center_error must be 'stop' or 'record', got {on_center_error!r}"
@@ -6646,13 +6653,6 @@ def fetch_merged_sp3(
         raise NoProducts(absent)
 
     sources = [c[2] for c in contributors]
-    if merge_options is not None and (
-        systems is not None or epoch_interval_s is not None
-    ):
-        raise UnsupportedProduct(
-            "merge_options cannot be combined with systems or epoch_interval_s"
-        )
-    options = merge_options or _merge_options(systems, epoch_interval_s)
     try:
         merged, merge_report = sidereon.merge_sp3(sources, options)
     except sidereon.SidereonError as exc:

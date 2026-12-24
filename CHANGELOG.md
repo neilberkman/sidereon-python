@@ -87,6 +87,11 @@ All notable changes to the Sidereon Python interface are documented here.
   configs of the epochs state when `StaticSolveOptions` does not. It left them
   out. It raises `ValueError` when configs state different ones or another one
   than the options, also when a stated value is the default.
+- `observation_values` and `carrier_phase_rows` return no row for
+  `ObservationFilter([])`. They returned the rows of all systems. `None` and
+  `ObservationFilter.all()` keep all.
+- `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file` check `systems`,
+  `epoch_interval_s` and `merge_options` before they fetch.
 - `data.fetch_ionex`, `data.fetch_merged_sp3` and `data.fetch_merged_sp3_file`
   raise `ValueError` for `earthdata_auth` without `distributors`, as
   `data.fetch` does. They asked the direct archive without the login.

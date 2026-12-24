@@ -68,15 +68,16 @@ def _bits(values):
     return np.asarray(values, dtype=np.float64).view(np.uint64)
 
 
-def _options(profile, data, *, min_lock=None):
+def _options(profile, data, *, min_lock=None, systems=None):
     pasa = profile.startswith("pasa")
     multi = profile.startswith("wtzz_grec")
     dual = profile == "pasa_l1l2"
-    systems = [s.GnssSystem.GPS]
-    if multi:
-        systems.extend(
-            [s.GnssSystem.GLONASS, s.GnssSystem.GALILEO, s.GnssSystem.BEIDOU]
-        )
+    if systems is None:
+        systems = [s.GnssSystem.GPS]
+        if multi:
+            systems.extend(
+                [s.GnssSystem.GLONASS, s.GnssSystem.GALILEO, s.GnssSystem.BEIDOU]
+            )
     return s.RelposOptions(
         mode=(
             s.RelposMode.KINEMATIC
