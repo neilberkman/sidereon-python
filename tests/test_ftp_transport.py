@@ -362,3 +362,62 @@ def test_a_whole_session_over_sockets(ftp_server, missing):
     else:
         assert _fetch().archive == content
     assert server.connections == 1
+
+
+def _answers(connection, turns):
+    """Play the server: read each command and send its reply."""
+    replies = connection.makefile("rb")
+    for command, reply in turns:
+        assert replies.readline() == command
+        connection.sendall(reply)
+
+
+def test_a_malformed_epsv_reply_is_a_transport_failure(ftp_server, monkeypatch):
+    # As over IPv6, where the client sends EPSV.
+    monkeypatch.setattr(
+        ftplib.FTP,
+        "makepasv",
+        lambda client: ftplib.parse229(
+            client.sendcmd("EPSV"), client.sock.getpeername()
+        ),
+    )
+
+    def script(_server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        turns = (
+            (b"USER anonymous\r\n", b"230 In.\r\n"),
+            (b"TYPE I\r\n", b"200 OK\r\n"),
+            (b"TYPE I\r\n", b"200 OK\r\n"),
+            (b"EPSV\r\n", b"229 Extended (|||abc|)\r\n"),
+            (b"QUIT\r\n", b"221 Bye.\r\n"),
+        )
+        _answers(connection, turns)
+
+    server = ftp_server(script)
+    with pytest.raises(distribution.TransportFailure) as caught:
+        _fetch()
+    assert caught.value.kind == "connection"
+    assert server.connections == 3
+
+
+def test_a_listing_that_is_not_utf_8_is_a_transport_failure(ftp_server):
+    def script(_server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            address = f"127,0,0,1,{port // 256},{port % 256}"
+            turns = (
+                (b"USER anonymous\r\n", b"230 In.\r\n"),
+                (b"TYPE A\r\n", b"200 OK\r\n"),
+                (b"PASV\r\n", f"227 ({address})\r\n".encode()),
+                (b"LIST /products/\r\n", b"150 Here it comes.\r\n"),
+            )
+            _answers(connection, turns)
+            with data_listener.accept()[0] as transfer:
+                transfer.sendall(b"-r--r--r-- 1 0 0 5 Aug 04 06:30 \xff\xfe.SP3\r\n")
+            connection.sendall(b"226 Done.\r\n")
+
+    ftp_server(script)
+    with pytest.raises(distribution.TransportFailure) as caught:
+        distribution._download_ftp_once("ftp://127.0.0.1/products/", 5.0, 1 << 20)
+    assert caught.value.kind == "connection"
