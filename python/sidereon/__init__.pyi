@@ -14545,8 +14545,12 @@ def solve_with_fallback(
 ) -> SourcedSolution:
     """Solve with precise products, or with broadcast ephemeris when none is usable.
 
+    The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
+    RINEX config, less than a microsecond away, is not used.
+
     `broadcast_config` is the config of the broadcast solve, for example with the
-    ionosphere coefficients of the navigation file; `config` when left out.
+    ionosphere coefficients of the navigation file; `config` when left out. Its epoch
+    is taken in seconds too, without the exact epoch of an assembled RINEX config.
 
     `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
     meet; those of `SolutionValidationOptions()` apply when it is left out.
