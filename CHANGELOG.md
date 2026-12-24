@@ -205,7 +205,8 @@ All notable changes to the Sidereon Python interface are documented here.
     `least_squares_drop_one` are included. Receiver positions move too: with
     `robust`, and in `qc_fde`, by up to 0.4 mm for a single epoch and 0.5 mm for
     `solve_static`, otherwise by up to 8e-9 m. Only `StaticSolveOptions` has an option
-    for the earlier step; the single-epoch solves and `qc_fde` have none.
+    for the earlier step; the single-epoch solves and `qc_fde` have none. Reduced
+    orbits move by up to 7 mm, and their fits have no such option either.
   - `TrustRegionSolve.default()` is `OWNED_GAUSSIAN_FIRST_TIE`, was `NALGEBRA_LU`.
     Last bits can change.
   - An orbit fit with a trust-region estimator that states no method integrates with

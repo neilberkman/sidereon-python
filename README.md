@@ -689,9 +689,12 @@ covariance, use `fit_inertial_orbit_parameters_with_formal_covariance`,
 `_and_validity` variants, returning `FormalOrbitParameterFit` (with
 `FormalOrbitParameterCovariance`, `sigma`, `correlation`, and `evaluations`).
 
-For reduced orbits, default fits and `fit_gcrs_trust_region` run SciPy's
+For reduced orbits, default fits and `fit_gcrs_trust_region` run the
 trust-region reflective algorithm with netlib numerics (Reference BLAS/LAPACK
-3.12.1) and match SciPy run with netlib. `fit_gcrs_trust_region` fits
+3.12.1) and the step of MINPACK's `lmpar`. They have no option for SciPy's step,
+which they took up to 4.7.0 and with which they matched SciPy run with netlib.
+`least_squares`, `fit_tle` and the options of other fits take it as
+`subproblem=TrustRegionSubproblem.SCIPY`. `fit_gcrs_trust_region` fits
 `ReducedOrbitElements` to inertial GCRF positions with caller-supplied
 parameter scales. The elements' `e`, `raan_rate_j2_rad_s`, `h`, `k`, and
 `arg_perigee_rad` are required keyword arguments.
