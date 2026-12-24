@@ -206,7 +206,8 @@ All notable changes to the Sidereon Python interface are documented here.
     `robust`, and in `qc_fde`, by up to 0.4 mm for a single epoch and 0.5 mm for
     `solve_static`, otherwise by up to 8e-9 m. Only `StaticSolveOptions` has an option
     for the earlier step; the single-epoch solves and `qc_fde` have none. Reduced
-    orbits move by up to 7 mm, and their fits have no such option either.
+    orbits move by up to 7 mm, and their fits have no such option either. Located
+    sources move by up to 0.07 m where the sensors do not determine them well.
   - `TrustRegionSolve.default()` is `OWNED_GAUSSIAN_FIRST_TIE`, was `NALGEBRA_LU`.
     Last bits can change.
   - An orbit fit with a trust-region estimator that states no method integrates with
@@ -376,12 +377,24 @@ All notable changes to the Sidereon Python interface are documented here.
 - The Saastamoinen troposphere of the receiver, PPP and RTK solves holds from 5000 m
   below the ellipsoid to 84,852 m above it. Below -100 m and above 10,000 m the delay
   was zero, which put a receiver at the Dead Sea about 7 m off in height.
+- The default pass search (`time_tolerance_s=0`) of `Tle`, `Constellation` and the
+  `find_exact_passes` functions finds dips below the mask that it did not sample. It
+  gave two passes as one, or left out a pass that ended before a second one still
+  open at the window end. From latitude 0 and longitude 0 with a mask of 10 degrees,
+  the six hours from 2026-12-23 00:00 UTC lacked the passes of COSMOS 2476 and
+  COSMOS 2485. For satellites of at most six revolutions per day at apogee it also
+  finds dips and short passes between two samples. This concerns medium,
+  geosynchronous and eccentric orbits; all other passes keep their bits. Dips and
+  passes of at most 0.5 s can still be missed, and with a positive `time_tolerance_s`
+  those between two samples, which a smaller `step_seconds` finds.
 - PPP float solves with `estimate_residual_ionosphere=True` give one receiver clock.
   The observations do not separate a common shift of the clocks, the states and the
   ambiguities, and the solve returned a shift that depended on the start, up to 8 km,
   or failed. The states of the arcs connected by common epochs now sum to zero, and
-  the clocks hold their mean. The position is the same to 0.1 mm; the scaled
-  covariances count one more degree of freedom. An arc whose satellites move too
+  the clocks hold their mean. The position is the same to 0.1 mm where the arc
+  determines it. In 7 of 1,783 short arcs, all with a formal error of 300 m or more,
+  it moved further: six by up to 38 mm, one that two positions fit equally well by
+  465 m. The scaled covariances count one more degree of freedom. An arc whose satellites move too
   little to determine the position raises `SolveError`; rounding decided that before.
 - PPP fixed solves refuse `estimate_residual_ionosphere=True`, and a float solution
   that estimated these states, with a `SolveError` that names it. The shift moved the

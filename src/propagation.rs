@@ -2709,7 +2709,8 @@ impl PyTle {
     /// `epochs_unix_us` must be a strictly increasing 1-D numpy `int64` array of
     /// UTC unix microseconds with at least two samples. The azimuth/elevation
     /// geometry is evaluated exactly through the same core path as
-    /// [`Tle.look_angles`]. The pass search spans the first through last epochs.
+    /// [`Tle.look_angles`]. The pass search spans the first through last epochs; it
+    /// and what it can miss are those of [`Tle.find_passes`].
     /// A search of more than `1e8` sampling steps raises `SolveError`.
     #[pyo3(signature = (
         station,
@@ -2804,8 +2805,16 @@ impl PyTle {
 
     /// Find passes over `station` in a window of UTC unix microseconds.
     ///
-    /// The default search samples by orbital period, capped by `step_seconds`.
-    /// A positive `time_tolerance_s` selects crossing refinement by bisection.
+    /// The default search, with `time_tolerance_s` zero, samples by orbital period,
+    /// capped by `step_seconds`, and refines the events to 0.5 s. It also finds the
+    /// dips below the mask between two maxima, or a maximum and a window end, and for
+    /// satellites of at most six revolutions per day at apogee the dips and short
+    /// passes between two samples. Dips and passes of at most 0.5 s can be missed.
+    ///
+    /// A positive `time_tolerance_s` selects crossing refinement by bisection. That
+    /// search misses dips and passes that lie between two of its samples, which can be
+    /// 30 minutes apart at one revolution per day; a smaller `step_seconds` finds them.
+    ///
     /// Returns a list of [`SatellitePass`]. Raises `ValueError` on a
     /// non-positive step or an end at or before the start, and `SolveError` on a
     /// search of more than `1e8` sampling steps.
@@ -4381,7 +4390,7 @@ impl PyConstellation {
     /// satellite, flattened across the constellation: each [`FleetPass`] carries
     /// the fleet-order `satellite_index` it belongs to.
     ///
-    /// The search uses the same defaults as [`Tle.find_passes`].
+    /// The search, its defaults and what it can miss are those of [`Tle.find_passes`].
     /// A satellite that fails to scan contributes no
     /// passes. Raises `ValueError` on a non-positive step or an end at or before
     /// the start.
@@ -4451,6 +4460,7 @@ impl PyConstellation {
     /// Detailed per-satellite pass-search outcomes. Each dictionary carries
     /// its fleet index, that satellite's pass list (possibly empty), or the full
     /// typed `PassError`. The legacy flattened pass list remains unchanged.
+    /// The search is that of [`Constellation.passes`].
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -4534,7 +4544,8 @@ impl PyConstellation {
     }
 
     /// Full-precision passes over `station` within `[start_unix_us, end_unix_us)`
-    /// for every satellite, flattened across the constellation.
+    /// for every satellite, flattened across the constellation. The search and what it can miss are those
+    /// of [`Tle.find_passes`].
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -4717,6 +4728,7 @@ fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> 
 
 /// Find full-precision satellite passes for a pre-parsed SGP4 [`ElementSet`].
 ///
+/// The search and what it can miss are those of [`Tle.find_passes`].
 /// A search of more than `1e8` sampling steps raises `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (
@@ -4804,6 +4816,8 @@ fn find_exact_passes_with_validity(
 }
 
 /// Find full-precision satellite passes for many [`ElementSet`] entries.
+///
+/// The search and what it can miss are those of [`Tle.find_passes`].
 #[pyfunction]
 #[pyo3(signature = (
     elements,
