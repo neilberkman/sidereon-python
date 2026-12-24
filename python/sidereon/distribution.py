@@ -1204,8 +1204,14 @@ class _FtpClient(ftplib.FTP):
 # network; the transport semantics below stay under test either way.
 _ftp_connect = _FtpClient
 
-# What a broken connection or a malformed reply raises.
-_FTP_CONNECTION_ERRORS = (OSError, EOFError, OverflowError, *ftplib.all_errors)
+# What a broken connection, a malformed reply or a listing that is not UTF-8 raises.
+_FTP_CONNECTION_ERRORS = (
+    OSError,
+    EOFError,
+    OverflowError,
+    ValueError,
+    *ftplib.all_errors,
+)
 
 
 def _download_ftp_once(
