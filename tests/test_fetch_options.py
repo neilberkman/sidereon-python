@@ -895,8 +895,7 @@ def _refusal(contributor):
         distribution._validate_requested_identity(artifact.requested_identity)
         if not data._contributor_matches_catalog(contributor, artifact):
             raise ValueError("contributor fields disagree")
-        data._validate_contributor_addresses(artifact, facts)
-        data._validate_contributor_compression(artifact)
+        data._validate_contributor_location(artifact, facts)
     return str(caught.value)
 
 
@@ -997,9 +996,7 @@ def test_a_changed_near_real_time_contributor_is_refused(tmp_path, monkeypatch):
     assert _refusal(changed(no_address)) == f"original URL {NOT_CATALOG}"
     assert "no cataloged wum_nrt/sp3 layout" in _refusal(changed(other_source))
     # The address of the FTP archive is no address of another center.
-    assert _refusal(changed(ftp_address, index=1)) == (
-        "original URL is not of the center's archive"
-    )
+    assert _refusal(changed(ftp_address, index=1)) == f"original URL {NOT_CATALOG}"
 
     # A changed digest is a well-formed record of another file: the identity of
     # the inputs no longer agrees.
@@ -1056,6 +1053,74 @@ def test_the_compression_of_a_contributor_is_that_of_the_catalog(tmp_path, monke
                 )
                 item["acquisition_facts"].update(original_url=None, final_url=None)
             assert data.verify_merge_report(_signed(record))
+
+
+def test_the_original_address_of_a_contributor_is_that_of_the_catalog(tmp_path):
+    ultra = data.ops_ultra_sp3("igs_ult", DAY, issue="1200")
+    finals = [data.mgex_sp3("cod", DAY), data.mgex_sp3("gfz", DAY)]
+    moved = finals[0].archive_url().replace("www.aiub", "download.aiub")
+    archive = _issues(igs_ult=[(DAY, "1200"), (DAY, "0600")])
+    archive.answers[finals[0].archive_url()] = _redirect(moved)
+    archive.answers[moved] = _packed(finals[0])
+    archive.answers[finals[1].archive_url()] = _packed(finals[1])
+    _, report = _merge(archive, tmp_path, NOON, ["igs_ult", "cod", "gfz"])
+    # The address after a redirect is not one of the catalog.
+    assert report.contributors[1].acquisition_facts.final_url == moved
+    assert data.verify_merge_report(_signed(_stored(report)))
+
+    def refused(index, change):
+        record = _stored(report)
+        contributor = record["contributors"][index]
+        change(contributor["artifact_identity"], contributor["acquisition_facts"])
+        assert not data.verify_merge_report(_signed(record))
+        assert _refusal(contributor) == f"original URL {NOT_CATALOG}"
+
+    for index, product in enumerate((ultra, *finals)):
+        url = product.archive_url()
+        name = url.rpartition("/")[2]
+        for other in (
+            None,
+            f"https://archive.example.org/{name}",
+            url.replace("https://", "http://"),
+            url.removesuffix(".gz"),
+            url.replace(name, f"old/{name}"),
+            _cddis(product),
+        ):
+            refused(index, lambda _, facts, url=other: facts.update(original_url=url))
+        # Another source at the same address.
+        for source in ("nasa_cddis", "local_file", "in_memory"):
+            refused(
+                index,
+                lambda artifact, _, source=source: artifact.update(
+                    distribution_source=source
+                ),
+            )
+
+        # A product from CDDIS has the address there, one of the caller none.
+        for source, address in (
+            ("nasa_cddis", _cddis(product)),
+            ("local_file", None),
+            ("in_memory", None),
+        ):
+            record = _stored(report)
+            contributor = record["contributors"][index]
+            contributor["artifact_identity"]["distribution_source"] = source
+            contributor["acquisition_facts"].update(
+                original_url=address, final_url=address
+            )
+            assert data.verify_merge_report(_signed(record))
+
+    # Another issue in every field but the address.
+    record = _stored(report)
+    contributor = record["contributors"][0]
+    artifact = contributor["artifact_identity"]
+    name = ultra.canonical_filename().replace("1200", "0600")
+    for identity in ("requested_identity", "resolved_identity"):
+        artifact[identity].update(issue="0600", official_filename=name)
+    artifact["official_filename"] = name
+    contributor.update(issue="0600", filename=name)
+    assert not data.verify_merge_report(_signed(record))
+    assert _refusal(contributor) == f"original URL {NOT_CATALOG}"
 
 
 def test_an_absent_ftp_center_is_recorded_at_its_catalog_address(tmp_path, monkeypatch):
