@@ -167,7 +167,9 @@ def _run_bitexact(kind, x0, build_residual, **kwargs):
     import scipy.optimize
 
     os.environ["TRUST_REGION_LEAST_SQUARES_LAPACK_PATH"] = BITEXACT
-    ours = sidereon.least_squares(kind, x0, backend="lapack", **kwargs)
+    # The default step is that of MINPACK's lmpar.
+    step = sidereon.TrustRegionSubproblem.SCIPY
+    ours = sidereon.least_squares(kind, x0, backend="lapack", subproblem=step, **kwargs)
     ref = scipy.optimize.least_squares(
         build_residual,
         np.asarray(x0, dtype=float),
