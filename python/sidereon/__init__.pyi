@@ -6021,10 +6021,9 @@ class SppKlobucharCoeffs:
 class SppSurfaceMet:
     """Surface meteorology for troposphere-corrected SPP.
 
-    Without values, or with three zeros, no weather is stated: a solve takes the
-    standard atmosphere at the height of the receiver, and the attributes are
-    ``None``. Stated values hold at the receiver. One or two of the three raise
-    ``ValueError``."""
+    Without values no weather is stated: a solve takes the standard atmosphere at
+    the height of the receiver, and the attributes are ``None``. Stated values hold at
+    the receiver. One or two of the three, or three zeros, raise ``ValueError``."""
 
     def __init__(
         self,

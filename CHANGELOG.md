@@ -137,8 +137,9 @@ All notable changes to the Sidereon Python interface are documented here.
     `PppTroposphereOptions` and `PppAutoInitOptions` are `None`, not stated, were
     1013.25, 288.15 and 0.5. The precise point solves take the standard atmosphere at
     the receiver height then, too. The three are stated together: one or two of them
-    raise `ValueError`, where the others took those values. The attributes of
-    `SppSurfaceMet` and `PppTroposphereOptions` are `None` where nothing is stated.
+    raise `ValueError`, where the others took those values. Three zeros raise it as
+    well; a solve refused them. The attributes of `SppSurfaceMet` and
+    `PppTroposphereOptions` are `None` where nothing is stated.
     The constants `SURFACE_MET_DEFAULT_...` keep the values at sea level.
   - Every receiver solve refuses a position whose distance from the center of the
     Earth is below 6,344,752 m or above 8,378,137 m, whose residual RMS is above
@@ -148,9 +149,9 @@ All notable changes to the Sidereon Python interface are documented here.
     every position. `validation=SolutionValidationOptions.none()` gives it.
   - `solve_with_placement_pseudoranges` with an `SbasCorrectedEphemeris` corrects
     the ionosphere with the grid of the GEO, where the store holds a usable one and
-    the config states neither the correction nor coefficients. The correction was off
-    without `SppCorrections(ionosphere=True)`. State
-    `SppCorrections(ionosphere=False)` to leave it out.
+    the config states no coefficients. The correction was off without
+    `SppCorrections(ionosphere=True)`. State `SppCorrections(ionosphere=False)` to
+    leave it out.
   - The variance of an SBAS ionosphere grid is that of DO-229
     (`SbasIonoVarianceModel.DO229`), was `RTKLIB_AGE_SCALED`, which multiplies it by
     9e-8 times the age of the grid point. A satellite in a cell without a variance is
@@ -384,7 +385,6 @@ All notable changes to the Sidereon Python interface are documented here.
 - PPP fixed solves refuse `estimate_residual_ionosphere=True`, and a float solution
   that estimated these states, with a `SolveError` that names it. The shift moved the
   ambiguities, which are then not integers.
-- `SppSurfaceMet(0, 0, 0)` means that no weather is stated. It was refused.
 - An RTK arc and the filter updates go on through an epoch with fewer than three
   double differences. Whether such an epoch raised an error depended on rounding.
 - Atmospheric drag has a density where the temperature of NRLMSISE-00 leaves its

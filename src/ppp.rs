@@ -16,7 +16,6 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
 use sidereon_core::atmosphere::troposphere::Met;
-use sidereon_core::positioning::SurfaceMet;
 use sidereon_core::ppp_corrections::CivilDateTime;
 use sidereon_core::precise_positioning::defaults::{
     AMBIGUITY_TOLERANCE_M, CLOCK_TOLERANCE_M, MAX_ITERATIONS, POSITION_TOLERANCE_M,
@@ -1204,7 +1203,7 @@ impl PyPppTroposphereOptions {
     ) -> PyResult<Self> {
         let met = stated_surface_met(pressure_hpa, temperature_k, relative_humidity)?;
         if enabled.is_none() {
-            let weather = met.is_some_and(|met| met != SurfaceMet::UNSTATED);
+            let weather = met.is_some();
             check_switch_stated(
                 "enabled",
                 "",
@@ -1247,7 +1246,7 @@ impl PyPppTroposphereOptions {
                     }
                     None => TropoMapping::Niell,
                 };
-                let met = match met.filter(|met| *met != SurfaceMet::UNSTATED) {
+                let met = match met {
                     Some(met) => {
                         Met::new(met.pressure_hpa, met.temperature_k, met.relative_humidity)
                             .map_err(|err| PyValueError::new_err(err.to_string()))?
@@ -3281,7 +3280,7 @@ impl PyPppAutoInitOptions {
         let mut inner = PppAutoInitOptions::default();
         let met = stated_surface_met(pressure_hpa, temperature_k, relative_humidity)?;
         if spp_troposphere.is_none() && !inner.spp_troposphere {
-            let weather = met.is_some_and(|met| met != SurfaceMet::UNSTATED);
+            let weather = met.is_some();
             check_switch_stated("spp_troposphere", "", &[("pressure_hpa", weather)])?;
         }
         if initial_guess_position_m.is_none() && initial_guess_clock_m != 0.0 {
