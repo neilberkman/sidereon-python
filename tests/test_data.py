@@ -1063,6 +1063,7 @@ def test_verify_merged_sp3_report_rejects_every_nested_schema_escape(tmp_path):
         "message": "exact product is not published",
         "url": persisted["contributors"][0]["acquisition_facts"]["original_url"],
         "status": 404,
+        "outcome": "not_published",
     }
     with_attempt = copy.deepcopy(persisted)
     with_attempt["contributors"][0]["acquisition_facts"]["attempts"].append(attempt)
@@ -1675,7 +1676,7 @@ def test_verify_merged_sp3_report_accepts_exact_absent_center_partition(tmp_path
     assert not data.verify_merge_report(persisted)
 
 
-def test_merge_report_schema_5_is_written_and_older_ones_verify_by_their_rules(
+def test_merge_report_schema_6_is_written_and_older_ones_verify_by_their_rules(
     tmp_path,
 ):
     product = data.mgex_sp3("cod", SP3_DATE)
@@ -1684,7 +1685,7 @@ def test_merge_report_schema_5_is_written_and_older_ones_verify_by_their_rules(
         SP3_DATE, ["cod"], cache_dir=str(tmp_path), offline=True
     )
     persisted = report.to_dict()
-    assert persisted["schema_version"] == 5
+    assert persisted["schema_version"] == 6
     assert persisted["merge_policy"]["schema_version"] == 2
     assert persisted["merge_policy"]["verify_continuity"] is None
     assert persisted["merge_policy"]["provenance"] is None
@@ -1739,7 +1740,7 @@ def test_merge_report_schema_5_is_written_and_older_ones_verify_by_their_rules(
     new_policy_in_schema_2 = copy.deepcopy(schema_2)
     new_policy_in_schema_2["merge_policy"] = copy.deepcopy(current["merge_policy"])
     assert not data.verify_merge_report(new_policy_in_schema_2)
-    for version in (0, 6, True, 3.0, 5.0):
+    for version in (0, 7, True, 3.0, 6.0):
         unknown = copy.deepcopy(current)
         unknown["schema_version"] = version
         assert not data.verify_merge_report(unknown)
@@ -2385,7 +2386,7 @@ def test_merge_report_round_trips_provenance_and_continuity(tmp_path):
     persisted = report.to_dict()
     native = report.merge_report
 
-    assert persisted["schema_version"] == 5
+    assert persisted["schema_version"] == 6
     policy = persisted["merge_policy"]
     assert policy["schema_version"] == 2
     assert policy["provenance"] == "full"

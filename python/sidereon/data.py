@@ -271,6 +271,7 @@ if TYPE_CHECKING:
         ProductIdentity,
         SourceFailure,
         _CandidateWalk,
+        _LoginSession,
     )
 
 __all__ = [
@@ -2960,7 +2961,9 @@ def fetch_ionex(
         acquire_opts["max_archive_bytes"] = acquire_opts.pop("max_compressed_bytes")
     if "max_decompressed_bytes" in acquire_opts:
         acquire_opts["max_product_bytes"] = acquire_opts.pop("max_decompressed_bytes")
-    walk = distribution._CandidateWalk(distributors, acquire_opts)
+    walk = distribution._CandidateWalk(
+        distributors, acquire_opts, distribution._LoginSession()
+    )
     for date in dates:
         if cross_line:
             # ``dates`` are file/map dates for the requested line; the walk
@@ -3315,9 +3318,13 @@ def _exact_source_failure(value: object) -> "SourceFailure":
     detailed = kind == distribution.UNCLASSIFIED_FAILURE or (
         kind in ("transport_failure", "http_client_failure") and "detail" in value
     )
+    # The outcome follows from the other fields and may be left out.
+    stated = isinstance(value, Mapping) and "outcome" in value
     fields = _exact_fields(
         value,
-        _SOURCE_FAILURE_FIELDS | ({"detail"} if detailed else set()),
+        _SOURCE_FAILURE_FIELDS
+        | ({"detail"} if detailed else set())
+        | ({"outcome"} if stated else set()),
         "source failure",
     )
     source = distribution.DistributionSource(
@@ -3330,7 +3337,30 @@ def _exact_source_failure(value: object) -> "SourceFailure":
     detail = None
     if detailed:
         detail = _exact_failure_detail(error_type, fields["detail"], "source failure")
-    return distribution.SourceFailure(source, error_type, message, url, status, detail)
+    failure = distribution.SourceFailure(
+        source, error_type, message, url, status, detail
+    )
+    if stated and (
+        failure.outcome is None
+        or _exact_str(fields["outcome"], "source failure outcome") != failure.outcome
+    ):
+        raise ValueError("source failure outcome does not follow from the failure")
+    return failure
+
+
+def _report_source_failures(value: object, schema: int) -> list["SourceFailure"]:
+    """The attempts of a contributor or an absent center in a merge report."""
+    if type(value) is not list:
+        raise ValueError("source attempts must be a list")
+    failures = []
+    for item in value:
+        failure = _exact_source_failure(item)
+        # Every attempt states its outcome since schema 6, and none did before.
+        if ("outcome" in item) != (schema >= 6):
+            raise ValueError("source failure outcome disagrees with the report schema")
+        _validate_failure_type(failure, schema)
+        failures.append(failure)
+    return failures
 
 
 @dataclass(frozen=True)
@@ -3860,7 +3890,7 @@ class MergeReport:
     Carries the per-center contribution audit plus the binding's own SP3 merge
     report (``merge_report``). Single contributors deliberately follow the same
     merge path so every supplied merge option is applied consistently.
-    :meth:`to_dict` writes schema 5 of the merge report. As in schema 2, an
+    :meth:`to_dict` writes schema 6 of the merge report. As in schema 2, an
     agreement cell for a clock-only record has no position metrics and an epoch
     with no multi-source position consensus has no position spread (both
     ``None``). Schema 3 adds what the merge did not write
@@ -3870,8 +3900,9 @@ class MergeReport:
     records the ``verify_continuity`` and ``provenance`` options that asked.
     Schema 4 names the reason of an absent center as the failure of an attempt
     is named, and a transport failure states its ``detail``. Schema 5 states the
-    ``source`` and the ``attempts`` of an absent center. Version 4.10.0 and older
-    refuse schema 5.
+    ``source`` and the ``attempts`` of an absent center. Schema 6 states the
+    ``outcome`` of every attempt, of contributors too. Version 4.11.0 and older
+    refuse schema 6.
     """
 
     contributors: list[Contributor]
@@ -4037,13 +4068,14 @@ def _fetch_center_sp3(
     sample: Optional[str],
     fetch_kwargs: dict,
     record_failure: bool = False,
+    login_session: Optional["_LoginSession"] = None,
 ):
     """Fetch the first available candidate of one center.
 
     Returns ``("ok", contributor, sp3)`` or ``("absent", record)``. A failure
     raises, or with ``record_failure`` is the record of this center.
     """
-    walk = _center_walk(fetch_kwargs)
+    walk = _center_walk(fetch_kwargs, login_session)
     # Unsupported center/product combinations are caller configuration errors,
     # not publication absence, and must fail before any acquisition attempt.
     try:
@@ -4070,11 +4102,15 @@ def _catalog_era_unavailable(
     return str(error) == (f"{center}/sp3 has no cataloged naming convention for {date}")
 
 
-def _center_walk(fetch_kwargs: dict) -> "_CandidateWalk":
+def _center_walk(
+    fetch_kwargs: dict, login_session: Optional["_LoginSession"]
+) -> "_CandidateWalk":
     from sidereon import distribution
 
     options = dict(fetch_kwargs)
-    return distribution._CandidateWalk(options.pop("distributors", None), options)
+    return distribution._CandidateWalk(
+        options.pop("distributors", None), options, login_session
+    )
 
 
 def _attempted_url(product: Product, source: "DistributionSource") -> Optional[str]:
@@ -4096,6 +4132,7 @@ def _fetch_common_issue(
     at_least: Optional[int],
     fetch_kwargs: dict,
     record_failure: bool,
+    login_session: Optional["_LoginSession"],
 ) -> dict[str, tuple]:
     """Fetch the newest issue that enough centers have.
 
@@ -4156,7 +4193,7 @@ def _fetch_common_issue(
                 selected[center] = result
             return selected
         (center,) = step_centers
-        walk = walks.setdefault(center, _center_walk(fetch_kwargs))
+        walk = walks.setdefault(center, _center_walk(fetch_kwargs, login_session))
         products = _sp3_products_for_issue(center, date, issue, sample)
         result = _next_sp3(walk, center, products)
         if walk.failed and center not in failures:
@@ -4471,14 +4508,16 @@ def _orbit_residual_tolerance_from_policy(
 # continuity and provenance records, with the two options that ask for them in
 # merge policy schema 2. Schema 4 names the reason of an absent center as the
 # failure of an attempt is named and states the detail of a transport or client
-# failure. Schema 5 states the source and the attempts of an absent center. Each
-# schema is verified by the rules its writer followed.
-_MERGE_REPORT_SCHEMA_VERSION = 5
-_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
+# failure. Schema 5 states the source and the attempts of an absent center.
+# Schema 6 states the outcome of every attempt, and a rejected attempt ends the
+# walk only if no source before it lacked the candidate. Each schema is verified
+# by the rules its writer followed.
+_MERGE_REPORT_SCHEMA_VERSION = 6
+_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3, 4, 5, 6)
 # The merge policy schema each report schema carries: policy schema 2 adds
 # `verify_continuity` and `provenance`, which change neither the merged product
 # nor the stable input identity.
-_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2, 4: 2, 5: 2}
+_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2, 4: 2, 5: 2, 6: 2}
 
 _MERGE_REPORT_FIELDS = {
     "schema_version",
@@ -4795,8 +4834,9 @@ def _validate_absent_attempts(
     detail: Optional[str],
     source_value: object,
     attempts_value: object,
+    schema: int,
 ) -> None:
-    """Check the source and the attempts of an absent center (schema 5).
+    """Check the source and the attempts of an absent center (since schema 5).
 
     The attempts follow a contributor's rules. The reason follows from them as
     :func:`fetch_merged_sp3` describes the walk, as far as they tell: they do
@@ -4811,11 +4851,7 @@ def _validate_absent_attempts(
         )
     if (source is not None) != _core_center_absence_is_failure(reason):
         raise ValueError("absent center source disagrees with its reason")
-    if type(attempts_value) is not list:
-        raise ValueError("absent center attempts must be a list")
-    attempts = [_exact_source_failure(attempt) for attempt in attempts_value]
-    for attempt in attempts:
-        _validate_failure_type(attempt, _MERGE_REPORT_SCHEMA_VERSION)
+    attempts = _report_source_failures(attempts_value, schema)
     _validate_attempt_addresses(center, attempts)
 
     outcomes = [distribution._failure_outcome(attempt) for attempt in attempts]
@@ -4825,7 +4861,11 @@ def _validate_absent_attempts(
             raise ValueError("a source was asked again after its failure")
         if outcome in ("unavailable", "login_failed"):
             left.add(attempt.source)
-    if "rejected" in outcomes[:-1]:
+    # A failure of the cache ends the fetch, which then has no report.
+    if "cache_failed" in outcomes:
+        raise ValueError("an absent center has a failure of the cache")
+    ended = _walk_end(attempts, outcomes, schema)
+    if ended is not None and ended != len(attempts) - 1:
         raise ValueError("an attempt follows the failure that ends the walk")
 
     if reason in _UNTRIED_ABSENCE_REASONS:
@@ -4835,7 +4875,7 @@ def _validate_absent_attempts(
         if "rejected" in outcomes:
             raise ValueError("absent center does not state its failure")
         return
-    stated = _deciding_attempt(attempts, outcomes)
+    stated = _deciding_attempt(attempts, outcomes) if ended is None else attempts[ended]
     # A source that does not carry the product has no address for it.
     not_carried = reason == "unsupported_distribution"
     if (
@@ -4852,14 +4892,37 @@ def _validate_absent_attempts(
     _validate_attempt_addresses(center, [replace(stated, url=url)])
 
 
+def _walk_end(
+    attempts: Sequence["SourceFailure"], outcomes: Sequence[str], schema: int
+) -> Optional[int]:
+    """The first rejected attempt that ends its walk at once.
+
+    Up to schema 5 every one does. Since schema 6 the walk goes on if the first
+    source, or its cache without network access, lacks the candidate. Then the
+    attempt there is the one before: there are two sources, and every candidate
+    is asked for at the first one first.
+    """
+    for index, outcome in enumerate(outcomes):
+        if outcome != "rejected":
+            continue
+        lacked = (
+            index > 0
+            and outcomes[index - 1] in ("not_published", "offline_miss")
+            and attempts[index - 1].source is attempts[0].source
+            and attempts[index].source is not attempts[0].source
+        )
+        if schema < 6 or not lacked:
+            return index
+    return None
+
+
 def _deciding_attempt(
     attempts: Sequence["SourceFailure"], outcomes: Sequence[str]
 ) -> Optional["SourceFailure"]:
-    """The attempt that says why there is no product.
+    """The attempt that says why a walk to its last candidate has no product.
 
-    It is the one that ends every walk, else the first failure. Without either
-    every candidate was asked for at the first source first, so the last attempt
-    there begins the last candidate.
+    It is the first failure. Without one every candidate was asked for at the
+    first source first, so the last attempt there begins the last candidate.
     """
     if not attempts:
         return None
@@ -4869,8 +4932,7 @@ def _deciding_attempt(
         if attempt.source is attempts[0].source
     )
     for start, names in (
-        (0, ("rejected",)),
-        (0, ("retired", "unavailable", "login_failed")),
+        (0, ("retired", "unavailable", "rejected", "login_failed")),
         (begins, ("not_published",)),
         (begins, ("offline_miss",)),
     ):
@@ -4935,7 +4997,14 @@ def _validate_absent_center(value: object, schema: int) -> str:
         _validate_absent_address(center, filename, url)
     if schema >= 5:
         _validate_absent_attempts(
-            center, url, reason, status, detail, fields["source"], fields["attempts"]
+            center,
+            url,
+            reason,
+            status,
+            detail,
+            fields["source"],
+            fields["attempts"],
+            schema,
         )
     return center
 
@@ -6779,7 +6848,9 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
     never enter the stable identity. An absent center states the source of its
     failure exactly if it failed, and its reason has to follow from its attempts.
     The attempts do not name the candidate and the report does not name the
-    listed sources, so the walk itself is not repeated. Schema 4 records, written
+    listed sources, so the walk itself is not repeated. The outcome of every
+    attempt has to be the one of its failure. Schema 5 records, written without
+    the outcome while every rejected attempt ended the walk, schema 4 records, written
     without the source and the attempts, schema 3 records, schema 2 records written
     before the report stated what the merge did not write and its continuity
     and provenance, and schema 1 records written before the merge retained
@@ -6813,8 +6884,7 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
                 raise ValueError("contributor provenance must be mappings")
             artifact = ArtifactIdentity.from_dict(artifact_value)
             facts = AcquisitionFacts.from_dict(facts_value)
-            for attempt in facts.attempts:
-                _validate_failure_type(attempt, schema)
+            _report_source_failures(facts_value["attempts"], schema)
             distribution._validate_requested_identity(artifact.requested_identity)
             if not _contributor_matches_catalog(contributor, artifact):
                 raise ValueError("contributor fields disagree with artifact identity")
@@ -7030,7 +7100,8 @@ def fetch_merged_sp3(
     product, direct archive or NASA CDDIS, as in :func:`fetch`; the report names
     the source that served it. Pass ``earthdata_auth`` for CDDIS. Without the
     list only the direct archive is asked, and ``earthdata_auth`` raises
-    ``ValueError``.
+    ``ValueError``. One login at CDDIS serves all centers and candidates of a call;
+    its cookies are kept in memory until the call ends.
 
     A center can have several candidates, such as the issues of an ultra-rapid
     center from the newest to the oldest. The walk over them:
@@ -7038,7 +7109,8 @@ def fetch_merged_sp3(
     - The sources are asked for a candidate in their order. If an archive answers that
       it does not have the candidate and no source gives it, the walk goes on to the
       next candidate, also if another source failed. An older product is then returned,
-      and the failure stands in the attempts of the report.
+      and the failure stands in the attempts of the report. ``SourceFailure.outcome``
+      names what each attempt was: ``not_published`` for this answer.
     - A source that failed with its login or was unavailable (timeout, no connection,
       HTTP status 408, 429 or 5xx) is not asked again in the walk of this center. The
       walk of another center asks it again. No entry says so for the later candidates.
@@ -7047,15 +7119,20 @@ def fetch_merged_sp3(
       includes the failure of an only source and a candidate that no source carries.
       Without network access the walk goes on if the cache lacks the candidate and no
       source failed.
-    - Every other failure except HTTP status 410 ends the walk at once and is its
-      result: wrong checksum or content, a refused redirect, a final refusal of an FTP
-      server, any other HTTP status, or a cache that cannot be read or written.
+    - A rejected attempt is a wrong checksum or content, a refused redirect, a final
+      refusal of an FTP server, or any other HTTP status except 410. If an earlier
+      source answered that it does not have the candidate, or its cache lacks it
+      without network access, the walk goes on to the next candidate and asks both
+      sources there. Otherwise it ends at once, and this failure is its result.
+    - A cache that cannot be read or written, also a damaged entry, ends the fetch.
     - Otherwise, if no candidate gives a product, the result is the first failure. The
       product is absent only if no source failed.
 
     A ``precedence_scope`` of satellite arcs in ``merge_options`` that do not
     combine by precedence raises ``ValueError``.
     """
+    from sidereon import distribution
+
     _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
     if (
         merge_options is not None
@@ -7105,6 +7182,8 @@ def fetch_merged_sp3(
     if distributors is not None:
         fetch_kwargs["distributors"] = distributors
     record_failure = on_center_error == "record"
+    # One login for all centers and candidates of this call.
+    login_session = distribution._LoginSession()
     by_issue: dict[str, tuple] = {}
     if common_issue is not None and isinstance(target, _dt.datetime):
         by_issue = _fetch_common_issue(
@@ -7114,10 +7193,13 @@ def fetch_merged_sp3(
             common_issue if isinstance(common_issue, int) else None,
             fetch_kwargs,
             record_failure,
+            login_session,
         )
     results = [
         by_issue.get(center)
-        or _fetch_center_sp3(center, target, sample, fetch_kwargs, record_failure)
+        or _fetch_center_sp3(
+            center, target, sample, fetch_kwargs, record_failure, login_session
+        )
         for center in centers
     ]
 

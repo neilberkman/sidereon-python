@@ -2,6 +2,36 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- `distribution.SourceFailure.outcome`: how an attempt counts for the next source and
+  the next candidate, `not_published`, `offline_miss`, `retired`, `not_carried`,
+  `unavailable`, `rejected`, `login_failed` or `cache_failed`. `to_dict()` states it,
+  and `from_dict()` refuses one that does not follow from the failure. Every attempt in
+  an error, in the facts of a contributor and at an absent center has it. The record of
+  the exact cache stays as it is.
+
+### Changed
+
+- `data.fetch_merged_sp3` and `data.fetch_ionex` with `distributors`: a rejected attempt
+  (wrong checksum or content, refused redirect, final refusal of an FTP server, any other
+  HTTP status except 410) no longer ends the walk of a center if an earlier source
+  answered that it does not have the candidate, or without network access its cache lacks
+  it. The walk goes on to the next candidate and asks both sources there. An older product
+  is returned with the failure in its attempts, and without one the first failure is the
+  result. Before, the center lost the older products of the first source. A damaged cache
+  entry is a `cache_read_failure` and ends the fetch as before.
+- One login at CDDIS serves a whole call of `data.fetch_merged_sp3`, `data.fetch_ionex`,
+  `data.fetch` and `distribution.acquire`: its cookies are kept in memory for all
+  centers, candidates and retries until the call ends. Before, every download logged in
+  anew. A client given as `http_client` keeps its own cookies, as before.
+- `data.MergeReport.to_dict()` writes schema 6 of the merge report, in which every
+  attempt has its `outcome`. Version 4.11.0 and older refuse it.
+  `data.verify_merge_report` reads schemas 1 to 5 by their rules: in schema 5 every
+  rejected attempt ends the walk and no attempt states an `outcome`.
+
 ## [4.11.0] - 2026-12-25
 
 ### Added

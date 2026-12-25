@@ -20,6 +20,7 @@ import time
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple, Union, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -259,7 +260,7 @@ class SourceFailure:
     describes is ``unclassified_failure``, and ``detail`` then keeps its raw
     type and text. ``detail`` is None for every other type, and for a transport
     failure from a record written before 4.10.0. ``status`` is an HTTP status
-    (100-599) or None.
+    (100-599) or None. ``outcome`` follows from the other fields.
     """
 
     source: DistributionSource
@@ -269,6 +270,25 @@ class SourceFailure:
     status: Optional[int] = None
     detail: Optional[str] = None
 
+    @property
+    def outcome(self) -> Optional[str]:
+        """How the attempt counts for the next source and the next candidate.
+
+        ``not_published``, ``offline_miss``, ``retired``, ``not_carried``,
+        ``unavailable``, ``rejected``, ``login_failed`` or ``cache_failed``;
+        :func:`sidereon.data.fetch_merged_sp3` says what each does. None for an
+        ``error_type`` that only merge reports of schemas 1 and 2 have.
+        """
+        if self.error_type not in _data._ACQUISITION_FAILURE_TYPES:
+            return None
+        return _core_failure_outcome(
+            self.error_type,
+            self.source.value,
+            self.status,
+            self.detail,
+            self.url,
+        )
+
     def to_dict(self) -> dict:
         out = {
             "source": self.source.value,
@@ -277,6 +297,8 @@ class SourceFailure:
             "url": self.url,
             "status": self.status,
         }
+        if self.outcome is not None:
+            out["outcome"] = self.outcome
         if self.error_type == UNCLASSIFIED_FAILURE or self.detail is not None:
             out["detail"] = self.detail
         return out
@@ -319,12 +341,15 @@ class AcquisitionProvenance:
         value["requested_identity"] = self.requested_identity.to_dict()
         value["resolved_identity"] = self.resolved_identity.to_dict()
         value["distribution_source"] = self.distribution_source.value
-        # Earlier versions read this record in a shared cache and refuse a
-        # detail of any other failure.
+        # Earlier versions read this record in a shared cache. They refuse an
+        # outcome, and a detail of any other than an unclassified failure.
         value["attempts"] = [
-            attempt.to_dict()
-            if attempt.error_type == UNCLASSIFIED_FAILURE
-            else replace(attempt, detail=None).to_dict()
+            {
+                name: item
+                for name, item in attempt.to_dict().items()
+                if name != "outcome"
+                and (name != "detail" or attempt.error_type == UNCLASSIFIED_FAILURE)
+            }
             for attempt in self.attempts
         ]
         value["schema_version"] = 1
@@ -785,6 +810,7 @@ def _acquire_catalog_product(
     *,
     distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = None,
     earlier_attempts: Sequence[SourceFailure] = (),
+    login_session: Optional["_LoginSession"] = None,
     **options: object,
 ) -> AcquiredProduct:
     """Acquire one core-catalog candidate while retaining exact provenance.
@@ -799,6 +825,7 @@ def _acquire_catalog_product(
         return _acquire_impl(
             ProductRequest(product_identity, (Distribution.direct(),)),
             direct_location=_catalog_direct_location(product, product_identity),
+            login_session=login_session,
             **options,
         )
     sources = _catalog_distributors(distributors)
@@ -814,6 +841,7 @@ def _acquire_catalog_product(
         direct_location=direct_location,
         catalog_fallback=True,
         earlier_attempts=earlier_attempts,
+        login_session=login_session,
         **options,
     )
 
@@ -841,14 +869,11 @@ def _catalog_distributors(
 
 
 def _failure_outcome(failure: SourceFailure) -> str:
-    """How the attempt at one source counts for the next one."""
-    return _core_failure_outcome(
-        failure.error_type,
-        failure.source.value,
-        failure.status,
-        failure.detail,
-        failure.url,
-    )
+    """The outcome of a failure with a canonical type."""
+    outcome = failure.outcome
+    if outcome is None:
+        raise ValueError("source failure type is not a canonical spelling")
+    return outcome
 
 
 def _deciding_absence(outcomes: Sequence[Optional[str]]) -> int:
@@ -872,7 +897,9 @@ class _CandidateWalk:
         self,
         distributors: Optional[Sequence[Union[Distribution, DistributionSource]]],
         options: Mapping[str, object],
+        login_session: Optional["_LoginSession"] = None,
     ) -> None:
+        self._login_session = login_session
         self._listed = distributors is not None
         self._sources = (
             (Distribution.direct(),)
@@ -920,7 +947,9 @@ class _CandidateWalk:
                 options["distributors"] = (source,)
                 options["earlier_attempts"] = self.attempts[first:]
             try:
-                acquired = _acquire_catalog_product(product, **options)
+                acquired = _acquire_catalog_product(
+                    product, login_session=self._login_session, **options
+                )
             except _data.DataError as error:
                 failure = _source_failure(source.source, error)
                 if _core_failure_is_own_host(failure.error_type):
@@ -978,8 +1007,10 @@ def _acquire_impl(
     direct_location: Optional[tuple[str, str]],
     catalog_fallback: bool = False,
     earlier_attempts: Sequence[SourceFailure] = (),
+    login_session: Optional["_LoginSession"] = None,
 ) -> AcquiredProduct:
     _validate_requested_identity(exact_request.identity)
+    login_session = login_session or _LoginSession()
     if retries < 1:
         raise ValueError("retries must be at least one")
     _data._check_retries(retries)
@@ -1075,6 +1106,7 @@ def _acquire_impl(
                             attempts,
                             exact_cache,
                             direct_location,
+                            login_session,
                         )
                     except (_data.DataError, OSError) as caught:
                         error = _normalize_error(caught)
@@ -1158,6 +1190,7 @@ def _acquire_one(
     attempts: Sequence[SourceFailure],
     exact_cache: _exact_cache.ExactCache,
     direct_location: Optional[tuple[str, str]],
+    login_session: "_LoginSession",
 ) -> AcquiredProduct:
     source = distributor.source
     if source is DistributionSource.DIRECT:
@@ -1192,6 +1225,7 @@ def _acquire_one(
             max_archive_bytes,
             http_client,
             http_client_exception_diagnostics,
+            login_session,
         )
         archive = download.archive
     elif source is DistributionSource.LOCAL_FILE:
@@ -1455,6 +1489,26 @@ def _download_ftp_once(
     return _Download(archive, original_url, original_url, None, None, None)
 
 
+class _LoginSession:
+    """The cookies of the login at CDDIS during one call.
+
+    The call makes the session and drops it at its end. A redirect to the login
+    host logs in again. The jar sends a cookie only where its host, path and
+    ``Secure`` allow, and threads can share it. It stays private to this class:
+    its text has the values of the cookies.
+    """
+
+    def __init__(self) -> None:
+        self._jar = CookieJar()
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(follow_redirects=False, cookies=self._jar)
+
+    def end(self) -> None:
+        """Forget the cookies, so that the next request logs in anew."""
+        self._jar.clear()
+
+
 def _download_http(
     original_url: str,
     source: DistributionSource,
@@ -1465,6 +1519,7 @@ def _download_http(
     max_bytes: int,
     supplied_client: Optional[httpx.Client],
     http_client_exception_diagnostics: Optional[Callable[[Mapping[str, object]], None]],
+    login_session: Optional[_LoginSession] = None,
 ) -> _Download:
     last_error: Optional[AcquisitionError] = None
     if urlsplit(original_url).scheme == "ftp":
@@ -1479,7 +1534,12 @@ def _download_http(
                     time.sleep(backoff_s * (2**attempt))
         raise last_error or TransportFailure("other", original_url)
     own_client = supplied_client is None
-    client = supplied_client or httpx.Client(follow_redirects=False)
+    if supplied_client is not None:
+        client = supplied_client
+    elif login_session is not None:
+        client = login_session.client()
+    else:
+        client = httpx.Client(follow_redirects=False)
     try:
         for attempt in range(retries):
             try:
@@ -1503,6 +1563,12 @@ def _download_http(
                 if backoff_s:
                     time.sleep(backoff_s * (2**attempt))
         raise last_error or TransportFailure("other", original_url)
+    except AcquisitionError as error:
+        if login_session is not None and (
+            _source_failure(source, error).outcome == "login_failed"
+        ):
+            login_session.end()
+        raise
     finally:
         if own_client:
             client.close()

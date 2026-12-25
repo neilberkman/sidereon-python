@@ -99,8 +99,57 @@ def test_an_older_product_after_a_failure_at_cddis(
         assert archive.urls.count(_cddis(OLDER)) == 0
         assert len(archive.requests) == 3
         record = _stored(report)
-        assert record["schema_version"] == 5
+        assert record["schema_version"] == 6
         assert data.verify_merge_report(record)
+
+
+REJECTIONS = [
+    (400, "http_status"),
+    (b"<html></html>", "error_document"),
+    (_redirect("https://example.org/"), "redirect_policy_failure"),
+    (b"no archive", "decompression_failure"),
+]
+
+
+@pytest.mark.parametrize(("answer", "name"), REJECTIONS)
+def test_an_older_product_after_a_rejection_at_the_second_source(
+    tmp_path, answer, name
+):
+    archive = _archive(404, answer)
+    options = {"distributors": BOTH}
+    _, report = _merge(archive, tmp_path / "a", NOON, [CENTER], **options)
+    assert _served(report) == [(CENTER, DAY, "0600")]
+    attempts = report.contributors[0].acquisition_facts.attempts
+    assert [(item.source, item.error_type, item.outcome) for item in attempts] == [
+        (DIRECT, "product_not_published", "not_published"),
+        (CDDIS, name, "rejected"),
+    ]
+    assert data.verify_merge_report(_stored(report))
+
+    # The second source is asked again for the older issue.
+    archive = _archive(404, answer, older=(404, True))
+    _, report = _merge(archive, tmp_path / "b", NOON, [CENTER], **options)
+    assert _served(report) == [(CENTER, DAY, "0600")]
+    assert report.contributors[0].artifact_identity.distribution_source is CDDIS
+    assert len(report.contributors[0].acquisition_facts.attempts) == 3
+    assert data.verify_merge_report(_stored(report))
+
+    # A rejection at the first source, or after one that failed, ends the walk.
+    for index, (first, second, sources) in enumerate(
+        (
+            (404, answer, [CDDIS, DIRECT]),
+            (answer, 404, BOTH),
+            (503, answer, BOTH),
+            (410, answer, BOTH),
+        )
+    ):
+        archive = _archive(first, second)
+        with pytest.raises(data.DataError) as caught:
+            _merge(
+                archive, tmp_path / f"c{index}", NOON, [CENTER], distributors=sources
+            )
+        assert distribution.describe_failure(caught.value).type == name
+        assert len(archive.requests) == (1 if index < 2 else 2)
 
 
 def test_an_older_product_after_a_failure_at_the_direct_archive(tmp_path):
@@ -135,15 +184,11 @@ def test_the_next_source_can_have_the_newest_product(tmp_path):
         # Failures that no other source and no older issue covers up.
         ((403, 404), BOTH, distribution.AuthorizationDenied, 1),
         ((400, 404), BOTH, distribution.HttpStatusFailure, 1),
-        ((404, 400), BOTH, distribution.HttpStatusFailure, 2),
-        ((404, b"<html></html>"), BOTH, distribution.ErrorDocument, 2),
-        ((404, _redirect("https://example.org/")), BOTH, None, 2),
-        ((404, b"no archive"), BOTH, distribution.AcquisitionError, 2),
     ],
 )
 def test_failures_that_end_the_walk(tmp_path, answers, sources, error, asked):
     archive = _archive(*answers)
-    with pytest.raises(error or distribution.RedirectPolicyFailure):
+    with pytest.raises(error):
         _merge(archive, tmp_path, NOON, [CENTER], distributors=sources)
     assert len(archive.requests) == asked
 
@@ -588,8 +633,10 @@ def test_a_center_without_the_selected_issue_keeps_its_attempts(tmp_path):
     assert data.verify_merge_report(_stored(report))
 
 
-def test_what_schema_5_accepts(tmp_path):
+@pytest.mark.parametrize("schema", [5, 6])
+def test_what_schemas_5_and_6_accept(tmp_path, schema):
     record = _absent_report(tmp_path)
+    record["schema_version"] = schema
     (absent,) = record["absent"]
     attempt, other = absent["attempts"]
     assert (absent["source"], attempt["source"]) == ("direct", "direct")
@@ -621,6 +668,7 @@ def test_what_schema_5_accepts(tmp_path):
         if center is not None:
             value["absent"][0]["center"] = center
             value["requested_centers"][1] = center
+        _state_outcomes(value)
         return data.verify_merge_report(value)
 
     assert accepted()
@@ -671,10 +719,68 @@ def test_what_schema_5_accepts(tmp_path):
         {"reason": "no_candidate", "attempts": [attempt], **nothing},
     ):
         assert not accepted(**refused), refused
+    # A rejected attempt ended every walk up to schema 5. Since schema 6 the walk goes
+    # on if the first source lacks the candidate.
+    wrong = login | {"error_type": "checksum_mismatch", "status": None}
+    rejected = {
+        "reason": "checksum_mismatch",
+        "http_status": None,
+        "source": "nasa_cddis",
+    }
+    offline = missing | {"error_type": "offline_cache_miss", "status": None}
+    late = attempt | {"error_type": "http_status", "status": 503}
+    for attempts, right in (
+        ([wrong], True),
+        ([missing, wrong], True),
+        ([missing, missing, wrong], True),
+        ([missing, wrong, missing], schema == 6),
+        ([missing, wrong, missing, wrong], schema == 6),
+        ([offline, wrong, offline, wrong], schema == 6),
+        ([missing, wrong, late, other], schema == 6),
+        ([missing, wrong, late, wrong], schema == 6),
+        ([wrong, missing], False),
+        ([late, wrong, other], False),
+        ([missing, wrong, wrong | {"error_type": "cache_read_failure"}], False),
+    ):
+        assert accepted(attempts=attempts, **rejected) == right, attempts
+    assert not accepted(**not_there | {"attempts": [missing, wrong, missing]})
     for name in ("source", "attempts"):
         value = copy.deepcopy(record)
         del value["absent"][0][name]
+        _state_outcomes(value)
         assert not data.verify_merge_report(value)
+
+
+def test_every_attempt_of_schema_6_states_its_outcome(tmp_path):
+    record = _absent_report(tmp_path)
+
+    def facts(value):
+        return value["contributors"][0]["acquisition_facts"]["attempts"][0]
+
+    for attempt in (facts, lambda value: value["absent"][0]["attempts"][0]):
+        for change in (None, "rejected", "", 1, "offline_miss"):
+            value = copy.deepcopy(record)
+            if change is None:
+                del attempt(value)["outcome"]
+            else:
+                attempt(value)["outcome"] = change
+            assert not data.verify_merge_report(value)
+        # The earlier schemas do not have it.
+        value = copy.deepcopy(record)
+        value["schema_version"] = 5
+        _state_outcomes(value)
+        assert data.verify_merge_report(value)
+        attempt(value)["outcome"] = attempt(record)["outcome"]
+        assert not data.verify_merge_report(value)
+    (first, second) = record["contributors"][0]["acquisition_facts"]["attempts"]
+    assert (first["outcome"], second["outcome"]) == ("not_published", "login_failed")
+    assert distribution.SourceFailure.from_dict(first).to_dict() == first
+    del first["outcome"]
+    assert distribution.SourceFailure.from_dict(first).outcome == "not_published"
+    with pytest.raises(ValueError, match="outcome"):
+        distribution.SourceFailure.from_dict(first | {"outcome": "rejected"})
+    # A name that only reports of schemas 1 and 2 have.
+    assert distribution.SourceFailure(DIRECT, "transport", "text").outcome is None
 
 
 # --- ionosphere maps -----------------------------------------------------
@@ -931,9 +1037,28 @@ def test_a_shared_cache_keeps_the_record_older_versions_read(tmp_path):
     ]
     (attempt,) = json.loads(path.read_bytes())["attempts"]
     assert set(attempt) == {"source", "error_type", "message", "url", "status"}
+    # The failure read from the record has its outcome.
+    failure = distribution.SourceFailure.from_dict(attempt | {"detail": "connection"})
+    assert failure.outcome == "unavailable"
 
 
-# --- report schemas 4 and 5 ----------------------------------------------
+# --- report schemas 4 to 6 -----------------------------------------------
+
+
+def _state_outcomes(record):
+    """Give every attempt of a record the outcome its schema wants."""
+    lists = [item["acquisition_facts"]["attempts"] for item in record["contributors"]]
+    lists += [absent.get("attempts") for absent in record["absent"]]
+    for attempt in (item for attempts in lists for item in attempts or ()):
+        attempt.pop("outcome", None)
+        if record["schema_version"] >= 6:
+            attempt["outcome"] = _sidereon._failure_outcome(
+                attempt["error_type"],
+                attempt["source"],
+                attempt["status"],
+                attempt.get("detail"),
+                attempt["url"],
+            )
 
 
 def _absent_report(tmp_path):
@@ -957,6 +1082,7 @@ def _as_schema_4(record):
     value["schema_version"] = 4
     for absent in value["absent"]:
         del absent["source"], absent["attempts"]
+    _state_outcomes(value)
     return value
 
 
