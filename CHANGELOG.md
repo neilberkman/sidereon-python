@@ -2,10 +2,13 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.9.0] - 2026-12-24
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.9.0 and `sidereon-core` 4.9.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.9.0 for identical inputs.
 - The continuity checks choose the built-in orbit limits of a Galileo satellite by the
   orbit its samples show, not by its number alone. If the samples of E14 or E18 show
   one orbit without published limits, no sample passes, and those without a finding are
