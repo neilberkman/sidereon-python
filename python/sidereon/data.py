@@ -1616,7 +1616,7 @@ def ops_ultra_sp3(
     """
     cdef = _center_def(center)
     if not cdef["issues"] or "sp3" not in cdef["products"]:
-        raise UnsupportedProduct(f"{center} is not an ultra-rapid SP3 center")
+        raise UnsupportedProduct(f"{center} has no SP3 products with issue times")
     if isinstance(target, _dt.datetime):
         if issue is not None:
             date = _as_date(target)
@@ -1637,7 +1637,7 @@ def ops_ultra_sp3(
             raise _catalog_error(exc) from None
         if not locations:
             raise UnsupportedProduct(
-                f"{center} has no ultra-rapid SP3 location for {date} issue {issue}"
+                f"{center} has no SP3 location for {date} issue {issue}"
             )
         # The core orders candidates with the exact published cadence for this
         # issue first. This matters at intraday cadence transitions, which a

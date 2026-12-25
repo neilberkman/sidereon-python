@@ -350,8 +350,14 @@ impl PySp3OrbitLimits {
             .map_err(|error| continuity_options_error(py, error))
     }
 
-    /// The limits the default tolerance uses for a satellite, or `None` when
+    /// The limits the default tolerance has for a satellite, or `None` when
     /// there are none, as for SBAS and NavIC satellites.
+    ///
+    /// This function has no date and gives the largest eccentricity, 0.21, for
+    /// Galileo E14 and E18. The continuity check goes by the orbit the samples show
+    /// and by the date: for the eccentric orbits of these two it uses 0.17 until the
+    /// end of 2026, 0.176 until the end of November 2027 and 0.21 after it. Limits
+    /// that are stated, also these, are used as stated.
     #[staticmethod]
     fn built_in(satellite: &str) -> PyResult<Option<Self>> {
         Ok(OrbitLimits::built_in(parse_sat(satellite)?).map(|inner| Self { inner }))
@@ -383,7 +389,9 @@ impl PySp3OrbitLimits {
 ///
 /// The limits are those of `satellites` (by token, such as `"G01"`), else those
 /// of `systems` (by letter), else `Sp3OrbitLimits.built_in` unless
-/// `built_in_limits` is false. A residual above its tolerance is a finding. A
+/// `built_in_limits` is false. Which built-in limits a Galileo satellite has
+/// follows from the orbit its samples show, and for the eccentric orbits of E14
+/// and E18 also from the date. A residual above its tolerance is a finding. A
 /// residual below a tolerance above `maximum_m`, and a sample of a satellite
 /// without limits, are not judged.
 #[pyclass(
@@ -1768,7 +1776,9 @@ impl PySp3UntestedContinuitySample {
 
     /// `"no_prediction"` (too few samples, a short run or a gap),
     /// `"outside_nodes"` (the prediction is an extrapolation),
-    /// `"tolerance_above_maximum"` or `"no_orbit_limits"`.
+    /// `"tolerance_above_maximum"` or `"no_orbit_limits"` (the satellite has no
+    /// limits, or the samples of Galileo E14 or E18 show one orbit, but none that
+    /// has published limits).
     #[getter]
     fn reason(&self) -> &'static str {
         untested_reason(self.inner.reason)
