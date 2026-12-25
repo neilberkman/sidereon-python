@@ -242,7 +242,7 @@ def _repeats(part, pause=0.0):
     return script
 
 
-def _given_up(**options):
+def _given_up(kind="connection", **options):
     """The transport failure of a fetch, which has to end within 5 s."""
     outcome = []
 
@@ -258,7 +258,7 @@ def _given_up(**options):
     assert not worker.is_alive()
     (error,) = outcome
     assert isinstance(error, distribution.TransportFailure)
-    assert error.kind == "connection"
+    assert error.kind == kind
 
 
 def _fetch(retries=3, timeout_s=5.0):
@@ -301,17 +301,17 @@ def test_a_failed_greeting_is_a_transport_failure(
 
 
 @pytest.mark.parametrize(
-    "script",
+    ("script", "kind"),
     [
-        _repeats(b"220-Welcome\r\n" * 100),
-        _repeats(b"220-Welcome\r\n", pause=0.05),
-        _repeats(b"2", pause=0.05),
+        (_repeats(b"220-Welcome\r\n" * 100), "connection"),
+        (_repeats(b"220-Welcome\r\n", pause=0.05), "timeout"),
+        (_repeats(b"2", pause=0.05), "timeout"),
     ],
     ids=["endless", "slow lines", "slow line"],
 )
-def test_a_greeting_without_an_end_is_given_up(ftp_server, script):
+def test_a_greeting_without_an_end_is_given_up(ftp_server, script, kind):
     server = ftp_server(script)
-    _given_up(timeout_s=0.5)
+    _given_up(kind, timeout_s=0.5)
     assert server.connections == 1
 
 

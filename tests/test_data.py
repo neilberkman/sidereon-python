@@ -1671,7 +1671,7 @@ def test_verify_merged_sp3_report_accepts_exact_absent_center_partition(tmp_path
     assert not data.verify_merge_report(persisted)
 
 
-def test_merge_report_schema_3_is_written_and_schemas_1_and_2_verify_by_their_rules(
+def test_merge_report_schema_4_is_written_and_older_ones_verify_by_their_rules(
     tmp_path,
 ):
     product = data.mgex_sp3("cod", SP3_DATE)
@@ -1680,7 +1680,7 @@ def test_merge_report_schema_3_is_written_and_schemas_1_and_2_verify_by_their_ru
         SP3_DATE, ["cod"], cache_dir=str(tmp_path), offline=True
     )
     persisted = report.to_dict()
-    assert persisted["schema_version"] == 3
+    assert persisted["schema_version"] == 4
     assert persisted["merge_policy"]["schema_version"] == 2
     assert persisted["merge_policy"]["verify_continuity"] is None
     assert persisted["merge_policy"]["provenance"] is None
@@ -1735,7 +1735,7 @@ def test_merge_report_schema_3_is_written_and_schemas_1_and_2_verify_by_their_ru
     new_policy_in_schema_2 = copy.deepcopy(schema_2)
     new_policy_in_schema_2["merge_policy"] = copy.deepcopy(current["merge_policy"])
     assert not data.verify_merge_report(new_policy_in_schema_2)
-    for version in (0, 4, True, 2.0, 3.0):
+    for version in (0, 5, True, 3.0, 4.0):
         unknown = copy.deepcopy(current)
         unknown["schema_version"] = version
         assert not data.verify_merge_report(unknown)
@@ -1937,13 +1937,13 @@ def test_merge_report_leap_second_label_on_the_next_day_boundary(tmp_path):
         assert not data.verify_merge_report(invalid)
 
 
-def test_merge_report_schema_3_writes_one_failure_vocabulary(tmp_path):
+def test_merge_report_schema_3_reads_one_failure_vocabulary(tmp_path):
     cache = str(tmp_path)
     _seed_exact_direct_sp3(cache, data.mgex_sp3("cod", SP3_DATE))
     _, report = data.fetch_merged_sp3(
         SP3_DATE, ["cod", "esa"], offline=True, cache_dir=cache
     )
-    persisted = report.to_dict()
+    persisted = _as_schema(report.to_dict(), 3)
     absent = persisted["absent"][0]
     assert absent["reason"] == "offline_cache_miss"
     assert absent["filename"] is not None and absent["http_status"] is None
@@ -1969,7 +1969,7 @@ def test_merge_report_schema_3_writes_one_failure_vocabulary(tmp_path):
         )
         return value
 
-    # Schema 3 writes and reads only the canonical spellings.
+    # Schema 3 reads only the canonical spellings.
     for legacy in ("offline_miss", "candidate_not_found", "http_status:503"):
         assert not data.verify_merge_report(with_absence(persisted, reason=legacy))
         assert data.verify_merge_report(
@@ -2141,19 +2141,17 @@ def test_unclassifiable_failures_are_recorded_as_unclassified_with_their_text():
     assert (recorded.error_type, recorded.status) == ("transport_failure", None)
     assert "http_600" in recorded.message
 
-    assert data._absence_reason(data.HttpStatusError(503, "u")) == (
-        "http_status",
-        None,
-    )
-    reason, detail = data._absence_reason(data.HttpStatusError(600, "u"))
-    assert reason == "unclassified"
-    assert detail == "HttpStatusError: HTTP 600 for u"
-    reason, detail = data._absence_reason(data.NetworkError("down"))
-    assert (reason, detail) == ("unclassified", "NetworkError: down")
-    absent = data.AbsentCenter(
-        "esa", "F.SP3", reason, None, "https://x/F", None, detail
-    )
-    assert absent.to_dict()["detail"] == detail
+    for reason, detail in (
+        ("unclassified_failure", "SurpriseError: the unexpected"),
+        ("unclassified", "NetworkError: down"),
+        ("transport_failure", "timeout"),
+        ("http_client_failure", "raised"),
+    ):
+        absent = data.AbsentCenter(
+            "esa", "F.SP3", reason, None, "https://x/F", None, detail
+        )
+        assert absent.to_dict()["detail"] == detail
+        assert absent.failed
     assert "detail" not in data.AbsentCenter("esa", None, "no_candidate").to_dict()
 
 
@@ -2188,7 +2186,7 @@ def test_a_report_may_have_the_former_address_of_code():
                 epoch.update(position_rms_m=0.0, position_max_m=0.0)
         return data.verify_merge_report(stored)
 
-    for schema in (1, 2, 3):
+    for schema in (1, 2, 3, 4):
         assert accepted(schema, product.archive_url())
         assert accepted(schema, former)
         assert not accepted(schema, former, source="nasa_cddis")
@@ -2373,7 +2371,7 @@ def _epoch_of(instant):
     }
 
 
-def test_merge_report_schema_3_round_trips_provenance_and_continuity(tmp_path):
+def test_merge_report_round_trips_provenance_and_continuity(tmp_path):
     options = sidereon.Sp3MergeOptions(
         systems=["J"],
         provenance="full",
@@ -2383,7 +2381,7 @@ def test_merge_report_schema_3_round_trips_provenance_and_continuity(tmp_path):
     persisted = report.to_dict()
     native = report.merge_report
 
-    assert persisted["schema_version"] == 3
+    assert persisted["schema_version"] == 4
     policy = persisted["merge_policy"]
     assert policy["schema_version"] == 2
     assert policy["provenance"] == "full"

@@ -15,6 +15,42 @@ All notable changes to the Sidereon Python interface are documented here.
 - `influencing_untested` in every SP3 continuity verdict, the name beside
   `influencing_defects` and `influencing_splices`. `untested_influencing` has the
   same content. It is the former name and goes with the next major version.
+- `distribution.describe_failure` (also `data.describe_failure`) names the failure an
+  exception of a fetch stands for in the words of the reports: `type`, `detail`,
+  `url` and `http_status`.
+- `RedirectPolicyFailure`, `MalformedUrl`, `InvalidContentType`, `ErrorDocument` and
+  `ContentLengthMismatch` have `url`, and `RedirectPolicyFailure` the `status` of the
+  redirect. The attempts of a report state both.
+
+### Changed
+
+- `data.MergeReport.to_dict()` writes merged-SP3 report schema 4. **Version 4.9.0 and
+  older refuse every new report**, also one without a failure:
+  `data.verify_merge_report` returns `False` there. This version still reads schemas 1
+  to 3 by their rules.
+- An absent center states the failure of its attempt under the name that attempts have,
+  such as `authentication_failed`, `retired_endpoint`, `transport_failure` or
+  `error_document`. Until now most of them were `unclassified`, and 401, 403 and 410
+  were `http_status`. `unclassified` is now `unclassified_failure`. `transport_failure`
+  has a `detail`, in absences and attempts: `timeout`, `connection`, `ftp_perm`,
+  `other` or `http_<number>`.
+- `data.fetch_merged_sp3` and `data.fetch_ionex` with several sources go on to the
+  older product if one source does not have the newest one and another source fails with
+  its login, its transport or HTTP status 408, 429 or 5xx. Until now this failure ended
+  the fetch. The attempts of the contributor state it, and `fetch_ionex`, which has no
+  report, gives a `UserWarning`. A login that fails at the first source leads to the
+  next one. The failed source is not asked again for the older products of the center.
+  If no product is found, the first failure is the result. A failure of an only source
+  still ends the fetch, and so do a wrong checksum or content, a refused redirect and
+  other HTTP statuses. `data.fetch` and `distribution.acquire`, which ask for one exact
+  product, are unchanged.
+- In the search for a common issue a center that lacks an issue stays in the search
+  after such a failure. If the selected issue is one it lacks, it is absent with the
+  failure as its reason.
+- `on_center_error="record"` no longer records a failure of the own cache as an absent
+  center: a cache that cannot be locked, read or written raises.
+- A time limit that ends at an FTP server is a `TransportFailure` of kind `timeout`,
+  as for HTTP, instead of `connection`.
 
 ### Documentation
 

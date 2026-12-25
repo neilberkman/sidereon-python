@@ -15,6 +15,7 @@ import io
 import json
 import netrc
 import os
+import socket
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
@@ -40,6 +41,9 @@ from sidereon._sidereon import (
     _validate_unix_compress,
 )
 from sidereon._sidereon import (
+    _candidate_walk_step as _core_candidate_walk_step,
+)
+from sidereon._sidereon import (
     _catalog_failed_attempt as _core_catalog_failed_attempt,
 )
 from sidereon._sidereon import (
@@ -47,6 +51,18 @@ from sidereon._sidereon import (
 )
 from sidereon._sidereon import (
     _exact_product_set_mismatch as _core_exact_product_set_mismatch,
+)
+from sidereon._sidereon import (
+    _failure_from_status as _core_failure_from_status,
+)
+from sidereon._sidereon import (
+    _failure_is_own_host as _core_failure_is_own_host,
+)
+from sidereon._sidereon import (
+    _failure_outcome as _core_failure_outcome,
+)
+from sidereon._sidereon import (
+    _is_transport_failure_detail as _core_is_transport_failure_detail,
 )
 from sidereon._sidereon import (
     _product_cache_alternatives as _core_product_cache_alternatives,
@@ -236,11 +252,14 @@ class EarthdataAuth:
 class SourceFailure:
     """Sanitized structured failure from one explicitly allowed source.
 
-    ``error_type`` is a canonical acquisition-failure spelling. A failure no
-    canonical case describes is ``unclassified_failure``, and ``detail`` then
-    keeps its raw type and text; ``detail`` is None for every other type and
-    only an unclassified failure's record carries it. ``status`` is an HTTP
-    status (100-599) or None.
+    ``error_type`` is a canonical acquisition-failure spelling. ``detail`` says
+    why the transport failed for ``transport_failure`` (``timeout``,
+    ``connection``, ``ftp_perm``, ``other`` or ``http_<number>``) and what the
+    HTTP client did for ``http_client_failure``. A failure no canonical case
+    describes is ``unclassified_failure``, and ``detail`` then keeps its raw
+    type and text. ``detail`` is None for every other type, and for a transport
+    failure from a record written before 4.10.0. ``status`` is an HTTP status
+    (100-599) or None.
     """
 
     source: DistributionSource
@@ -258,7 +277,7 @@ class SourceFailure:
             "url": self.url,
             "status": self.status,
         }
-        if self.error_type == UNCLASSIFIED_FAILURE:
+        if self.error_type == UNCLASSIFIED_FAILURE or self.detail is not None:
             out["detail"] = self.detail
         return out
 
@@ -300,7 +319,14 @@ class AcquisitionProvenance:
         value["requested_identity"] = self.requested_identity.to_dict()
         value["resolved_identity"] = self.resolved_identity.to_dict()
         value["distribution_source"] = self.distribution_source.value
-        value["attempts"] = [attempt.to_dict() for attempt in self.attempts]
+        # Earlier versions read this record in a shared cache and refuse a
+        # detail of any other failure.
+        value["attempts"] = [
+            attempt.to_dict()
+            if attempt.error_type == UNCLASSIFIED_FAILURE
+            else replace(attempt, detail=None).to_dict()
+            for attempt in self.attempts
+        ]
         value["schema_version"] = 1
         return value
 
@@ -383,7 +409,25 @@ class AuthorizationDenied(HttpAcquisitionError):
     code = "authorization_denied"
 
 
-class RedirectPolicyFailure(AcquisitionError):
+class _AddressFailure(AcquisitionError):
+    """A failure at a sanitized public address, with the HTTP status if one
+    belongs to it."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        url: Optional[str] = None,
+        status: Optional[int] = None,
+    ) -> None:
+        self.url = None if url is None else _sanitize_url(url)
+        self.status = status
+        super().__init__(message)
+
+
+class RedirectPolicyFailure(_AddressFailure):
+    """A redirect was refused. ``status`` is that of the redirect."""
+
     code = "redirect_policy_failure"
 
 
@@ -391,7 +435,7 @@ class RetiredEndpoint(HttpAcquisitionError):
     code = "retired_endpoint"
 
 
-class MalformedUrl(AcquisitionError):
+class MalformedUrl(_AddressFailure):
     code = "malformed_url"
 
 
@@ -422,15 +466,15 @@ class HttpStatusFailure(TransportFailure):
         self.status = status
 
 
-class InvalidContentType(AcquisitionError):
+class InvalidContentType(_AddressFailure):
     code = "invalid_content_type"
 
 
-class ErrorDocument(AcquisitionError):
+class ErrorDocument(_AddressFailure):
     code = "error_document"
 
 
-class ContentLengthMismatch(AcquisitionError):
+class ContentLengthMismatch(_AddressFailure):
     code = "content_length_mismatch"
 
 
@@ -737,6 +781,7 @@ def _acquire_catalog_product(
     product: "_data.Product",
     *,
     distributors: Optional[Sequence[Union[Distribution, DistributionSource]]] = None,
+    earlier_attempts: Sequence[SourceFailure] = (),
     **options: object,
 ) -> AcquiredProduct:
     """Acquire one core-catalog candidate while retaining exact provenance.
@@ -744,6 +789,7 @@ def _acquire_catalog_product(
     Without ``distributors`` only the direct archive is asked. With them, the
     catalog fallback applies: a source that has not got the product, does not
     carry it or cannot be reached is followed by the next one.
+    ``earlier_attempts`` precede those of this call in the provenance.
     """
     product_identity = _catalog_product_identity(product)
     if distributors is None:
@@ -764,6 +810,7 @@ def _acquire_catalog_product(
         ProductRequest(product_identity, sources),
         direct_location=direct_location,
         catalog_fallback=True,
+        earlier_attempts=earlier_attempts,
         **options,
     )
 
@@ -788,21 +835,122 @@ def _catalog_distributors(
     return sources
 
 
-def _catalog_source_outcome(error: _data.DataError) -> str:
-    """How the attempt at one source of a catalog fetch ended."""
-    if isinstance(error, ProductNotPublished):
-        return "not_published"
-    if isinstance(error, _data.OfflineCacheMiss):
-        return "offline_miss"
-    if isinstance(error, RetiredEndpoint):
-        return "retired"
-    if isinstance(error, UnsupportedDistribution):
-        return "not_carried"
-    if isinstance(error, TransportFailure) and (
-        _retryable(error) or error.kind == "other"
-    ):
-        return "unavailable"
-    return "rejected"
+def _failure_outcome(failure: SourceFailure) -> str:
+    """How the attempt at one source counts for the next one."""
+    return _core_failure_outcome(
+        failure.error_type,
+        failure.source.value,
+        failure.status,
+        failure.detail,
+        failure.url,
+    )
+
+
+def _deciding_absence(outcomes: Sequence[Optional[str]]) -> int:
+    """The attempt that says a product is absent: an archive that answered says
+    more than a cache that was not allowed to ask."""
+    return outcomes.index(
+        "not_published" if "not_published" in outcomes else "offline_miss"
+    )
+
+
+class _CandidateWalk:
+    """Walk over the candidates of a product, newest first.
+
+    The rule is in :func:`sidereon.data.fetch_merged_sp3`; the engine decides
+    each step (`candidate_walk_step`). The caller ends the walk with the first
+    product. Only the search for a common issue goes on after one, with one walk
+    for each center.
+    """
+
+    def __init__(
+        self,
+        distributors: Optional[Sequence[Union[Distribution, DistributionSource]]],
+        options: Mapping[str, object],
+    ) -> None:
+        self._listed = distributors is not None
+        self._sources = (
+            (Distribution.direct(),)
+            if distributors is None
+            else _catalog_distributors(distributors)
+        )
+        self._options = options
+        self._products: list[_data.Product] = []
+        self._steps: list[tuple[int, int, Optional[str]]] = []
+        self._tried: list[Optional[tuple[SourceFailure, _data.DataError]]] = []
+        self._failure: Optional[int] = None
+        #: Whether the walk ended with a failure.
+        self.stopped = False
+
+    @property
+    def failed(self) -> bool:
+        """Whether the result, if no candidate gives a product, is a failure."""
+        return self._failure is not None
+
+    @property
+    def attempts(self) -> tuple[SourceFailure, ...]:
+        """The failed attempts so far, in their order."""
+        return tuple(item[0] for item in self._tried if item is not None)
+
+    def acquire(self, product: _data.Product) -> Optional[AcquiredProduct]:
+        """Ask the sources for the next candidate.
+
+        Returns None if it is not there or the walk has ended. A failure of the
+        cache on this host raises: it says nothing about a center.
+        """
+        candidate = len(self._products)
+        self._products.append(product)
+        first = len(self.attempts)
+        while True:
+            kind, position, source_index = _core_candidate_walk_step(
+                len(self._products), len(self._sources), self._steps
+            )
+            if source_index is None:
+                self._failure = position
+                self.stopped = kind == "stopped"
+                return None
+            source = self._sources[source_index]
+            options = dict(self._options)
+            if self._listed:
+                options["distributors"] = (source,)
+                options["earlier_attempts"] = self.attempts[first:]
+            try:
+                acquired = _acquire_catalog_product(product, **options)
+            except _data.DataError as error:
+                failure = _source_failure(source.source, error)
+                if _core_failure_is_own_host(failure.error_type):
+                    raise
+                self._steps.append((candidate, source_index, _failure_outcome(failure)))
+                self._tried.append((failure, error))
+            else:
+                self._steps.append((candidate, source_index, None))
+                self._tried.append(None)
+                return acquired
+
+    def result(self) -> tuple[_data.Product, SourceFailure, _data.DataError]:
+        """The candidate, the attempt and the error that say why there is no
+        product: the first failure, or the absence of the last candidate."""
+        position = self._failure
+        if position is None:
+            last = len(self._products) - 1
+            position = _deciding_absence(
+                [
+                    outcome if candidate == last else None
+                    for candidate, _, outcome in self._steps
+                ]
+            )
+        tried = self._tried[position]
+        assert tried is not None
+        return self._products[self._steps[position][0]], *tried
+
+    def failure_before(self) -> Optional[tuple[_data.Product, SourceFailure]]:
+        """The first failure at a candidate newer than the last one."""
+        for (candidate, _, outcome), tried in zip(self._steps, self._tried):
+            if tried is None or candidate == len(self._products) - 1:
+                continue
+            if outcome not in ("not_published", "offline_miss", "not_carried"):
+                return self._products[candidate], tried[0]
+        return None
 
 
 def _acquire_impl(
@@ -824,6 +972,7 @@ def _acquire_impl(
     ] = None,
     direct_location: Optional[tuple[str, str]],
     catalog_fallback: bool = False,
+    earlier_attempts: Sequence[SourceFailure] = (),
 ) -> AcquiredProduct:
     _validate_requested_identity(exact_request.identity)
     if retries < 1:
@@ -841,10 +990,11 @@ def _acquire_impl(
         raise ValueError("byte limits must be positive")
     auth = earthdata_auth or EarthdataAuth()
     root = _cache_root(cache_dir)
-    attempts: list[SourceFailure] = []
+    attempts = list(earlier_attempts)
     last_error: Optional[_data.DataError] = None
     first_nonabsence_error: Optional[_data.DataError] = None
     errors: list[_data.DataError] = []
+    outcomes: list[str] = []
 
     for distributor in exact_request.distributors:
         path = _cache_path(root, exact_request.identity, distributor.source)
@@ -934,9 +1084,10 @@ def _acquire_impl(
         last_error = error
         if catalog_fallback:
             errors.append(error)
-            if _core_catalog_source_continues(_catalog_source_outcome(error)):
+            outcomes.append(_failure_outcome(failure))
+            if _core_catalog_source_continues(outcomes[-1]):
                 continue
-            raise _with_attempts(error, attempts)
+            raise error
         fallback = _distributor_fallback_kind(error)
         if fallback is None:
             raise error
@@ -944,29 +1095,15 @@ def _acquire_impl(
             first_nonabsence_error = error
 
     if catalog_fallback:
-        outcomes = [_catalog_source_outcome(error) for error in errors]
         failed = _core_catalog_failed_attempt(outcomes)
         if failed is None:
-            # Absent everywhere: an archive that answered says more than a
-            # cache that was not allowed to ask.
-            failed = outcomes.index(
-                "not_published" if "not_published" in outcomes else "offline_miss"
-            )
-        raise _with_attempts(errors[failed], attempts, failed)
+            failed = _deciding_absence(outcomes)
+        raise errors[failed]
     if first_nonabsence_error is not None:
         raise first_nonabsence_error
     if len(attempts) == 1 and last_error is not None:
         raise last_error
     raise AllDistributorsFailed(attempts)
-
-
-def _with_attempts(
-    error: _data.DataError, attempts: Sequence[SourceFailure], index: int = -1
-) -> _data.DataError:
-    """Attach every attempt and the deciding one for the fetch report."""
-    error._attempts = tuple(attempts)  # type: ignore[attr-defined]
-    error._deciding = attempts[index]  # type: ignore[attr-defined]
-    return error
 
 
 def _distributor_fallback_kind(error: _data.DataError) -> Optional[str]:
@@ -1234,6 +1371,8 @@ def _download_ftp_once(
     except ftplib.error_perm as error:
         # Also a 550: the server has not been asked for a product yet.
         raise TransportFailure("ftp_perm", sanitized) from error
+    except (TimeoutError, socket.timeout) as error:
+        raise TransportFailure("timeout", sanitized) from error
     except _FTP_CONNECTION_ERRORS as error:
         raise TransportFailure("connection", sanitized) from error
     try:
@@ -1277,6 +1416,8 @@ def _download_ftp_once(
                 404, sanitized, "exact product is not published"
             ) from error
         raise TransportFailure("ftp_perm", sanitized) from error
+    except (TimeoutError, socket.timeout) as error:
+        raise TransportFailure("timeout", sanitized) from error
     except _FTP_CONNECTION_ERRORS as error:
         raise TransportFailure("connection", sanitized) from error
     finally:
@@ -1396,6 +1537,7 @@ def _download_http_once(
                         response.headers.get("location") or "",
                         source,
                         redirects_followed,
+                        status,
                     )
                     redirects_followed += 1
                     continue
@@ -1440,11 +1582,13 @@ def _download_http_once(
                         expected = int(declared)
                     except ValueError:
                         raise ContentLengthMismatch(
-                            f"invalid Content-Length for {_sanitize_url(current)}"
+                            f"invalid Content-Length for {_sanitize_url(current)}",
+                            url=current,
                         ) from None
                     if expected != len(archive):
                         raise ContentLengthMismatch(
-                            f"Content-Length mismatch for {_sanitize_url(current)}"
+                            f"Content-Length mismatch for {_sanitize_url(current)}",
+                            url=current,
                         )
                 content_type = response.headers.get("content-type")
                 _reject_error_document(bytes(archive), content_type, current)
@@ -1457,7 +1601,9 @@ def _download_http_once(
                     content_type,
                 )
         except httpx.InvalidURL:
-            raise MalformedUrl(f"malformed URL {_sanitize_url(current)}") from None
+            raise MalformedUrl(
+                f"malformed URL {_sanitize_url(current)}", url=current
+            ) from None
         except httpx.TimeoutException:
             raise TransportFailure("timeout", current) from None
         except httpx.ConnectError:
@@ -1508,13 +1654,17 @@ def _request_target(url: str, source: DistributionSource) -> tuple[str, str]:
         message, code = error.args
         text = f"{message}: {_sanitize_url(url)}"
         if code in ("host", "port"):
-            raise RedirectPolicyFailure(text) from None
-        raise MalformedUrl(text) from None
+            raise RedirectPolicyFailure(text, url=url) from None
+        raise MalformedUrl(text, url=url) from None
     return target, credentials
 
 
 def _redirect_target(
-    current: str, location: str, source: DistributionSource, redirects_followed: int
+    current: str,
+    location: str,
+    source: DistributionSource,
+    redirects_followed: int,
+    status: int,
 ) -> tuple[str, str]:
     """The checked address after a redirect and the credentials it may carry."""
     try:
@@ -1523,7 +1673,9 @@ def _redirect_target(
         )
     except ValueError as error:
         raise RedirectPolicyFailure(
-            f"redirect refused for {_sanitize_url(current)}: {error.args[0]}"
+            f"redirect refused for {_sanitize_url(current)}: {error.args[0]}",
+            url=current,
+            status=status,
         ) from None
     return target, credentials
 
@@ -1545,9 +1697,13 @@ def _reject_error_document(
     media_type = (content_type or "").split(";", 1)[0].strip().lower()
     prefix = content[:512].lstrip().lower()
     if media_type in {"text/html", "application/xhtml+xml"}:
-        raise InvalidContentType(f"HTML content type refused for {_sanitize_url(url)}")
+        raise InvalidContentType(
+            f"HTML content type refused for {_sanitize_url(url)}", url=url
+        )
     if prefix.startswith((b"<!doctype html", b"<html", b"<head", b"<body")):
-        raise ErrorDocument(f"HTML error document refused for {_sanitize_url(url)}")
+        raise ErrorDocument(
+            f"HTML error document refused for {_sanitize_url(url)}", url=url
+        )
 
 
 def _retryable(error: AcquisitionError) -> bool:
@@ -2008,26 +2164,98 @@ def _http_status(value: object) -> Optional[int]:
     return None
 
 
+# Errors of the functions of `sidereon.data` that do not use this module.
+_DATA_ERROR_TYPES: tuple[tuple[type[_data.DataError], str], ...] = (
+    (_data.OfflineCacheMiss, "offline_cache_miss"),
+    (_data.RedirectNotAllowed, "redirect_policy_failure"),
+    (_data.ChecksumMismatch, "checksum_mismatch"),
+    (_data.DownloadSizeExceeded, "download_size_exceeded"),
+    (_data.DecompressError, "decompression_failure"),
+    (_data.CacheNotWritable, "cache_write_failure"),
+)
+
+
 def _failure_classification(error: BaseException) -> tuple[str, Optional[str]]:
-    """The canonical failure type of ``error``, and the raw text of one no
-    canonical case describes, kept as its detail."""
+    """The canonical failure type of ``error`` and its detail: why the transport
+    failed, or the raw text of a failure no canonical case describes."""
+    if isinstance(error, (_data.FileNotFoundOnArchive, _data.HttpStatusError)):
+        classified = _core_failure_from_status(error.status, False)
+        if classified is not None:
+            return classified
+    if isinstance(error, _data.NetworkError):
+        if isinstance(error.__cause__, httpx.TimeoutException):
+            return "transport_failure", "timeout"
+        connection = isinstance(error.__cause__, httpx.ConnectError)
+        return "transport_failure", "connection" if connection else "other"
+    for kind, name in _DATA_ERROR_TYPES:
+        if isinstance(error, kind):
+            return name, None
     raw_code = getattr(error, "code", None)
     raw = raw_code if type(raw_code) is str and raw_code else type(error).__name__
+    if raw == "transport_failure":
+        reason = getattr(error, "kind", None)
+        known = type(reason) is str and _core_is_transport_failure_detail(reason)
+        return raw, reason if known else "other"
+    if raw == "http_client_failure":
+        return raw, "reported_failure"
     if raw in _data._ACQUISITION_FAILURE_TYPES and raw != UNCLASSIFIED_FAILURE:
         return raw, None
     text = str(error)
     return UNCLASSIFIED_FAILURE, f"{raw}: {text}" if text else raw
 
 
-def _source_failure(source: DistributionSource, error: BaseException) -> SourceFailure:
+@dataclass(frozen=True)
+class FailureDescription:
+    """What failed in an acquisition, in the names of the fetch reports.
+
+    ``type`` is one of the names of ``SourceFailure.error_type``, and
+    ``detail``, ``url`` and ``http_status`` are its ``detail``, ``url`` and
+    ``status``.
+    """
+
+    type: str
+    detail: Optional[str]
+    url: Optional[str]
+    http_status: Optional[int]
+
+
+def describe_failure(error: BaseException) -> FailureDescription:
+    """Name the failure that an error of a fetch stands for.
+
+    Takes any exception of :mod:`sidereon.distribution` and of the fetch
+    functions of :mod:`sidereon.data`. An error that is not the failure of one
+    download, such as :class:`AllDistributorsFailed`, is
+    ``unclassified_failure`` with its text in ``detail``.
+    """
+    if not isinstance(error, BaseException):
+        raise TypeError("error must be an exception")
     error_type, detail = _failure_classification(error)
+    return FailureDescription(
+        error_type,
+        detail,
+        _failure_url(error),
+        _http_status(getattr(error, "status", None)),
+    )
+
+
+def _failure_url(error: BaseException) -> Optional[str]:
+    """The public address an error names, without query and credentials."""
+    url = getattr(error, "url", None)
+    if type(url) is not str:
+        return None
+    url = _sanitize_url(url)
+    return url if url.startswith(("https://", "http://", "ftp://")) else None
+
+
+def _source_failure(source: DistributionSource, error: BaseException) -> SourceFailure:
+    described = describe_failure(error)
     return SourceFailure(
         source=source,
-        error_type=error_type,
-        message=str(error) or error_type,
-        url=getattr(error, "url", None),
-        status=_http_status(getattr(error, "status", None)),
-        detail=detail,
+        error_type=described.type,
+        message=str(error) or described.type,
+        url=described.url,
+        status=described.http_status,
+        detail=described.detail,
     )
 
 
@@ -2038,6 +2266,8 @@ __all__ = [
     "ProductRequest",
     "EarthdataAuth",
     "SourceFailure",
+    "FailureDescription",
+    "describe_failure",
     "AcquisitionProvenance",
     "AcquiredProduct",
     "AcquisitionError",

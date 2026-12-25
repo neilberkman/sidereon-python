@@ -64,9 +64,49 @@ product, report = data.fetch_merged_sp3(
   is raised when no issue is found.
 - `on_center_error="record"` lists a center that failed for another reason than
   an absent product in `report.absent`, with `failed` true, and goes on with the
-  other centers. The default `"stop"` ends the call with that error.
+  other centers. The default `"stop"` ends the call with that error. A cache that
+  cannot be locked, read or written ends the call in both cases, because it says
+  nothing about a center.
 - The report names for each contributor the source that served it and the
   attempts before it.
+
+A center can have several candidates, such as the issues of an ultra-rapid center
+from the newest to the oldest. The walk over them:
+
+- The sources are asked for a candidate in their order. If an archive answers
+  that it does not have the candidate and no source gives it, the walk goes on
+  to the next candidate, also if another source failed. An older product is then
+  returned, and the failure stands in the attempts of the report.
+- A source that failed with its login or was unavailable (timeout, no
+  connection, HTTP status 408, 429 or 5xx) is not asked again in the walk of
+  this center. The walk of another center asks it again. No entry says so for
+  the later candidates. For them the source counts as failed.
+- If no archive answers that it does not have the candidate, the walk ends. This
+  includes the failure of an only source and a candidate that no source carries.
+  Without network access the walk goes on if the cache lacks the candidate and
+  no source failed.
+- Every other failure except HTTP status 410 ends the walk at once and is its
+  result: wrong checksum or content, a refused redirect, a final refusal of an
+  FTP server, any other HTTP status, or a cache that cannot be read or written.
+- Otherwise, if no candidate gives a product, the result is the first failure.
+  The product is absent only if no source failed.
+
+A login fails with HTTP status 401 or 403 at CDDIS, with credentials that are
+missing or cannot be read, or with a web page from the login host in the place of
+the product. An archive that takes no credentials has no login: 401 or 403 there
+ends the walk. `data.fetch` and `data.acquire` ask for one exact product and do
+not walk; there a failed login ends the fetch.
+
+In the search for a common issue there is one walk for each center. A center that
+lacks an issue stays in the search, also if one of its sources failed. If the
+selected issue is one it lacks, it is absent with that failure as the reason.
+
+`data.fetch_ionex` walks in the same way over the days. It has no report, so it
+warns with a `UserWarning` when it returns a later candidate than the one at which
+a source failed.
+
+`data.describe_failure(error)` names the failure an exception stands for in the
+words of the reports: `type`, `detail`, `url` and `http_status`.
 
 For a workflow that requires several exact products, declare the complete set
 before acquisition and gate dependent processing on the resolved identities:
@@ -316,17 +356,28 @@ those merged products directly. Other products can still hold higher-precision
 values than the record columns; the strict writer names those with
 `Sp3WriteError`, while the explicit rounding writer reports its SI changes.
 
-`report.to_dict()` writes merged-SP3 report schema 3. A merge keeps a
-satellite whose orbit is missing but whose clock reached a consensus as a
-clock-only record; its agreement cell has `position_members` 0 and `None`
-position metrics, and an epoch with no multi-source position consensus has
-`None` position spread. Schema 3 also records what the merge did not write
-(dropped input epochs, omitted epochs, withheld arc cells, clock omissions) and
-the continuity and provenance records the merge options asked for, with those
-options in the merge policy. `data.verify_merge_report` also reads schema 2
-records, written before those fields, and schema 1 records, written while
-every merge cell carried an orbit, by the rules they were written under: there
-such an epoch holds a 0.0 spread. See `docs/sp3.md`.
+`report.to_dict()` writes merged-SP3 report schema 4. Version 4.9.0 and older
+refuse it. Schema 4 gives the reason of an absent center the name that the failure
+has in an attempt, for example `authentication_failed` or `transport_failure`, or
+`no_candidate` or `catalog_unavailable`. A failure without a name of its own is
+`unclassified_failure` in both places. `transport_failure` states in `detail` why:
+`timeout`, `connection`, `ftp_perm` (a final refusal of an FTP server), `other`,
+or `http_<number>` for an answer that is no HTTP status. The absence states the
+address and the HTTP status of the attempt that decided. Schema 3 reports have
+`unclassified` or `http_status` for most of these and no `detail` for a transport
+failure.
+
+A merge keeps a satellite whose orbit is missing but whose clock reached a
+consensus as a clock-only record; its agreement cell has `position_members` 0
+and `None` position metrics, and an epoch with no multi-source position
+consensus has `None` position spread. The report also records what the merge did
+not write (dropped input epochs, omitted epochs, withheld arc cells, clock
+omissions) and the continuity and provenance records the merge options asked
+for, with those options in the merge policy. `data.verify_merge_report` also
+reads schema 3 records, schema 2 records, written before those fields, and
+schema 1 records, written while every merge cell carried an orbit, by the rules
+they were written under: there such an epoch holds a 0.0 spread. See
+`docs/sp3.md`.
 
 Persisted-report verification is exact-schema and non-coercive at every nested
 level. It rechecks contributor filename, catalog pattern, center, date, and issue

@@ -770,9 +770,9 @@ def test_a_failed_center_stops_or_is_recorded(tmp_path):
 @pytest.mark.parametrize(
     ("answer", "options", "reason", "status"),
     [
-        (httpx.ConnectError("no"), {}, "unclassified", None),
-        (b"<html></html>", {}, "unclassified", None),
-        (403, {}, "http_status", 403),
+        (httpx.ConnectError("no"), {}, "transport_failure", None),
+        (b"<html></html>", {}, "error_document", None),
+        (403, {}, "authorization_denied", 403),
         (True, {"sha256": "0" * 64}, "checksum_mismatch", None),
     ],
 )
@@ -782,7 +782,7 @@ def test_all_centers_failing_stays_an_error(tmp_path, answer, options, reason, s
         _merge(archive, tmp_path, DAY, ["cod"], on_center_error="record", **options)
     (failed,) = caught.value.reasons
     assert (failed.reason, failed.http_status, failed.failed) == (reason, status, True)
-    assert (failed.detail is not None) == (reason == "unclassified")
+    assert failed.detail == ("connection" if reason == "transport_failure" else None)
 
 
 def test_configuration_errors_are_never_recorded(tmp_path):
