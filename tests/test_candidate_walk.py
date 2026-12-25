@@ -747,6 +747,33 @@ def test_a_failure_of_the_own_cache_is_never_an_absent_center(
         )
 
 
+@pytest.mark.parametrize("mode", ["stop", "record"])
+@pytest.mark.parametrize("center", ["wum_nrt", "igs_ult"])
+@pytest.mark.parametrize("timed", [False, True])
+def test_a_center_without_a_naming_convention_for_the_date(
+    tmp_path, mode, center, timed
+):
+    day = dt.date(2024, 6, 25) if center == "wum_nrt" else OLD_DAY
+    esa = data.mgex_sp3("esa", day)
+    archive = Archive({esa.archive_url(): _packed(esa)})
+    target = dt.datetime.combine(day, dt.time(12)) if timed else day
+    centers = [center, "esa"]
+    _, report = _merge(archive, tmp_path, target, centers, on_center_error=mode)
+    assert archive.urls == [esa.archive_url()]
+    assert [item.center for item in report.contributors] == ["esa"]
+    unavailable = data.AbsentCenter(center, None, "catalog_unavailable")
+    assert report.absent == [unavailable]
+    assert not unavailable.failed
+    assert (unavailable.source, unavailable.attempts) == (None, ())
+    assert data.verify_merge_report(_stored(report))
+    with pytest.raises(data.NoProducts) as caught:
+        _merge(archive, tmp_path, target, [center], on_center_error=mode)
+    assert caught.value.reasons == [unavailable]
+    # Any other refusal of the catalog is one of the call.
+    with pytest.raises(data.UnsupportedProduct):
+        _merge(archive, tmp_path, target, centers, sample="7X", on_center_error=mode)
+
+
 # --- the list of sources -------------------------------------------------
 
 

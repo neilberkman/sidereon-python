@@ -68,6 +68,9 @@ product, report = data.fetch_merged_sp3(
   other centers. The default `"stop"` ends the call with that error. A cache that
   cannot be locked, read or written ends the call in both cases, because it says
   nothing about a center.
+- A center without a naming convention in the catalog for the date, such as `wum_nrt`
+  in June 2024, is not asked for. It is listed with the reason `catalog_unavailable`,
+  for both values of `on_center_error`.
 - An absent center states in `source` where the failure in `reason` happened. It is
   `None` if `reason` is not a failure: `no_candidate`, `catalog_unavailable`,
   `offline_cache_miss` and `product_not_published`. `attempts` has every attempt at the

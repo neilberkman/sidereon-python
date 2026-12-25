@@ -4043,10 +4043,15 @@ def _fetch_center_sp3(
     Returns ``("ok", contributor, sp3)`` or ``("absent", record)``. A failure
     raises, or with ``record_failure`` is the record of this center.
     """
+    walk = _center_walk(fetch_kwargs)
     # Unsupported center/product combinations are caller configuration errors,
     # not publication absence, and must fail before any acquisition attempt.
-    candidates = _sp3_candidates(center, target, sample)
-    walk = _center_walk(fetch_kwargs)
+    try:
+        candidates = _sp3_candidates(center, target, sample)
+    except UnsupportedProduct as error:
+        if not _catalog_era_unavailable(error, center, target):
+            raise
+        return ("absent", AbsentCenter(center, None, "catalog_unavailable"))
     result = _next_sp3(walk, center, candidates)
     if result is not None:
         return result
@@ -4055,6 +4060,14 @@ def _fetch_center_sp3(
     if walk.failed and not record_failure:
         raise walk.result()[2]
     return ("absent", _absent_center(center, walk))
+
+
+def _catalog_era_unavailable(
+    error: UnsupportedProduct, center: str, target: Union[_dt.date, _dt.datetime]
+) -> bool:
+    """Whether the catalog has no naming convention of the center for the date."""
+    date = _as_date(target).isoformat()
+    return str(error) == (f"{center}/sp3 has no cataloged naming convention for {date}")
 
 
 def _center_walk(fetch_kwargs: dict) -> "_CandidateWalk":
