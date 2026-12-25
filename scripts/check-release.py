@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "566a27b199d6e131231da2f29fd5ce2172150548"
+CORE_SOURCE_REVISION = "b652fc280ac787bb984a0a22cdc44e4f65981bad"
 
 
 def registry_version(name, value, package_version):
