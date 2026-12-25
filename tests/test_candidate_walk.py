@@ -3,11 +3,13 @@
 Every download is answered by an in-process transport; there is no network.
 """
 
+import base64
 import copy
 import datetime as dt
 import gzip
 import json
 import warnings
+from pathlib import Path
 
 import httpx
 import pytest
@@ -369,6 +371,113 @@ def test_a_source_without_the_product_of_an_absent_center(tmp_path):
     assert (absent.reason, absent.source) == ("unsupported_distribution", CDDIS)
     assert absent.failed
     assert [item.error_type for item in absent.attempts] == [absent.reason]
+    # It has no address there, and that of the FTP archive is another source's.
+    assert absent.filename.startswith("WUM0MGXNRT_")
+    assert absent.pattern == "primary_02D_05M"
+    assert absent.url is None and absent.attempts[0].url is None
+
+
+# The catalog has no address of this product at the direct archive, only at CDDIS.
+OLD_DAY = dt.date(2022, 11, 26)
+OLD_IGS, OLD_ESA = (data.mgex_sp3(center, OLD_DAY) for center in ("igs", "esa"))
+OLD_URL = "https://cddis.nasa.gov/archive/gnss/products/2237/igs22376.sp3.Z"
+ORDERS = [None, [DIRECT], [CDDIS], BOTH, [CDDIS, DIRECT]]
+
+
+def _old_archive(cddis):
+    if cddis is True:
+        fixture = Path(__file__).parent / "fixtures" / "gnss_data"
+        cddis = base64.b64decode((fixture / "igs22376.sp3.Z.b64").read_bytes())
+    return Archive({OLD_ESA.archive_url(): _packed(OLD_ESA), OLD_URL: cddis})
+
+
+def _listed(sources):
+    return {} if sources is None else {"distributors": sources}
+
+
+def _absent_igs(archive, folder, sources, **options):
+    """The entry of the center beside one that only the direct archive has."""
+    options |= _listed(sources) | {"on_center_error": "record"}
+    try:
+        _, report = _merge(archive, folder, OLD_DAY, ["igs", "esa"], **options)
+    except data.NoProducts as error:
+        assert sources == [CDDIS]
+        return error.reasons[0]
+    assert data.verify_merge_report(_stored(report))
+    assert [item.center for item in report.contributors] == ["esa"]
+    (absent,) = report.absent
+    return absent
+
+
+@pytest.mark.parametrize("sources", ORDERS)
+@pytest.mark.parametrize("answer", [404, 503])
+def test_a_center_without_an_address_at_one_source(tmp_path, sources, answer):
+    archive = _old_archive(answer)
+    absent = _absent_igs(archive, tmp_path / "r", sources)
+    asked = [url for url in archive.urls if url != OLD_ESA.archive_url()]
+    assert asked == ([OLD_URL] if CDDIS in (sources or []) else [])
+    none = (DIRECT, "unsupported_distribution", None, None)
+
+    def short(attempts):
+        return [(a.source, a.error_type, a.status, a.url) for a in attempts]
+
+    assert (absent.filename, absent.pattern) == ("igs22376.sp3", "canonical")
+    if not asked:
+        assert (absent.reason, absent.source) == ("unsupported_distribution", DIRECT)
+        assert (absent.url, absent.http_status) == (None, None)
+        assert short(absent.attempts) == [none]
+    else:
+        reason = "product_not_published" if answer == 404 else "http_status"
+        assert (absent.reason, absent.url) == (reason, OLD_URL)
+        failed = (CDDIS, reason, answer, OLD_URL)
+        made = {DIRECT: none, CDDIS: failed}
+        assert short(absent.attempts) == [made[source] for source in sources]
+    if absent.failed:
+        with pytest.raises(data.DataError) as stopped:
+            _merge(archive, tmp_path / "s", OLD_DAY, ["igs"], **_listed(sources))
+        assert data.describe_failure(stopped.value).type == absent.reason
+
+
+@pytest.mark.parametrize("sources", ORDERS)
+def test_a_center_without_an_address_at_one_source_offline(tmp_path, sources):
+    archive = _old_archive(404)
+    _merge(archive, tmp_path, OLD_DAY, ["esa"])
+    archive.requests.clear()
+    absent = _absent_igs(archive, tmp_path, sources, offline=True)
+    assert archive.urls == []
+    if CDDIS in (sources or []):
+        assert (absent.reason, absent.url) == ("offline_cache_miss", OLD_URL)
+    else:
+        assert (absent.reason, absent.url) == ("unsupported_distribution", None)
+    kinds = {DIRECT: "unsupported_distribution", CDDIS: "offline_cache_miss"}
+    assert [item.error_type for item in absent.attempts] == [
+        kinds[source] for source in sources or [DIRECT]
+    ]
+
+
+@pytest.mark.parametrize("sources", ORDERS)
+def test_a_product_without_an_address_at_one_source(tmp_path, sources):
+    archive = _old_archive(True)
+    with archive.client() as client:
+
+        def acquire():
+            return distribution._acquire_catalog_product(
+                OLD_IGS, cache_dir=tmp_path, http_client=client, **_listed(sources)
+            ).provenance
+
+        if CDDIS in (sources or []):
+            assert acquire().original_url == OLD_URL
+            assert archive.urls == [OLD_URL]
+            _, report = _merge(archive, tmp_path, OLD_DAY, ["igs"], **_listed(sources))
+            assert data.verify_merge_report(_stored(report))
+            assert archive.urls == [OLD_URL]
+            assert [item[:2] for item in _attempts(report)] == (
+                [(DIRECT, "unsupported_distribution")] if sources[0] is DIRECT else []
+            )
+        else:
+            with pytest.raises(distribution.UnsupportedDistribution):
+                acquire()
+            assert archive.urls == []
 
 
 def test_an_absent_center_offline(tmp_path):
@@ -496,6 +605,15 @@ def test_what_schema_5_accepts(tmp_path):
         "attempts": [missing],
     }
     nothing = dict.fromkeys(("filename", "pattern", "url", "http_status", "source"))
+    not_carried = {
+        "reason": "unsupported_distribution",
+        "http_status": None,
+        "url": None,
+        "attempts": [
+            dict(attempt, error_type="unsupported_distribution", status=None, url=None)
+        ],
+    }
+    unnamed = not_carried | {"filename": None, "pattern": None}
 
     def accepted(center=None, **changes):
         value = copy.deepcopy(record)
@@ -511,6 +629,8 @@ def test_what_schema_5_accepts(tmp_path):
     assert accepted(attempts=[missing | {"source": "nasa_cddis"}, attempt])
     assert accepted(attempts=[attempt | {"url": None}])
     assert accepted(reason="no_candidate", attempts=[], **nothing)
+    assert accepted(**not_carried)
+    assert accepted(**unnamed)
     # The center may have been asked for issues that a source gave.
     assert accepted("gfz_ult", reason="no_candidate", attempts=[attempt], **nothing)
     for refused in (
@@ -533,6 +653,16 @@ def test_what_schema_5_accepts(tmp_path):
         {"attempts": [attempt | {"status": 600}]},
         {"attempts": [attempt | {"authorization": "secret"}]},
         {"pattern": None},
+        {"url": None},
+        {"url": None, "attempts": [attempt | {"url": None}]},
+        not_there | {"url": None, "attempts": [missing | {"url": None}]},
+        # A source that does not carry the product has no address for it.
+        not_carried | {"url": attempt["url"]},
+        not_carried | {"attempts": [not_carried["attempts"][0] | {"url": URL}]},
+        not_carried | {"pattern": None},
+        not_carried | {"filename": None},
+        unnamed | {"url": attempt["url"]},
+        {"filename": None, "pattern": None, "url": None},
         not_there | {"source": "direct"},
         not_there | {"attempts": [missing, attempt]},
         # The first source of the last candidate says that it is not there.
@@ -771,6 +901,11 @@ def _as_schema_4(record):
 def test_what_schema_4_accepts(tmp_path):
     record = _as_schema_4(_absent_report(tmp_path))
     assert data.verify_merge_report(record)
+    not_carried = {"reason": "unsupported_distribution", "http_status": None}
+    for new, right in (({}, True), ({"url": None}, False)):
+        value = copy.deepcopy(record)
+        value["absent"][0].update(not_carried | new)
+        assert data.verify_merge_report(value) == right
     for new in ({"source": "direct"}, {"attempts": []}):
         value = copy.deepcopy(record)
         value["absent"][0].update(new)

@@ -28,6 +28,22 @@ All notable changes to the Sidereon Python interface are documented here.
 - `AbsentCenter.pattern` is `"canonical"` for the only product of a center, as in
   `Contributor`. It was `None`.
 
+### Fixed
+
+- `data.fetch_merged_sp3` with `on_center_error="record"` records a center for whose
+  product the catalog has no address at the source that was asked, and goes on with the
+  others. An example is `igs` before 2022-11-27, which only CDDIS has. 4.10.0 ended the
+  call with `UnsupportedProduct`, although the other centers had delivered.
+- `AbsentCenter.url` is the address of the attempt that `reason` speaks of, or else that
+  of the catalog at the same source. It is `None` if that source does not carry the
+  product (`unsupported_distribution`). 4.10.0 stated the address at the direct archive
+  for an attempt at CDDIS, for example for `wum_nrt`. In schema 5
+  `data.verify_merge_report` accepts a filename without an address for this reason only,
+  and refuses an address that the attempt does not state.
+- With `offline=True` and `distributors` a source without an address for the product
+  fails with `unsupported_distribution`, as it does with network access. It was
+  `offline_cache_miss`.
+
 ## [4.10.0] - 2026-12-25
 
 ### Added
