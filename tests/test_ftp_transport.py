@@ -197,7 +197,8 @@ class _Server:
         self.stopped = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
-        threading.Thread(target=self._serve, daemon=True).start()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
 
     def _serve(self):
         while True:
@@ -214,7 +215,15 @@ class _Server:
 
     def stop(self):
         self.stopped.set()
+        # On Linux `close` alone does not end an `accept` in another thread: the port
+        # stays open, and whoever connects to it later gets the script of this test.
+        try:
+            self.listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # macOS: a listener is not connected, and `close` ends the `accept`.
         self.listener.close()
+        self.thread.join(5.0)
+        assert not self.thread.is_alive()
 
 
 @pytest.fixture
@@ -230,6 +239,13 @@ def ftp_server(monkeypatch):
     yield start
     for server in servers:
         server.stop()
+
+
+def test_a_stopped_server_listens_no_more():
+    server = _Server(_greets(b"220 Ready.\r\n"))
+    server.stop()
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", server.port), timeout=1.0)
 
 
 def _greets(greeting):
