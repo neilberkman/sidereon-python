@@ -52,6 +52,7 @@ import hashlib as _hashlib
 import json as _json
 import math as _math
 import os as _os
+import warnings as _warnings
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Iterable, Iterator, Mapping, Optional, Sequence, Union
@@ -79,6 +80,9 @@ from sidereon._sidereon import (
 )
 from sidereon._sidereon import (
     _CommonIssuePlan as _CoreCommonIssuePlan,
+)
+from sidereon._sidereon import (
+    _is_transport_failure_detail as _core_is_transport_failure_detail,
 )
 from sidereon._sidereon import (
     _julian_date_split_from_nanos as _core_julian_date_split_from_nanos,
@@ -266,6 +270,7 @@ if TYPE_CHECKING:
         EarthdataAuth,
         ProductIdentity,
         SourceFailure,
+        _CandidateWalk,
     )
 
 __all__ = [
@@ -391,6 +396,8 @@ __all__ = [
     "ProductRequest",
     "EarthdataAuth",
     "SourceFailure",
+    "FailureDescription",
+    "describe_failure",
     "AcquisitionProvenance",
     "AcquiredProduct",
     "AcquisitionError",
@@ -2919,8 +2926,8 @@ def fetch_ionex(
     Walks candidate days newest-first (the rapid map lands a day or two late,
     predicted maps are published ahead of their target day). Every candidate
     uses the exact-identity acquisition path, including semantic date/cadence
-    validation and source-specific cache isolation. Raises the last absence
-    when every explicitly permitted lookback candidate misses.
+    validation and source-specific cache isolation. Raises the first failure
+    when no candidate gives a map, or the last absence when no source failed.
 
     ``cross_line=True`` (CODE predicted centers only) additionally walks the
     sibling predicted line for the SAME map date before falling back a day:
@@ -2931,8 +2938,11 @@ def fetch_ionex(
     step. Off by default: the single-line request stays fail-closed.
 
     ``distributors`` lists the network sources to ask in order for each
-    candidate, as in :func:`fetch`. Without it only the direct archive is asked,
-    and ``earthdata_auth`` raises ``ValueError``.
+    candidate. Without it only the direct archive is asked, and
+    ``earthdata_auth`` raises ``ValueError``. The walk over the candidates is
+    that of :func:`fetch_merged_sp3`. A map of a later candidate than the one
+    that failed is returned with a ``UserWarning``, because there is no report
+    that names the failure.
     """
     from sidereon import distribution
 
@@ -2943,12 +2953,12 @@ def fetch_ionex(
 
     _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
     dates = _gim_date_candidates(center, target, lookback)
-    last_error: Optional[DataError] = None
-    acquire_opts = dict(fetch_opts)
+    acquire_opts = dict(fetch_opts, cache_dir=cache_dir, offline=offline)
     if "max_compressed_bytes" in acquire_opts:
         acquire_opts["max_archive_bytes"] = acquire_opts.pop("max_compressed_bytes")
     if "max_decompressed_bytes" in acquire_opts:
         acquire_opts["max_product_bytes"] = acquire_opts.pop("max_decompressed_bytes")
+    walk = distribution._CandidateWalk(distributors, acquire_opts)
     for date in dates:
         if cross_line:
             # ``dates`` are file/map dates for the requested line; the walk
@@ -2960,34 +2970,33 @@ def fetch_ionex(
         else:
             candidates = [product(center, "ionex", date, sample)]
         for prod in candidates:
-            try:
-                if distributors is None:
-                    acquired = distribution.acquire(
-                        distribution.request(
-                            prod, [distribution.Distribution.direct()]
-                        ),
-                        cache_dir=cache_dir,
-                        offline=offline,
-                        **acquire_opts,
-                    )
-                else:
-                    acquired = distribution._acquire_catalog_product(
-                        prod,
-                        distributors=distributors,
-                        cache_dir=cache_dir,
-                        offline=offline,
-                        **acquire_opts,
-                    )
-            except (distribution.ProductNotPublished, OfflineCacheMiss) as exc:
-                # This API explicitly permits lookback. Integrity, cache, and
-                # transport failures remain terminal instead of becoming
-                # absence.
-                last_error = exc
-                continue
-            return sidereon.load_ionex(acquired.path)
-    if last_error is not None:
-        raise last_error
+            if distributors is None:
+                # An identity that cannot be built is an error of the caller.
+                distribution.identity(prod)
+            acquired = walk.acquire(prod)
+            if acquired is not None:
+                failure = walk.failure_before()
+                if failure is not None:
+                    _warn_of_later_candidate(prod, *failure)
+                return sidereon.load_ionex(acquired.path)
+            if walk.stopped:
+                raise walk.result()[2]
+    if dates:
+        raise walk.result()[2]
     raise UnsupportedProduct("no candidate IONEX days to try")
+
+
+def _warn_of_later_candidate(
+    product: Product, failed: Product, failure: "SourceFailure"
+) -> None:
+    detail = "" if failure.detail is None else f" ({failure.detail})"
+    _warnings.warn(
+        f"{product.canonical_filename()} is returned instead of "
+        f"{failed.canonical_filename()}, because {failure.source.value} failed "
+        f"with {failure.error_type}{detail}",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 # --- merged SP3 ----------------------------------------------------------
@@ -3003,8 +3012,9 @@ class AbsentCenter:
     pattern: Optional[str] = None
     url: Optional[str] = None
     http_status: Optional[int] = None
-    #: The raw text of a candidate failure no canonical reason describes
-    #: (``reason == "unclassified"``); None otherwise.
+    #: The ``detail`` of the failure, as in :class:`SourceFailure`: why the
+    #: transport failed for ``transport_failure``, the raw text for
+    #: ``unclassified_failure``; None otherwise.
     detail: Optional[str] = None
 
     @property
@@ -3022,7 +3032,7 @@ class AbsentCenter:
             "url": self.url,
             "http_status": self.http_status,
         }
-        if self.reason == "unclassified":
+        if self.reason in _DETAILED_ABSENCE_REASONS:
             out["detail"] = self.detail
         return out
 
@@ -3259,16 +3269,29 @@ def _exact_http_status(value: object, description: str) -> Optional[int]:
     return status
 
 
+def _exact_failure_detail(error_type: str, value: object, description: str) -> str:
+    """The detail of a failure that has one."""
+    detail = _exact_str(value, f"{description} detail")
+    if (
+        error_type == "transport_failure"
+        and not _core_is_transport_failure_detail(detail)
+    ) or (error_type == "http_client_failure" and detail not in _HTTP_CLIENT_FAILURES):
+        raise ValueError(f"{description} detail is unknown")
+    return detail
+
+
 def _exact_source_failure(value: object) -> "SourceFailure":
     from sidereon import distribution
 
-    unclassified = (
-        isinstance(value, Mapping)
-        and value.get("error_type") == distribution.UNCLASSIFIED_FAILURE
+    # An unclassified failure keeps its raw type and text. A transport or client
+    # failure states its reason since report schema 4.
+    kind = value.get("error_type") if isinstance(value, Mapping) else None
+    detailed = kind == distribution.UNCLASSIFIED_FAILURE or (
+        kind in ("transport_failure", "http_client_failure") and "detail" in value
     )
     fields = _exact_fields(
         value,
-        _SOURCE_FAILURE_FIELDS | ({"detail"} if unclassified else set()),
+        _SOURCE_FAILURE_FIELDS | ({"detail"} if detailed else set()),
         "source failure",
     )
     source = distribution.DistributionSource(
@@ -3278,10 +3301,9 @@ def _exact_source_failure(value: object) -> "SourceFailure":
     message = _exact_str(fields["message"], "source failure message")
     url = _exact_public_url(fields["url"], "source failure URL")
     status = _exact_http_status(fields["status"], "source failure status")
-    # An unclassified failure keeps its raw type and text.
-    detail = (
-        _exact_str(fields["detail"], "source failure detail") if unclassified else None
-    )
+    detail = None
+    if detailed:
+        detail = _exact_failure_detail(error_type, fields["detail"], "source failure")
     return distribution.SourceFailure(source, error_type, message, url, status, detail)
 
 
@@ -3812,7 +3834,7 @@ class MergeReport:
     Carries the per-center contribution audit plus the binding's own SP3 merge
     report (``merge_report``). Single contributors deliberately follow the same
     merge path so every supplied merge option is applied consistently.
-    :meth:`to_dict` writes merged-SP3 report schema 3. As in schema 2, an
+    :meth:`to_dict` writes merged-SP3 report schema 4. As in schema 2, an
     agreement cell for a clock-only record has no position metrics and an epoch
     with no multi-source position consensus has no position spread (both
     ``None``). Schema 3 adds what the merge did not write
@@ -3820,6 +3842,9 @@ class MergeReport:
     ``clock_omissions``) and the ``continuity`` and ``provenance`` records
     (each ``None`` when the merge was not asked for it), and the merge policy
     records the ``verify_continuity`` and ``provenance`` options that asked.
+    Schema 4 names the reason of an absent center as the failure of an attempt
+    is named, and a transport failure states its ``detail``. Version 4.9.0 and
+    older refuse schema 4.
     """
 
     contributors: list[Contributor]
@@ -3929,77 +3954,47 @@ def _sp3_products_for_issue(
     ]
 
 
-def _fetch_sp3_candidates(
-    center: str,
-    candidates: Sequence[Product],
-    fetch_kwargs: dict,
-    record_failure: bool,
-):
-    """Fetch the first available candidate of one center.
+def _next_sp3(
+    walk: "_CandidateWalk", center: str, candidates: Sequence[Product]
+) -> Optional[tuple]:
+    """Ask for further candidates of a center until one is there.
 
-    Returns ``("ok", contributor, sp3)`` or ``("absent", record)``. A failure
-    raises, or with ``record_failure`` ends this center with its record.
+    Returns ``("ok", contributor, sp3)``, or None if no candidate gives a
+    product or the walk has ended. The contributor has every failed attempt of
+    the walk so far.
     """
-    from sidereon import distribution
-
-    last: Optional[tuple[Product, str, DataError]] = None
-    candidate_attempts: list["SourceFailure"] = []
     for prod in candidates:
-        filename = prod.canonical_filename()
-        try:
-            acquired = distribution._acquire_catalog_product(prod, **fetch_kwargs)
-        except (distribution.ProductNotPublished, OfflineCacheMiss) as exc:
-            # Expected absence for this candidate; try the next. Integrity,
-            # cache, and transport failures are real and are never recorded as
-            # a product that is not there.
-            last = (prod, filename, exc)
-            candidate_attempts.extend(_candidate_attempts(exc))
-            continue
-        except DataError as exc:
-            if not record_failure:
-                raise
-            last = (prod, filename, exc)
-            break
-        sp3 = sidereon.load_sp3(acquired.path)
-        artifact_identity = ArtifactIdentity._from_provenance(acquired.provenance)
-        acquisition_facts = AcquisitionFacts._from_provenance(acquired.provenance)
-        acquisition_facts = replace(
-            acquisition_facts,
-            attempts=tuple(candidate_attempts) + acquisition_facts.attempts,
-        )
-        return (
-            "ok",
-            Contributor(
+        acquired = walk.acquire(prod)
+        if acquired is not None:
+            sp3 = sidereon.load_sp3(acquired.path)
+            facts = AcquisitionFacts._from_provenance(acquired.provenance)
+            contributor = Contributor(
                 center,
-                filename,
+                prod.canonical_filename(),
                 prod.date,
                 prod.issue,
                 prod.pattern or "canonical",
-                artifact_identity,
-                acquisition_facts,
-            ),
-            sp3,
-        )
-    if last is not None:
-        prod, filename, exc = last
-        reason, detail = _absence_reason(exc)
-        return (
-            "absent",
-            AbsentCenter(
-                center,
-                filename,
-                reason,
-                prod.pattern,
-                _attempted_url(prod, exc),
-                (
-                    None
-                    if reason == "offline_cache_miss"
-                    else distribution._http_status(getattr(exc, "status", None))
-                ),
-                detail,
-            ),
-        )
-    return ("absent", AbsentCenter(center, None, "no_candidate"))
+                ArtifactIdentity._from_provenance(acquired.provenance),
+                replace(facts, attempts=walk.attempts),
+            )
+            return ("ok", contributor, sp3)
+        if walk.stopped:
+            break
+    return None
+
+
+def _absent_center(center: str, walk: "_CandidateWalk") -> AbsentCenter:
+    """The record of a center without a product, from the attempt that says why."""
+    prod, attempt, _ = walk.result()
+    return AbsentCenter(
+        center,
+        prod.canonical_filename(),
+        attempt.error_type,
+        prod.pattern,
+        attempt.url or _attempted_url(prod, attempt.source),
+        None if attempt.error_type == "offline_cache_miss" else attempt.status,
+        attempt.detail,
+    )
 
 
 def _fetch_center_sp3(
@@ -4009,32 +4004,37 @@ def _fetch_center_sp3(
     fetch_kwargs: dict,
     record_failure: bool = False,
 ):
+    """Fetch the first available candidate of one center.
+
+    Returns ``("ok", contributor, sp3)`` or ``("absent", record)``. A failure
+    raises, or with ``record_failure`` is the record of this center.
+    """
     # Unsupported center/product combinations are caller configuration errors,
     # not publication absence, and must fail before any acquisition attempt.
     candidates = _sp3_candidates(center, target, sample)
-    return _fetch_sp3_candidates(center, candidates, fetch_kwargs, record_failure)
+    walk = _center_walk(fetch_kwargs)
+    result = _next_sp3(walk, center, candidates)
+    if result is not None:
+        return result
+    if not candidates:
+        return ("absent", AbsentCenter(center, None, "no_candidate"))
+    if walk.failed and not record_failure:
+        raise walk.result()[2]
+    return ("absent", _absent_center(center, walk))
 
 
-def _candidate_attempts(exc: DataError) -> tuple["SourceFailure", ...]:
-    """The attempts of a candidate: those its source list made, or the one at
-    the direct archive."""
+def _center_walk(fetch_kwargs: dict) -> "_CandidateWalk":
     from sidereon import distribution
 
-    attempts = getattr(exc, "_attempts", None)
-    if attempts is not None:
-        return attempts
-    return (distribution._source_failure(distribution.DistributionSource.DIRECT, exc),)
+    options = dict(fetch_kwargs)
+    return distribution._CandidateWalk(options.pop("distributors", None), options)
 
 
-def _attempted_url(product: Product, exc: DataError) -> str:
-    """The address of the source whose answer decided about a candidate."""
+def _attempted_url(product: Product, source: "DistributionSource") -> str:
+    """The catalog address of a product at a source."""
     from sidereon import distribution
 
-    deciding = getattr(exc, "_deciding", None)
-    if (
-        deciding is not None
-        and deciding.source is distribution.DistributionSource.NASA_CDDIS
-    ):
+    if source is distribution.DistributionSource.NASA_CDDIS:
         try:
             return distribution.cddis_url(distribution.identity(product))
         except DataError:
@@ -4065,63 +4065,55 @@ def _fetch_common_issue(
     except ValueError as exc:
         raise UnsupportedProduct(str(exc)) from None
     results: dict[tuple[str, _dt.date, str], tuple] = {}
-    failed: dict[str, tuple] = {}
+    # One walk for the whole search of a center, so that a source that failed is
+    # not asked for the other issues.
+    walks: dict[str, "_CandidateWalk"] = {}
+    failures: list[str] = []
     newest_absent: dict[str, tuple] = {}
+
+    def absent(center: str, otherwise: Optional[tuple]) -> tuple:
+        # A failure says more about a center than the issues it does not have.
+        if center in failures:
+            return ("absent", _absent_center(center, walks[center]))
+        return otherwise or ("absent", AbsentCenter(center, None, "no_candidate"))
+
     while True:
         kind, issue_fields, step_centers = plan.step()
         if kind == "exhausted":
-            missing = {**newest_absent, **failed}
+            missing = [center for center in centers if center in newest_absent]
+            first = next((center for center in failures if center in missing), None)
+            if first is not None and not record_failure:
+                raise walks[first].result()[2]
             raise NoCommonIssue(
-                [missing[center][1] for center in centers if center in missing]
+                [absent(center, newest_absent[center])[1] for center in missing]
             )
         (fields, issue) = issue_fields
         date = _dt.date(*fields)
         if kind == "selected":
-            return {
-                center: failed.get(center)
-                or results.get((center, date, issue))
-                or ("absent", AbsentCenter(center, None, "no_candidate"))
-                for center in centers
-                if _ultra_center(center)
-            }
+            selected = {}
+            for center in centers:
+                if not _ultra_center(center):
+                    continue
+                result = results.get((center, date, issue))
+                if result is None or result[0] != "ok":
+                    result = absent(center, result)
+                selected[center] = result
+            return selected
         (center,) = step_centers
-        result = _fetch_sp3_candidates(
-            center,
-            _sp3_products_for_issue(center, date, issue, sample),
-            fetch_kwargs,
-            record_failure,
-        )
-        results[center, date, issue] = result
-        if result[0] == "ok":
-            plan.record("available")
-        elif result[1].failed:
-            failed[center] = result
-            plan.record("failed")
-        else:
+        walk = walks.setdefault(center, _center_walk(fetch_kwargs))
+        products = _sp3_products_for_issue(center, date, issue, sample)
+        result = _next_sp3(walk, center, products)
+        if walk.failed and center not in failures:
+            failures.append(center)
+        if result is None:
+            if walk.stopped and not record_failure:
+                raise walk.result()[2]
+            result = ("absent", _absent_center(center, walk))
             newest_absent.setdefault(center, result)
-            plan.record("absent")
-
-
-def _absence_reason(exc: DataError) -> tuple[str, Optional[str]]:
-    """The canonical spelling of why a center is absent (``_ABSENCE_REASONS``),
-    and the raw text of a failure no canonical reason describes."""
-    from sidereon import distribution
-
-    if isinstance(exc, OfflineCacheMiss):
-        return "offline_cache_miss", None
-    if isinstance(exc, FileNotFoundOnArchive) or getattr(exc, "code", None) == (
-        "product_not_published"
-    ):
-        return "product_not_published", None
-    if isinstance(exc, ChecksumMismatch) or getattr(exc, "code", None) == (
-        "checksum_mismatch"
-    ):
-        return "checksum_mismatch", None
-    if distribution._http_status(getattr(exc, "status", None)) is not None:
-        return "http_status", None
-    raw = getattr(exc, "code", None) or type(exc).__name__
-    text = str(exc)
-    return "unclassified", f"{raw}: {text}" if text else raw
+            plan.record("failed" if walk.stopped else "absent")
+        else:
+            plan.record("available")
+        results[center, date, issue] = result
 
 
 def sp3_merge_input_identity(
@@ -4420,14 +4412,15 @@ def _orbit_residual_tolerance_from_policy(
 # the schema 2 agreement and adds what the merge did not write (dropped input
 # epochs, omitted epochs, withheld arc cells, clock omissions) and its
 # continuity and provenance records, with the two options that ask for them in
-# merge policy schema 2. Each schema is verified by the rules its writer
-# followed.
-_MERGE_REPORT_SCHEMA_VERSION = 3
-_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3)
+# merge policy schema 2. Schema 4 names the reason of an absent center as the
+# failure of an attempt is named and states the detail of a transport or client
+# failure. Each schema is verified by the rules its writer followed.
+_MERGE_REPORT_SCHEMA_VERSION = 4
+_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3, 4)
 # The merge policy schema each report schema carries: policy schema 2 adds
 # `verify_continuity` and `provenance`, which change neither the merged product
 # nor the stable input identity.
-_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2}
+_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2, 4: 2}
 
 _MERGE_REPORT_FIELDS = {
     "schema_version",
@@ -4452,7 +4445,7 @@ _CONTRIBUTOR_FIELDS = {
     "acquisition_facts",
 }
 # One spelling per acquisition-failure case, shared with the Elixir interface
-# and written by report schema 3 as a source failure's `error_type`.
+# and written since report schema 3 as a source failure's `error_type`.
 _ACQUISITION_FAILURE_TYPES = frozenset(
     {
         "authentication_required",
@@ -4498,10 +4491,35 @@ _LEGACY_ACQUISITION_FAILURE_TYPES = frozenset(
         "exact_product_set_error",
     }
 )
-# Why a center is absent, in schema 3: no candidate product at all, no
-# cataloged naming convention for the date, or the failure of its last
-# candidate, as the failure's own canonical spelling.
-_ABSENCE_REASONS = frozenset(
+# What the HTTP client of the caller did, the `detail` of an
+# `http_client_failure` in schema 4. The Elixir interface writes them.
+_HTTP_CLIENT_FAILURES = frozenset(
+    {
+        "raised",
+        "thrown",
+        "exited",
+        "reported_failure",
+        "invalid_response",
+        "invalid_option",
+    }
+)
+# Failures whose record states a `detail` in schema 4.
+_DETAILED_FAILURES = frozenset(
+    {"transport_failure", "http_client_failure", "unclassified_failure"}
+)
+_UNTRIED_ABSENCE_REASONS = frozenset({"no_candidate", "catalog_unavailable"})
+# Why a center is absent, in schema 4: no candidate product at all, no
+# cataloged naming convention for the date, or the failure of an attempt under
+# its own name. A failure of the reader's own cache ends the fetch and is no
+# reason.
+_ABSENCE_REASONS = (_ACQUISITION_FAILURE_TYPES | _UNTRIED_ABSENCE_REASONS) - {
+    "cache_read_failure",
+    "cache_write_failure",
+}
+# The reasons that have a `detail`; schema 3 wrote the second name.
+_DETAILED_ABSENCE_REASONS = _DETAILED_FAILURES | {"unclassified"}
+# The reasons of schema 3.
+_ABSENCE_REASONS_V3 = frozenset(
     {
         "no_candidate",
         "catalog_unavailable",
@@ -4657,8 +4675,13 @@ def _contributor_matches_catalog(
 def _validate_failure_type(attempt: "SourceFailure", schema: int) -> None:
     """A source failure's `error_type` is a canonical spelling in schema 3,
     where an HTTP status failure also carries its status; schemas 1 and 2
-    also hold the legacy spellings."""
+    also hold the legacy spellings. Schema 4 requires the detail of a transport
+    or client failure, the earlier ones do not have it."""
     error_type = attempt.error_type
+    if error_type in ("transport_failure", "http_client_failure") and (
+        (attempt.detail is None) == (schema >= 4)
+    ):
+        raise ValueError("source failure detail disagrees with the report schema")
     if schema >= 3:
         if error_type not in _ACQUISITION_FAILURE_TYPES:
             raise ValueError("source failure type is not a canonical spelling")
@@ -4678,7 +4701,7 @@ def _legacy_absence_reason(reason: str) -> bool:
     parametrized spellings name an HTTP status (100-599)."""
     if reason == "unclassified":
         return False
-    if reason in _ABSENCE_REASONS or reason in _LEGACY_ABSENCE_REASONS:
+    if reason in _ABSENCE_REASONS_V3 or reason in _LEGACY_ABSENCE_REASONS:
         return True
     for prefix in _LEGACY_PARAMETRIZED_ABSENCE_REASONS:
         if reason.startswith(prefix):
@@ -4707,10 +4730,15 @@ def _validate_absent_address(center: str, filename: str, url: str) -> None:
 
 
 def _validate_absent_center(value: object, schema: int) -> str:
-    unclassified = isinstance(value, Mapping) and value.get("reason") == "unclassified"
+    stated = value.get("reason") if isinstance(value, Mapping) else None
+    detailed = (
+        type(stated) is str and stated in _DETAILED_FAILURES
+        if schema >= 4
+        else stated == "unclassified"
+    )
     fields = _exact_fields(
         value,
-        _ABSENT_CENTER_FIELDS | ({"detail"} if unclassified else set()),
+        _ABSENT_CENTER_FIELDS | ({"detail"} if detailed else set()),
         "absent center",
     )
     center = _exact_str(fields["center"], "absent center code")
@@ -4720,16 +4748,15 @@ def _validate_absent_center(value: object, schema: int) -> str:
     url = _exact_public_url(fields["url"], "absent center URL")
     reason = _exact_str(fields["reason"], "absent center reason")
     status = _exact_http_status(fields["http_status"], "absent center HTTP status")
-    if unclassified:
-        # An unclassified absence keeps the raw text of its failure.
-        _exact_str(fields["detail"], "absent center detail")
+    if detailed:
+        _exact_failure_detail(reason, fields["detail"], "absent center")
     if schema >= 3:
-        if reason not in _ABSENCE_REASONS:
+        if reason not in (_ABSENCE_REASONS if schema >= 4 else _ABSENCE_REASONS_V3):
             raise ValueError("absent center reason is not a canonical spelling")
         # With no candidate tried there is no candidate to name; a failed
         # candidate is named, an HTTP status failure carries its status, and
         # an offline cache miss has none.
-        untried = reason in {"no_candidate", "catalog_unavailable"}
+        untried = reason in _UNTRIED_ABSENCE_REASONS
         if (
             (untried and (filename is not None or status is not None))
             or (not untried and filename is None)
@@ -6815,7 +6842,9 @@ def fetch_merged_sp3(
     ``on_center_error`` says what a center does that fails for another reason
     than an absent product: ``"stop"`` ends the call with its error,
     ``"record"`` lists it in ``report.absent`` with its reason and goes on with
-    the other centers (``AbsentCenter.failed`` is then true).
+    the other centers (``AbsentCenter.failed`` is then true). A cache that
+    cannot be locked, read or written ends the call in both cases: it says
+    nothing about a center.
 
     ``common_issue`` merges only one issue: the newest that all centers with
     separate issues have (``"all"``), or at least the given number of them. These
@@ -6832,8 +6861,31 @@ def fetch_merged_sp3(
     product, direct archive or NASA CDDIS, as in :func:`fetch`; the report names
     the source that served it. Pass ``earthdata_auth`` for CDDIS. Without the
     list only the direct archive is asked, and ``earthdata_auth`` raises
-    ``ValueError``. So does a ``precedence_scope`` of satellite arcs in
-    ``merge_options`` that do not combine by precedence.
+    ``ValueError``.
+
+    A center can have several candidates, such as the issues of an ultra-rapid
+    center from the newest to the oldest. The walk over them:
+
+    - The sources are asked for a candidate in their order. If an archive answers that
+      it does not have the candidate and no source gives it, the walk goes on to the
+      next candidate, also if another source failed. An older product is then returned,
+      and the failure stands in the attempts of the report.
+    - A source that failed with its login or was unavailable (timeout, no connection,
+      HTTP status 408, 429 or 5xx) is not asked again in the walk of this center. The
+      walk of another center asks it again. No entry says so for the later candidates.
+      For them the source counts as failed.
+    - If no archive answers that it does not have the candidate, the walk ends. This
+      includes the failure of an only source and a candidate that no source carries.
+      Without network access the walk goes on if the cache lacks the candidate and no
+      source failed.
+    - Every other failure except HTTP status 410 ends the walk at once and is its
+      result: wrong checksum or content, a refused redirect, a final refusal of an FTP
+      server, any other HTTP status, or a cache that cannot be read or written.
+    - Otherwise, if no candidate gives a product, the result is the first failure. The
+      product is absent only if no source failed.
+
+    A ``precedence_scope`` of satellite arcs in ``merge_options`` that do not
+    combine by precedence raises ``ValueError``.
     """
     _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
     if (

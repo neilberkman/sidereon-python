@@ -218,8 +218,9 @@ multi-source position cells of the epoch and are None for an epoch with none
 `Sp3MergeReport.position_agreement_max_m` is the largest spread over the cells
 that carry an orbit, None when no cell does.
 
-`data.MergeReport.to_dict()` writes merged-SP3 report schema 3 with these
-values and the merge audit trail below. `data.verify_merge_report` also reads
+`data.MergeReport.to_dict()` writes merged-SP3 report schema 4 with these values
+and the merge audit trail below. `data.verify_merge_report` also reads schema 3,
+whose absent centers and transport failures have other names and no `detail`,
 schema 2, written before the audit trail, and schema 1, written while every
 merge cell carried an orbit, by the rules it was written under: there an epoch
 without a multi-source position consensus holds a 0.0 spread and the maximum

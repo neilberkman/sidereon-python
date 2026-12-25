@@ -55,6 +55,9 @@ from sidereon.distribution import (
     ExactProductSetError as ExactProductSetError,
 )
 from sidereon.distribution import (
+    FailureDescription as FailureDescription,
+)
+from sidereon.distribution import (
     HttpAcquisitionError as HttpAcquisitionError,
 )
 from sidereon.distribution import (
@@ -104,6 +107,9 @@ from sidereon.distribution import (
 )
 from sidereon.distribution import (
     cddis_url as cddis_url,
+)
+from sidereon.distribution import (
+    describe_failure as describe_failure,
 )
 from sidereon.distribution import (
     identity as identity,

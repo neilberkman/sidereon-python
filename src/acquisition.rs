@@ -4,12 +4,14 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use sidereon_core::acquisition::{
-    catalog_source_action, is_retryable_product_status, product_request_target,
-    resolve_product_redirect, summarize_catalog_sources, CenterAbsenceReason, CenterIssueOutcome,
-    CommonIssueError, CommonIssuePlan, CommonIssueRequirement, CommonIssueStep,
-    ProductRequestRefusal, ProductRequestTarget, ProductSourceAction, ProductSourceOutcome,
-    ProductSourceSummary, DEFAULT_PRODUCT_REQUEST_ATTEMPTS, DEFAULT_PRODUCT_RETRY_WAIT,
-    DEFAULT_PRODUCT_STALL_TIMEOUT, MAX_PRODUCT_REQUEST_ATTEMPTS,
+    candidate_walk_step, catalog_source_action, is_retryable_product_status,
+    product_request_target, resolve_product_redirect, summarize_catalog_sources,
+    AcquisitionFailure, AcquisitionFailureKind, CandidateAttempt, CandidateWalkStep,
+    CenterAbsenceReason, CenterIssueOutcome, CommonIssueError, CommonIssuePlan,
+    CommonIssueRequirement, CommonIssueStep, ProductRequestRefusal, ProductRequestTarget,
+    ProductSourceAction, ProductSourceOutcome, ProductSourceSummary, TransportFailureKind,
+    DEFAULT_PRODUCT_REQUEST_ATTEMPTS, DEFAULT_PRODUCT_RETRY_WAIT, DEFAULT_PRODUCT_STALL_TIMEOUT,
+    MAX_PRODUCT_REQUEST_ATTEMPTS,
 };
 use sidereon_core::data::{
     validate_exact_product_set, AnalysisCenter, ExactProductSetError, ProductDate, ProductDateTime,
@@ -73,7 +75,94 @@ fn source_outcome(code: &str) -> PyResult<ProductSourceOutcome> {
         "not_carried" => Ok(ProductSourceOutcome::NotCarried),
         "unavailable" => Ok(ProductSourceOutcome::Unavailable),
         "rejected" => Ok(ProductSourceOutcome::Rejected),
+        "login_failed" => Ok(ProductSourceOutcome::LoginFailed),
         _ => Err(value_error("unknown product source outcome")),
+    }
+}
+
+fn source_outcome_code(outcome: ProductSourceOutcome) -> PyResult<&'static str> {
+    match outcome {
+        ProductSourceOutcome::NotPublished => Ok("not_published"),
+        ProductSourceOutcome::OfflineMiss => Ok("offline_miss"),
+        ProductSourceOutcome::Retired => Ok("retired"),
+        ProductSourceOutcome::NotCarried => Ok("not_carried"),
+        ProductSourceOutcome::Unavailable => Ok("unavailable"),
+        ProductSourceOutcome::Rejected => Ok("rejected"),
+        ProductSourceOutcome::LoginFailed => Ok("login_failed"),
+        _ => Err(value_error("unknown product source outcome")),
+    }
+}
+
+fn failure_kind(code: &str) -> PyResult<AcquisitionFailureKind> {
+    AcquisitionFailureKind::from_code(code).ok_or_else(|| value_error("unknown failure name"))
+}
+
+/// How a failure counts for the next source and the next candidate.
+#[pyfunction]
+fn _failure_outcome(
+    code: &str,
+    distribution_source: &str,
+    status: Option<u16>,
+    detail: Option<&str>,
+    url: Option<&str>,
+) -> PyResult<&'static str> {
+    let failure = AcquisitionFailure::new(failure_kind(code)?, source(distribution_source)?)
+        .with_status(status)
+        .with_transport(detail.and_then(TransportFailureKind::from_code))
+        .with_url(url);
+    source_outcome_code(failure.outcome())
+}
+
+/// Name and detail of the failure that an HTTP status is, `None` for 200 to 299.
+#[pyfunction]
+fn _failure_from_status(
+    status: i64,
+    credentials_stated: bool,
+) -> Option<(&'static str, Option<String>)> {
+    let kind = match u16::try_from(status) {
+        Ok(status) => AcquisitionFailureKind::from_status(status, credentials_stated)?,
+        Err(_) => AcquisitionFailureKind::Transport,
+    };
+    let detail = (kind == AcquisitionFailureKind::Transport)
+        .then(|| TransportFailureKind::InvalidStatus(status).code());
+    Some((kind.code(), detail))
+}
+
+/// Whether the cause of a failure is on the caller's own host.
+#[pyfunction]
+fn _failure_is_own_host(code: &str) -> PyResult<bool> {
+    Ok(failure_kind(code)?.is_own_host())
+}
+
+/// Whether a text is the detail of a transport failure.
+#[pyfunction]
+fn _is_transport_failure_detail(detail: &str) -> bool {
+    TransportFailureKind::from_code(detail).is_some()
+}
+
+/// What a walk over candidates does next: `("ask", candidate, source)`,
+/// `("stopped", attempt, None)` or `("exhausted", failure or None, None)`. An
+/// attempt is candidate, source and outcome, `None` for a delivered product.
+#[pyfunction]
+fn _candidate_walk_step(
+    candidates: usize,
+    sources: usize,
+    attempts: Vec<(usize, usize, Option<String>)>,
+) -> PyResult<(&'static str, Option<usize>, Option<usize>)> {
+    let attempts = attempts
+        .iter()
+        .map(|(candidate, source, outcome)| {
+            Ok(match outcome {
+                Some(code) => CandidateAttempt::failed(*candidate, *source, source_outcome(code)?),
+                None => CandidateAttempt::delivered(*candidate, *source),
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    match candidate_walk_step(candidates, sources, &attempts).map_err(value_error)? {
+        CandidateWalkStep::Ask { candidate, source } => Ok(("ask", Some(candidate), Some(source))),
+        CandidateWalkStep::Stopped { attempt } => Ok(("stopped", Some(attempt), None)),
+        CandidateWalkStep::Exhausted { failure } => Ok(("exhausted", failure, None)),
+        _ => Err(value_error("unknown step of a walk")),
     }
 }
 
@@ -101,17 +190,7 @@ fn _catalog_failed_attempt(outcomes: Vec<String>) -> PyResult<Option<usize>> {
 /// Whether an absence reason of a report says that the center failed.
 #[pyfunction]
 fn _center_absence_is_failure(code: &str) -> bool {
-    [
-        CenterAbsenceReason::NoCandidate,
-        CenterAbsenceReason::CatalogUnavailable,
-        CenterAbsenceReason::OfflineCacheMiss,
-        CenterAbsenceReason::ProductNotPublished,
-        CenterAbsenceReason::ChecksumMismatch,
-        CenterAbsenceReason::HttpStatus,
-        CenterAbsenceReason::Unclassified,
-    ]
-    .into_iter()
-    .any(|reason| reason.code() == code && reason.is_failure())
+    CenterAbsenceReason::from_code(code).is_some_and(CenterAbsenceReason::is_failure)
 }
 
 type Date = (i32, u8, u8);
@@ -267,6 +346,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_product_request_target, m)?)?;
     m.add_function(wrap_pyfunction!(_resolve_product_redirect, m)?)?;
     m.add_function(wrap_pyfunction!(_catalog_source_continues, m)?)?;
+    m.add_function(wrap_pyfunction!(_failure_outcome, m)?)?;
+    m.add_function(wrap_pyfunction!(_failure_from_status, m)?)?;
+    m.add_function(wrap_pyfunction!(_failure_is_own_host, m)?)?;
+    m.add_function(wrap_pyfunction!(_is_transport_failure_detail, m)?)?;
+    m.add_function(wrap_pyfunction!(_candidate_walk_step, m)?)?;
     m.add_function(wrap_pyfunction!(_catalog_failed_attempt, m)?)?;
     m.add_function(wrap_pyfunction!(_center_absence_is_failure, m)?)?;
     m.add_function(wrap_pyfunction!(_exact_product_set_mismatch, m)?)?;
