@@ -747,6 +747,41 @@ def test_a_failure_of_the_own_cache_is_never_an_absent_center(
         )
 
 
+# --- the list of sources -------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["stop", "record"])
+def test_a_list_names_each_source_once(tmp_path, mode):
+    archive = _archive(True, True)
+    cddis = distribution.Distribution.nasa_cddis()
+    options = {"cache_dir": str(tmp_path), "retries": 1}
+    for sources in ([CDDIS, DIRECT, CDDIS], [DIRECT, DIRECT], [CDDIS, cddis]):
+        listed = {"distributors": sources}
+        with pytest.raises(ValueError, match="each source once"):
+            data.fetch(NEWEST, **options, **listed)
+        with archive.client() as client:
+            with pytest.raises(ValueError, match="each source once"):
+                data.fetch_ionex(
+                    "cod_prd1", DAY, http_client=client, **options, **listed
+                )
+        for more in ({}, {"common_issue": "all"}):
+            more = more | listed | {"on_center_error": mode}
+            with pytest.raises(ValueError, match="each source once"):
+                _merge(archive, tmp_path, NOON, [CENTER], **more)
+    with archive.client() as client:
+        with pytest.raises(ValueError, match="each source once"):
+            data.fetch_merged_sp3_file(
+                NOON,
+                [CENTER],
+                tmp_path / "result.sp3",
+                http_client=client,
+                on_center_error=mode,
+                distributors=[CDDIS, CDDIS],
+                **options,
+            )
+    assert archive.urls == []
+
+
 # --- names ---------------------------------------------------------------
 
 URL = "https://cddis.nasa.gov/archive/x.gz"

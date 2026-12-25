@@ -27,6 +27,10 @@ All notable changes to the Sidereon Python interface are documented here.
   out.
 - `AbsentCenter.pattern` is `"canonical"` for the only product of a center, as in
   `Contributor`. It was `None`.
+- `data.fetch`, `data.fetch_ionex`, `data.fetch_merged_sp3` and
+  `data.fetch_merged_sp3_file` raise `ValueError` if `distributors` names a source
+  twice. A source is asked once for a product, and `data.verify_merge_report` refused
+  the report of a merge with such a list.
 
 ### Fixed
 

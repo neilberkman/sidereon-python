@@ -835,6 +835,8 @@ def _catalog_distributors(
             raise UnsupportedDistribution(
                 f"a catalog fetch cannot use the source {item.source.value}"
             )
+    if len({item.source for item in sources}) != len(sources):
+        raise ValueError("distributors must name each source once")
     return sources
 
 
