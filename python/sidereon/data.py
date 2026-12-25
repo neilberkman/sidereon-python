@@ -3834,7 +3834,7 @@ class MergeReport:
     Carries the per-center contribution audit plus the binding's own SP3 merge
     report (``merge_report``). Single contributors deliberately follow the same
     merge path so every supplied merge option is applied consistently.
-    :meth:`to_dict` writes merged-SP3 report schema 4. As in schema 2, an
+    :meth:`to_dict` writes schema 4 of the merge report. As in schema 2, an
     agreement cell for a clock-only record has no position metrics and an epoch
     with no multi-source position consensus has no position spread (both
     ``None``). Schema 3 adds what the merge did not write

@@ -356,7 +356,7 @@ those merged products directly. Other products can still hold higher-precision
 values than the record columns; the strict writer names those with
 `Sp3WriteError`, while the explicit rounding writer reports its SI changes.
 
-`report.to_dict()` writes merged-SP3 report schema 4. Version 4.9.0 and older
+`report.to_dict()` writes schema 4 of the merge report. Version 4.9.0 and older
 refuse it. Schema 4 gives the reason of an absent center the name that the failure
 has in an attempt, for example `authentication_failed` or `transport_failure`, or
 `no_candidate` or `catalog_unavailable`. A failure without a name of its own is

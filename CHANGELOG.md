@@ -18,13 +18,16 @@ All notable changes to the Sidereon Python interface are documented here.
 - `distribution.describe_failure` (also `data.describe_failure`) names the failure an
   exception of a fetch stands for in the words of the reports: `type`, `detail`,
   `url` and `http_status`.
+- `exact_cache.CacheOwnershipLost`, an `OSError`: `ExactCacheOwner.heartbeat` and
+  `publish` raise it if another process has taken over the cache miss. They raised a
+  plain `OSError`.
 - `RedirectPolicyFailure`, `MalformedUrl`, `InvalidContentType`, `ErrorDocument` and
   `ContentLengthMismatch` have `url`, and `RedirectPolicyFailure` the `status` of the
   redirect. The attempts of a report state both.
 
 ### Changed
 
-- `data.MergeReport.to_dict()` writes merged-SP3 report schema 4. **Version 4.9.0 and
+- `data.MergeReport.to_dict()` writes schema 4 of the merge report. **Version 4.9.0 and
   older refuse every new report**, also one without a failure:
   `data.verify_merge_report` returns `False` there. This version still reads schemas 1
   to 3 by their rules.
@@ -51,6 +54,9 @@ All notable changes to the Sidereon Python interface are documented here.
   center: a cache that cannot be locked, read or written raises.
 - A time limit that ends at an FTP server is a `TransportFailure` of kind `timeout`,
   as for HTTP, instead of `connection`.
+- A first address whose host or port the source does not have is a `MalformedUrl`, was
+  a `RedirectPolicyFailure`, which now stands only for a refused redirect. Stored
+  reports with the former name stay valid.
 - `Sp3OrbitResidualTolerance` refuses limits stated twice for one system or satellite,
   such as `"G"` and `"GPS"`, with `ValueError`. It kept one of them without a word.
 

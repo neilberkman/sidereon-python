@@ -28,6 +28,10 @@ class CacheSingleFlightTimeout(CacheLockTimeout):
     """A live single-flight owner did not publish within the bounded wait."""
 
 
+class CacheOwnershipLost(OSError):
+    """The owner of a single-flight cache miss lost it before it published."""
+
+
 class CacheFormatError(OSError):
     """The shared atomic cache commit or immutable entry is invalid."""
 
@@ -158,10 +162,16 @@ class ExactCacheOwner:
         self._native = native
 
     def heartbeat(self) -> None:
-        self._native.heartbeat()
+        try:
+            self._native.heartbeat()
+        except _sidereon._ExactCacheOwnershipLost as error:
+            raise CacheOwnershipLost(str(error)) from None
 
     def publish(self, product: bytes, archive: bytes, provenance: bytes) -> CacheFiles:
-        return _files(self._native.publish(product, archive, provenance))
+        try:
+            return _files(self._native.publish(product, archive, provenance))
+        except _sidereon._ExactCacheOwnershipLost as error:
+            raise CacheOwnershipLost(str(error)) from None
 
     def close(self) -> None:
         self._native.close()

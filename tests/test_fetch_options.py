@@ -264,6 +264,24 @@ def test_a_redirect_within_the_two_hosts_is_followed(tmp_path, location, followi
     assert archive.requests[1].headers["authorization"] == "Bearer token-secret"
 
 
+@pytest.mark.parametrize(
+    ("url", "source"),
+    [
+        ("https://example.org/a", CDDIS),
+        ("https://cddis.nasa.gov:8443/a", CDDIS),
+        ("https://user:word@cddis.nasa.gov/a", CDDIS),
+        ("http://cddis.nasa.gov/a", CDDIS),
+        ("https://example.org:8443/a", DIRECT),
+        ("https:/a", DIRECT),
+    ],
+)
+def test_a_refused_first_address_is_malformed(url, source):
+    with pytest.raises(distribution.MalformedUrl) as refused:
+        distribution._request_target(url, source)
+    assert distribution.describe_failure(refused.value).type == "malformed_url"
+    assert "word" not in str(refused.value)
+
+
 def test_a_cookie_is_sent_only_over_https(tmp_path):
     again = "https://cddis.nasa.gov/again"
     archive = Archive(
