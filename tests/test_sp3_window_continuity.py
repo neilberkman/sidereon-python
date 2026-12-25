@@ -122,6 +122,39 @@ def test_the_residual_tolerance_follows_the_orbit():
             )
 
 
+@pytest.mark.parametrize(
+    ("field", "names", "stated"),
+    [("systems", ("G", "GPS"), "system G"), ("satellites", ("G01", "G1"), "G01")],
+)
+def test_orbit_limits_stated_twice_are_refused(field, names, stated):
+    first = sidereon.Sp3OrbitLimits(2.6e7, 0.03)
+    for second in (first, sidereon.Sp3OrbitLimits(2.5e7, 0.02)):
+        for name in names:
+            sidereon.Sp3OrbitResidualTolerance(**{field: {name: second}})
+        with pytest.raises(ValueError, match=f"{stated} are stated twice"):
+            sidereon.Sp3OrbitResidualTolerance(
+                **{field: dict(zip(names, (first, second)))}
+            )
+
+
+def _shared(verdict):
+    """The lists and dicts that stand at more than one place of a verdict."""
+    seen, shared = set(), []
+
+    def visit(value, path):
+        if not isinstance(value, (dict, list)):
+            return
+        if id(value) in seen:
+            shared.append(path)
+        seen.add(id(value))
+        items = value.items() if isinstance(value, dict) else enumerate(value)
+        for key, item in items:
+            visit(item, f"{path}/{key}")
+
+    visit(verdict, "")
+    return shared
+
+
 def test_samples_that_were_not_judged_are_named_and_not_attested():
     product = _daily_product()
     judged = product.check_continuity()
@@ -224,10 +257,12 @@ def test_a_verdict_holds_the_report_of_its_check():
         assert verdict["report"] == alone
         assert verdict["all_defects"] == alone["defects"]
         assert verdict["influencing_untested"] == verdict["untested_influencing"]
+        assert _shared(verdict) == []
 
         checked = merge.continuity_verdict(product, *window)
         assert checked == merge.continuity.verdict(*window)
         assert checked["influencing_untested"] == checked["untested_influencing"]
+        assert _shared(checked) == []
         report = checked["report"]
         assert {key: report[key] for key in alone} == alone
         assert report["splices"] == checked["all_splices"]

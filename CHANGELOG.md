@@ -51,6 +51,8 @@ All notable changes to the Sidereon Python interface are documented here.
   center: a cache that cannot be locked, read or written raises.
 - A time limit that ends at an FTP server is a `TransportFailure` of kind `timeout`,
   as for HTTP, instead of `connection`.
+- `Sp3OrbitResidualTolerance` refuses limits stated twice for one system or satellite,
+  such as `"G"` and `"GPS"`, with `ValueError`. It kept one of them without a word.
 
 ### Documentation
 

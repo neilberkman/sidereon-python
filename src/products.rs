@@ -449,10 +449,23 @@ impl PySp3OrbitResidualTolerance {
         inner.maximum_m = maximum_m;
         inner.built_in_limits = built_in_limits;
         for (system, limits) in systems.unwrap_or_default() {
-            inner = inner.with_system(parse_system(&system)?, limits.inner);
+            let parsed = parse_system(&system)?;
+            if inner.systems.contains_key(&parsed) {
+                return Err(PyValueError::new_err(format!(
+                    "orbit limits of system {} are stated twice",
+                    parsed.letter()
+                )));
+            }
+            inner = inner.with_system(parsed, limits.inner);
         }
         for (satellite, limits) in satellites.unwrap_or_default() {
-            inner = inner.with_satellite(parse_sat(&satellite)?, limits.inner);
+            let parsed = parse_sat(&satellite)?;
+            if inner.satellites.contains_key(&parsed) {
+                return Err(PyValueError::new_err(format!(
+                    "orbit limits of satellite {parsed} are stated twice"
+                )));
+            }
+            inner = inner.with_satellite(parsed, limits.inner);
         }
         ContinuityOptions::for_orbit_class(OrbitClass::MeoGnss)
             .with_orbit_residual_tolerance(inner.clone())

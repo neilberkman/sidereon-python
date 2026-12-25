@@ -1187,16 +1187,14 @@ fn merge_continuity_report_to_dict<'py>(
     report: &MergeContinuityReport,
 ) -> PyResult<Bound<'py, PyDict>> {
     let out = continuity_report_to_dict(py, &report.report, report.untested())?;
-    let (violations, splices) = (PyList::empty(py), PyList::empty(py));
-    for violation in &report.violations {
-        let entry = continuity_violation_to_dict(py, violation)?;
-        if violation.crosses_contributors {
-            splices.append(&entry)?;
-        }
-        violations.append(entry)?;
-    }
-    out.set_item("violations", violations)?;
-    out.set_item("splices", splices)?;
+    out.set_item(
+        "violations",
+        continuity_violations_to_list(py, &report.violations)?,
+    )?;
+    out.set_item(
+        "splices",
+        continuity_violations_to_list(py, report.splices())?,
+    )?;
     Ok(out)
 }
 
@@ -1214,8 +1212,8 @@ pub(crate) fn merge_continuity_verdict_to_py(
     )
 }
 
-/// A window verdict beside the whole report of the same check. `all_defects` and
-/// `all_splices` are the lists of the report.
+/// A window verdict beside the whole report of the same check. No list is shared
+/// between two keys, so a caller who changes one changes nothing else.
 fn continuity_verdict_to_py(
     py: Python<'_>,
     verdict: WindowContinuityVerdict<'_>,
@@ -1239,16 +1237,23 @@ fn continuity_verdict_to_py(
         "influencing_splices",
         continuity_violations_to_list(py, verdict.influencing_splices)?,
     )?;
-    let untested = untested_samples_to_list(py, influencing_untested)?;
-    out.set_item("influencing_untested", &untested)?;
+    out.set_item(
+        "influencing_untested",
+        untested_samples_to_list(py, influencing_untested.iter().copied())?,
+    )?;
     // The former name, until the next major version.
-    out.set_item("untested_influencing", untested)?;
-    out.set_item("all_defects", report.get_item("defects")?)?;
-    let splices = match report.get_item("splices")? {
-        Some(splices) => splices,
-        None => PyList::empty(py).into_any(),
-    };
-    out.set_item("all_splices", splices)?;
+    out.set_item(
+        "untested_influencing",
+        untested_samples_to_list(py, influencing_untested)?,
+    )?;
+    out.set_item(
+        "all_defects",
+        continuity_defects_to_list(py, verdict.all_defects)?,
+    )?;
+    out.set_item(
+        "all_splices",
+        continuity_violations_to_list(py, verdict.all_splices)?,
+    )?;
     out.set_item("report", report)?;
     Ok(out.into())
 }
