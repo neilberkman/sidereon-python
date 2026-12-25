@@ -68,29 +68,8 @@ fn _resolve_product_redirect(
 }
 
 fn source_outcome(code: &str) -> PyResult<ProductSourceOutcome> {
-    match code {
-        "not_published" => Ok(ProductSourceOutcome::NotPublished),
-        "offline_miss" => Ok(ProductSourceOutcome::OfflineMiss),
-        "retired" => Ok(ProductSourceOutcome::Retired),
-        "not_carried" => Ok(ProductSourceOutcome::NotCarried),
-        "unavailable" => Ok(ProductSourceOutcome::Unavailable),
-        "rejected" => Ok(ProductSourceOutcome::Rejected),
-        "login_failed" => Ok(ProductSourceOutcome::LoginFailed),
-        _ => Err(value_error("unknown product source outcome")),
-    }
-}
-
-fn source_outcome_code(outcome: ProductSourceOutcome) -> PyResult<&'static str> {
-    match outcome {
-        ProductSourceOutcome::NotPublished => Ok("not_published"),
-        ProductSourceOutcome::OfflineMiss => Ok("offline_miss"),
-        ProductSourceOutcome::Retired => Ok("retired"),
-        ProductSourceOutcome::NotCarried => Ok("not_carried"),
-        ProductSourceOutcome::Unavailable => Ok("unavailable"),
-        ProductSourceOutcome::Rejected => Ok("rejected"),
-        ProductSourceOutcome::LoginFailed => Ok("login_failed"),
-        _ => Err(value_error("unknown product source outcome")),
-    }
+    ProductSourceOutcome::from_code(code)
+        .ok_or_else(|| value_error("unknown product source outcome"))
 }
 
 fn failure_kind(code: &str) -> PyResult<AcquisitionFailureKind> {
@@ -110,7 +89,7 @@ fn _failure_outcome(
         .with_status(status)
         .with_transport(detail.and_then(TransportFailureKind::from_code))
         .with_url(url);
-    source_outcome_code(failure.outcome())
+    Ok(failure.outcome().code())
 }
 
 /// Name and detail of the failure that an HTTP status is, `None` for 200 to 299.

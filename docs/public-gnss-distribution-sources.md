@@ -100,11 +100,28 @@ from the newest to the oldest. The walk over them:
   includes the failure of an only source and a candidate that no source carries.
   Without network access the walk goes on if the cache lacks the candidate and
   no source failed.
-- Every other failure except HTTP status 410 ends the walk at once and is its
-  result: wrong checksum or content, a refused redirect, a final refusal of an
-  FTP server, any other HTTP status, or a cache that cannot be read or written.
+- A rejected attempt is a wrong checksum or content, a refused redirect, a final
+  refusal of an FTP server, or any other HTTP status except 410. If an earlier
+  source answered that it does not have the candidate, or its cache lacks it
+  without network access, the walk goes on to the next candidate and asks both
+  sources there. Otherwise it ends at once, and this failure is its result.
+- A cache that cannot be read or written ends the fetch. So does a damaged entry,
+  with and without network access.
 - Otherwise, if no candidate gives a product, the result is the first failure.
   The product is absent only if no source failed.
+
+`outcome` of an attempt names what it was for the walk:
+
+| `outcome` | The attempt |
+| --- | --- |
+| `not_published` | The archive does not have the product. |
+| `offline_miss` | The cache lacks it, without network access. |
+| `retired` | HTTP status 410. |
+| `not_carried` | The source has no address for the product. |
+| `unavailable` | The source could not be used at this time. |
+| `login_failed` | The login at CDDIS failed. |
+| `rejected` | A wrong checksum or content, a refusal, any other failure. |
+| `cache_failed` | The own cache cannot be read or written, or an entry is damaged. |
 
 A login fails with HTTP status 401 or 403 at CDDIS, with credentials that are
 missing or cannot be read, or with a web page from the login host in the place of
@@ -305,9 +322,13 @@ result = data.acquire(
 )
 ```
 
-The HTTP client retains cookies during the deliberate CDDIS-to-URS redirect
-flow. Redirect targets are restricted to the documented NASA hosts, and a
-plain-HTTP redirect of that flow is followed as HTTPS. A direct analysis-center
+One login serves a whole call of a fetch: the cookies of the CDDIS-to-URS redirect
+flow are kept in memory for all its centers, candidates and retries until the call
+ends. When CDDIS redirects to the login host again, the fetch logs in again. After a
+failed login the cookies are dropped. An `http_client` of the caller keeps its own
+cookies instead, also after the call. Redirect targets are restricted to the
+documented NASA hosts, and a plain-HTTP redirect of that flow is followed as HTTPS.
+A direct analysis-center
 request may be redirected within its host. A credential goes only to the host it
 belongs to. A request follows at most eight redirects. Query
 strings, user information, cookies, bearer tokens, and passwords are removed
@@ -374,12 +395,14 @@ those merged products directly. Other products can still hold higher-precision
 values than the record columns; the strict writer names those with
 `Sp3WriteError`, while the explicit rounding writer reports its SI changes.
 
-`report.to_dict()` writes schema 5 of the merge report. Version 4.10.0 and older
-refuse it. Schema 5 states the `source` and the `attempts` of an absent center.
+`report.to_dict()` writes schema 6 of the merge report. Version 4.11.0 and older
+refuse it. Schema 6 states the `outcome` of every attempt, of contributors and absent
+centers, and `data.verify_merge_report` checks that it is the one of the failure.
+Schema 5 states the `source` and the `attempts` of an absent center.
 `data.verify_merge_report` checks that its reason follows from its attempts: a
-failure that ends every walk is the last attempt and the reason, otherwise the
-first failure is the reason. Without either, the attempts at the last candidate
-say it: the product is not published, not in the cache, or no source carries it.
+rejected attempt that ends the walk is the last one and the reason, otherwise the
+first failure is the reason. In schema 5 every rejected attempt ends the walk.
+Without either, the attempts at the last candidate say it: the product is not published, not in the cache, or no source carries it.
 The attempts do not name their candidate, and the report does not name the
 listed sources, so the walk itself is not repeated. Schema 4 gives the reason of
 an absent center the name that the failure has in an attempt, for example
@@ -388,7 +411,7 @@ an absent center the name that the failure has in an attempt, for example
 `unclassified_failure` in both places. `transport_failure` states in `detail`
 why: `timeout`, `connection`, `ftp_perm` (a final refusal of an FTP server),
 `other`, or `http_<number>` for an answer that is no HTTP status. The absence
-states the address and the HTTP status of the attempt that decided. In schema 5 it
+states the address and the HTTP status of the attempt that decided. Since schema 5 it
 has a filename without an address exactly if the source does not carry the product
 (`unsupported_distribution`). Schema 3
 reports have `unclassified` or `http_status` for most of these and no `detail`
