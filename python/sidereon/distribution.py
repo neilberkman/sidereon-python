@@ -1284,12 +1284,17 @@ def _validate_requested_identity(value: ProductIdentity) -> None:
 _FTP_REPLY_LIMIT = 64 * 1024
 
 
+class _FtpNotFound(ftplib.error_perm):
+    """A 550 that answers the command naming the file or directory."""
+
+
 class _FtpClient(ftplib.FTP):
     """`ftplib.FTP` with a limit on the size and the time of every reply.
 
     `ftplib` limits one line and one read, so a server that goes on sending
     keeps it waiting without end, from the greeting on. Here a whole reply has
-    to be there within the timeout and within `_FTP_REPLY_LIMIT`.
+    to be there within the timeout and within `_FTP_REPLY_LIMIT`. A 550 to
+    `RETR` or `LIST` is `_FtpNotFound`.
     """
 
     def __init__(self, host: str, timeout: Optional[float]) -> None:
@@ -1303,6 +1308,15 @@ class _FtpClient(ftplib.FTP):
             return super().connect(*args, **kwargs)
         except BaseException:
             self.close()
+            raise
+
+    def sendcmd(self, cmd: str) -> str:
+        try:
+            return super().sendcmd(cmd)
+        except ftplib.error_perm as error:
+            named = cmd.partition(" ")[0] in ("RETR", "LIST")
+            if named and str(error).startswith("550"):
+                raise _FtpNotFound(str(error)) from error
             raise
 
     def getresp(self) -> str:
@@ -1360,10 +1374,11 @@ def _download_ftp_once(
     """Bounded anonymous-FTP fetch for cataloged `ftp://` archives.
 
     Mirrors the Elixir interface's transport semantics: connect timeout, a
-    limit on every reply, a streamed byte cap, an FTP 550 mapped to archive
-    absence exactly like an HTTP 404, and a URL ending in `/` fetching the
-    directory `LIST` text
-    (interpreted by the core's closed-dialect listing parser).
+    limit on every reply, a streamed byte cap, and a URL ending in `/` fetching
+    the directory `LIST` text (interpreted by the core's closed-dialect listing
+    parser). An FTP 550 that answers `RETR` or `LIST` is archive absence, like an
+    HTTP 404. A 550 to the greeting, to any other command or after the data says
+    nothing about the product: the server refused the session or the transfer.
     """
     parts = urlsplit(original_url)
     host = parts.hostname or ""
@@ -1372,7 +1387,6 @@ def _download_ftp_once(
     try:
         client = _ftp_connect(host, timeout=timeout_s)
     except ftplib.error_perm as error:
-        # Also a 550: the server has not been asked for a product yet.
         raise TransportFailure("ftp_perm", sanitized) from error
     except (TimeoutError, socket.timeout) as error:
         raise TransportFailure("timeout", sanitized) from error
@@ -1412,12 +1426,11 @@ def _download_ftp_once(
             archive = b"".join(chunks)
     except _data.DownloadSizeExceeded:
         raise
+    except _FtpNotFound as error:
+        raise ProductNotPublished(
+            404, sanitized, "exact product is not published"
+        ) from error
     except ftplib.error_perm as error:
-        message = str(error)
-        if message.startswith("550"):
-            raise ProductNotPublished(
-                404, sanitized, "exact product is not published"
-            ) from error
         raise TransportFailure("ftp_perm", sanitized) from error
     except (TimeoutError, socket.timeout) as error:
         raise TransportFailure("timeout", sanitized) from error

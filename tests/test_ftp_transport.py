@@ -104,7 +104,9 @@ class _FakeFtp:
         try:
             return self.tree[path]
         except KeyError:
-            raise ftplib.error_perm(f"550 {path}: No such file or directory") from None
+            raise distribution._FtpNotFound(
+                f"550 {path}: No such file or directory"
+            ) from None
 
     def quit(self):
         return "221"
@@ -261,9 +263,9 @@ def _given_up(kind="connection", **options):
     assert error.kind == kind
 
 
-def _fetch(retries=3, timeout_s=5.0):
+def _fetch(retries=3, timeout_s=5.0, path="/product.gz"):
     return distribution._download_http(
-        "ftp://127.0.0.1/product.gz",
+        f"ftp://127.0.0.1{path}",
         distribution.DistributionSource.DIRECT,
         distribution.EarthdataAuth(),
         timeout_s,
@@ -370,6 +372,136 @@ def _answers(connection, turns):
     for command, reply in turns:
         assert replies.readline() == command
         connection.sendall(reply)
+
+
+_LOGIN = (
+    (b"USER anonymous\r\n", b"331 Password?\r\n"),
+    (b"PASS anonymous@\r\n", b"230 In.\r\n"),
+)
+_FILE = (b"/product.gz", b"TYPE I\r\n", b"RETR /product.gz\r\n")
+_FOLDER = (b"/products/", b"TYPE A\r\n", b"LIST /products/\r\n")
+
+
+def _refuses(refused, target, passive):
+    """A session in which the reply to `refused` is a 550."""
+    _, transfer_type, transfer = target
+
+    def script(_server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            address = {
+                b"PASV\r\n": f"227 (127,0,0,1,{port // 256},{port % 256})\r\n",
+                b"EPSV\r\n": f"229 Extended (|||{port}|)\r\n",
+            }[passive]
+            once = (transfer_type, b"200 OK\r\n")
+            turns = [*_LOGIN, once]
+            if target is _FILE:
+                turns.append(once)
+            turns += [
+                (passive, address.encode()),
+                (transfer, b"150 Here it comes.\r\n"),
+            ]
+            for position, (command, _) in enumerate(turns):
+                if command == refused:
+                    turns[position:] = [(command, b"550 Refused.\r\n")]
+                    break
+            replies = connection.makefile("rb")
+            for command, reply in turns:
+                assert replies.readline() == command
+                connection.sendall(reply)
+            if refused == b"data":
+                with data_listener.accept()[0] as transfer_connection:
+                    transfer_connection.sendall(b"some of it\r\n")
+                connection.sendall(b"550 Read error.\r\n")
+            replies.readline()
+
+    return script
+
+
+@pytest.mark.parametrize("passive", [b"PASV\r\n", b"EPSV\r\n"], ids=["ipv4", "ipv6"])
+@pytest.mark.parametrize("target", [_FILE, _FOLDER], ids=["file", "folder"])
+@pytest.mark.parametrize(
+    "refused", ["USER", "PASS", "TYPE", "passive", "transfer", "data"]
+)
+def test_only_a_550_to_the_command_with_the_name_is_an_absence(
+    ftp_server, monkeypatch, refused, target, passive
+):
+    if passive == b"EPSV\r\n":
+        # As over IPv6, where the client sends EPSV.
+        monkeypatch.setattr(
+            ftplib.FTP,
+            "makepasv",
+            lambda client: ftplib.parse229(
+                client.sendcmd("EPSV"), client.sock.getpeername()
+            ),
+        )
+    path, transfer_type, transfer = target
+    command = {
+        "USER": _LOGIN[0][0],
+        "PASS": _LOGIN[1][0],
+        "TYPE": transfer_type,
+        "passive": passive,
+        "transfer": transfer,
+        "data": b"data",
+    }[refused]
+    server = ftp_server(_refuses(command, target, passive))
+    with pytest.raises(distribution.AcquisitionError) as caught:
+        _fetch(path=path.decode())
+    described = distribution.describe_failure(caught.value)
+    if refused == "transfer":
+        assert (described.type, described.detail) == ("product_not_published", None)
+    else:
+        assert (described.type, described.detail) == ("transport_failure", "ftp_perm")
+    # Neither is asked for again.
+    assert server.connections == 1
+
+
+@pytest.mark.parametrize("refused", [_LOGIN[1][0], b"RETR"], ids=["login", "file"])
+def test_a_refused_login_does_not_lead_to_an_older_product(
+    ftp_server, monkeypatch, tmp_path, refused
+):
+    asked = []
+
+    def script(_server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            answers = {
+                b"USER": b"331 Password?",
+                b"PASS": b"230 In.",
+                b"TYPE": b"200 OK",
+                b"PASV": f"227 (127,0,0,1,{port // 256},{port % 256})".encode(),
+                b"RETR": b"550 No such file.",
+            }
+            for line in connection.makefile("rb"):
+                name = line.split()[0]
+                if name == b"RETR":
+                    asked.append(line)
+                if line == refused:
+                    connection.sendall(b"550 Refused.\r\n")
+                    return
+                connection.sendall(answers.get(name, b"221 Bye.") + b"\r\n")
+
+    connect = distribution._ftp_connect
+    monkeypatch.setattr(
+        distribution,
+        "_ftp_connect",
+        lambda _host, timeout: connect("127.0.0.1", timeout=timeout),
+    )
+    server = ftp_server(script)
+    noon = dt.datetime(2026, 8, 3, 12)
+    options = {"cache_dir": str(tmp_path), "backoff_s": 0.0}
+    if refused == b"RETR":
+        with pytest.raises(data.NoProducts) as absent:
+            data.fetch_merged_sp3(noon, centers=["wum_nrt"], **options)
+        assert absent.value.reasons[0].reason == "product_not_published"
+        assert len(asked) == server.connections > 1
+    else:
+        with pytest.raises(distribution.TransportFailure) as failed:
+            data.fetch_merged_sp3(noon, centers=["wum_nrt"], **options)
+        assert failed.value.kind == "ftp_perm"
+        assert (server.connections, asked) == (1, [])
 
 
 def test_a_malformed_epsv_reply_is_a_transport_failure(ftp_server, monkeypatch):
