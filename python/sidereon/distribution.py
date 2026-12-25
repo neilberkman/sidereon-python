@@ -436,6 +436,9 @@ class RetiredEndpoint(HttpAcquisitionError):
 
 
 class MalformedUrl(_AddressFailure):
+    """The first address of a request was refused: no HTTPS address, or a host or
+    port the source does not have."""
+
     code = "malformed_url"
 
 
@@ -1651,10 +1654,7 @@ def _request_target(url: str, source: DistributionSource) -> tuple[str, str]:
     try:
         target, credentials, _ = _core_product_request_target(source.value, url)
     except ValueError as error:
-        message, code = error.args
-        text = f"{message}: {_sanitize_url(url)}"
-        if code in ("host", "port"):
-            raise RedirectPolicyFailure(text, url=url) from None
+        text = f"{error.args[0]}: {_sanitize_url(url)}"
         raise MalformedUrl(text, url=url) from None
     return target, credentials
 
@@ -2164,14 +2164,17 @@ def _http_status(value: object) -> Optional[int]:
     return None
 
 
-# Errors of the functions of `sidereon.data` that do not use this module.
-_DATA_ERROR_TYPES: tuple[tuple[type[_data.DataError], str], ...] = (
+# Errors of the functions of `sidereon.data` that do not use this module, and of
+# the coordination with another process that fills the same cache entry.
+_DATA_ERROR_TYPES: tuple[tuple[type[Exception], str], ...] = (
     (_data.OfflineCacheMiss, "offline_cache_miss"),
     (_data.RedirectNotAllowed, "redirect_policy_failure"),
     (_data.ChecksumMismatch, "checksum_mismatch"),
     (_data.DownloadSizeExceeded, "download_size_exceeded"),
     (_data.DecompressError, "decompression_failure"),
     (_data.CacheNotWritable, "cache_write_failure"),
+    (_exact_cache.CacheLockTimeout, "cache_write_failure"),
+    (_exact_cache.CacheOwnershipLost, "cache_write_failure"),
 )
 
 
@@ -2223,7 +2226,8 @@ def describe_failure(error: BaseException) -> FailureDescription:
     """Name the failure that an error of a fetch stands for.
 
     Takes any exception of :mod:`sidereon.distribution` and of the fetch
-    functions of :mod:`sidereon.data`. An error that is not the failure of one
+    functions of :mod:`sidereon.data`, and the timeouts and the lost ownership of
+    :mod:`sidereon.exact_cache`. An error that is not the failure of one
     download, such as :class:`AllDistributorsFailed`, is
     ``unclassified_failure`` with its text in ``detail``.
     """

@@ -13,6 +13,7 @@ import httpx
 import pytest
 import sidereon.data as data
 import sidereon.distribution as distribution
+import sidereon.exact_cache as exact_cache
 from sidereon import _sidereon
 from test_fetch_options import (
     BOTH,
@@ -373,6 +374,10 @@ URL = "https://cddis.nasa.gov/archive/x.gz"
         ),
         (data.NetworkError("down"), ("transport_failure", "other", None, None)),
         (data.OfflineCacheMiss("no"), ("offline_cache_miss", None, None, None)),
+        (
+            exact_cache.CacheSingleFlightTimeout("another process fills it"),
+            ("cache_write_failure", None, None, None),
+        ),
         (data.CacheNotWritable("no"), ("cache_write_failure", None, None, None)),
         (ValueError("odd"), ("unclassified_failure", "ValueError: odd", None, None)),
     ],

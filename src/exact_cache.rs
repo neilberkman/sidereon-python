@@ -40,10 +40,20 @@ fn value_error(message: impl ToString) -> PyErr {
     PyValueError::new_err(message.to_string())
 }
 
+pyo3::create_exception!(
+    _sidereon,
+    _ExactCacheOwnershipLost,
+    PyOSError,
+    "Another process took over a single-flight cache miss."
+);
+
 fn cache_error(error: ExactCacheError) -> PyErr {
     match error {
         ExactCacheError::LockTimeout | ExactCacheError::SingleFlightTimeout => {
             PyTimeoutError::new_err(error.to_string())
+        }
+        ExactCacheError::SingleFlightOwnershipLost => {
+            _ExactCacheOwnershipLost::new_err(error.to_string())
         }
         ExactCacheError::InvalidSingleFlightOptions => value_error(error),
         _ => PyOSError::new_err(error.to_string()),
@@ -495,6 +505,10 @@ impl PyExactCacheOwner {
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "_ExactCacheOwnershipLost",
+        m.py().get_type::<_ExactCacheOwnershipLost>(),
+    )?;
     m.add_class::<PyExactProductCache>()?;
     m.add_class::<PyExactCacheOwner>()?;
     m.add_class::<PyExactCacheFlight>()?;

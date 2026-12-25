@@ -7,6 +7,7 @@ import inspect
 import json
 import multiprocessing
 import os
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
@@ -96,6 +97,25 @@ def test_single_flight_owner_publishes_then_next_open_is_a_hit(tmp_path):
         assert isinstance(reopened, public_exact_cache.CacheFiles)
         assert reopened.entry_id == published.entry_id
         assert reopened.product_bytes == b"product"
+
+
+def test_lost_single_flight_ownership_is_typed(tmp_path):
+    request = _sp3_request(distribution.Distribution.in_memory(_sp3_bytes()))
+    stable = tmp_path / request.identity.key / request.identity.official_filename
+    with public_exact_cache.open_single_flight(
+        stable,
+        request.identity,
+        distribution.DistributionSource.IN_MEMORY,
+    ) as owner:
+        assert isinstance(owner, public_exact_cache.ExactCacheOwner)
+        shutil.rmtree(tmp_path / request.identity.key)
+        with pytest.raises(public_exact_cache.CacheOwnershipLost) as beat:
+            owner.heartbeat()
+        with pytest.raises(public_exact_cache.CacheOwnershipLost) as published:
+            owner.publish(b"product", b"archive", b"provenance")
+    for lost in (beat.value, published.value):
+        assert isinstance(lost, OSError)
+        assert distribution.describe_failure(lost).type == "cache_write_failure"
 
 
 def test_single_flight_live_owner_wait_timeout_is_typed(tmp_path):
