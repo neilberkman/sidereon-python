@@ -54,6 +54,11 @@ All notable changes to the Sidereon Python interface are documented here.
   center: a cache that cannot be locked, read or written raises.
 - A time limit that ends at an FTP server is a `TransportFailure` of kind `timeout`,
   as for HTTP, instead of `connection`.
+- FTP reply 550 says that a product is not there only as the answer to `RETR` or `LIST`,
+  the commands that name the file or directory. A 550 to the login, to `TYPE`, `PASV` or
+  `EPSV`, or after the data is a `TransportFailure` of kind `ftp_perm`, which ends the
+  fetch. It counted as a missing product, so a fetch of the newest one could return an
+  older one although the server had refused the login.
 - A first address whose host or port the source does not have is a `MalformedUrl`, was
   a `RedirectPolicyFailure`, which now stands only for a refused redirect. Stored
   reports with the former name stay valid.
