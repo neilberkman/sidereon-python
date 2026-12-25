@@ -3014,6 +3014,9 @@ class AbsentCenter:
     #: The catalog pattern of the product, ``"canonical"`` if the center has only
     #: one, as in :class:`Contributor`; None without a product.
     pattern: Optional[str] = None
+    #: The address of the attempt that ``reason`` speaks of, or else that of the
+    #: catalog at the same source. None without a product, and if that source does
+    #: not carry it (``unsupported_distribution``).
     url: Optional[str] = None
     http_status: Optional[int] = None
     #: The ``detail`` of the failure, as in :class:`SourceFailure`: why the
@@ -4010,11 +4013,16 @@ def _next_sp3(
 def _absent_center(center: str, walk: "_CandidateWalk") -> AbsentCenter:
     """The record of a center without a product, from the attempt that says why."""
     prod, attempt, _ = walk.result()
+    filename: Optional[str] = None
+    try:
+        filename = prod.canonical_filename()
+    except UnsupportedProduct:
+        pass
     return AbsentCenter(
         center,
-        prod.canonical_filename(),
+        filename,
         attempt.error_type,
-        prod.pattern or "canonical",
+        None if filename is None else prod.pattern or "canonical",
         attempt.url or _attempted_url(prod, attempt.source),
         None if attempt.error_type == "offline_cache_miss" else attempt.status,
         attempt.detail,
@@ -4056,16 +4064,16 @@ def _center_walk(fetch_kwargs: dict) -> "_CandidateWalk":
     return distribution._CandidateWalk(options.pop("distributors", None), options)
 
 
-def _attempted_url(product: Product, source: "DistributionSource") -> str:
-    """The catalog address of a product at a source."""
+def _attempted_url(product: Product, source: "DistributionSource") -> Optional[str]:
+    """The catalog address of a product at a source, None if it has none there."""
     from sidereon import distribution
 
-    if source is distribution.DistributionSource.NASA_CDDIS:
-        try:
+    try:
+        if source is distribution.DistributionSource.NASA_CDDIS:
             return distribution.cddis_url(distribution.identity(product))
-        except DataError:
-            pass
-    return product.archive_url()
+        return product.archive_url()
+    except (UnsupportedProduct, distribution.UnsupportedDistribution):
+        return None
 
 
 def _fetch_common_issue(
@@ -4815,16 +4823,20 @@ def _validate_absent_attempts(
             raise ValueError("absent center does not state its failure")
         return
     stated = _deciding_attempt(attempts, outcomes)
+    # A source that does not carry the product has no address for it.
+    not_carried = reason == "unsupported_distribution"
     if (
         stated is None
         or stated.error_type != reason
         or (source is not None and stated.source is not source)
-        or (stated.url is not None and stated.url != url)
+        or (stated.url != url and (stated.url is not None or not_carried))
         or stated.detail != detail
         # The absence of an offline cache miss has no status.
         or (stated.status != status and reason != "offline_cache_miss")
     ):
         raise ValueError("absent center reason does not follow from its attempts")
+    # The address is that of the source which the attempt names.
+    _validate_attempt_addresses(center, [replace(stated, url=url)])
 
 
 def _deciding_attempt(
@@ -4879,6 +4891,9 @@ def _validate_absent_center(value: object, schema: int) -> str:
     detail = None
     if detailed:
         detail = _exact_failure_detail(reason, fields["detail"], "absent center")
+    # Since schema 5 a source that does not carry the product has no address for
+    # it, and the catalog may have no filename either.
+    not_carried = schema >= 5 and reason == "unsupported_distribution"
     if schema >= 3:
         if reason not in (_ABSENCE_REASONS if schema >= 4 else _ABSENCE_REASONS_V3):
             raise ValueError("absent center reason is not a canonical spelling")
@@ -4888,14 +4903,14 @@ def _validate_absent_center(value: object, schema: int) -> str:
         untried = reason in _UNTRIED_ABSENCE_REASONS
         if (
             (untried and (filename is not None or status is not None))
-            or (not untried and filename is None)
+            or (not untried and filename is None and not not_carried)
             or (reason == "http_status" and status is None)
             or (reason == "offline_cache_miss" and status is not None)
         ):
             raise ValueError("absent center reason disagrees with its candidate")
     elif not _legacy_absence_reason(reason):
         raise ValueError("absent center reason is unknown")
-    if (filename is None) != (url is None) or (
+    if ((filename is None) != (url is None) and not (not_carried and url is None)) or (
         (filename is None) != (pattern is None)
         if schema >= 5
         else filename is None and pattern is not None

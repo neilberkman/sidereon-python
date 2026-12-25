@@ -1011,6 +1011,15 @@ def _acquire_impl(
                 exact_cache.cleanup_abandoned()
                 cache_error: Optional[_data.DataError] = None
                 try:
+                    if catalog_fallback and (
+                        direct_location is None
+                        or distributor.source is not DistributionSource.DIRECT
+                    ):
+                        # A source without an address for the product fails with
+                        # that, offline too. Its cache cannot have the product.
+                        _distribution_location(
+                            exact_request.identity, distributor.source
+                        )
                     cached = _load_cached(
                         path,
                         exact_request.identity,

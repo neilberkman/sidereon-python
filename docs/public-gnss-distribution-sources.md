@@ -73,6 +73,11 @@ product, report = data.fetch_merged_sp3(
   center in its order, for all candidates and all issues asked for, so it says which
   sources were asked. `NoProducts` and `NoCommonIssue` have the same entries in
   `reasons`.
+- `url` of an absent center is the address of the attempt that `reason` speaks of, or
+  else that of the catalog at the same source. A source that does not carry the
+  product, such as CDDIS for `wum_nrt` or the direct archive for `igs` before
+  2022-11-27, has no address for it: the reason is `unsupported_distribution`, with
+  and without network access, and `url` is `None`.
 - The report names for each contributor the source that served it and the
   attempts before it.
 
@@ -379,7 +384,9 @@ an absent center the name that the failure has in an attempt, for example
 `unclassified_failure` in both places. `transport_failure` states in `detail`
 why: `timeout`, `connection`, `ftp_perm` (a final refusal of an FTP server),
 `other`, or `http_<number>` for an answer that is no HTTP status. The absence
-states the address and the HTTP status of the attempt that decided. Schema 3
+states the address and the HTTP status of the attempt that decided. In schema 5 it
+has a filename without an address exactly if the source does not carry the product
+(`unsupported_distribution`). Schema 3
 reports have `unclassified` or `http_status` for most of these and no `detail`
 for a transport failure.
 
