@@ -40,7 +40,8 @@ in `result.provenance.attempts`.
 
 `data.fetch`, `data.fetch_ionex`, `data.fetch_merged_sp3` and
 `data.fetch_merged_sp3_file` take the same list as `distributors`, together with
-`earthdata_auth`. Without it they ask only the direct archive:
+`earthdata_auth`. Each source stands in it once. Without the list they ask only the
+direct archive:
 
 ```python
 product, report = data.fetch_merged_sp3(
