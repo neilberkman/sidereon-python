@@ -97,7 +97,7 @@ def test_an_older_product_after_a_failure_at_cddis(
         assert archive.urls.count(_cddis(OLDER)) == 0
         assert len(archive.requests) == 3
         record = _stored(report)
-        assert record["schema_version"] == 4
+        assert record["schema_version"] == 5
         assert data.verify_merge_report(record)
 
 
@@ -247,6 +247,304 @@ def test_a_search_without_an_issue_ends_with_the_first_failure(tmp_path):
     assert reasons["igs_ult"].reason == "http_status"
     assert reasons["igs_ult"].http_status == 503
     assert "20261761200" in reasons["igs_ult"].filename
+
+
+# --- the source and the attempts of an absent center ---------------------
+
+
+def _short(attempts):
+    """The attempts as (source, type, status, issue) with the issue of the address."""
+    return [
+        (
+            item.source,
+            item.error_type,
+            item.status,
+            None if item.url == LOGIN_PAGE else item.url.split("_")[1][-4:],
+        )
+        for item in attempts
+    ]
+
+
+def _absent(caught):
+    (absent,) = caught.value.reasons
+    assert absent.to_dict()["attempts"] == [
+        attempt.to_dict() for attempt in absent.attempts
+    ]
+    return absent
+
+
+# What the direct archive and CDDIS answer for every candidate, and the stated
+# failure with its source.
+ABSENT = {
+    "A": (404, 503, "http_status", CDDIS),
+    "B": (httpx.ReadTimeout("slow"), 404, "transport_failure", DIRECT),
+    "C": (404, 401, "authentication_required", CDDIS),
+    "D": (404, _redirect(LOGIN_PAGE), "authentication_failed", CDDIS),
+    "E": (404, 404, "product_not_published", None),
+    "F": (503, 503, "http_status", DIRECT),
+}
+
+
+@pytest.mark.parametrize("case", ABSENT)
+def test_an_absent_center_states_the_source_of_its_failure(tmp_path, case):
+    direct, cddis, reason, source = ABSENT[case]
+    answers = {}
+    issues = data._sp3_candidates(CENTER, NOON, None)
+    for product in issues:
+        answers[product.archive_url()] = direct
+        answers[_cddis(product)] = cddis
+    options = {"distributors": BOTH}
+    if case == "D":
+        missing = tmp_path / "missing"
+        options["earthdata_auth"] = distribution.EarthdataAuth.from_netrc(missing)
+    with pytest.raises(data.NoProducts) as caught:
+        _merge(
+            Archive(answers),
+            tmp_path / "record",
+            NOON,
+            [CENTER],
+            on_center_error="record",
+            **options,
+        )
+    absent = _absent(caught)
+    assert (absent.reason, absent.source) == (reason, source)
+    assert absent.failed == (source is not None)
+    assert absent.to_dict()["source"] == (source and source.value)
+    newest, *older = [product.issue for product in issues]
+    asked = [(item[0], item[3]) for item in _short(absent.attempts)]
+    first = [(DIRECT, newest), (CDDIS, None if case == "D" else newest)]
+    if case == "F":
+        assert asked == first
+    elif case == "E":
+        both = [(place, issue) for issue in older for place in BOTH]
+        assert asked == first + both
+    else:
+        # The source that failed is not asked again.
+        other = DIRECT if source is CDDIS else CDDIS
+        assert asked == first + [(other, issue) for issue in older]
+
+    with pytest.raises(data.DataError) as stopped:
+        _merge(Archive(answers), tmp_path / "stop", NOON, [CENTER], **options)
+    if source is None:
+        assert _absent(stopped).to_dict() == absent.to_dict()
+    else:
+        assert data.describe_failure(stopped.value).type == reason
+
+
+@pytest.mark.parametrize(
+    ("answer", "sources", "reason", "source"),
+    [
+        (404, None, "product_not_published", None),
+        (404, [CDDIS], "product_not_published", None),
+        (410, None, "retired_endpoint", DIRECT),
+        (503, None, "http_status", DIRECT),
+        (401, [CDDIS], "authentication_required", CDDIS),
+        (b"<html></html>", [DIRECT], "error_document", DIRECT),
+    ],
+)
+def test_an_absent_center_with_one_source(tmp_path, answer, sources, reason, source):
+    archive = _archive(answer, answer, older=(404, 404))
+    options = {} if sources is None else {"distributors": sources}
+    with pytest.raises(data.NoProducts) as caught:
+        _merge(archive, tmp_path, NOON, [CENTER], on_center_error="record", **options)
+    absent = _absent(caught)
+    assert (absent.reason, absent.source) == (reason, source)
+    issues = len(data._sp3_candidates(CENTER, NOON, None))
+    assert len(absent.attempts) == (issues if source is None else 1)
+    assert {item.source for item in absent.attempts} == set(sources or [DIRECT])
+
+
+def test_a_source_without_the_product_of_an_absent_center(tmp_path):
+    # CDDIS does not have the products of this center.
+    with pytest.raises(data.NoProducts) as caught:
+        _merge(
+            Archive({}),
+            tmp_path,
+            NOON,
+            ["wum_nrt"],
+            distributors=[CDDIS],
+            on_center_error="record",
+        )
+    absent = _absent(caught)
+    assert (absent.reason, absent.source) == ("unsupported_distribution", CDDIS)
+    assert absent.failed
+    assert [item.error_type for item in absent.attempts] == [absent.reason]
+
+
+def test_an_absent_center_offline(tmp_path):
+    final = data.mgex_sp3("cod", DAY)
+    archive = Archive({final.archive_url(): _packed(final)})
+    _merge(archive, tmp_path, NOON, ["cod"])
+    _, report = _merge(
+        archive, tmp_path, NOON, ["cod", CENTER], offline=True, distributors=BOTH
+    )
+    (absent,) = report.absent
+    assert (absent.reason, absent.source) == ("offline_cache_miss", None)
+    issues = len(data._sp3_candidates(CENTER, NOON, None))
+    assert [(item.source, item.error_type) for item in absent.attempts] == [
+        (source, "offline_cache_miss") for _ in range(issues) for source in BOTH
+    ]
+    assert data.verify_merge_report(_stored(report))
+
+
+def test_the_only_product_of_a_center_has_the_pattern_canonical(tmp_path):
+    archive = _archive(True, True)
+    _, report = _merge(archive, tmp_path, NOON, [CENTER, "cod"])
+    (absent,) = report.absent
+    assert (absent.center, absent.pattern) == ("cod", "canonical")
+    assert data.verify_merge_report(_stored(report))
+
+
+def test_the_absent_centers_of_a_common_issue_have_all_their_attempts(tmp_path):
+    both = [(DAY, "1200"), (DAY, "0600")]
+    archive = _issues(esa_ult=both, igs_ult=both)
+    archive.answers[_cddis(_product("1200", "gfz_ult"))] = 401
+    # An older issue than the one that decides about the center.
+    archive.answers[_product("0600", "gfz_ult").archive_url()] = 404
+    del archive.answers[_product("1200", "igs_ult").archive_url()]
+    _, report = _merge(
+        archive,
+        tmp_path / "a",
+        NOON,
+        ULTRA,
+        common_issue=2,
+        distributors=BOTH,
+        on_center_error="record",
+    )
+    assert _served(report) == [("esa_ult", DAY, "0600"), ("igs_ult", DAY, "0600")]
+    (absent,) = report.absent
+    assert (absent.reason, absent.source) == ("authentication_required", CDDIS)
+    attempts = _short(absent.attempts)
+    assert attempts[:2] == [
+        (DIRECT, "product_not_published", 404, "1200"),
+        (CDDIS, "authentication_required", 401, "1200"),
+    ]
+    # CDDIS is not asked again.
+    assert {item[0] for item in attempts[2:]} <= {DIRECT}
+    assert data.verify_merge_report(_stored(report))
+
+
+def test_no_common_issue_names_every_center_with_its_attempts(tmp_path):
+    centers = ["cod", *ULTRA, "cod_ult"]
+    archive = _issues(esa_ult=[(DAY, "1200"), (DAY, "0600")])
+    for mode in ("stop", "record"):
+        with pytest.raises(data.NoCommonIssue) as caught:
+            _merge(
+                archive,
+                tmp_path / mode,
+                NOON,
+                centers,
+                common_issue="all",
+                on_center_error=mode,
+            )
+        reasons = {item.center: item for item in caught.value.reasons}
+        # "cod" has no separate issues.
+        assert list(reasons) == [*ULTRA, "cod_ult"]
+        missing = [url for url in archive.urls if url not in archive.answers]
+        attempts = [item.url for r in reasons.values() for item in r.attempts]
+        assert sorted(attempts) == sorted(missing)
+        for absent in reasons.values():
+            assert absent.source is None
+            if absent.reason == "no_candidate":
+                assert absent.filename is None
+            else:
+                assert absent.url in [item.url for item in absent.attempts]
+        archive.requests.clear()
+
+
+def test_a_center_without_the_selected_issue_keeps_its_attempts(tmp_path):
+    # cod_ult has only the issue 0000, and its first source fails for it.
+    day = DAY - dt.timedelta(days=1)
+    archive = _issues(esa_ult=[(day, "1800")], igs_ult=[(day, "1800")])
+    archive.answers[_product("0000", "cod_ult").archive_url()] = 503
+    archive.answers[_cddis(_product("0000", "cod_ult"))] = _packed(
+        _product("0000", "cod_ult")
+    )
+    _, report = _merge(
+        archive,
+        tmp_path,
+        dt.datetime(2026, 6, 25, 2, 0, 0),
+        ["cod_ult", "esa_ult", "igs_ult"],
+        common_issue=2,
+        distributors=BOTH,
+    )
+    assert _served(report) == [("esa_ult", day, "1800"), ("igs_ult", day, "1800")]
+    (absent,) = report.absent
+    assert (absent.reason, absent.source, absent.failed) == (
+        "no_candidate",
+        None,
+        False,
+    )
+    assert _short(absent.attempts) == [(DIRECT, "http_status", 503, "0000")]
+    assert data.verify_merge_report(_stored(report))
+
+
+def test_what_schema_5_accepts(tmp_path):
+    record = _absent_report(tmp_path)
+    (absent,) = record["absent"]
+    attempt, other = absent["attempts"]
+    assert (absent["source"], attempt["source"]) == ("direct", "direct")
+    assert (other["source"], other["status"]) == ("nasa_cddis", 404)
+    missing = dict(attempt, error_type="product_not_published", status=404)
+    login = dict(
+        attempt, source="nasa_cddis", error_type="authentication_required", status=401
+    )
+    not_there = {
+        "reason": "product_not_published",
+        "http_status": 404,
+        "source": None,
+        "attempts": [missing],
+    }
+    nothing = dict.fromkeys(("filename", "pattern", "url", "http_status", "source"))
+
+    def accepted(center=None, **changes):
+        value = copy.deepcopy(record)
+        value["absent"][0].update(copy.deepcopy(changes))
+        if center is not None:
+            value["absent"][0]["center"] = center
+            value["requested_centers"][1] = center
+        return data.verify_merge_report(value)
+
+    assert accepted()
+    assert accepted(**not_there)
+    assert accepted(**not_there | {"attempts": [missing, other]})
+    assert accepted(attempts=[missing | {"source": "nasa_cddis"}, attempt])
+    assert accepted(attempts=[attempt | {"url": None}])
+    assert accepted(reason="no_candidate", attempts=[], **nothing)
+    # The center may have been asked for issues that a source gave.
+    assert accepted("gfz_ult", reason="no_candidate", attempts=[attempt], **nothing)
+    for refused in (
+        {"source": None},
+        {"source": "nasa_cddis"},
+        {"source": "elsewhere"},
+        {"attempts": []},
+        {"attempts": None},
+        {"attempts": [missing]},
+        {"attempts": [attempt | {"status": 500}]},
+        {"attempts": [attempt | {"url": attempt["url"] + "x"}]},
+        # The first failure is the reason.
+        {"attempts": [login, attempt]},
+        # The source is not asked again after this failure.
+        {"attempts": [attempt, missing]},
+        # A wrong checksum ends the walk and is its result.
+        {"attempts": [attempt, login | {"error_type": "checksum_mismatch"}]},
+        {"attempts": [login | {"error_type": "checksum_mismatch"}, attempt]},
+        # An attempt follows the rules of a contributor's.
+        {"attempts": [attempt | {"status": 600}]},
+        {"attempts": [attempt | {"authorization": "secret"}]},
+        {"pattern": None},
+        not_there | {"source": "direct"},
+        not_there | {"attempts": [missing, attempt]},
+        # The first source of the last candidate says that it is not there.
+        not_there | {"attempts": [other, missing]},
+        not_there | {"attempts": [missing, missing | {"url": attempt["url"] + "x"}]},
+        {"reason": "no_candidate", "attempts": [attempt], **nothing},
+    ):
+        assert not accepted(**refused), refused
+    for name in ("source", "attempts"):
+        value = copy.deepcopy(record)
+        del value["absent"][0][name]
+        assert not data.verify_merge_report(value)
 
 
 # --- ionosphere maps -----------------------------------------------------
@@ -443,7 +741,7 @@ def test_a_shared_cache_keeps_the_record_older_versions_read(tmp_path):
     assert set(attempt) == {"source", "error_type", "message", "url", "status"}
 
 
-# --- report schema 4 -----------------------------------------------------
+# --- report schemas 4 and 5 ----------------------------------------------
 
 
 def _absent_report(tmp_path):
@@ -462,8 +760,21 @@ def _absent_report(tmp_path):
     return record
 
 
+def _as_schema_4(record):
+    value = copy.deepcopy(record)
+    value["schema_version"] = 4
+    for absent in value["absent"]:
+        del absent["source"], absent["attempts"]
+    return value
+
+
 def test_what_schema_4_accepts(tmp_path):
-    record = _absent_report(tmp_path)
+    record = _as_schema_4(_absent_report(tmp_path))
+    assert data.verify_merge_report(record)
+    for new in ({"source": "direct"}, {"attempts": []}):
+        value = copy.deepcopy(record)
+        value["absent"][0].update(new)
+        assert not data.verify_merge_report(value)
 
     def absence(schema=4, **changes):
         value = copy.deepcopy(record)

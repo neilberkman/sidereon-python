@@ -1226,9 +1226,13 @@ _MERGE_AUDIT_FIELDS = tuple(_empty_merge_audit())
 def _as_schema(record, schema):
     """The record as a writer of report ``schema`` spelled it: schemas 1 and 2
     carry neither the audit fields nor merge policy schema 2's reporting
-    options."""
+    options, and those before 5 no source and attempts of an absent center."""
     out = copy.deepcopy(record)
     out["schema_version"] = schema
+    if schema < 5:
+        for absent in out["absent"]:
+            absent.pop("source", None)
+            absent.pop("attempts", None)
     if schema < 3:
         for name in _MERGE_AUDIT_FIELDS:
             del out["merge_report"][name]
@@ -1671,7 +1675,7 @@ def test_verify_merged_sp3_report_accepts_exact_absent_center_partition(tmp_path
     assert not data.verify_merge_report(persisted)
 
 
-def test_merge_report_schema_4_is_written_and_older_ones_verify_by_their_rules(
+def test_merge_report_schema_5_is_written_and_older_ones_verify_by_their_rules(
     tmp_path,
 ):
     product = data.mgex_sp3("cod", SP3_DATE)
@@ -1680,7 +1684,7 @@ def test_merge_report_schema_4_is_written_and_older_ones_verify_by_their_rules(
         SP3_DATE, ["cod"], cache_dir=str(tmp_path), offline=True
     )
     persisted = report.to_dict()
-    assert persisted["schema_version"] == 4
+    assert persisted["schema_version"] == 5
     assert persisted["merge_policy"]["schema_version"] == 2
     assert persisted["merge_policy"]["verify_continuity"] is None
     assert persisted["merge_policy"]["provenance"] is None
@@ -1735,7 +1739,7 @@ def test_merge_report_schema_4_is_written_and_older_ones_verify_by_their_rules(
     new_policy_in_schema_2 = copy.deepcopy(schema_2)
     new_policy_in_schema_2["merge_policy"] = copy.deepcopy(current["merge_policy"])
     assert not data.verify_merge_report(new_policy_in_schema_2)
-    for version in (0, 5, True, 3.0, 4.0):
+    for version in (0, 6, True, 3.0, 5.0):
         unknown = copy.deepcopy(current)
         unknown["schema_version"] = version
         assert not data.verify_merge_report(unknown)
@@ -2186,7 +2190,7 @@ def test_a_report_may_have_the_former_address_of_code():
                 epoch.update(position_rms_m=0.0, position_max_m=0.0)
         return data.verify_merge_report(stored)
 
-    for schema in (1, 2, 3, 4):
+    for schema in (1, 2, 3, 4, 5):
         assert accepted(schema, product.archive_url())
         assert accepted(schema, former)
         assert not accepted(schema, former, source="nasa_cddis")
@@ -2381,7 +2385,7 @@ def test_merge_report_round_trips_provenance_and_continuity(tmp_path):
     persisted = report.to_dict()
     native = report.merge_report
 
-    assert persisted["schema_version"] == 4
+    assert persisted["schema_version"] == 5
     policy = persisted["merge_policy"]
     assert policy["schema_version"] == 2
     assert policy["provenance"] == "full"
