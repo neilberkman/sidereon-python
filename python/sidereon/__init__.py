@@ -4661,7 +4661,7 @@ try:
 
     __version__ = _pkg_version("sidereon")
 except Exception:  # package metadata unavailable (e.g. running from a source tree)
-    __version__ = "4.9.0"
+    __version__ = "4.10.0"
 
 __all__ += [
     "AlmanacError",
