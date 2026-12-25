@@ -67,6 +67,12 @@ product, report = data.fetch_merged_sp3(
   other centers. The default `"stop"` ends the call with that error. A cache that
   cannot be locked, read or written ends the call in both cases, because it says
   nothing about a center.
+- An absent center states in `source` where the failure in `reason` happened. It is
+  `None` if `reason` is not a failure: `no_candidate`, `catalog_unavailable`,
+  `offline_cache_miss` and `product_not_published`. `attempts` has every attempt at the
+  center in its order, for all candidates and all issues asked for, so it says which
+  sources were asked. `NoProducts` and `NoCommonIssue` have the same entries in
+  `reasons`.
 - The report names for each contributor the source that served it and the
   attempts before it.
 
@@ -99,7 +105,10 @@ not walk; there a failed login ends the fetch.
 
 In the search for a common issue there is one walk for each center. A center that
 lacks an issue stays in the search, also if one of its sources failed. If the
-selected issue is one it lacks, it is absent with that failure as the reason.
+selected issue is one it lacks, it is absent with that failure as the reason. A
+center that never has the selected issue, such as `cod_ult` for any other than `0000`,
+is `no_candidate`. `NoCommonIssue` names every center with separate issues; one that
+has every issue it was asked for, or was asked for none, is `no_candidate` too.
 
 `data.fetch_ionex` walks in the same way over the days. It has no report, so it
 warns with a `UserWarning` when it returns a later candidate than the one at which
@@ -356,16 +365,23 @@ those merged products directly. Other products can still hold higher-precision
 values than the record columns; the strict writer names those with
 `Sp3WriteError`, while the explicit rounding writer reports its SI changes.
 
-`report.to_dict()` writes schema 4 of the merge report. Version 4.9.0 and older
-refuse it. Schema 4 gives the reason of an absent center the name that the failure
-has in an attempt, for example `authentication_failed` or `transport_failure`, or
-`no_candidate` or `catalog_unavailable`. A failure without a name of its own is
-`unclassified_failure` in both places. `transport_failure` states in `detail` why:
-`timeout`, `connection`, `ftp_perm` (a final refusal of an FTP server), `other`,
-or `http_<number>` for an answer that is no HTTP status. The absence states the
-address and the HTTP status of the attempt that decided. Schema 3 reports have
-`unclassified` or `http_status` for most of these and no `detail` for a transport
-failure.
+`report.to_dict()` writes schema 5 of the merge report. Version 4.10.0 and older
+refuse it. Schema 5 states the `source` and the `attempts` of an absent center.
+`data.verify_merge_report` checks that its reason follows from its attempts: a
+failure that ends every walk is the last attempt and the reason, otherwise the
+first failure is the reason. Without either, the attempts at the last candidate
+say it: the product is not published, not in the cache, or no source carries it.
+The attempts do not name their candidate, and the report does not name the
+listed sources, so the walk itself is not repeated. Schema 4 gives the reason of
+an absent center the name that the failure has in an attempt, for example
+`authentication_failed` or `transport_failure`, or `no_candidate` or
+`catalog_unavailable`. A failure without a name of its own is
+`unclassified_failure` in both places. `transport_failure` states in `detail`
+why: `timeout`, `connection`, `ftp_perm` (a final refusal of an FTP server),
+`other`, or `http_<number>` for an answer that is no HTTP status. The absence
+states the address and the HTTP status of the attempt that decided. Schema 3
+reports have `unclassified` or `http_status` for most of these and no `detail`
+for a transport failure.
 
 A merge keeps a satellite whose orbit is missing but whose clock reached a
 consensus as a clock-only record; its agreement cell has `position_members` 0
@@ -374,9 +390,9 @@ consensus has `None` position spread. The report also records what the merge did
 not write (dropped input epochs, omitted epochs, withheld arc cells, clock
 omissions) and the continuity and provenance records the merge options asked
 for, with those options in the merge policy. `data.verify_merge_report` also
-reads schema 3 records, schema 2 records, written before those fields, and
-schema 1 records, written while every merge cell carried an orbit, by the rules
-they were written under: there such an epoch holds a 0.0 spread. See
+reads records of schema 4, of schema 3, of schema 2, written before those
+fields, and of schema 1, written while every merge cell carried an orbit, by the
+rules they were written under: there such an epoch holds a 0.0 spread. See
 `docs/sp3.md`.
 
 Persisted-report verification is exact-schema and non-coercive at every nested

@@ -2,6 +2,32 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- `data.AbsentCenter.source`: the source at which the failure in `reason` happened, or
+  `None` if `reason` is not a failure (`no_candidate`, `catalog_unavailable`,
+  `offline_cache_miss` and `product_not_published`). With several sources the same
+  reason can come from each of them.
+- `data.AbsentCenter.attempts`: every attempt at the center in its order, in the form of
+  `AcquisitionFacts.attempts`. It has the attempts for all candidates, and with
+  `common_issue` for all issues asked for. `NoProducts.reasons` and
+  `NoCommonIssue.reasons` have both fields too.
+
+### Changed
+
+- `data.MergeReport.to_dict()` writes schema 5 of the merge report, with `source` and
+  `attempts` in every absent center. **Version 4.10.0 and older refuse every new
+  report**: `data.verify_merge_report` returns `False` there. This version still reads
+  schemas 1 to 4 by their rules. In schema 5 `data.verify_merge_report` checks that the
+  reason of an absent center follows from its attempts.
+- `NoCommonIssue.reasons` names every center with separate issues. A center that has
+  every issue it was asked for, or was asked for none, is `no_candidate`. It was left
+  out.
+- `AbsentCenter.pattern` is `"canonical"` for the only product of a center, as in
+  `Contributor`. It was `None`.
+
 ## [4.10.0] - 2026-12-25
 
 ### Added

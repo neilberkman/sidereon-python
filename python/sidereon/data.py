@@ -753,6 +753,7 @@ class NoProducts(DataError):
     """No center contributed a product to a merged SP3 fetch."""
 
     def __init__(self, reasons: Sequence["AbsentCenter"]) -> None:
+        #: One :class:`AbsentCenter` for each center.
         self.reasons = list(reasons)
         detail = ", ".join(f"{r.center}={r.reason}" for r in self.reasons)
         super().__init__(f"no SP3 products available ({detail})")
@@ -761,8 +762,9 @@ class NoProducts(DataError):
 class NoCommonIssue(NoProducts):
     """No issue is available from enough of the centers.
 
-    ``reasons`` names the centers without the newest issue they were asked for,
-    and the centers that failed.
+    ``reasons`` names every center with separate issues: with the first issue it
+    lacks, or with its failure. A center that has every issue it was asked for, or
+    was asked for none, is ``no_candidate``.
     """
 
 
@@ -3009,6 +3011,8 @@ class AbsentCenter:
     center: str
     filename: Optional[str]
     reason: str
+    #: The catalog pattern of the product, ``"canonical"`` if the center has only
+    #: one, as in :class:`Contributor`; None without a product.
     pattern: Optional[str] = None
     url: Optional[str] = None
     http_status: Optional[int] = None
@@ -3016,6 +3020,14 @@ class AbsentCenter:
     #: transport failed for ``transport_failure``, the raw text for
     #: ``unclassified_failure``; None otherwise.
     detail: Optional[str] = None
+    #: The source at which the failure in ``reason`` happened. None if ``reason``
+    #: is not a failure: ``failed`` is then false. The attempts say which sources
+    #: were asked.
+    source: Optional["DistributionSource"] = None
+    #: Every attempt at the center in its order, as in
+    #: :class:`AcquisitionFacts`: for all candidates, and with ``common_issue``
+    #: for all issues asked for. Empty if no source was asked.
+    attempts: tuple["SourceFailure", ...] = ()
 
     @property
     def failed(self) -> bool:
@@ -3031,6 +3043,8 @@ class AbsentCenter:
             "pattern": self.pattern,
             "url": self.url,
             "http_status": self.http_status,
+            "source": None if self.source is None else self.source.value,
+            "attempts": [attempt.to_dict() for attempt in self.attempts],
         }
         if self.reason in _DETAILED_ABSENCE_REASONS:
             out["detail"] = self.detail
@@ -3198,9 +3212,7 @@ def _validate_contributor_location(
     a local file or of bytes in memory was read from the bytes.
 
     A redirect may lead to any address, except from an FTP archive, which knows
-    none. A failed attempt at an FTP archive may be at an earlier candidate, so
-    its address is that of any product of the center. FTP addresses belong to
-    no other center.
+    none.
     """
     from sidereon import distribution
 
@@ -3225,25 +3237,36 @@ def _validate_contributor_location(
         raise ValueError("original URL is not the catalog address of the product")
     if archive_url is not None and artifact.compression != compression:
         raise ValueError("archive compression is not that of the catalog")
-    attempted = [
-        (attempt.source, attempt.url)
-        for attempt in facts.attempts
-        if attempt.url is not None
-    ]
-    if not _ftp_center(center):
-        for description, url in (
-            ("final URL", facts.final_url),
-            *(("source failure URL", url) for _, url in attempted),
-        ):
-            if url is not None and _is_ftp_url(url):
-                raise ValueError(f"{description} is not of the center's archive")
-        return
-    if facts.final_url not in (None, archive_url):
-        raise ValueError("final URL is not the catalog address of the product")
-    for source, url in attempted:
+    if _ftp_center(center):
+        if facts.final_url not in (None, archive_url):
+            raise ValueError("final URL is not the catalog address of the product")
+    elif facts.final_url is not None and _is_ftp_url(facts.final_url):
+        raise ValueError("final URL is not of the center's archive")
+    _validate_attempt_addresses(center, facts.attempts)
+
+
+def _validate_attempt_addresses(
+    center: str, attempts: Sequence["SourceFailure"]
+) -> None:
+    """Check the addresses of the failed attempts at a center.
+
+    An attempt at an FTP archive may be at an earlier candidate, so its address
+    is that of any product of the center. FTP addresses belong to no other
+    center.
+    """
+    from sidereon import distribution
+
+    for attempt in attempts:
+        url = attempt.url
+        if url is None:
+            continue
+        if not _ftp_center(center):
+            if _is_ftp_url(url):
+                raise ValueError("source failure URL is not of the center's archive")
+            continue
         filename = url.rpartition("/")[2].removesuffix(".gz")
         if (
-            source is not distribution.DistributionSource.DIRECT
+            attempt.source is not distribution.DistributionSource.DIRECT
             or not _is_catalog_sp3_address(center, filename, url)
         ):
             raise ValueError("source failure URL is not a catalog address of a product")
@@ -3834,7 +3857,7 @@ class MergeReport:
     Carries the per-center contribution audit plus the binding's own SP3 merge
     report (``merge_report``). Single contributors deliberately follow the same
     merge path so every supplied merge option is applied consistently.
-    :meth:`to_dict` writes schema 4 of the merge report. As in schema 2, an
+    :meth:`to_dict` writes schema 5 of the merge report. As in schema 2, an
     agreement cell for a clock-only record has no position metrics and an epoch
     with no multi-source position consensus has no position spread (both
     ``None``). Schema 3 adds what the merge did not write
@@ -3843,8 +3866,9 @@ class MergeReport:
     (each ``None`` when the merge was not asked for it), and the merge policy
     records the ``verify_continuity`` and ``provenance`` options that asked.
     Schema 4 names the reason of an absent center as the failure of an attempt
-    is named, and a transport failure states its ``detail``. Version 4.9.0 and
-    older refuse schema 4.
+    is named, and a transport failure states its ``detail``. Schema 5 states the
+    ``source`` and the ``attempts`` of an absent center. Version 4.10.0 and older
+    refuse schema 5.
     """
 
     contributors: list[Contributor]
@@ -3990,10 +4014,12 @@ def _absent_center(center: str, walk: "_CandidateWalk") -> AbsentCenter:
         center,
         prod.canonical_filename(),
         attempt.error_type,
-        prod.pattern,
+        prod.pattern or "canonical",
         attempt.url or _attempted_url(prod, attempt.source),
         None if attempt.error_type == "offline_cache_miss" else attempt.status,
         attempt.detail,
+        attempt.source if _core_center_absence_is_failure(attempt.error_type) else None,
+        walk.attempts,
     )
 
 
@@ -4069,23 +4095,29 @@ def _fetch_common_issue(
     # not asked for the other issues.
     walks: dict[str, "_CandidateWalk"] = {}
     failures: list[str] = []
-    newest_absent: dict[str, tuple] = {}
+    newest_absent: dict[str, AbsentCenter] = {}
 
-    def absent(center: str, otherwise: Optional[tuple]) -> tuple:
+    def absent(center: str, record: Optional[AbsentCenter]) -> AbsentCenter:
         # A failure says more about a center than the issues it does not have.
         if center in failures:
-            return ("absent", _absent_center(center, walks[center]))
-        return otherwise or ("absent", AbsentCenter(center, None, "no_candidate"))
+            return _absent_center(center, walks[center])
+        record = record or AbsentCenter(center, None, "no_candidate")
+        # The attempts at the issues asked for later belong to the center too.
+        return replace(
+            record, attempts=walks[center].attempts if center in walks else ()
+        )
 
     while True:
         kind, issue_fields, step_centers = plan.step()
         if kind == "exhausted":
-            missing = [center for center in centers if center in newest_absent]
-            first = next((center for center in failures if center in missing), None)
-            if first is not None and not record_failure:
-                raise walks[first].result()[2]
+            if failures and not record_failure:
+                raise walks[failures[0]].result()[2]
             raise NoCommonIssue(
-                [absent(center, newest_absent[center])[1] for center in missing]
+                [
+                    absent(center, newest_absent.get(center))
+                    for center in centers
+                    if _ultra_center(center)
+                ]
             )
         (fields, issue) = issue_fields
         date = _dt.date(*fields)
@@ -4096,7 +4128,10 @@ def _fetch_common_issue(
                     continue
                 result = results.get((center, date, issue))
                 if result is None or result[0] != "ok":
-                    result = absent(center, result)
+                    result = (
+                        "absent",
+                        absent(center, None if result is None else result[1]),
+                    )
                 selected[center] = result
             return selected
         (center,) = step_centers
@@ -4108,8 +4143,9 @@ def _fetch_common_issue(
         if result is None:
             if walk.stopped and not record_failure:
                 raise walk.result()[2]
-            result = ("absent", _absent_center(center, walk))
-            newest_absent.setdefault(center, result)
+            record = _absent_center(center, walk)
+            newest_absent.setdefault(center, record)
+            result = ("absent", record)
             plan.record("failed" if walk.stopped else "absent")
         else:
             plan.record("available")
@@ -4414,13 +4450,14 @@ def _orbit_residual_tolerance_from_policy(
 # continuity and provenance records, with the two options that ask for them in
 # merge policy schema 2. Schema 4 names the reason of an absent center as the
 # failure of an attempt is named and states the detail of a transport or client
-# failure. Each schema is verified by the rules its writer followed.
-_MERGE_REPORT_SCHEMA_VERSION = 4
-_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3, 4)
+# failure. Schema 5 states the source and the attempts of an absent center. Each
+# schema is verified by the rules its writer followed.
+_MERGE_REPORT_SCHEMA_VERSION = 5
+_MERGE_REPORT_SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 # The merge policy schema each report schema carries: policy schema 2 adds
 # `verify_continuity` and `provenance`, which change neither the merged product
 # nor the stable input identity.
-_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2, 4: 2}
+_MERGE_POLICY_SCHEMA_FOR_REPORT = {1: 1, 2: 1, 3: 2, 4: 2, 5: 2}
 
 _MERGE_REPORT_FIELDS = {
     "schema_version",
@@ -4508,7 +4545,7 @@ _DETAILED_FAILURES = frozenset(
     {"transport_failure", "http_client_failure", "unclassified_failure"}
 )
 _UNTRIED_ABSENCE_REASONS = frozenset({"no_candidate", "catalog_unavailable"})
-# Why a center is absent, in schema 4: no candidate product at all, no
+# Why a center is absent, since schema 4: no candidate product at all, no
 # cataloged naming convention for the date, or the failure of an attempt under
 # its own name. A failure of the reader's own cache ends the fetch and is no
 # reason.
@@ -4729,6 +4766,95 @@ def _validate_absent_address(center: str, filename: str, url: str) -> None:
         raise ValueError("absent center URL is not the catalog address of the product")
 
 
+def _validate_absent_attempts(
+    center: str,
+    url: Optional[str],
+    reason: str,
+    status: Optional[int],
+    detail: Optional[str],
+    source_value: object,
+    attempts_value: object,
+) -> None:
+    """Check the source and the attempts of an absent center (schema 5).
+
+    The attempts follow a contributor's rules. The reason follows from them as
+    :func:`fetch_merged_sp3` describes the walk, as far as they tell: they do
+    not name the candidate, and the report does not name the listed sources.
+    """
+    from sidereon import distribution
+
+    source = None
+    if source_value is not None:
+        source = distribution.DistributionSource(
+            _exact_str(source_value, "absent center source")
+        )
+    if (source is not None) != _core_center_absence_is_failure(reason):
+        raise ValueError("absent center source disagrees with its reason")
+    if type(attempts_value) is not list:
+        raise ValueError("absent center attempts must be a list")
+    attempts = [_exact_source_failure(attempt) for attempt in attempts_value]
+    for attempt in attempts:
+        _validate_failure_type(attempt, _MERGE_REPORT_SCHEMA_VERSION)
+    _validate_attempt_addresses(center, attempts)
+
+    outcomes = [distribution._failure_outcome(attempt) for attempt in attempts]
+    left = set()
+    for attempt, outcome in zip(attempts, outcomes):
+        if attempt.source in left:
+            raise ValueError("a source was asked again after its failure")
+        if outcome in ("unavailable", "login_failed"):
+            left.add(attempt.source)
+    if "rejected" in outcomes[:-1]:
+        raise ValueError("an attempt follows the failure that ends the walk")
+
+    if reason in _UNTRIED_ABSENCE_REASONS:
+        # With separate issues the center may have been asked for others.
+        if attempts and not (reason == "no_candidate" and _ultra_center(center)):
+            raise ValueError("absent center without a candidate has attempts")
+        if "rejected" in outcomes:
+            raise ValueError("absent center does not state its failure")
+        return
+    stated = _deciding_attempt(attempts, outcomes)
+    if (
+        stated is None
+        or stated.error_type != reason
+        or (source is not None and stated.source is not source)
+        or (stated.url is not None and stated.url != url)
+        or stated.detail != detail
+        # The absence of an offline cache miss has no status.
+        or (stated.status != status and reason != "offline_cache_miss")
+    ):
+        raise ValueError("absent center reason does not follow from its attempts")
+
+
+def _deciding_attempt(
+    attempts: Sequence["SourceFailure"], outcomes: Sequence[str]
+) -> Optional["SourceFailure"]:
+    """The attempt that says why there is no product.
+
+    It is the one that ends every walk, else the first failure. Without either
+    every candidate was asked for at the first source first, so the last attempt
+    there begins the last candidate.
+    """
+    if not attempts:
+        return None
+    begins = max(
+        index
+        for index, attempt in enumerate(attempts)
+        if attempt.source is attempts[0].source
+    )
+    for start, names in (
+        (0, ("rejected",)),
+        (0, ("retired", "unavailable", "login_failed")),
+        (begins, ("not_published",)),
+        (begins, ("offline_miss",)),
+    ):
+        for attempt, outcome in zip(attempts[start:], outcomes[start:]):
+            if outcome in names:
+                return attempt
+    return attempts[begins]
+
+
 def _validate_absent_center(value: object, schema: int) -> str:
     stated = value.get("reason") if isinstance(value, Mapping) else None
     detailed = (
@@ -4738,7 +4864,9 @@ def _validate_absent_center(value: object, schema: int) -> str:
     )
     fields = _exact_fields(
         value,
-        _ABSENT_CENTER_FIELDS | ({"detail"} if detailed else set()),
+        _ABSENT_CENTER_FIELDS
+        | ({"detail"} if detailed else set())
+        | ({"source", "attempts"} if schema >= 5 else set()),
         "absent center",
     )
     center = _exact_str(fields["center"], "absent center code")
@@ -4748,8 +4876,9 @@ def _validate_absent_center(value: object, schema: int) -> str:
     url = _exact_public_url(fields["url"], "absent center URL")
     reason = _exact_str(fields["reason"], "absent center reason")
     status = _exact_http_status(fields["http_status"], "absent center HTTP status")
+    detail = None
     if detailed:
-        _exact_failure_detail(reason, fields["detail"], "absent center")
+        detail = _exact_failure_detail(reason, fields["detail"], "absent center")
     if schema >= 3:
         if reason not in (_ABSENCE_REASONS if schema >= 4 else _ABSENCE_REASONS_V3):
             raise ValueError("absent center reason is not a canonical spelling")
@@ -4767,13 +4896,19 @@ def _validate_absent_center(value: object, schema: int) -> str:
     elif not _legacy_absence_reason(reason):
         raise ValueError("absent center reason is unknown")
     if (filename is None) != (url is None) or (
-        filename is None and pattern is not None
+        (filename is None) != (pattern is None)
+        if schema >= 5
+        else filename is None and pattern is not None
     ):
         raise ValueError("absent center candidate metadata is incomplete")
     if filename is not None and ("/" in filename or "\\" in filename):
         raise ValueError("absent center filename must not be a path")
     if filename is not None and url is not None:
         _validate_absent_address(center, filename, url)
+    if schema >= 5:
+        _validate_absent_attempts(
+            center, url, reason, status, detail, fields["source"], fields["attempts"]
+        )
     return center
 
 
@@ -6613,7 +6748,11 @@ def verify_merge_report(value: Mapping[str, object]) -> bool:
 
     Returns ``False`` for incomplete, malformed, internally inconsistent, or
     identity-mismatched reports. Observational acquisition facts are parsed but
-    never enter the stable identity. Schema 3 records, schema 2 records written
+    never enter the stable identity. An absent center states the source of its
+    failure exactly if it failed, and its reason has to follow from its attempts.
+    The attempts do not name the candidate and the report does not name the
+    listed sources, so the walk itself is not repeated. Schema 4 records, written
+    without the source and the attempts, schema 3 records, schema 2 records written
     before the report stated what the merge did not write and its continuity
     and provenance, and schema 1 records written before the merge retained
     clock-only cells, are each checked by the rules their writer followed, and
@@ -6844,7 +6983,9 @@ def fetch_merged_sp3(
     ``"record"`` lists it in ``report.absent`` with its reason and goes on with
     the other centers (``AbsentCenter.failed`` is then true). A cache that
     cannot be locked, read or written ends the call in both cases: it says
-    nothing about a center.
+    nothing about a center. ``AbsentCenter.source`` is the source at which the
+    center failed, and ``AbsentCenter.attempts`` has every attempt at the center,
+    also in the ``reasons`` of :class:`NoProducts` and :class:`NoCommonIssue`.
 
     ``common_issue`` merges only one issue: the newest that all centers with
     separate issues have (``"all"``), or at least the given number of them. These
