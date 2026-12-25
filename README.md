@@ -11,13 +11,13 @@ implementation; frames and time check against Skyfield and IERS; the
 positioning stack checks against IGS products), so the numbers match the
 sources the field already trusts.
 
-The wheel links the published Sidereon 4.10.0 engine statically. Installing
+The wheel links the published Sidereon 4.11.0 engine statically. Installing
 the wheel includes the native extension.
 
 ## Install
 
 ```
-pip install sidereon==4.10.0
+pip install sidereon==4.11.0
 ```
 
 ```python
@@ -832,7 +832,7 @@ See the live demo and docs at [sidereon.dev](https://sidereon.dev).
 
 For contributors: `pip install maturin`, then `maturin develop` from the repo.
 For tests, set `SIDEREON_CORE_FIXTURES` to
-`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.10.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.10.0).
+`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.11.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.11.0).
 
 ## License
 

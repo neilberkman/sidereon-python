@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.11.0] - 2026-12-25
 
 ### Added
 
@@ -17,6 +17,9 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.11.0 and `sidereon-core` 4.11.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.11.0 for identical inputs.
 - `data.MergeReport.to_dict()` writes schema 5 of the merge report, with `source` and
   `attempts` in every absent center. **Version 4.10.0 and older refuse every new
   report**: `data.verify_merge_report` returns `False` there. This version still reads
