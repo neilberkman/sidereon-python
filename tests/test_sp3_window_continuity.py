@@ -54,7 +54,11 @@ def test_stencil_extent_and_window_verdict_map_the_three_core_cases():
         "influencing_splices": [],
         "all_defects": inside_one_day["all_defects"],
         "all_splices": [],
+        "influencing_untested": [],
         "untested_influencing": [],
+        "report": product.check_continuity(
+            orbit_class="meo_gnss", orbit_residual_tolerance=None
+        ),
     }
     assert len(inside_one_day["all_defects"]) == 1
     defect = inside_one_day["all_defects"][0]
@@ -175,3 +179,60 @@ def test_a_merge_names_the_samples_it_did_not_judge():
     )
     assert sample in influencing
     assert continuity.untested_influencing(0.0, 1.0) == []
+
+
+def _every_third_epoch_displaced(product):
+    """The 300 s product as a 900 s one, every position moved by 0.2 m along X."""
+    out, epoch = [], -1
+    for line in product.to_sp3_string().splitlines():
+        if line.startswith("* "):
+            epoch += 1
+        if epoch % 3 > 0 and epoch >= 0 and not line.startswith("EOF"):
+            continue
+        if line.startswith("## "):
+            line = line.replace("  300.00000000", "  900.00000000", 1)
+        if line.startswith("P"):
+            line = f"{line[:4]}{float(line[4:18]) + 0.0002:14.6f}{line[18:]}"
+        out.append(line)
+    return sidereon.load_sp3(("\n".join(out) + "\n").encode("ascii"))
+
+
+def test_a_verdict_holds_the_report_of_its_check():
+    fine = _daily_product()
+    coarse = _every_third_epoch_displaced(fine)
+    found = []
+    for tolerance in (
+        sidereon.Sp3OrbitResidualTolerance(),
+        sidereon.Sp3OrbitResidualTolerance(base_m=0.5),
+    ):
+        options = sidereon.Sp3MergeOptions(
+            min_agree=1,
+            combine=sidereon.Sp3MergeCombine.PRECEDENCE,
+            systems=["G"],
+            verify_continuity=sidereon.Sp3ContinuityOptions(
+                orbit_residual_tolerance=tolerance
+            ),
+        )
+        product, merge = sidereon.merge_sp3([coarse, fine], options)
+        axis = product.epochs_j2000_seconds
+        window = float(axis[0]), float(axis[-1])
+
+        alone = product.check_continuity(orbit_residual_tolerance=tolerance)
+        verdict = product.continuity_verdict(
+            *window, orbit_residual_tolerance=tolerance
+        )
+        assert verdict["report"] == alone
+        assert verdict["all_defects"] == alone["defects"]
+        assert verdict["influencing_untested"] == verdict["untested_influencing"]
+
+        checked = merge.continuity_verdict(product, *window)
+        assert checked == merge.continuity.verdict(*window)
+        assert checked["influencing_untested"] == checked["untested_influencing"]
+        report = checked["report"]
+        assert {key: report[key] for key in alone} == alone
+        assert report["splices"] == checked["all_splices"]
+        assert len(report["violations"]) == len(merge.continuity.violations)
+        assert len(report["splices"]) == len(merge.continuity.splices)
+        found.append(len(alone["defects"]))
+    assert found[0] > 0
+    assert found[1] == 0

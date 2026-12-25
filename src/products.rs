@@ -28,7 +28,7 @@ use sidereon_core::Error as CoreError;
 use sidereon_core::GnssSystem;
 
 use crate::ephemeris::{
-    continuity_options, continuity_options_error, continuity_verdict_to_py, parse_sat,
+    continuity_options, continuity_options_error, merge_continuity_verdict_to_py, parse_sat,
     untested_reason, untested_tolerance_m, OrbitClassArgument, OrbitResidualArgument,
 };
 use crate::gil::{detached, PyErrExt};
@@ -171,6 +171,12 @@ fn extract_merge_combine(obj: &Bound<'_, PyAny>) -> PyResult<PySp3MergeCombine> 
 #[allow(non_camel_case_types)]
 pub enum PySp3MergePrecedenceScope {
     /// Select the highest-precedence source present in each cell.
+    ///
+    /// A source with a coarser spacing listed before a finer one supplies only
+    /// the cells at its own epochs, and the product alternates between two
+    /// solutions there. The continuity check then reports their difference as
+    /// hold-out residuals. List the finer source first, which needs no setting,
+    /// or state a larger `Sp3OrbitResidualTolerance.base_m`.
     CELL,
     /// Keep one source owner for an entire satellite arc.
     SATELLITE_ARC,
@@ -394,6 +400,17 @@ impl PySp3OrbitLimits {
 /// and E18 also from the date. A residual above its tolerance is a finding. A
 /// residual below a tolerance above `maximum_m`, and a sample of a satellite
 /// without limits, are not judged.
+///
+/// In a product that alternates between a source with a coarser and one with a
+/// finer spacing, `base_m` also has to cover the difference between the two. As a
+/// rule of thumb for a 900 s and a 300 s source take 1.3 times the largest
+/// difference. `Sp3MergeReport.position_agreement_max_m` gives it only among the
+/// cells whose sources agree within the position tolerance of the merge, 0.5 m by
+/// default; sources can differ by more in the cells listed as position outliers.
+/// The factor is no guarantee: the first and last nine samples of a run can show up
+/// to about twice the difference, and one that changes quickly can leave more.
+/// `base_m` has to stay at or below `maximum_m`, 1 m by default, so for differences
+/// above about 0.77 m state both, or change the order.
 #[pyclass(
     module = "sidereon._sidereon",
     name = "Sp3OrbitResidualTolerance",
@@ -1931,12 +1948,7 @@ impl PySp3MergeContinuityReport {
         from_j2000_s: f64,
         through_j2000_s: f64,
     ) -> PyResult<PyObject> {
-        let window = window(from_j2000_s, through_j2000_s)?;
-        continuity_verdict_to_py(
-            py,
-            self.inner.verdict_for_window(window),
-            self.inner.untested_influencing(window),
-        )
+        merge_continuity_verdict_to_py(py, &self.inner, window(from_j2000_s, through_j2000_s)?)
     }
 
     fn __repr__(&self) -> String {
@@ -2827,8 +2839,9 @@ impl PySp3MergeReport {
     /// interpolation stencil.
     ///
     /// `None` means continuity verification was not requested for the merge.
-    /// A present verdict retains both the influencing findings and the complete
-    /// defect and contributor-changing splice lists.
+    /// A present verdict retains both the influencing findings and, under
+    /// `report`, the whole report of the check: the keys of
+    /// `Sp3.check_continuity`, `violations` and `splices`.
     fn continuity_verdict(
         &self,
         py: Python<'_>,
@@ -2841,9 +2854,7 @@ impl PySp3MergeReport {
         };
         let _ = merged;
         let window = window(from_j2000_s, through_j2000_s)?;
-        let verdict = report.verdict_for_window(window);
-        let untested = report.untested_influencing(window);
-        continuity_verdict_to_py(py, verdict, untested).map(Some)
+        merge_continuity_verdict_to_py(py, report, window).map(Some)
     }
 
     fn __repr__(&self) -> String {

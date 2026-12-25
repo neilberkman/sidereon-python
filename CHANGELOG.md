@@ -2,6 +2,27 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- `report` in every SP3 continuity verdict (`Sp3.continuity_verdict`,
+  `Sp3MergeReport.continuity_verdict` and `Sp3MergeContinuityReport.verdict`): the
+  whole report of the same check, the dict of `Sp3.check_continuity`, for a merge
+  with `violations` and `splices`. A caller who also wants the counts, `attested`
+  and every sample that was not judged does not run the check again. `all_defects`
+  and `all_splices` stay.
+- `influencing_untested` in every SP3 continuity verdict, the name beside
+  `influencing_defects` and `influencing_splices`. `untested_influencing` has the
+  same content. It is the former name and goes with the next major version.
+
+### Documentation
+
+- `Sp3MergePrecedenceScope.CELL`, `Sp3OrbitResidualTolerance` and docs/sp3.md
+  describe products that alternate between a source with a coarser and one with a
+  finer spacing: which order needs no setting, and which `base_m` serves for the
+  other, with its price.
+
 ## [4.9.0] - 2026-12-24
 
 ### Changed
