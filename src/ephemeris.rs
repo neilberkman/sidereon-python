@@ -43,9 +43,9 @@ use sidereon_core::ephemeris::{
 };
 use sidereon_core::ephemeris::{
     assess_continuity, CellSelection, ContinuityDefect, ContinuityOptions, ContinuityOptionsError,
-    EpochWindow, MergeCombine, MergeContinuityViolation, OrbitClass, Sp3InterpolationOptions,
-    SpeedBound, StencilExtent, UntestedContinuitySample, UntestedSampleReason,
-    UnusableSampleReason, WindowContinuityDecision, WindowContinuityVerdict,
+    ContinuityReport, EpochWindow, MergeCombine, MergeContinuityReport, MergeContinuityViolation,
+    OrbitClass, Sp3InterpolationOptions, SpeedBound, StencilExtent, UntestedContinuitySample,
+    UntestedSampleReason, UnusableSampleReason, WindowContinuityDecision, WindowContinuityVerdict,
 };
 use sidereon_core::positioning::{
     ClockRelativity as CoreClockRelativity, EphemerisSource, RinexSppAssemblySource,
@@ -1164,10 +1164,63 @@ fn continuity_violations_to_list<'py, 'a>(
     Ok(out)
 }
 
-pub(crate) fn continuity_verdict_to_py(
+/// The dict of `Sp3.check_continuity`.
+fn continuity_report_to_dict<'py>(
+    py: Python<'py>,
+    report: &ContinuityReport,
+    untested: &[UntestedContinuitySample],
+) -> PyResult<Bound<'py, PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("attested", report.attested())?;
+    out.set_item("defects", continuity_defects_to_list(py, &report.defects)?)?;
+    out.set_item("pairs_checked", report.pairs_checked)?;
+    out.set_item("residuals_checked", report.residuals_checked)?;
+    out.set_item("residuals_skipped", report.residuals_skipped)?;
+    out.set_item("untested", untested_samples_to_list(py, untested)?)?;
+    Ok(out)
+}
+
+/// The dict of `Sp3.check_continuity` for a merge, with its `violations` and
+/// those of them that are `splices`.
+fn merge_continuity_report_to_dict<'py>(
+    py: Python<'py>,
+    report: &MergeContinuityReport,
+) -> PyResult<Bound<'py, PyDict>> {
+    let out = continuity_report_to_dict(py, &report.report, report.untested())?;
+    let (violations, splices) = (PyList::empty(py), PyList::empty(py));
+    for violation in &report.violations {
+        let entry = continuity_violation_to_dict(py, violation)?;
+        if violation.crosses_contributors {
+            splices.append(&entry)?;
+        }
+        violations.append(entry)?;
+    }
+    out.set_item("violations", violations)?;
+    out.set_item("splices", splices)?;
+    Ok(out)
+}
+
+/// The verdict of a merge's continuity check.
+pub(crate) fn merge_continuity_verdict_to_py(
+    py: Python<'_>,
+    report: &MergeContinuityReport,
+    window: EpochWindow,
+) -> PyResult<PyObject> {
+    continuity_verdict_to_py(
+        py,
+        report.verdict_for_window(window),
+        report.untested_influencing(window),
+        merge_continuity_report_to_dict(py, report)?,
+    )
+}
+
+/// A window verdict beside the whole report of the same check. `all_defects` and
+/// `all_splices` are the lists of the report.
+fn continuity_verdict_to_py(
     py: Python<'_>,
     verdict: WindowContinuityVerdict<'_>,
-    untested_influencing: Vec<&UntestedContinuitySample>,
+    influencing_untested: Vec<&UntestedContinuitySample>,
+    report: Bound<'_, PyDict>,
 ) -> PyResult<PyObject> {
     let out = PyDict::new(py);
     out.set_item(
@@ -1186,18 +1239,17 @@ pub(crate) fn continuity_verdict_to_py(
         "influencing_splices",
         continuity_violations_to_list(py, verdict.influencing_splices)?,
     )?;
-    out.set_item(
-        "untested_influencing",
-        untested_samples_to_list(py, untested_influencing)?,
-    )?;
-    out.set_item(
-        "all_defects",
-        continuity_defects_to_list(py, verdict.all_defects)?,
-    )?;
-    out.set_item(
-        "all_splices",
-        continuity_violations_to_list(py, verdict.all_splices)?,
-    )?;
+    let untested = untested_samples_to_list(py, influencing_untested)?;
+    out.set_item("influencing_untested", &untested)?;
+    // The former name, until the next major version.
+    out.set_item("untested_influencing", untested)?;
+    out.set_item("all_defects", report.get_item("defects")?)?;
+    let splices = match report.get_item("splices")? {
+        Some(splices) => splices,
+        None => PyList::empty(py).into_any(),
+    };
+    out.set_item("all_splices", splices)?;
+    out.set_item("report", report)?;
     Ok(out.into())
 }
 
@@ -1349,21 +1401,8 @@ impl PySp3 {
             assess_continuity(&self.inner.precise_ephemeris_samples(), &options)
         })
         .map_err(|error| continuity_options_error(py, error))?;
-        let report = &assessment.report;
-
-        let defects = continuity_defects_to_list(py, &report.defects)?;
-
-        let out = pyo3::types::PyDict::new(py);
-        out.set_item("attested", report.attested())?;
-        out.set_item("defects", defects)?;
-        out.set_item("pairs_checked", report.pairs_checked)?;
-        out.set_item("residuals_checked", report.residuals_checked)?;
-        out.set_item("residuals_skipped", report.residuals_skipped)?;
-        out.set_item(
-            "untested",
-            untested_samples_to_list(py, &assessment.untested)?,
-        )?;
-        Ok(out.into())
+        let report = continuity_report_to_dict(py, &assessment.report, &assessment.untested)?;
+        Ok(report.into())
     }
 
     /// Time reach of the SP3 position interpolator before and after a query.
@@ -1381,7 +1420,9 @@ impl PySp3 {
     /// inclusive evaluation window through this product's interpolation
     /// stencil. The check arguments are those of `check_continuity`. A window
     /// that rests on a sample the residual check did not judge is refused too;
-    /// `untested_influencing` lists those samples.
+    /// `influencing_untested` lists those samples. `untested_influencing` is the
+    /// former name of that list and goes with the next major version. `report` is
+    /// what `check_continuity` returns for the same arguments, from the same pass.
     #[pyo3(
         signature = (
             from_j2000_s,
@@ -1425,6 +1466,7 @@ impl PySp3 {
             py,
             assessment.verdict_for_window(window, stencil),
             assessment.untested_influencing(window, stencil),
+            continuity_report_to_dict(py, &assessment.report, &assessment.untested)?,
         )
     }
 

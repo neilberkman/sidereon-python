@@ -260,6 +260,37 @@ evaluation window's interpolations select, and `violations_influencing`,
 `splices_influencing` and `verdict` scope the findings to a window by them.
 Neither option changes the merged product.
 
+A window verdict, from `Sp3.continuity_verdict`, `Sp3MergeReport.continuity_verdict`
+or `Sp3MergeContinuityReport.verdict`, also holds the whole report of the same check
+under `report`: the dict of `Sp3.check_continuity`, for a merge with `violations`
+and `splices`. `influencing_untested` lists the samples that were not judged and that
+the window rests on. `untested_influencing` is the former name of that list and goes
+with the next major version.
+
+## Merges of different spacing
+
+With `precedence_scope` `CELL`, a 900 s source listed before a 300 s one supplies
+every third cell, and the product alternates between two solutions. The continuity
+check then reports their difference as hold-out residuals. There are two ways to deal
+with it:
+
+- List the source with the finer spacing first. No setting is needed.
+- State a larger `Sp3OrbitResidualTolerance.base_m`. As a rule of thumb take 1.3 times
+  the largest difference. `position_agreement_max_m` of the merge gives it only among
+  the cells whose sources agree within `position_tolerance_m`, 0.5 m by default;
+  sources can differ by more in the cells listed as position outliers. The factor
+  follows from the interpolation at this spacing in the middle of a run and is no
+  guarantee: the first and last nine samples of a run can show up to about twice the
+  difference, and a difference that changes quickly can leave more. `base_m` has to
+  stay at or below `maximum_m`, 1 m by default, so for differences above about 0.77 m
+  state both, or change the order.
+
+The larger tolerance has a price: the smallest lasting step the check finds in the
+middle of a run rises, from about 0.38 m with 0.2 to about 0.78 m with 0.41, for
+sources that differ by up to 0.32 m. Such a product can stay unattested, because the
+check does not judge the stretches that only the coarser source covers. Windows that
+do not rest on them can still be accepted.
+
 ## Coverage
 
 `Sp3.satellite_coverage()` states, for every satellite, where its positions and
