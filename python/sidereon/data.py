@@ -1808,14 +1808,40 @@ def _no_coverage_path(path: str) -> str:
     return path + ".no_coverage.json"
 
 
-def _read_provenance(path: str) -> Optional[dict]:
+def _read_cached(path: str) -> Optional[bytes]:
+    """The bytes of a cache file, None if there is none.
+
+    A file that is there and cannot be read is a failure of the cache. It says
+    nothing about the product or its source.
+    """
     try:
-        with open(_provenance_path(path), "rb") as handle:
-            return _json.loads(handle.read())
+        with open(path, "rb") as handle:
+            return handle.read()
     except FileNotFoundError:
         return None
-    except (ValueError, OSError):
+    except OSError as exc:
+        from sidereon import distribution
+
+        raise distribution.CacheReadFailure(
+            f"cannot read cache file {path}: {exc}"
+        ) from exc
+
+
+def _read_cached_json(path: str) -> Optional[dict]:
+    """A provenance sidecar or a no-coverage marker.
+
+    One that is no JSON object counts as missing; the next download writes it anew.
+    """
+    content = _read_cached(path)
+    try:
+        value = None if content is None else _json.loads(content)
+    except (ValueError, RecursionError):
         return None
+    return value if isinstance(value, dict) else None
+
+
+def _read_provenance(path: str) -> Optional[dict]:
+    return _read_cached_json(_provenance_path(path))
 
 
 def _fetched_at(provenance: Optional[dict]) -> Optional[_dt.datetime]:
@@ -1842,17 +1868,18 @@ def _fresh_enough(path: str, max_age_s: float) -> bool:
 
 
 def _classify(path: str, expected_sha256: Optional[str]) -> tuple[str, object]:
-    """Classify a cache entry: ('hit'|'absent'|'stale'|'unverified', detail)."""
-    try:
-        with open(path, "rb") as handle:
-            data = handle.read()
-    except FileNotFoundError:
+    """Classify a cache entry: ('hit'|'absent'|'stale'|'unverified', detail).
+
+    The detail of a hit is the verified content.
+    """
+    data = _read_cached(path)
+    if data is None:
         return ("absent", None)
 
     got = _sha256(data)
     if expected_sha256 is not None:
         if got == expected_sha256.lower():
-            return ("hit", path)
+            return ("hit", data)
         return ("stale", ChecksumMismatch(expected_sha256.lower(), got))
 
     prov = _read_provenance(path)
@@ -1861,7 +1888,7 @@ def _classify(path: str, expected_sha256: Optional[str]) -> tuple[str, object]:
     ):
         recorded = prov.get("sha256_data", prov.get("sha256_decompressed")).lower()
         if got == recorded:
-            return ("hit", path)
+            return ("hit", data)
         return ("stale", ChecksumMismatch(recorded, got))
     return ("unverified", path)
 
@@ -1959,15 +1986,9 @@ def _commit_no_coverage_marker(path: str, tile_id: str, url: str, protocol: str)
 
 
 def _read_no_coverage_marker(path: str, tile_id: str, url: str, protocol: str) -> bool:
-    try:
-        with open(_no_coverage_path(path), "rb") as handle:
-            marker = _json.loads(handle.read())
-    except FileNotFoundError:
-        return False
-    except (ValueError, OSError):
-        return False
+    marker = _read_cached_json(_no_coverage_path(path))
     return (
-        isinstance(marker, dict)
+        marker is not None
         and marker.get("status") == 404
         and marker.get("tile_id") == tile_id
         and marker.get("source_url") == url
@@ -2132,7 +2153,10 @@ def fetch(
     corrupt cache hit is re-downloaded online and is terminal offline; an
     unverifiable hit (no provenance sidecar and no caller checksum) is
     re-downloaded online and is a miss offline (an untrusted file is never
-    returned). Raises a :class:`DataError` subclass on failure.
+    returned). A cache file that is there and cannot be read raises
+    :class:`sidereon.distribution.CacheReadFailure`; with ``distributors`` it is
+    downloaded again, and raises offline or if the download fails. Raises a
+    :class:`DataError` subclass on failure.
 
     ``distributors`` lists the network sources to ask in order, direct archive
     or NASA CDDIS; ``earthdata_auth`` is the login for CDDIS. The product then
@@ -2272,7 +2296,7 @@ def fetch_space_weather(
     state, detail = _classify(path, sha256)
     if state == "hit":
         if offline or sha256 is not None or _fresh_enough(path, max_age_s):
-            return sidereon.load_space_weather(path)
+            return sidereon.load_space_weather(detail)
     elif state == "absent":
         if offline:
             raise OfflineCacheMiss(f"not cached: {filename}")
@@ -2285,7 +2309,7 @@ def fetch_space_weather(
         if sha256 is not None or offline:
             raise detail
 
-    path = _download_space_weather_and_cache(
+    downloaded = _download_space_weather_and_cache(
         product,
         path,
         sha256,
@@ -2296,7 +2320,7 @@ def fetch_space_weather(
             max_compressed_bytes=max_compressed_bytes,
         ),
     )
-    return sidereon.load_space_weather(path)
+    return sidereon.load_space_weather(downloaded)
 
 
 def _download_space_weather_and_cache(
@@ -2304,7 +2328,7 @@ def _download_space_weather_and_cache(
     path: str,
     sha256: Optional[str],
     opts: dict,
-) -> str:
+) -> bytes:
     source = space_weather_source_entry()
     url = space_weather_archive_url(product)
     downloaded = _download(url, source.protocol, opts)
@@ -2319,7 +2343,8 @@ def _download_space_weather_and_cache(
     provenance = _provenance(
         url, source.protocol, source.compression, downloaded, downloaded
     )
-    return _commit(path, downloaded, provenance)
+    _commit(path, downloaded, provenance)
+    return downloaded
 
 
 def fetch_navcen_constellation_status(
@@ -2343,8 +2368,7 @@ def fetch_navcen_constellation_status(
     if state == "hit" and (
         offline or sha256 is not None or _fresh_enough(path, max_age_s)
     ):
-        with open(path, "rb") as handle:
-            return handle.read()
+        return detail
     if offline:
         if state == "stale":
             raise detail
@@ -2447,8 +2471,7 @@ def _fetch_celestrak_gp_url(
     if state == "hit" and (
         offline or sha256 is not None or _fresh_enough(path, max_age_s)
     ):
-        with open(path, "rb") as handle:
-            return parse_celestrak_gp_response(handle.read(), format)
+        return parse_celestrak_gp_response(detail, format)
     if state == "stale" and (offline or sha256 is not None):
         raise detail
     if offline:
@@ -2978,12 +3001,12 @@ def fetch_ionex(
             if distributors is None:
                 # An identity that cannot be built is an error of the caller.
                 distribution.identity(prod)
-            acquired = walk.acquire(prod)
-            if acquired is not None:
+            delivered = walk.load(prod, sidereon.load_ionex)
+            if delivered is not None:
                 failure = walk.failure_before()
                 if failure is not None:
                     _warn_of_later_candidate(prod, *failure)
-                return sidereon.load_ionex(acquired.path)
+                return delivered[1]
             if walk.stopped:
                 raise walk.result()[2]
     if dates:
@@ -4022,9 +4045,9 @@ def _next_sp3(
     the walk so far.
     """
     for prod in candidates:
-        acquired = walk.acquire(prod)
-        if acquired is not None:
-            sp3 = sidereon.load_sp3(acquired.path)
+        delivered = walk.load(prod, sidereon.load_sp3)
+        if delivered is not None:
+            acquired, sp3 = delivered
             facts = AcquisitionFacts._from_provenance(acquired.provenance)
             contributor = Contributor(
                 center,

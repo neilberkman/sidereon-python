@@ -2,6 +2,41 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- A cache file that is there and cannot be read raises `distribution.CacheReadFailure`, a
+  `data.DataError`, in `data.fetch`, `fetch_dted`, `fetch_space_weather`,
+  `fetch_celestrak_gp`, `fetch_constellation` and `fetch_navcen_constellation_status`,
+  and in `fetch_ionex` and `fetch_merged_sp3` if the product becomes unreadable after it
+  was committed or found in the cache. It was a bare `OSError` such as
+  `PermissionError`, which is now the `__cause__`. `prefetch_dted_tiles` and
+  `prefetch_dted_bbox` list such a tile in `errors` and go on; they ended with the
+  `OSError`.
+
+### Fixed
+
+- `data.fetch_merged_sp3` and `data.fetch_ionex`: a delivered product that does not parse
+  is a rejected attempt at its source, `product_validation_failure`, and the walk goes on
+  by the rule for it. `on_center_error="record"` lists the center as absent with this
+  reason. Otherwise the fetch raises `distribution.ProductValidationFailure` with the
+  parse error as its `__cause__`. Before, the parse error ended the fetch with either
+  policy.
+- The same two functions verify the checksum of the product when they read it from the
+  cache. A file that has changed since then raises `distribution.CacheReadFailure`.
+- A provenance sidecar or a marker of a missing terrain tile that cannot be read raises
+  `distribution.CacheReadFailure`. It counted as missing: the result was
+  `OfflineCacheMiss` with `offline=True`, and a new download otherwise. A sidecar that is
+  JSON but no object, or is nested too deeply to read, counts as missing; it raised
+  `AttributeError` or `RecursionError`.
+- An entry of the exact cache in the layout of earlier versions whose path cannot be read
+  is a `CacheReadFailure`. It was a `CacheWriteFailure` or counted as missing, depending
+  on the error and the Python version.
+- `fetch_space_weather`, `fetch_celestrak_gp`, `fetch_constellation` and
+  `fetch_navcen_constellation_status` read a cached file once and return the content whose
+  checksum they verified. They read it a second time after the check.
+
 ## [4.12.0] - 2026-12-25
 
 ### Added
