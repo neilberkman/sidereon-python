@@ -2,10 +2,13 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.13.0] - 2026-12-26
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.13.0 and `sidereon-core` 4.13.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.13.0 for identical inputs.
 - A cache file that is there and cannot be read raises `distribution.CacheReadFailure`, a
   `data.DataError`, in `data.fetch`, `fetch_dted`, `fetch_space_weather`,
   `fetch_celestrak_gp`, `fetch_constellation` and `fetch_navcen_constellation_status`,
