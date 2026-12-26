@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.12.0] - 2026-12-25
 
 ### Added
 
@@ -15,6 +15,9 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.12.0 and `sidereon-core` 4.12.0.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.12.0 for identical inputs.
 - `data.fetch_merged_sp3` and `data.fetch_ionex` with `distributors`: a rejected attempt
   (wrong checksum or content, refused redirect, final refusal of an FTP server, any other
   HTTP status except 410) no longer ends the walk of a center if an earlier source
