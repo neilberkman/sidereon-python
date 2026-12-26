@@ -22,7 +22,17 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from http.cookiejar import CookieJar
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence, Tuple, Union, cast
+from typing import (
+    Any,
+    Callable,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeVar,
+    Union,
+    cast,
+)
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -884,6 +894,9 @@ def _deciding_absence(outcomes: Sequence[Optional[str]]) -> int:
     )
 
 
+_Parsed = TypeVar("_Parsed")
+
+
 class _CandidateWalk:
     """Walk over the candidates of a product, newest first.
 
@@ -924,15 +937,32 @@ class _CandidateWalk:
         """The failed attempts so far, in their order."""
         return tuple(item[0] for item in self._tried if item is not None)
 
-    def acquire(self, product: _data.Product) -> Optional[AcquiredProduct]:
-        """Ask the sources for the next candidate.
+    def load(
+        self, product: _data.Product, parse: Callable[[bytes], _Parsed]
+    ) -> Optional[tuple[AcquiredProduct, _Parsed]]:
+        """Ask the sources for the next candidate and parse it.
 
-        Returns None if it is not there or the walk has ended. A failure of the
-        cache on this host raises: it says nothing about a center.
+        Returns None if it is not there or the walk has ended. A product that does
+        not parse is a rejected attempt at its source, and the walk goes on by the
+        rule for it. A failure of the cache on this host raises: it says nothing
+        about a center.
         """
-        candidate = len(self._products)
         self._products.append(product)
-        first = len(self.attempts)
+        while True:
+            acquired = self._ask()
+            if acquired is None:
+                return None
+            content = _read_committed(acquired)
+            try:
+                return acquired, parse(content)
+            except sidereon.ParseError as cause:
+                error = ProductValidationFailure("the product does not parse")
+                error.__cause__ = cause
+                self._tried.pop()
+                self._record(self._steps.pop()[1], error)
+
+    def _ask(self) -> Optional[AcquiredProduct]:
+        """Ask one source after the other until one has the last candidate."""
         while True:
             kind, position, source_index = _core_candidate_walk_step(
                 len(self._products), len(self._sources), self._steps
@@ -941,25 +971,38 @@ class _CandidateWalk:
                 self._failure = position
                 self.stopped = kind == "stopped"
                 return None
+            candidate = len(self._products) - 1
             source = self._sources[source_index]
             options = dict(self._options)
             if self._listed:
                 options["distributors"] = (source,)
-                options["earlier_attempts"] = self.attempts[first:]
+                options["earlier_attempts"] = tuple(
+                    tried[0]
+                    for step, tried in zip(self._steps, self._tried)
+                    if step[0] == candidate and tried is not None
+                )
             try:
                 acquired = _acquire_catalog_product(
-                    product, login_session=self._login_session, **options
+                    self._products[candidate],
+                    login_session=self._login_session,
+                    **options,
                 )
             except _data.DataError as error:
-                failure = _source_failure(source.source, error)
-                if _core_failure_is_own_host(failure.error_type):
-                    raise
-                self._steps.append((candidate, source_index, _failure_outcome(failure)))
-                self._tried.append((failure, error))
+                self._record(source_index, error)
             else:
                 self._steps.append((candidate, source_index, None))
                 self._tried.append(None)
                 return acquired
+
+    def _record(self, source_index: int, error: _data.DataError) -> None:
+        """Add the failed attempt at the last candidate."""
+        failure = _source_failure(self._sources[source_index].source, error)
+        if _core_failure_is_own_host(failure.error_type):
+            raise error
+        self._steps.append(
+            (len(self._products) - 1, source_index, _failure_outcome(failure))
+        )
+        self._tried.append((failure, error))
 
     def result(self) -> tuple[_data.Product, SourceFailure, _data.DataError]:
         """The candidate, the attempt and the error that say why there is no
@@ -2106,7 +2149,7 @@ def _load_entry(
         raise CacheReadFailure(
             f"invalid cache commit for exact product {path.name}"
         ) from None
-    legacy = files is None and stored is requested and path.exists()
+    legacy = files is None and stored is requested and _is_there(path)
     if files is None:
         if not legacy:
             return None
@@ -2177,6 +2220,32 @@ def _load_entry(
     return AcquiredProduct(
         str(committed), replace(provenance, cache_hit=True, attempts=tuple(attempts))
     )
+
+
+def _is_there(path: Path) -> bool:
+    """Whether a cache file exists. ``Path.exists`` hides why it cannot be read."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise CacheReadFailure(f"cannot read cached exact product {path.name}") from exc
+    return True
+
+
+def _read_committed(acquired: AcquiredProduct) -> bytes:
+    """The content of a product that the exact cache returned.
+
+    The entry was complete before, so a missing or changed file is a damaged entry.
+    """
+    path = Path(acquired.path)
+    try:
+        content = path.read_bytes()
+    except OSError as exc:
+        raise CacheReadFailure(f"cannot read cached exact product {path.name}") from exc
+    if hashlib.sha256(content).hexdigest() != acquired.provenance.sha256:
+        raise CacheReadFailure(f"cached content checksum mismatch for {path.name}")
+    return content
 
 
 def _provenance_path(path: Path) -> Path:

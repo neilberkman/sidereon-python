@@ -2811,10 +2811,11 @@ def test_gfz_documented_cadence_overlap_falls_back_after_dated_absence(monkeypat
             raise distribution.ProductNotPublished(
                 404, product.archive_url(), "not published"
             )
-        return distribution.AcquiredProduct(
-            _core_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
-            _provenance_for_catalog_product(product),
-        )
+        path = _core_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+        provenance = _provenance_for_catalog_product(product)
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        return distribution.AcquiredProduct(path, replace(provenance, sha256=digest))
 
     monkeypatch.setattr(distribution, "_acquire_catalog_product", fake_acquire)
     result = data._fetch_center_sp3("gfz_ult", dt.date(2021, 5, 15), None, {})
