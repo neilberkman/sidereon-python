@@ -2,10 +2,13 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.13.1] - 2026-12-27
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.13.1 and `sidereon-core` 4.13.1.
+- The scenario results and the default NTRIP `User-Agent` contain the engine
+  version and change with 4.13.1 for identical inputs.
 - `fit_tle` accepts a fraction of any sign and size in an epoch. It refused a fraction
   outside `[0, 1)`.
 
