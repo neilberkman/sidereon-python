@@ -583,3 +583,18 @@ def test_clock_exceptions_keep_their_pre_existing_catch_surface():
     assert sidereon.RinexClockWriteError("x").detail is None
     assert sidereon.RinexClockQueryError("x").detail is None
     assert sidereon.RinexClockEditError("x").detail is None
+
+
+def test_utc_bias_beside_a_leap_second_is_the_same_for_every_split():
+    def utc(whole, fraction):
+        return sidereon.ClockInstant.from_split_julian_date(
+            sidereon.TimeScale.UTC, whole, fraction
+        )
+
+    # Noon before and after the second inserted at the end of 2016.
+    clock = sidereon.RinexClock.from_instant_series_rows(
+        sidereon.TimeScale.UTC,
+        [("G01", [(utc(2457753.5, 0.5), 0.0), (utc(2457754.5, 0.5), 86401.0)])],
+    )
+    for split in ((2457753.5, 0.75), (2457754.25, 0.0), (2457754.5, -0.25)):
+        assert clock.clock_s_at_instant("G01", utc(*split)) == 21600.0, split
