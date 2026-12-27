@@ -94,8 +94,11 @@ from the newest to the oldest. The walk over them:
   returned, and the failure stands in the attempts of the report.
 - A source that failed with its login or was unavailable (timeout, no
   connection, HTTP status 408, 429 or 5xx) is not asked again in the walk of
-  this center. The walk of another center asks it again. No entry says so for
-  the later candidates. For them the source counts as failed.
+  this center. No entry says so for the later candidates. For them the source
+  counts as failed.
+- The walk of another center does not ask the host of an unavailable source
+  again either. It takes the product from the cache, or else has the failure of
+  that host as its own attempt. It logs in again after a failed login.
 - If no archive answers that it does not have the candidate, the walk ends. This
   includes the failure of an only source and a candidate that no source carries.
   Without network access the walk goes on if the cache lacks the candidate and
@@ -469,7 +472,7 @@ On Linux and macOS, acquisition delegates to the shared Rust transaction
 implementation. Concurrent processes and threads use its per-entry advisory
 lock across cache validation, acquisition, and commit, so a waiter rechecks and
 reuses the completed entry instead of downloading it again.
-`cache_lock_timeout_s` bounds the wait (30 seconds by default); a timeout is a
+`cache_lock_timeout_s` bounds the wait (30 minutes by default); a timeout is a
 terminal `CacheWriteFailure` and does not authorize trying another source. The
 operating system releases the lock if its owner exits or is killed. A later lock
 owner may remove uncommitted transaction directories without guessing whether
@@ -509,6 +512,11 @@ cadence, span, identity, authentication/authorization, redirect-policy, cache,
 and caller-configuration failures are terminal and do not authorize fallback.
 No official source reviewed here documented a moving-alias race that justified
 a validation-error exception, so none is implemented.
+
+`timeout_s` (30 seconds by default) limits the time without data, and
+`total_timeout_s` (15 minutes by default, `None` for no limit) the whole
+download of one address, over HTTP and FTP: all attempts with their redirects
+and waits. A download that takes longer fails as a timeout and is not repeated.
 
 Retries are bounded and limited to connection/timeouts, 408, 429, and server
 errors. NASA publishes no universal numeric CDDIS request limit; callers should

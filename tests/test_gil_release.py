@@ -725,7 +725,7 @@ for _ in range(8):
     child = os.fork()
     if child == 0:
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
-        signal.alarm(20)
+        signal.alarm(120)  # wall time: a debug build takes long on a busy machine
         s.solve_spp_batch(product, [config] * 2, parallel=False)
         os._exit(0)
     assert os.waitpid(child, 0)[1] == 0
@@ -1054,7 +1054,7 @@ first = start_long()
 child = ctypes.PyDLL(None).fork()
 if child == 0:
     signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(20)
+    signal.alarm(120)
     ctypes.pythonapi.PyOS_AfterFork_Child()
     start = time.monotonic()
     reap(os.fork())

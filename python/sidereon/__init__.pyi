@@ -28908,6 +28908,8 @@ class UntestedReason:
     BROADCAST_EXTRAPOLATION: UntestedReason
     ISOLATED_DATA_SET: UntestedReason
     RUN_END: UntestedReason
+    TOLERANCE_ABOVE_MAXIMUM: UntestedReason
+    NO_ORBIT_LIMITS: UntestedReason
     @property
     def label(self) -> str: ...
     def __hash__(self) -> int: ...
@@ -29033,12 +29035,23 @@ class GapFitOptions:
     def __repr__(self) -> str: ...
 
 class Sp3OrbitEventOptions:
+    """Options of `sp3_orbit_events`.
+
+    The hold-out residual is judged by `orbit_residual_tolerance`, which follows the
+    orbit of the satellite, or by the flat `hold_out_tolerance_m` if one is stated;
+    `orbit_residual_tolerance=None` without a flat tolerance leaves the check out. A
+    flat tolerance does not know the interpolation error, which grows with the
+    spacing and the eccentricity. At 900 s it is up to 20 m for Galileo E14 and E18:
+    a tolerance below that reports events they did not have.
+    """
+
     def __init__(
         self,
         satellites: SatelliteSelection | None = ...,
         product_disagreement_bound_m: float | None = ...,
         hold_out_tolerance_m: float | None = ...,
         gap_fit: GapFitOptions | None = ...,
+        orbit_residual_tolerance: Sp3OrbitResidualTolerance | None = ...,
     ) -> None: ...
     @property
     def satellites(self) -> SatelliteSelection: ...
@@ -29046,6 +29059,8 @@ class Sp3OrbitEventOptions:
     def product_disagreement_bound_m(self) -> float | None: ...
     @property
     def hold_out_tolerance_m(self) -> float | None: ...
+    @property
+    def orbit_residual_tolerance(self) -> Sp3OrbitResidualTolerance | None: ...
     @property
     def gap_fit(self) -> GapFitOptions | None: ...
     def __repr__(self) -> str: ...

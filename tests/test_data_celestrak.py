@@ -83,7 +83,7 @@ def test_navcen_fetch_cache_and_offline(tmp_path, monkeypatch):
         return httpx.Response(200, content=b"<html>status</html>", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         assert (
             data.fetch_navcen_constellation_status(cache_dir=str(tmp_path))
             == b"<html>status</html>"
@@ -229,7 +229,7 @@ def test_gp_fetch_rate_limit_not_retried(tmp_path, monkeypatch):
         return httpx.Response(200, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.CelestrakGpNotModified):
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery("group", "active"),
@@ -252,7 +252,7 @@ def test_gp_fetch_success_and_constellation(tmp_path, monkeypatch):
         return httpx.Response(200, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
 
         def unexpected_group(_system):
             raise AssertionError("constellation URL must come from the core builder")
@@ -539,7 +539,7 @@ def test_gp_repeat_status_is_not_retried_or_cached(status, tmp_path, monkeypatch
         return httpx.Response(status, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.CelestrakGpNotModified) as exc:
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("active"),
@@ -570,7 +570,7 @@ def test_gp_http_html_is_not_retried_or_cached(tmp_path, monkeypatch):
         )
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.CelestrakGpHtmlResponse) as exc:
             data.fetch_constellation(
                 sidereon.GnssSystem.GPS, cache_dir=str(tmp_path), retries=3, backoff_s=0
@@ -599,7 +599,7 @@ def test_gp_transport_retries_and_checksum(tmp_path, monkeypatch):
         return httpx.Response(200, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.ChecksumMismatch) as exc:
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("stations"),
@@ -639,7 +639,7 @@ def test_gp_offline_age_and_verified_cache_on_repeat(tmp_path, monkeypatch):
         with pytest.raises(data.UnsupportedProduct, match="max_age_s"):
             data.fetch_celestrak_gp(query, cache_dir=str(tmp_path), max_age_s=age)
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         data.fetch_celestrak_gp(query, cache_dir=str(tmp_path))
         monkeypatch.setattr(data, "_fresh_enough", lambda path, age: False)
         with pytest.raises(data.CelestrakGpNotModified) as exc:
@@ -726,7 +726,7 @@ def test_gp_non_success_classifies_no_data(tmp_path, monkeypatch):
         return httpx.Response(404, content=b"No GP data found", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.CelestrakGpDataNotFound) as exc:
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("active"),
@@ -759,7 +759,7 @@ def test_gp_retry_then_success_and_default_age(tmp_path, monkeypatch):
         return httpx.Response(200, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         response = data.fetch_celestrak_gp(
             data.CelestrakGpQuery.group("active"),
             cache_dir=str(tmp_path),
@@ -788,7 +788,7 @@ def test_gp_transient_html_or_empty_exhausts_retries(
         return httpx.Response(status, content=body, request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.HttpStatusError) as exc:
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("active"),
@@ -809,7 +809,7 @@ def test_gp_error_without_detail_gets_http_context(tmp_path, monkeypatch):
         raise data.CelestrakGpHtmlResponse("html")
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         monkeypatch.setattr(data, "parse_celestrak_gp_response", parse_without_detail)
         with pytest.raises(data.CelestrakGpHtmlResponse) as exc:
             data.fetch_celestrak_gp(
@@ -828,7 +828,7 @@ def test_gp_unrecognized_http_failure_preserves_status_after_retries(
         return httpx.Response(500, content=b"server unavailable", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.HttpStatusError) as exc:
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("active"),
@@ -892,7 +892,7 @@ def test_the_statuses_that_are_requested_again(
         return httpx.Response(status, content=b"unavailable", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         with pytest.raises(data.DataError):
             data.fetch_celestrak_gp(
                 data.CelestrakGpQuery.group("stations"),
@@ -907,7 +907,7 @@ def test_the_number_of_attempts_has_a_limit(tmp_path, monkeypatch):
     def no_request(*_args, **_options):
         pytest.fail("the option is checked before the request")
 
-    monkeypatch.setattr(data.httpx, "stream", no_request)
+    monkeypatch.setattr(data, "_stream", no_request)
     query = data.CelestrakGpQuery.group("stations")
     with pytest.raises(ValueError, match="retries must be at most 32"):
         data.fetch_celestrak_gp(query, cache_dir=str(tmp_path), retries=33)

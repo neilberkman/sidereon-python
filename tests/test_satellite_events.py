@@ -236,19 +236,21 @@ def test_options_and_value_types():
     orbit_opts = sidereon.Sp3OrbitEventOptions()
     assert orbit_opts.satellites == sidereon.SatelliteSelection.ALL
     assert orbit_opts.product_disagreement_bound_m == 10.0
-    assert orbit_opts.hold_out_tolerance_m == 1.0
+    assert orbit_opts.hold_out_tolerance_m is None
+    assert orbit_opts.orbit_residual_tolerance == sidereon.Sp3OrbitResidualTolerance()
     assert orbit_opts.gap_fit is not None
     assert orbit_opts.gap_fit.bound_m == 500.0
 
     disabled_orbit = sidereon.Sp3OrbitEventOptions(
         satellites=sel_sats,
         product_disagreement_bound_m=None,
-        hold_out_tolerance_m=None,
+        orbit_residual_tolerance=None,
         gap_fit=None,
     )
     assert disabled_orbit.satellites == sel_sats
     assert disabled_orbit.product_disagreement_bound_m is None
     assert disabled_orbit.hold_out_tolerance_m is None
+    assert disabled_orbit.orbit_residual_tolerance is None
     assert disabled_orbit.gap_fit is None
 
     clock_opts = sidereon.ClockJumpOptions()
@@ -314,7 +316,7 @@ def test_sp3_orbit_and_clock_events_match_engine_bits_on_g03_20240105():
         [ultra_1800, ultra_0000],
         sidereon.Sp3OrbitEventOptions(
             product_disagreement_bound_m=1.0e-6,
-            hold_out_tolerance_m=None,
+            orbit_residual_tolerance=None,
             gap_fit=None,
         ),
     )
@@ -347,6 +349,40 @@ def test_sp3_orbit_and_clock_events_match_engine_bits_on_g03_20240105():
     g05_samples.reverse()
     clock_step_tl = sidereon.clock_series_jumps("G05", g05_samples)
     _assert_timeline_bits(clock_step_tl, fx["clock_series_g05_step"])
+
+
+def test_the_hold_out_check_has_a_flat_and_an_orbit_tolerance():
+    sp3_004, sp3_005, sp3_006 = _g03_sp3_products()
+
+    def hold_out(**options):
+        report = sidereon.sp3_orbit_events(
+            [sp3_004, sp3_005, sp3_006],
+            sidereon.Sp3OrbitEventOptions(
+                product_disagreement_bound_m=None, gap_fit=None, **options
+            ),
+        )
+        return report.timeline("G03")
+
+    # The maneuver lies in a gap, so this check alone needs a tolerance of zero.
+    follows = sidereon.Sp3OrbitResidualTolerance(base_m=0.0, bound_factor=0.0)
+    assert hold_out().events == hold_out(hold_out_tolerance_m=1.0).events == []
+    assert hold_out(hold_out_tolerance_m=0.0).events
+    assert hold_out(orbit_residual_tolerance=follows).events
+    assert hold_out(orbit_residual_tolerance=None).events == []
+    without_limits = hold_out(
+        orbit_residual_tolerance=sidereon.Sp3OrbitResidualTolerance(
+            built_in_limits=False
+        )
+    )
+    assert without_limits.events == []
+    assert sidereon.UntestedReason.NO_ORBIT_LIMITS in {
+        span.reason for span in without_limits.untested
+    }
+    with pytest.raises(ValueError, match="not both"):
+        sidereon.Sp3OrbitEventOptions(
+            hold_out_tolerance_m=1.0,
+            orbit_residual_tolerance=sidereon.Sp3OrbitResidualTolerance(),
+        )
 
 
 def test_broadcast_events_combine_and_post_event_seed_match_engine_bits():
@@ -562,7 +598,8 @@ def test_open_ended_event_flags_and_hold_out_residual():
         .events[0]
     )
     assert step_ev.evidence[0].kind == "hold_out_residual"
-    assert step_ev.evidence[0].tolerance_m == 1.0
+    # The default follows the orbit: 0.2 m and the bound of the interpolation error.
+    assert 0.2 < step_ev.evidence[0].tolerance_m < 1.0
     assert step_ev.evidence[0].residual_m > 1.0
     assert step_ev.size() is not None
     assert step_ev.size().kind == "position_m"
@@ -662,11 +699,11 @@ def test_satellite_event_errors():
 
     rep_gpst = sidereon.sp3_orbit_events(
         [sp3_004],
-        sidereon.Sp3OrbitEventOptions(hold_out_tolerance_m=None, gap_fit=None),
+        sidereon.Sp3OrbitEventOptions(orbit_residual_tolerance=None, gap_fit=None),
     )
     rep_utc = sidereon.sp3_orbit_events(
         [sp3_utc],
-        sidereon.Sp3OrbitEventOptions(hold_out_tolerance_m=None, gap_fit=None),
+        sidereon.Sp3OrbitEventOptions(orbit_residual_tolerance=None, gap_fit=None),
     )
     with pytest.raises(sidereon.SatelliteEventError) as mixed_combine:
         rep_gpst.combine(rep_utc)

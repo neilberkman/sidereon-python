@@ -260,7 +260,7 @@ def _stub_http(monkeypatch, responses):
     calls = []
     queue = list(responses)
 
-    def stream(method, url, follow_redirects, timeout):
+    def stream(method, url, follow_redirects, timeout, extensions):
         calls.append(
             {
                 "method": method,
@@ -276,7 +276,7 @@ def _stub_http(monkeypatch, responses):
         headers = response[2] if len(response) == 3 else None
         return _StubStream(_StubResponse(status, body, headers))
 
-    monkeypatch.setattr(data.httpx, "stream", stream)
+    monkeypatch.setattr(data, "_stream", stream)
     return calls
 
 
@@ -2999,7 +2999,7 @@ def test_fetch_dted_cache_hit_uses_zero_network(tmp_path, monkeypatch):
     def fail_stream(*args, **kwargs):
         raise AssertionError("cache hit must not touch network")
 
-    monkeypatch.setattr(data.httpx, "stream", fail_stream)
+    monkeypatch.setattr(data, "_stream", fail_stream)
     assert data.fetch_dted(36.5, -106.5, cache_dir=cache) == path
 
 
@@ -3010,7 +3010,7 @@ def test_fetch_dted_offline_hit_reads_verified_cache(tmp_path, monkeypatch):
     def fail_stream(*args, **kwargs):
         raise AssertionError("offline hit must not touch network")
 
-    monkeypatch.setattr(data.httpx, "stream", fail_stream)
+    monkeypatch.setattr(data, "_stream", fail_stream)
     assert data.fetch_dted(36.5, -106.5, cache_dir=cache, offline=True) == path
 
 
@@ -3056,7 +3056,7 @@ def test_fetch_dted_ocean_404_writes_negative_cache(tmp_path, monkeypatch):
     def fail_stream(*args, **kwargs):
         raise AssertionError("offline no-coverage marker must not touch network")
 
-    monkeypatch.setattr(data.httpx, "stream", fail_stream)
+    monkeypatch.setattr(data, "_stream", fail_stream)
     assert data.fetch_dted(0.5, -159.5, cache_dir=cache, offline=True) is None
     with pytest.raises(data.NoCoverage):
         data.fetch_dted(0.5, -159.5, cache_dir=cache, offline=True, strict=True)
@@ -3094,7 +3094,7 @@ def test_fetch_dted_rejects_disallowed_host_before_request(tmp_path, monkeypatch
     def fail_stream(*args, **kwargs):
         raise AssertionError("disallowed host must fail before request")
 
-    monkeypatch.setattr(data.httpx, "stream", fail_stream)
+    monkeypatch.setattr(data, "_stream", fail_stream)
     with pytest.raises(data.NetworkError):
         data.fetch_dted(36.5, -106.5, cache_dir=str(tmp_path))
 
@@ -3271,7 +3271,7 @@ def test_populate_terrain_cache_accepts_bbox_mapping(tmp_path, monkeypatch):
     def fail_stream(*args, **kwargs):
         raise AssertionError("single cached bbox must not touch network")
 
-    monkeypatch.setattr(data.httpx, "stream", fail_stream)
+    monkeypatch.setattr(data, "_stream", fail_stream)
     report = data.populate_terrain_cache(
         {"min_lat": 36.5, "min_lon": -106.5, "max_lat": 36.5, "max_lon": -106.5},
         cache_dir=cache,

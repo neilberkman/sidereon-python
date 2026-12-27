@@ -328,6 +328,35 @@ def test_a_session_is_no_option_of_a_fetch(tmp_path):
         data.fetch_ionex("cod_prd1", IONEX.date, login_session=session)
 
 
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [(503, "http_status"), (httpx.ConnectError("no"), "transport_failure")],
+)
+def test_a_dead_archive_is_asked_once_in_a_merge(tmp_path, serve, auth, answer, reason):
+    archive = serve(LoginArchive(cddis=answer))
+    with pytest.raises(data.NoProducts) as caught:
+        _merge(auth, tmp_path, retries=1)
+    assert (archive.logins, len(archive.asked())) == (1, 1)
+    for item, center in zip(caught.value.reasons, CENTERS):
+        failed = [entry for entry in item.attempts if entry.outcome == "unavailable"]
+        assert [entry.error_type for entry in failed] == [reason]
+        # The attempt names the file of its own center.
+        assert failed[0].url == _cddis(_candidates(center)[0])
+    assert "not asked again" in failed[0].message
+
+
+def test_a_dead_archive_does_not_hide_the_cache_of_another_center(
+    tmp_path, serve, auth
+):
+    product = _candidates("gfz_ult")[0]
+    serve(LoginArchive({_cddis(product): _packed(product)}))
+    _merge(auth, tmp_path, centers=["gfz_ult"], distributors=[CDDIS])
+    archive = serve(LoginArchive(cddis=503))
+    _, report = _merge(auth, tmp_path, retries=1, distributors=[CDDIS])
+    assert len(archive.asked()) == 1
+    assert [item.center for item in report.contributors] == ["gfz_ult"]
+
+
 def test_no_output_has_a_cookie(tmp_path, serve, auth, caplog, monkeypatch):
     sessions = []
     make = distribution._LoginSession
