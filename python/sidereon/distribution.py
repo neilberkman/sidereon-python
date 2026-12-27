@@ -13,7 +13,6 @@ import ftplib
 import hashlib
 import io
 import json
-import netrc
 import os
 import socket
 import time
@@ -48,6 +47,7 @@ from sidereon._compression import (
 )
 from sidereon._deadline import DownloadDeadline, check_total_timeout
 from sidereon._ingress import _STREAM_CHUNK_BYTES, append_bounded
+from sidereon._netrc import MalformedNetrc, netrc_login, read_netrc
 from sidereon._sidereon import (
     _PRODUCT_CACHE_LAYOUT_ROOT,
     _validate_unix_compress,
@@ -1871,9 +1871,8 @@ def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[st
     if auth.use_netrc and credentials == "earthdata_login":
         host = urlsplit(url).hostname or ""
         try:
-            # Not `authenticators`, which gives the login for any other host.
-            entry = netrc.netrc(auth.netrc_path).hosts.get(host)
-        except (netrc.NetrcParseError, OSError):
+            entry = netrc_login(read_netrc(auth.netrc_path), host)
+        except (MalformedNetrc, OSError):
             raise AuthenticationFailed(
                 0, url, "unable to read Earthdata netrc credentials"
             ) from None
@@ -1881,7 +1880,7 @@ def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[st
             raise AuthenticationRequired(
                 0, url, "Earthdata netrc has no URS credentials"
             )
-        login, _, password = entry
+        login, password = entry
         if not login or not password:
             raise AuthenticationFailed(
                 0, url, "Earthdata netrc entry has no login or no password"

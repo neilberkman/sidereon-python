@@ -29,8 +29,8 @@ All notable changes to the Sidereon Python interface are documented here.
   and end a few samples farther out. A satellite without built-in orbit limits, such as one
   of SBAS or NavIC, is listed as untested, until limits are stated in
   `orbit_residual_tolerance` or a flat tolerance in `hold_out_tolerance_m`. At a spacing of
-  1800 s the interpolation error is too large for the check, and those spans are listed as
-  untested as well.
+  1800 s the interpolation error is too large for the check for most satellites, and those
+  spans are listed as untested as well.
 - `fetch_merged_sp3` does not ask a host again for the next center after it was
   unavailable (timeout, no connection, HTTP status 408, 429 or 5xx). The next center
   takes its product from the cache, or has the same failure as its attempt. Before, a
@@ -42,9 +42,14 @@ All notable changes to the Sidereon Python interface are documented here.
   E18 had maneuvers that never took place. Their orbits have an eccentricity of 0.16, and
   the interpolation alone leaves up to 20 m there. These spans are now listed as untested.
 - FTP downloads over IPv4 ask with `EPSV` if the server refuses `PASV`. They failed.
-- An entry of a netrc file without a login or a password is refused with
-  `AuthenticationFailed`. Python sent it with an empty password. A `default` entry is no
-  longer sent to the Earthdata login.
+- The netrc file of the Earthdata login: in a malformed file the login of another host could
+  be sent, for example after a commented line of that host. Such a file is refused: an
+  unknown word in the place of a keyword, a missing value, a login or password stated twice
+  in one entry, and a quote or a backslash at the end of a line. A line that begins with `#`
+  is a comment, a word can stand in double quotes or have characters after a backslash, and
+  of two entries for the login host the last one counts. An entry without a login or a
+  password is refused with `AuthenticationFailed`; it was sent with an empty password. A
+  `default` entry is no longer sent to the Earthdata login.
 
 ## [4.13.1] - 2026-12-27
 
