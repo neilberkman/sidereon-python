@@ -2,6 +2,7 @@
 
 use numpy::PyArray1;
 use pyo3::create_exception;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 use sidereon::satellite_events::{
@@ -15,11 +16,12 @@ use sidereon::satellite_events::{
 };
 use sidereon_core::ephemeris::{BroadcastIssue, ContinuityOptionRejection, Sp3};
 
-use crate::ephemeris::{parse_sat, parse_satellites, PySp3};
+use crate::ephemeris::{parse_sat, parse_satellites, OrbitResidualArgument, PySp3};
 use crate::frames::PyTimeScale;
 use crate::marshal::PyGnssSystem;
 use crate::orbit_determination::PyOrbitFitOptions;
 use crate::orbit_parameters::orbit_fit_options_detail;
+use crate::products::PySp3OrbitResidualTolerance;
 use crate::rinex::{PyBroadcastEphemeris, PyNavMessage};
 use crate::{binding_error, np_array, PyValidityMode, SolveError};
 
@@ -215,6 +217,13 @@ pub enum PyUntestedReason {
     ISOLATED_DATA_SET,
     /// Span at an end of a position run without a centered hold-out stencil.
     RUN_END,
+    /// The interpolation error of the orbit at this spacing is too large for the
+    /// hold-out check: the tolerance is above
+    /// `Sp3OrbitResidualTolerance.maximum_m`. A residual above the tolerance is
+    /// still an event.
+    TOLERANCE_ABOVE_MAXIMUM,
+    /// The hold-out check has no orbit limits for the satellite.
+    NO_ORBIT_LIMITS,
 }
 
 impl From<UntestedReason> for PyUntestedReason {
@@ -227,6 +236,8 @@ impl From<UntestedReason> for PyUntestedReason {
             UntestedReason::BroadcastExtrapolation => Self::BROADCAST_EXTRAPOLATION,
             UntestedReason::IsolatedDataSet => Self::ISOLATED_DATA_SET,
             UntestedReason::RunEnd => Self::RUN_END,
+            UntestedReason::ToleranceAboveMaximum => Self::TOLERANCE_ABOVE_MAXIMUM,
+            UntestedReason::NoOrbitLimits => Self::NO_ORBIT_LIMITS,
             _ => Self::TOO_FEW_SAMPLES,
         }
     }
@@ -245,6 +256,8 @@ impl PyUntestedReason {
             Self::BROADCAST_EXTRAPOLATION => "broadcast_extrapolation",
             Self::ISOLATED_DATA_SET => "isolated_data_set",
             Self::RUN_END => "run_end",
+            Self::TOLERANCE_ABOVE_MAXIMUM => "tolerance_above_maximum",
+            Self::NO_ORBIT_LIMITS => "no_orbit_limits",
         }
     }
 
@@ -261,6 +274,8 @@ impl PyUntestedReason {
             Self::BROADCAST_EXTRAPOLATION => "UntestedReason.BROADCAST_EXTRAPOLATION",
             Self::ISOLATED_DATA_SET => "UntestedReason.ISOLATED_DATA_SET",
             Self::RUN_END => "UntestedReason.RUN_END",
+            Self::TOLERANCE_ABOVE_MAXIMUM => "UntestedReason.TOLERANCE_ABOVE_MAXIMUM",
+            Self::NO_ORBIT_LIMITS => "UntestedReason.NO_ORBIT_LIMITS",
         }
     }
 }
@@ -888,21 +903,37 @@ impl PySp3OrbitEventOptions {
         product_disagreement_bound_m=sidereon_core::satellite_events::Sp3OrbitEventOptions::default().product_disagreement_bound_m,
         hold_out_tolerance_m=sidereon_core::satellite_events::Sp3OrbitEventOptions::default().hold_out_tolerance_m,
         gap_fit=Some(PyGapFitOptions::default()),
-    ), text_signature = "(satellites=None, product_disagreement_bound_m=10.0, hold_out_tolerance_m=1.0, gap_fit=...)")]
+        orbit_residual_tolerance=OrbitResidualArgument::Omitted,
+    ), text_signature = "(satellites=None, product_disagreement_bound_m=10.0, hold_out_tolerance_m=None, gap_fit=..., orbit_residual_tolerance=...)")]
     fn new(
         satellites: Option<PySatelliteSelection>,
         product_disagreement_bound_m: Option<f64>,
         hold_out_tolerance_m: Option<f64>,
         gap_fit: Option<PyGapFitOptions>,
-    ) -> Self {
+        orbit_residual_tolerance: OrbitResidualArgument,
+    ) -> PyResult<Self> {
         let mut inner = Sp3OrbitEventOptions::default();
+        match (orbit_residual_tolerance, hold_out_tolerance_m) {
+            (OrbitResidualArgument::Stated(_), Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "pass either hold_out_tolerance_m or orbit_residual_tolerance, not both",
+                ))
+            }
+            (OrbitResidualArgument::Stated(tolerance), None) => {
+                inner.orbit_residual_tolerance = Some(tolerance.inner);
+            }
+            (OrbitResidualArgument::Omitted, None) => {}
+            (OrbitResidualArgument::Omitted, Some(_)) | (OrbitResidualArgument::Disabled, _) => {
+                inner.orbit_residual_tolerance = None;
+            }
+        }
         if let Some(satellites) = satellites {
             inner.satellites = satellites.inner;
         }
         inner.product_disagreement_bound_m = product_disagreement_bound_m;
         inner.hold_out_tolerance_m = hold_out_tolerance_m;
         inner.gap_fit = gap_fit.map(|g| g.inner);
-        Self { inner }
+        Ok(Self { inner })
     }
 
     /// Satellites examined by the detector.
@@ -917,10 +948,21 @@ impl PySp3OrbitEventOptions {
         self.inner.product_disagreement_bound_m
     }
 
-    /// Hold-out interpolation tolerance in metres, or `None` when disabled.
+    /// Flat hold-out tolerance in metres, or `None` when the residual is judged by
+    /// `orbit_residual_tolerance`.
     #[getter]
     fn hold_out_tolerance_m(&self) -> Option<f64> {
         self.inner.hold_out_tolerance_m
+    }
+
+    /// The hold-out tolerance that follows the orbit of the satellite, or `None`
+    /// when a flat one is stated or the check is off.
+    #[getter]
+    fn orbit_residual_tolerance(&self) -> Option<PySp3OrbitResidualTolerance> {
+        self.inner
+            .orbit_residual_tolerance
+            .clone()
+            .map(|inner| PySp3OrbitResidualTolerance { inner })
     }
 
     /// Gap arc-fit options, or `None` when disabled.
@@ -931,11 +973,16 @@ impl PySp3OrbitEventOptions {
 
     fn __repr__(&self) -> String {
         format!(
-            "Sp3OrbitEventOptions(product_disagreement_bound_m={:?}, hold_out_tolerance_m={:?}, gap_fit={})",
+            "Sp3OrbitEventOptions(product_disagreement_bound_m={:?}, hold_out_tolerance_m={:?}, gap_fit={}, orbit_residual_tolerance={})",
             self.inner.product_disagreement_bound_m,
             self.inner.hold_out_tolerance_m,
             if self.inner.gap_fit.is_some() {
                 "GapFitOptions(...)"
+            } else {
+                "None"
+            },
+            if self.inner.orbit_residual_tolerance.is_some() {
+                "Sp3OrbitResidualTolerance(...)"
             } else {
                 "None"
             }

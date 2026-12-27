@@ -907,6 +907,8 @@ fn untested_reason_label(reason: UntestedReason) -> &'static str {
         UntestedReason::BroadcastExtrapolation => "broadcast_extrapolation",
         UntestedReason::IsolatedDataSet => "isolated_data_set",
         UntestedReason::RunEnd => "run_end",
+        UntestedReason::ToleranceAboveMaximum => "tolerance_above_maximum",
+        UntestedReason::NoOrbitLimits => "no_orbit_limits",
         _ => "unknown",
     }
 }
@@ -1113,7 +1115,7 @@ fn satellite_events_section(core: &Path) -> Value {
     let ultra_0000 = load_sp3(core, "IGS0OPSULT_20261320000_02D_15M_ORB_2145_0415.SP3");
     let mut ultra_opts = Sp3OrbitEventOptions::default();
     ultra_opts.gap_fit = None;
-    ultra_opts.hold_out_tolerance_m = None;
+    ultra_opts.orbit_residual_tolerance = None;
     ultra_opts.product_disagreement_bound_m = Some(1.0e-6);
     let ultra_report =
         sp3_orbit_events(&[&ultra_1800, &ultra_0000], &ultra_opts).expect("ultra_report");

@@ -202,6 +202,35 @@ def test_a_login_redirect_to_http_is_followed_over_https(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    ("entry", "error"),
+    [
+        (
+            "machine urs.earthdata.nasa.gov login user",
+            distribution.AuthenticationFailed,
+        ),
+        (
+            "machine urs.earthdata.nasa.gov password secret",
+            distribution.AuthenticationFailed,
+        ),
+        ("default login user password secret", distribution.AuthenticationRequired),
+        (
+            "machine example.org login user password secret",
+            distribution.AuthenticationRequired,
+        ),
+    ],
+)
+def test_only_a_whole_netrc_entry_of_the_login_host_is_sent(tmp_path, entry, error):
+    netrc = tmp_path / "netrc"
+    netrc.write_text(entry + "\n")
+    netrc.chmod(0o600)
+    archive = _login_flow()
+    auth = distribution.EarthdataAuth.from_netrc(netrc)
+    with pytest.raises(error):
+        _acquire(archive, tmp_path / "cache", earthdata_auth=auth)
+    assert all("authorization" not in request.headers for request in archive.requests)
+
+
 def test_the_netrc_login_goes_to_the_login_host_only(tmp_path):
     netrc = tmp_path / "netrc"
     netrc.write_text("machine urs.earthdata.nasa.gov login user password secret\n")
@@ -709,7 +738,7 @@ def test_a_plain_fetch_follows_eight_redirects(
     answers = {here: _redirect(after) for here, after in zip(hops, hops[1:])}
     archive = Archive({**answers, hops[-1]: _packed(SP3)})
     with archive.client() as client:
-        monkeypatch.setattr(data.httpx, "stream", client.stream)
+        monkeypatch.setattr(data, "_stream", client.stream)
         if accepted:
             path = data.fetch(SP3, cache_dir=str(tmp_path))
             assert Path(path).read_bytes() == sp3_for(SP3)

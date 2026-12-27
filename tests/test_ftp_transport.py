@@ -14,6 +14,7 @@ import ftplib
 import gzip
 import socket
 import threading
+import time
 
 import pytest
 from sidereon import data, distribution
@@ -279,12 +280,13 @@ def _given_up(kind="connection", **options):
     assert error.kind == kind
 
 
-def _fetch(retries=3, timeout_s=5.0, path="/product.gz"):
+def _fetch(retries=3, timeout_s=5.0, path="/product.gz", total_timeout_s=None):
     return distribution._download_http(
         f"ftp://127.0.0.1{path}",
         distribution.DistributionSource.DIRECT,
         distribution.EarthdataAuth(),
         timeout_s,
+        total_timeout_s,
         retries,
         0.0,
         1 << 20,
@@ -421,6 +423,8 @@ def _refuses(refused, target, passive):
             for position, (command, _) in enumerate(turns):
                 if command == refused:
                     turns[position:] = [(command, b"550 Refused.\r\n")]
+                    if command == b"PASV\r\n":
+                        turns.append((b"EPSV\r\n", b"550 Refused.\r\n"))
                     break
             replies = connection.makefile("rb")
             for command, reply in turns:
@@ -444,9 +448,9 @@ def test_only_a_550_to_the_command_with_the_name_is_an_absence(
     ftp_server, monkeypatch, refused, target, passive
 ):
     if passive == b"EPSV\r\n":
-        # As over IPv6, where the client sends EPSV.
+        # As over IPv6, where the client sends EPSV alone.
         monkeypatch.setattr(
-            ftplib.FTP,
+            distribution._FtpClient,
             "makepasv",
             lambda client: ftplib.parse229(
                 client.sendcmd("EPSV"), client.sock.getpeername()
@@ -520,22 +524,93 @@ def test_a_refused_login_does_not_lead_to_an_older_product(
         assert (server.connections, asked) == (1, [])
 
 
-def test_a_malformed_epsv_reply_is_a_transport_failure(ftp_server, monkeypatch):
-    # As over IPv6, where the client sends EPSV.
-    monkeypatch.setattr(
-        ftplib.FTP,
-        "makepasv",
-        lambda client: ftplib.parse229(
-            client.sendcmd("EPSV"), client.sock.getpeername()
-        ),
-    )
+@pytest.mark.parametrize("refusal", [b"550 No.", b"502 No.", b"425 No.", b"200 No."])
+def test_a_server_that_refuses_pasv_is_asked_with_epsv(ftp_server, refusal):
+    def script(_server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            turns = (
+                *_LOGIN,
+                (b"TYPE I\r\n", b"200 OK\r\n"),
+                (b"TYPE I\r\n", b"200 OK\r\n"),
+                (b"PASV\r\n", refusal + b"\r\n"),
+                (b"EPSV\r\n", f"229 Extended (|||{port}|)\r\n".encode()),
+                (b"RETR /product.gz\r\n", b"150 Here it comes.\r\n"),
+            )
+            _answers(connection, turns)
+            with data_listener.accept()[0] as transfer:
+                transfer.sendall(b"orbit")
+            connection.sendall(b"226 Done.\r\n")
 
+    server = ftp_server(script)
+    assert _fetch().archive == b"orbit"
+    assert server.connections == 1
+
+
+@pytest.mark.parametrize("target", [_FILE, _FOLDER], ids=["file", "folder"])
+def test_a_transfer_that_does_not_end_is_given_up(ftp_server, target):
+    path, transfer_type, transfer = target
+
+    def script(server, connection):
+        connection.sendall(b"220 Ready.\r\n")
+        with socket.create_server(("127.0.0.1", 0)) as data_listener:
+            port = data_listener.getsockname()[1]
+            once = (transfer_type, b"200 OK\r\n")
+            turns = [*_LOGIN, once, *([once] if target is _FILE else [])]
+            address = f"227 (127,0,0,1,{port // 256},{port % 256})\r\n"
+            turns.append((b"PASV\r\n", address.encode()))
+            turns.append((transfer, b"150 Here it comes.\r\n"))
+            _answers(connection, turns)
+            with data_listener.accept()[0] as data_connection:
+                # A listing in one line without an end.
+                while not server.stopped.wait(0.02):
+                    data_connection.sendall(b"x")
+
+    server = ftp_server(script)
+    started = time.monotonic()
+    with pytest.raises(distribution.TransportFailure) as caught:
+        _fetch(path=path.decode(), total_timeout_s=0.5)
+    assert caught.value.kind == "timeout"
+    assert 0.5 <= time.monotonic() - started < 4.0
+    assert server.connections == 1
+
+
+def test_the_total_time_holds_for_all_attempts(ftp_server, monkeypatch):
+    server = ftp_server(_greets(b"421 Too many users.\r\n"))
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        threading.Event().wait(seconds)
+
+    monkeypatch.setattr(distribution.time, "sleep", sleep)
+    with pytest.raises(distribution.TransportFailure) as caught:
+        distribution._download_http(
+            "ftp://127.0.0.1/product.gz",
+            distribution.DistributionSource.DIRECT,
+            distribution.EarthdataAuth(),
+            5.0,
+            0.4,
+            3,
+            60.0,
+            1 << 20,
+            None,
+            None,
+        )
+    assert caught.value.kind == "timeout"
+    assert server.connections == 1
+    assert len(waits) == 1 and waits[0] <= 0.4
+
+
+def test_a_malformed_epsv_reply_is_a_transport_failure(ftp_server):
     def script(_server, connection):
         connection.sendall(b"220 Ready.\r\n")
         turns = (
             (b"USER anonymous\r\n", b"230 In.\r\n"),
             (b"TYPE I\r\n", b"200 OK\r\n"),
             (b"TYPE I\r\n", b"200 OK\r\n"),
+            (b"PASV\r\n", b"502 Not here.\r\n"),
             (b"EPSV\r\n", b"229 Extended (|||abc|)\r\n"),
             (b"QUIT\r\n", b"221 Bye.\r\n"),
         )

@@ -53,9 +53,21 @@ import json as _json
 import math as _math
 import os as _os
 import warnings as _warnings
+from contextlib import contextmanager as _contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import TYPE_CHECKING, Iterable, Iterator, Mapping, Optional, Sequence, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Optional,
+    Sequence,
+    TypeVar,
+    Union,
+)
 from urllib.parse import urlsplit
 
 import httpx
@@ -66,6 +78,7 @@ from sidereon import _sidereon  # type: ignore[attr-defined]
 from sidereon._compression import GzipIntegrityError as _GzipIntegrityError
 from sidereon._compression import GzipSizeLimitError as _GzipSizeLimitError
 from sidereon._compression import gunzip_members as _gunzip_members
+from sidereon._deadline import DownloadDeadline
 from sidereon._ingress import _STREAM_CHUNK_BYTES as _STREAM_CHUNK_BYTES
 from sidereon._ingress import append_bounded as _append_bounded
 from sidereon._sidereon import (
@@ -784,6 +797,7 @@ _ALLOWED_HOSTS = frozenset(_core_data_allowed_hosts())
 _DEFAULT_MAX_DECOMPRESSED_BYTES = 500 * 1024 * 1024
 _DEFAULT_MAX_COMPRESSED_BYTES = 64 * 1024 * 1024
 _DEFAULT_TIMEOUT_S: float = _sidereon._PRODUCT_STALL_TIMEOUT_S
+_DEFAULT_TOTAL_TIMEOUT_S: Optional[float] = _sidereon._PRODUCT_TOTAL_TIMEOUT_S
 _DEFAULT_RETRIES: int = _sidereon._PRODUCT_REQUEST_ATTEMPTS
 _DEFAULT_BACKOFF_S: float = _sidereon._PRODUCT_RETRY_WAIT_S
 
@@ -2020,29 +2034,65 @@ def _check_host(url: str, protocol: str) -> None:
 
 def _download(url: str, protocol: str, opts: dict) -> bytes:
     _check_host(url, protocol)
+    timeout = opts.get("timeout_s", _DEFAULT_TIMEOUT_S)
+    max_bytes = opts.get("max_compressed_bytes", _DEFAULT_MAX_COMPRESSED_BYTES)
+    return _attempts(
+        lambda deadline: _download_once(url, timeout, max_bytes, deadline), url, opts
+    )
+
+
+_Fetched = TypeVar("_Fetched")
+
+
+def _attempts(
+    once: Callable[[DownloadDeadline], _Fetched], url: str, opts: dict
+) -> _Fetched:
+    """Try a request again while that may help and time is left."""
     retries = opts.get("retries", _DEFAULT_RETRIES)
     _check_retries(retries)
     backoff = opts.get("backoff_s", _DEFAULT_BACKOFF_S)
-    timeout = opts.get("timeout_s", _DEFAULT_TIMEOUT_S)
-    max_bytes = opts.get("max_compressed_bytes", _DEFAULT_MAX_COMPRESSED_BYTES)
+    total = opts.get("total_timeout_s", _DEFAULT_TOTAL_TIMEOUT_S)
+    with DownloadDeadline(total) as deadline:
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                fetched = once(deadline)
+            except DownloadSizeExceeded:
+                raise
+            except Exception as error:
+                # What a connection cut at the end of the time gives says nothing.
+                if deadline.expired:
+                    raise _total_timeout(url, total) from error
+                again = (
+                    _retryable_status(error.status)
+                    if isinstance(error, HttpStatusError)
+                    else isinstance(error, NetworkError)
+                )
+                if not again or attempt >= retries:
+                    raise
+            else:
+                if deadline.expired:
+                    raise _total_timeout(url, total)
+                return fetched
+            _sleep(min(backoff * (2 ** (attempt - 1)), deadline.left()))
+            if deadline.expired:
+                raise _total_timeout(url, total)
 
-    attempt = 0
-    while True:
-        attempt += 1
-        try:
-            return _download_once(url, timeout, max_bytes)
-        except (FileNotFoundOnArchive, DownloadSizeExceeded, RedirectNotAllowed):
-            raise
-        except HttpStatusError as exc:
-            if _retryable_status(exc.status) and attempt < retries:
-                _sleep(backoff * (2 ** (attempt - 1)))
-                continue
-            raise
-        except NetworkError:
-            if attempt < retries:
-                _sleep(backoff * (2 ** (attempt - 1)))
-                continue
-            raise
+
+class _TotalTimeout(NetworkError):
+    """A download that did not end within its total time."""
+
+
+def _total_timeout(url: str, seconds: Optional[float]) -> NetworkError:
+    return _TotalTimeout(f"the download of {url} did not end within {seconds} s")
+
+
+@_contextmanager
+def _stream(method: str, url: str, **options: Any) -> Iterator[httpx.Response]:
+    """`httpx.stream`, which takes no request extensions."""
+    with httpx.Client() as client, client.stream(method, url, **options) as response:
+        yield response
 
 
 def _sleep(seconds: float) -> None:
@@ -2052,21 +2102,30 @@ def _sleep(seconds: float) -> None:
         time.sleep(seconds)
 
 
-def _download_once(url: str, timeout: float, max_bytes: int) -> bytes:
+def _download_once(
+    url: str,
+    timeout: float,
+    max_bytes: int,
+    deadline: Optional[DownloadDeadline] = None,
+) -> bytes:
+    deadline = deadline or DownloadDeadline(None)
     current_url = url
     redirects_followed = 0
     while True:
         try:
-            with httpx.stream(
+            with _stream(
                 "GET",
                 current_url,
                 follow_redirects=False,
-                timeout=timeout,
+                timeout=deadline.within(timeout),
+                extensions=deadline.extensions(),
             ) as response:
                 status = response.status_code
                 if status == 200:
                     buf = bytearray()
                     for chunk in response.iter_bytes(chunk_size=_STREAM_CHUNK_BYTES):
+                        if deadline.expired:
+                            raise NetworkError(f"out of time for {current_url}")
                         if _append_bounded(buf, chunk, max_bytes):
                             response.close()
                             raise DownloadSizeExceeded(
@@ -2139,6 +2198,7 @@ def fetch(
     sha256: Optional[str] = None,
     max_decompressed_bytes: int = _DEFAULT_MAX_DECOMPRESSED_BYTES,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2178,6 +2238,7 @@ def fetch(
             earthdata_auth=earthdata_auth,
             sha256=sha256,
             timeout_s=timeout_s,
+            total_timeout_s=total_timeout_s,
             retries=retries,
             backoff_s=backoff_s,
             max_archive_bytes=max_compressed_bytes,
@@ -2201,6 +2262,7 @@ def fetch(
             max_decompressed_bytes,
             dict(
                 timeout_s=timeout_s,
+                total_timeout_s=total_timeout_s,
                 retries=retries,
                 backoff_s=backoff_s,
                 max_compressed_bytes=max_compressed_bytes,
@@ -2218,6 +2280,7 @@ def fetch(
             max_decompressed_bytes,
             dict(
                 timeout_s=timeout_s,
+                total_timeout_s=total_timeout_s,
                 retries=retries,
                 backoff_s=backoff_s,
                 max_compressed_bytes=max_compressed_bytes,
@@ -2233,6 +2296,7 @@ def fetch(
         max_decompressed_bytes,
         dict(
             timeout_s=timeout_s,
+            total_timeout_s=total_timeout_s,
             retries=retries,
             backoff_s=backoff_s,
             max_compressed_bytes=max_compressed_bytes,
@@ -2274,6 +2338,7 @@ def fetch_space_weather(
     sha256: Optional[str] = None,
     max_age_s: float = 86_400.0,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2315,6 +2380,7 @@ def fetch_space_weather(
         sha256,
         dict(
             timeout_s=timeout_s,
+            total_timeout_s=total_timeout_s,
             retries=retries,
             backoff_s=backoff_s,
             max_compressed_bytes=max_compressed_bytes,
@@ -2354,6 +2420,7 @@ def fetch_navcen_constellation_status(
     sha256: Optional[str] = None,
     max_age_s: float = 86_400.0,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2382,6 +2449,7 @@ def fetch_navcen_constellation_status(
         source.protocol,
         dict(
             timeout_s=timeout_s,
+            total_timeout_s=total_timeout_s,
             retries=retries,
             backoff_s=backoff_s,
             max_compressed_bytes=max_compressed_bytes,
@@ -2402,52 +2470,50 @@ def _download_gp(
 ) -> tuple[bytes, CelestrakGpResponse]:
     """Read and classify each GP response before deciding whether to retry."""
     _check_host(url, celestrak_gp_source_entry().protocol)
-    retries = opts["retries"]
-    _check_retries(retries)
-    for attempt in range(1, max(1, retries) + 1):
+
+    def once(deadline: DownloadDeadline) -> tuple[bytes, CelestrakGpResponse]:
+        buf = bytearray()
         try:
-            with httpx.stream(
-                "GET", url, follow_redirects=False, timeout=opts["timeout_s"]
+            with _stream(
+                "GET",
+                url,
+                follow_redirects=False,
+                timeout=deadline.within(opts["timeout_s"]),
+                extensions=deadline.extensions(),
             ) as response:
                 status = response.status_code
-                buf = bytearray()
                 for chunk in response.iter_bytes(chunk_size=_STREAM_CHUNK_BYTES):
+                    if deadline.expired:
+                        raise NetworkError(f"out of time for {url}")
                     if _append_bounded(buf, chunk, opts["max_compressed_bytes"]):
                         response.close()
                         raise DownloadSizeExceeded(
                             "GP response exceeded the buffered-bytes cap"
                         )
-                body = bytes(buf)
-            try:
-                parsed = parse_celestrak_gp_response(body, format)
-            except CelestrakGpError as error:
-                if not 200 <= status < 300 and not isinstance(
-                    error, (CelestrakGpNotModified, CelestrakGpDataNotFound)
-                ):
-                    raise HttpStatusError(status, url) from None
-                error.status = status
-                error.url = url
-                if error.detail is None:
-                    error.detail = {}
-                error.detail.update(status=status, url=url)
-                if isinstance(error, CelestrakGpNotModified):
-                    error.cache_path = cache_path
-                    error.detail["cache_path"] = cache_path
-                raise
-            if not 200 <= status < 300:
-                raise HttpStatusError(status, url)
-            return body, parsed
-        except HttpStatusError as error:
-            if _retryable_status(error.status) and attempt < retries:
-                _sleep(opts["backoff_s"] * (2 ** (attempt - 1)))
-                continue
-            raise
         except httpx.HTTPError as exc:
-            if attempt < retries:
-                _sleep(opts["backoff_s"] * (2 ** (attempt - 1)))
-                continue
             raise NetworkError(f"network error for {url}: {exc}") from exc
-    raise AssertionError("unreachable GP download state")
+        body = bytes(buf)
+        try:
+            parsed = parse_celestrak_gp_response(body, format)
+        except CelestrakGpError as error:
+            if not 200 <= status < 300 and not isinstance(
+                error, (CelestrakGpNotModified, CelestrakGpDataNotFound)
+            ):
+                raise HttpStatusError(status, url) from None
+            error.status = status
+            error.url = url
+            if error.detail is None:
+                error.detail = {}
+            error.detail.update(status=status, url=url)
+            if isinstance(error, CelestrakGpNotModified):
+                error.cache_path = cache_path
+                error.detail["cache_path"] = cache_path
+            raise
+        if not 200 <= status < 300:
+            raise HttpStatusError(status, url)
+        return body, parsed
+
+    return _attempts(once, url, opts)
 
 
 def _fetch_celestrak_gp_url(
@@ -2459,6 +2525,7 @@ def _fetch_celestrak_gp_url(
     sha256: Optional[str],
     max_age_s: float,
     timeout_s: float,
+    total_timeout_s: Optional[float],
     retries: int,
     backoff_s: float,
     max_compressed_bytes: int,
@@ -2482,6 +2549,7 @@ def _fetch_celestrak_gp_url(
         format,
         dict(
             timeout_s=timeout_s,
+            total_timeout_s=total_timeout_s,
             retries=retries,
             backoff_s=backoff_s,
             max_compressed_bytes=max_compressed_bytes,
@@ -2503,6 +2571,7 @@ def fetch_celestrak_gp(
     sha256: Optional[str] = None,
     max_age_s: float = 7_200.0,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2516,6 +2585,7 @@ def fetch_celestrak_gp(
         sha256=sha256,
         max_age_s=max_age_s,
         timeout_s=timeout_s,
+        total_timeout_s=total_timeout_s,
         retries=retries,
         backoff_s=backoff_s,
         max_compressed_bytes=max_compressed_bytes,
@@ -2531,6 +2601,7 @@ def fetch_constellation(
     sha256: Optional[str] = None,
     max_age_s: float = 7_200.0,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2544,6 +2615,7 @@ def fetch_constellation(
         sha256=sha256,
         max_age_s=max_age_s,
         timeout_s=timeout_s,
+        total_timeout_s=total_timeout_s,
         retries=retries,
         backoff_s=backoff_s,
         max_compressed_bytes=max_compressed_bytes,
@@ -2562,6 +2634,7 @@ def fetch_dted(
     sha256: Optional[str] = None,
     strict: bool = False,
     timeout_s: float = _DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _DEFAULT_TOTAL_TIMEOUT_S,
     retries: int = _DEFAULT_RETRIES,
     backoff_s: float = _DEFAULT_BACKOFF_S,
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
@@ -2583,6 +2656,7 @@ def fetch_dted(
         sha256=sha256,
         strict=strict,
         timeout_s=timeout_s,
+        total_timeout_s=total_timeout_s,
         retries=retries,
         backoff_s=backoff_s,
         max_compressed_bytes=max_compressed_bytes,
@@ -2602,6 +2676,7 @@ def _fetch_dted_tile(
     sha256: Optional[str],
     strict: bool,
     timeout_s: float,
+    total_timeout_s: Optional[float],
     retries: int,
     backoff_s: float,
     max_compressed_bytes: int,
@@ -2645,6 +2720,7 @@ def _fetch_dted_tile(
             source.protocol,
             dict(
                 timeout_s=timeout_s,
+                total_timeout_s=total_timeout_s,
                 retries=retries,
                 backoff_s=backoff_s,
                 max_compressed_bytes=max_compressed_bytes,
@@ -2746,6 +2822,7 @@ _DTED_OPTIONS = frozenset(
         "sha256",
         "strict",
         "timeout_s",
+        "total_timeout_s",
         "retries",
         "backoff_s",
         "max_compressed_bytes",
@@ -2885,6 +2962,7 @@ def _prefetch_dted_tile_indices(
                 sha256=opts.get("sha256"),
                 strict=strict,
                 timeout_s=opts.get("timeout_s", _DEFAULT_TIMEOUT_S),
+                total_timeout_s=opts.get("total_timeout_s", _DEFAULT_TOTAL_TIMEOUT_S),
                 retries=opts.get("retries", _DEFAULT_RETRIES),
                 backoff_s=opts.get("backoff_s", _DEFAULT_BACKOFF_S),
                 max_compressed_bytes=opts.get(
@@ -7135,9 +7213,11 @@ def fetch_merged_sp3(
       and the failure stands in the attempts of the report. ``SourceFailure.outcome``
       names what each attempt was: ``not_published`` for this answer.
     - A source that failed with its login or was unavailable (timeout, no connection,
-      HTTP status 408, 429 or 5xx) is not asked again in the walk of this center. The
-      walk of another center asks it again. No entry says so for the later candidates.
-      For them the source counts as failed.
+      HTTP status 408, 429 or 5xx) is not asked again in the walk of this center. No
+      entry says so for the later candidates. For them the source counts as failed.
+    - The walk of another center does not ask the host of an unavailable source again
+      either. It takes the product from the cache, or else has the failure of that host
+      as its own attempt. It logs in again after a failed login.
     - If no archive answers that it does not have the candidate, the walk ends. This
       includes the failure of an only source and a candidate that no source carries.
       Without network access the walk goes on if the cache lacks the candidate and no
@@ -7207,6 +7287,7 @@ def fetch_merged_sp3(
     record_failure = on_center_error == "record"
     # One login for all centers and candidates of this call.
     login_session = distribution._LoginSession()
+    login_session.skips_dead_hosts = True
     by_issue: dict[str, tuple] = {}
     if common_issue is not None and isinstance(target, _dt.datetime):
         by_issue = _fetch_common_issue(

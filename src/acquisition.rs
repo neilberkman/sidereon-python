@@ -11,7 +11,7 @@ use sidereon_core::acquisition::{
     CommonIssueRequirement, CommonIssueStep, ProductRequestRefusal, ProductRequestTarget,
     ProductSourceAction, ProductSourceOutcome, ProductSourceSummary, TransportFailureKind,
     DEFAULT_PRODUCT_REQUEST_ATTEMPTS, DEFAULT_PRODUCT_RETRY_WAIT, DEFAULT_PRODUCT_STALL_TIMEOUT,
-    MAX_PRODUCT_REQUEST_ATTEMPTS,
+    DEFAULT_PRODUCT_TOTAL_TIMEOUT, MAX_PRODUCT_REQUEST_ATTEMPTS,
 };
 use sidereon_core::data::{
     validate_exact_product_set, AnalysisCenter, ExactProductSetError, ProductDate, ProductDateTime,
@@ -353,6 +353,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "_PRODUCT_STALL_TIMEOUT_S",
         DEFAULT_PRODUCT_STALL_TIMEOUT.as_secs_f64(),
+    )?;
+    m.add(
+        "_PRODUCT_TOTAL_TIMEOUT_S",
+        DEFAULT_PRODUCT_TOTAL_TIMEOUT.as_secs_f64(),
     )?;
     Ok(())
 }

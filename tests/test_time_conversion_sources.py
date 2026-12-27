@@ -144,6 +144,11 @@ ALLOWED: list[tuple[str, str, str]] = [
         WAIT,
     ),
     (
+        "src/acquisition.rs",
+        "DEFAULT_PRODUCT_TOTAL_TIMEOUT.as_secs_f64(),",
+        WAIT,
+    ),
+    (
         "src/exact_cache.rs",
         "ExactCacheFlightStep::Wait(delay) => Ok((None, None, Some(delay.as_secs_f64()))),",
         WAIT,

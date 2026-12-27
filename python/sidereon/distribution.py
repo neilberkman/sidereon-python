@@ -46,6 +46,7 @@ from sidereon._compression import (
     GzipSizeLimitError,
     gunzip_members,
 )
+from sidereon._deadline import DownloadDeadline, check_total_timeout
 from sidereon._ingress import _STREAM_CHUNK_BYTES, append_bounded
 from sidereon._sidereon import (
     _PRODUCT_CACHE_LAYOUT_ROOT,
@@ -778,6 +779,7 @@ def acquire(
     earthdata_auth: Optional[EarthdataAuth] = None,
     sha256: Optional[str] = None,
     timeout_s: float = _data._DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _data._DEFAULT_TOTAL_TIMEOUT_S,
     cache_lock_timeout_s: float = _exact_cache.LOCK_TIMEOUT_S,
     retries: int = _data._DEFAULT_RETRIES,
     backoff_s: float = _data._DEFAULT_BACKOFF_S,
@@ -804,6 +806,7 @@ def acquire(
         earthdata_auth=earthdata_auth,
         sha256=sha256,
         timeout_s=timeout_s,
+        total_timeout_s=total_timeout_s,
         cache_lock_timeout_s=cache_lock_timeout_s,
         retries=retries,
         backoff_s=backoff_s,
@@ -1038,6 +1041,7 @@ def _acquire_impl(
     earthdata_auth: Optional[EarthdataAuth] = None,
     sha256: Optional[str] = None,
     timeout_s: float = _data._DEFAULT_TIMEOUT_S,
+    total_timeout_s: Optional[float] = _data._DEFAULT_TOTAL_TIMEOUT_S,
     cache_lock_timeout_s: float = _exact_cache.LOCK_TIMEOUT_S,
     retries: int = _data._DEFAULT_RETRIES,
     backoff_s: float = _data._DEFAULT_BACKOFF_S,
@@ -1057,6 +1061,7 @@ def _acquire_impl(
     if retries < 1:
         raise ValueError("retries must be at least one")
     _data._check_retries(retries)
+    check_total_timeout(total_timeout_s)
     if timeout_s <= 0 or backoff_s < 0 or cache_lock_timeout_s < 0:
         raise ValueError(
             "timeouts must be non-negative, timeout_s must be positive, "
@@ -1140,6 +1145,7 @@ def _acquire_impl(
                             auth,
                             sha256,
                             timeout_s,
+                            total_timeout_s,
                             retries,
                             backoff_s,
                             max_archive_bytes,
@@ -1224,6 +1230,7 @@ def _acquire_one(
     auth: EarthdataAuth,
     expected_sha256: Optional[str],
     timeout_s: float,
+    total_timeout_s: Optional[float],
     retries: int,
     backoff_s: float,
     max_archive_bytes: int,
@@ -1248,11 +1255,13 @@ def _acquire_one(
             source,
             auth,
             timeout_s,
+            total_timeout_s,
             retries,
             backoff_s,
             max_archive_bytes,
             http_client,
             http_client_exception_diagnostics,
+            login_session,
         )
         archive = download.archive
     elif source is DistributionSource.NASA_CDDIS:
@@ -1263,6 +1272,7 @@ def _acquire_one(
             source,
             auth,
             timeout_s,
+            total_timeout_s,
             retries,
             backoff_s,
             max_archive_bytes,
@@ -1389,6 +1399,7 @@ class _FtpClient(ftplib.FTP):
         self._received = b""
         self._reply_left = _FTP_REPLY_LIMIT
         self._reply_deadline: Optional[float] = None
+        self.deadline: Optional[DownloadDeadline] = None
         super().__init__(host, timeout=timeout)
 
     def connect(self, *args: Any, **kwargs: Any) -> str:
@@ -1406,6 +1417,24 @@ class _FtpClient(ftplib.FTP):
             if named and str(error).startswith("550"):
                 raise _FtpNotFound(str(error)) from error
             raise
+
+    def makepasv(self) -> tuple[str, int]:
+        """The address of the data connection. A server that refuses `PASV` is
+        asked with `EPSV`, as over IPv6."""
+        if self.af == socket.AF_INET:
+            try:
+                return super().makepasv()
+            except (ftplib.error_temp, ftplib.error_perm, ftplib.error_reply):
+                pass
+        return ftplib.parse229(self.sendcmd("EPSV"), self.sock.getpeername())
+
+    def ntransfercmd(
+        self, cmd: str, rest: Union[int, str, None] = None
+    ) -> tuple[socket.socket, Optional[int]]:
+        connection, size = super().ntransfercmd(cmd, rest)
+        if self.deadline is not None:
+            self.deadline.watch(connection)
+        return connection, size
 
     def getresp(self) -> str:
         self._reply_left = _FTP_REPLY_LIMIT
@@ -1457,7 +1486,10 @@ _FTP_CONNECTION_ERRORS = (
 
 
 def _download_ftp_once(
-    original_url: str, timeout_s: float, max_bytes: int
+    original_url: str,
+    timeout_s: float,
+    max_bytes: int,
+    deadline: Optional[DownloadDeadline] = None,
 ) -> _Download:
     """Bounded anonymous-FTP fetch for cataloged `ftp://` archives.
 
@@ -1472,8 +1504,9 @@ def _download_ftp_once(
     host = parts.hostname or ""
     path = parts.path or "/"
     sanitized = _sanitize_url(original_url)
+    deadline = deadline or DownloadDeadline(None)
     try:
-        client = _ftp_connect(host, timeout=timeout_s)
+        client = _ftp_connect(host, timeout=deadline.within(timeout_s))
     except ftplib.error_perm as error:
         raise TransportFailure("ftp_perm", sanitized) from error
     except (TimeoutError, socket.timeout) as error:
@@ -1481,6 +1514,8 @@ def _download_ftp_once(
     except _FTP_CONNECTION_ERRORS as error:
         raise TransportFailure("connection", sanitized) from error
     try:
+        deadline.watch(getattr(client, "sock", None))
+        client.deadline = deadline
         client.login()
         chunks: list[bytes] = []
         received = 0
@@ -1533,16 +1568,27 @@ def _download_ftp_once(
 
 
 class _LoginSession:
-    """The cookies of the login at CDDIS during one call.
+    """The cookies of the login at CDDIS during one call, and the hosts that
+    failed in it.
 
     The call makes the session and drops it at its end. A redirect to the login
     host logs in again. The jar sends a cookie only where its host, path and
     ``Secure`` allow, and threads can share it. It stays private to this class:
     its text has the values of the cookies.
+
+    With ``skips_dead_hosts`` a host that was unavailable fails the other downloads
+    of the call from the same source at once. Otherwise a merge would wait for a dead
+    archive once for each center. A refused login is no such failure: it can be that of
+    one file, and the next login can succeed.
     """
+
+    skips_dead_hosts = False
 
     def __init__(self) -> None:
         self._jar = CookieJar()
+        self._failed: dict[
+            tuple[DistributionSource, Optional[str]], AcquisitionError
+        ] = {}
 
     def client(self) -> httpx.Client:
         return httpx.Client(follow_redirects=False, cookies=self._jar)
@@ -1551,12 +1597,37 @@ class _LoginSession:
         """Forget the cookies, so that the next request logs in anew."""
         self._jar.clear()
 
+    def failed(
+        self, source: DistributionSource, url: str, error: AcquisitionError
+    ) -> None:
+        """Take note of a failed download from ``url``."""
+        outcome = _source_failure(source, error).outcome
+        if outcome == "login_failed":
+            self.end()
+        if outcome == "unavailable" and self.skips_dead_hosts:
+            self._failed.setdefault((source, urlsplit(url).hostname), error)
+
+    def refuse_failed_host(self, source: DistributionSource, url: str) -> None:
+        """Raise the failure of the host of ``url`` if it has failed before."""
+        host = urlsplit(url).hostname
+        error = self._failed.get((source, host))
+        if error is None:
+            return
+        repeated = type(error).__new__(type(error))
+        repeated.__dict__.update(error.__dict__)
+        repeated.args = (f"{host} is not asked again after: {error}",)
+        failed_url = getattr(error, "url", None)
+        if failed_url is not None and urlsplit(failed_url).hostname == host:
+            repeated.__dict__["url"] = _sanitize_url(url)
+        raise repeated
+
 
 def _download_http(
     original_url: str,
     source: DistributionSource,
     auth: EarthdataAuth,
     timeout_s: float,
+    total_timeout_s: Optional[float],
     retries: int,
     backoff_s: float,
     max_bytes: int,
@@ -1564,28 +1635,26 @@ def _download_http(
     http_client_exception_diagnostics: Optional[Callable[[Mapping[str, object]], None]],
     login_session: Optional[_LoginSession] = None,
 ) -> _Download:
-    last_error: Optional[AcquisitionError] = None
-    if urlsplit(original_url).scheme == "ftp":
-        for attempt in range(retries):
-            try:
-                return _download_ftp_once(original_url, timeout_s, max_bytes)
-            except AcquisitionError as error:
-                last_error = error
-                if not _retryable(error) or attempt + 1 == retries:
-                    raise
-                if backoff_s:
-                    time.sleep(backoff_s * (2**attempt))
-        raise last_error or TransportFailure("other", original_url)
-    own_client = supplied_client is None
-    if supplied_client is not None:
-        client = supplied_client
-    elif login_session is not None:
-        client = login_session.client()
-    else:
-        client = httpx.Client(follow_redirects=False)
+    """Download one address, over HTTP or FTP, with all its attempts."""
+    session = login_session or _LoginSession()
+    session.refuse_failed_host(source, original_url)
+    ftp = urlsplit(original_url).scheme == "ftp"
+    client = supplied_client
     try:
-        for attempt in range(retries):
-            try:
+        with DownloadDeadline(total_timeout_s) as deadline:
+            if client is None and not ftp:
+                client = (
+                    session.client()
+                    if source is DistributionSource.NASA_CDDIS
+                    else httpx.Client(follow_redirects=False)
+                )
+
+            def once() -> _Download:
+                if ftp:
+                    return _download_ftp_once(
+                        original_url, timeout_s, max_bytes, deadline
+                    )
+                assert client is not None
                 return _download_http_once(
                     client,
                     original_url,
@@ -1598,23 +1667,50 @@ def _download_http(
                         if supplied_client is not None
                         else None
                     ),
+                    deadline,
                 )
-            except AcquisitionError as error:
-                last_error = error
-                if not _retryable(error) or attempt + 1 == retries:
-                    raise
-                if backoff_s:
-                    time.sleep(backoff_s * (2**attempt))
-        raise last_error or TransportFailure("other", original_url)
+
+            return _attempts(once, original_url, retries, backoff_s, deadline)
     except AcquisitionError as error:
-        if login_session is not None and (
-            _source_failure(source, error).outcome == "login_failed"
-        ):
-            login_session.end()
+        session.failed(source, original_url, error)
         raise
     finally:
-        if own_client:
+        if client is not None and supplied_client is None:
             client.close()
+
+
+def _attempts(
+    once: Callable[[], _Download],
+    url: str,
+    retries: int,
+    backoff_s: float,
+    deadline: DownloadDeadline,
+) -> _Download:
+    """Try a download again while that may help and time is left."""
+    for attempt in range(1, retries + 1):
+        try:
+            download = once()
+        except _data.DownloadSizeExceeded:
+            raise
+        except Exception as error:
+            # What a connection cut at the end of the time gives says nothing.
+            if deadline.expired:
+                raise TransportFailure("timeout", url) from error
+            if (
+                not isinstance(error, AcquisitionError)
+                or not _retryable(error)
+                or attempt == retries
+            ):
+                raise
+        else:
+            if deadline.expired:
+                raise TransportFailure("timeout", url)
+            return download
+        if backoff_s:
+            time.sleep(min(backoff_s * (2 ** (attempt - 1)), deadline.left()))
+        if deadline.expired:
+            raise TransportFailure("timeout", url)
+    raise TransportFailure("other", url)
 
 
 def _http_client_exception_diagnostic(error: Exception) -> Mapping[str, object]:
@@ -1653,6 +1749,7 @@ def _download_http_once(
     timeout_s: float,
     max_bytes: int,
     http_client_exception_diagnostics: Optional[Callable[[Mapping[str, object]], None]],
+    deadline: DownloadDeadline,
 ) -> _Download:
     current, credentials = _request_target(original_url, source)
     redirects_followed = 0
@@ -1664,8 +1761,13 @@ def _download_http_once(
                 current,
                 headers=headers,
                 follow_redirects=False,
-                timeout=timeout_s,
+                timeout=deadline.within(timeout_s),
+                extensions=dict(deadline.extensions()),
             ) as response:
+                stream = response.extensions.get("network_stream")
+                if stream is not None:
+                    # A connection that a client of the caller had already.
+                    deadline.watch(stream.get_extra_info("socket"))
                 status = response.status_code
                 if 300 <= status < 400:
                     current, credentials = _redirect_target(
@@ -1708,6 +1810,8 @@ def _download_http_once(
                     else response.iter_raw(chunk_size=_STREAM_CHUNK_BYTES)
                 )
                 for chunk in chunks:
+                    if deadline.expired:
+                        raise TransportFailure("timeout", current)
                     if append_bounded(archive, chunk, max_bytes):
                         raise _data.DownloadSizeExceeded(
                             f"archive payload exceeded {max_bytes} bytes"
@@ -1767,7 +1871,8 @@ def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[st
     if auth.use_netrc and credentials == "earthdata_login":
         host = urlsplit(url).hostname or ""
         try:
-            entry = netrc.netrc(auth.netrc_path).authenticators(host)
+            # Not `authenticators`, which gives the login for any other host.
+            entry = netrc.netrc(auth.netrc_path).hosts.get(host)
         except (netrc.NetrcParseError, OSError):
             raise AuthenticationFailed(
                 0, url, "unable to read Earthdata netrc credentials"
@@ -1777,6 +1882,10 @@ def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[st
                 0, url, "Earthdata netrc has no URS credentials"
             )
         login, _, password = entry
+        if not login or not password:
+            raise AuthenticationFailed(
+                0, url, "Earthdata netrc entry has no login or no password"
+            )
         token = base64.b64encode(f"{login}:{password}".encode()).decode("ascii")
         return {"authorization": f"Basic {token}"}
     return {}
@@ -2345,7 +2454,9 @@ def _failure_classification(error: BaseException) -> tuple[str, Optional[str]]:
         if classified is not None:
             return classified
     if isinstance(error, _data.NetworkError):
-        if isinstance(error.__cause__, httpx.TimeoutException):
+        if isinstance(error, _data._TotalTimeout) or isinstance(
+            error.__cause__, httpx.TimeoutException
+        ):
             return "transport_failure", "timeout"
         connection = isinstance(error.__cause__, httpx.ConnectError)
         return "transport_failure", "connection" if connection else "other"
