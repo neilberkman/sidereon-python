@@ -517,6 +517,10 @@ a validation-error exception, so none is implemented.
 `total_timeout_s` (15 minutes by default, `None` for no limit) the whole
 download of one address, over HTTP and FTP: all attempts with their redirects
 and waits. A download that takes longer fails as a timeout and is not repeated.
+Two steps end by their own limits and can pass this one: the lookup of the host
+name, by that of the system, and the attempts to connect, by `timeout_s` for each
+address of the host. An `http_client` of the caller that already has a connection
+to the host is ended only once a whole response header has arrived.
 
 Retries are bounded and limited to connection/timeouts, 408, 429, and server
 errors. NASA publishes no universal numeric CDDIS request limit; callers should

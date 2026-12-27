@@ -6,6 +6,7 @@ import time
 
 import httpx
 import pytest
+import sidereon
 import sidereon.data as data
 import sidereon.distribution as distribution
 from sidereon._deadline import DownloadDeadline
@@ -99,6 +100,21 @@ def test_an_exact_download_ends_with_its_time(dripping, monkeypatch, kept):
 def test_a_limit_that_is_no_time_is_refused(seconds):
     with pytest.raises(ValueError, match="total_timeout_s"):
         DownloadDeadline(seconds)
+
+
+@pytest.mark.parametrize(
+    "fetch",
+    [
+        lambda **options: data.fetch_space_weather(**options),
+        lambda **options: data.fetch_navcen_constellation_status(**options),
+        lambda **options: data.fetch_dted(50.5, 8.5, **options),
+        lambda **options: data.fetch_constellation(sidereon.GnssSystem.GPS, **options),
+    ],
+    ids=["space_weather", "navcen", "dted", "celestrak"],
+)
+def test_such_a_limit_is_refused_before_the_cache_is_read(fetch, tmp_path):
+    with pytest.raises(ValueError, match="total_timeout_s"):
+        fetch(cache_dir=str(tmp_path), offline=True, total_timeout_s=0)
 
 
 def test_no_limit_and_a_connection_that_comes_too_late():
