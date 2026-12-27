@@ -264,3 +264,21 @@ def test_fit_tle_applies_each_tolerance_to_its_own_test():
 
     # The steps of this fit get small before its cost stops falling.
     assert evaluations(xtol=1e-2, ftol=1e-15) < evaluations(xtol=1e-15, ftol=1e-2)
+
+
+def test_fitted_tle_epoch_is_the_same_for_every_split():
+    def epoch_field(shift):
+        samples = [
+            sidereon.FitSample(
+                sample.jd_whole + shift,
+                sample.jd_fraction - shift,
+                sample.position_teme_km,
+                sample.velocity_teme_km_s,
+            )
+            for sample in _samples()
+        ]
+        return sidereon.fit_tle(samples, fit_bstar=False).line1[18:32]
+
+    expected = epoch_field(0.0)
+    for shift in (0.25, 0.5, -0.25, 0.75, 1.0):
+        assert epoch_field(shift) == expected, shift
