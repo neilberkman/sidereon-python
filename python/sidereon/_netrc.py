@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import locale
+import base64
 import os
 import re
 import stat
@@ -101,8 +101,11 @@ def read_netrc(path: Optional[str]) -> str:
                 stat.S_IRWXG | stat.S_IRWXO
             ):
                 raise MalformedNetrc("others can read or own the file")
-        content = file.read()
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError:
-        return content.decode(locale.getpreferredencoding(False), "replace")
+        # Bytes that are not UTF-8 stay as they are, see `basic_credentials`.
+        return file.read().decode("utf-8", "surrogateescape")
+
+
+def basic_credentials(login: str, password: str) -> str:
+    """The value of basic authentication, with the bytes of the file."""
+    pair = f"{login}:{password}".encode("utf-8", "surrogateescape")
+    return base64.b64encode(pair).decode("ascii")
