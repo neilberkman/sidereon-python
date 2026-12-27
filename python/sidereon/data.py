@@ -78,7 +78,7 @@ from sidereon import _sidereon  # type: ignore[attr-defined]
 from sidereon._compression import GzipIntegrityError as _GzipIntegrityError
 from sidereon._compression import GzipSizeLimitError as _GzipSizeLimitError
 from sidereon._compression import gunzip_members as _gunzip_members
-from sidereon._deadline import DownloadDeadline
+from sidereon._deadline import DownloadDeadline, check_total_timeout
 from sidereon._ingress import _STREAM_CHUNK_BYTES as _STREAM_CHUNK_BYTES
 from sidereon._ingress import append_bounded as _append_bounded
 from sidereon._sidereon import (
@@ -2227,6 +2227,7 @@ def fetch(
     wrong checksum or content, a failed login or a refused redirect ends the
     fetch.
     """
+    check_total_timeout(total_timeout_s)
     if distributors is not None:
         from sidereon import distribution
 
@@ -2350,6 +2351,7 @@ def fetch_space_weather(
     returns a verified cached file at any age. A caller-supplied ``sha256`` pins
     an exact snapshot and is verified on every cache read and fetch.
     """
+    check_total_timeout(total_timeout_s)
     if not _math.isfinite(max_age_s) or max_age_s < 0.0:
         raise UnsupportedProduct("max_age_s must be finite and non-negative")
 
@@ -2426,6 +2428,7 @@ def fetch_navcen_constellation_status(
     max_compressed_bytes: int = _DEFAULT_MAX_COMPRESSED_BYTES,
 ) -> bytes:
     """Fetch the NAVCEN status page as bytes, using the verified cache."""
+    check_total_timeout(total_timeout_s)
     if not _math.isfinite(max_age_s) or max_age_s < 0.0:
         raise UnsupportedProduct("max_age_s must be finite and non-negative")
     path = _catalog_rel_cache_path(
@@ -2530,6 +2533,7 @@ def _fetch_celestrak_gp_url(
     backoff_s: float,
     max_compressed_bytes: int,
 ) -> CelestrakGpResponse:
+    check_total_timeout(total_timeout_s)
     if not _math.isfinite(max_age_s) or max_age_s < 0.0:
         raise UnsupportedProduct("max_age_s must be finite and non-negative")
     key = _hashlib.sha256(url.encode("utf-8")).hexdigest()
@@ -2647,6 +2651,7 @@ def fetch_dted(
     ``strict=True``. The returned file is written below the terrain cache root
     in the block-directory layout read by :class:`sidereon.DtedTerrain`.
     """
+    check_total_timeout(total_timeout_s)
     lat_index, lon_index = terrain_tile_index(lat, lon)
     state, value = _fetch_dted_tile(
         lat_index,

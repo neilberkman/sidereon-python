@@ -10,7 +10,9 @@ All notable changes to the Sidereon Python interface are documented here.
   over HTTP and FTP, with all its attempts, redirects and waits. `timeout_s` alone does
   not end a download from which a byte arrives now and then. The default is 15 minutes,
   and `None` states no limit. A download that takes longer fails as a timeout, without
-  another attempt.
+  another attempt. The lookup of the host name and the attempts to connect end by their
+  own limits and can pass this one, and so can the response header on a connection that an
+  `http_client` of the caller already has.
 - `Sp3OrbitEventOptions(orbit_residual_tolerance=...)`: the hold-out tolerance that
   follows the orbit of the satellite, an `Sp3OrbitResidualTolerance` as in the
   continuity checks.
@@ -22,9 +24,13 @@ All notable changes to the Sidereon Python interface are documented here.
 - `sp3_orbit_events` judges the hold-out residual by `orbit_residual_tolerance`, no longer
   by a flat 1 m. `hold_out_tolerance_m` is `None` by default, and a stated value is used as
   a flat tolerance instead. `orbit_residual_tolerance=None` leaves the check out;
-  `hold_out_tolerance_m=None` alone did that before. For the nearly circular GNSS orbits
-  the tolerance is lower than 1 m, so smaller discontinuities are found, and an event can
-  begin and end a few samples farther out.
+  `hold_out_tolerance_m=None` alone did that before. For the nearly circular GNSS orbits the
+  tolerance is lower than 1 m, so smaller discontinuities are found, and an event can begin
+  and end a few samples farther out. A satellite without built-in orbit limits, such as one
+  of SBAS or NavIC, is listed as untested, until limits are stated in
+  `orbit_residual_tolerance` or a flat tolerance in `hold_out_tolerance_m`. At a spacing of
+  1800 s the interpolation error is too large for the check, and those spans are listed as
+  untested as well.
 - `fetch_merged_sp3` does not ask a host again for the next center after it was
   unavailable (timeout, no connection, HTTP status 408, 429 or 5xx). The next center
   takes its product from the cache, or has the same failure as its attempt. Before, a
