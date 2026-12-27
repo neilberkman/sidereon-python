@@ -7,7 +7,6 @@ the existing direct-analysis-center and caller-provided input paths.
 
 from __future__ import annotations
 
-import base64
 import datetime as dt
 import ftplib
 import hashlib
@@ -47,7 +46,12 @@ from sidereon._compression import (
 )
 from sidereon._deadline import DownloadDeadline, check_total_timeout
 from sidereon._ingress import _STREAM_CHUNK_BYTES, append_bounded
-from sidereon._netrc import MalformedNetrc, netrc_login, read_netrc
+from sidereon._netrc import (
+    MalformedNetrc,
+    basic_credentials,
+    netrc_login,
+    read_netrc,
+)
 from sidereon._sidereon import (
     _PRODUCT_CACHE_LAYOUT_ROOT,
     _validate_unix_compress,
@@ -1885,8 +1889,7 @@ def _auth_headers(url: str, credentials: str, auth: EarthdataAuth) -> Mapping[st
             raise AuthenticationFailed(
                 0, url, "Earthdata netrc entry has no login or no password"
             )
-        token = base64.b64encode(f"{login}:{password}".encode()).decode("ascii")
-        return {"authorization": f"Basic {token}"}
+        return {"authorization": f"Basic {basic_credentials(login, password)}"}
     return {}
 
 
