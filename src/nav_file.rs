@@ -552,7 +552,11 @@ impl PyRinexNavIonosphereFrame {
         }
     }
 
-    /// The area of a QZSS set, as stated: 0 for the wide one, 1 for that around Japan.
+    /// The area of a QZSS set, as stated: 0 for the wide one, 1 for that around Japan. It is
+    /// the ninth of `values` up to RINEX 4.01, where a blank means the wide area, and the
+    /// subtype of a `CNVX` frame from 4.02 on. A frame of 4.02 without a subtype, which every
+    /// `LNAV` frame is, states no area and no solve takes its set. `RinexNavFile.replace`
+    /// refuses a change of the version that would change this meaning.
     #[getter]
     fn region_code(&self) -> Option<f64> {
         match self.0.model {
