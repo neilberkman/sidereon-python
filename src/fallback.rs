@@ -96,6 +96,11 @@ impl PyFixSource {
             Self::BROADCAST => "FixSource.BROADCAST",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Why [`solve_with_fallback`] produced a fix from broadcast ephemeris.
@@ -133,6 +138,11 @@ impl PyBroadcastReason {
             Self::PRECISE_UNAVAILABLE => "BroadcastReason.PRECISE_UNAVAILABLE",
             Self::PRECISE_DEGRADED_UNUSABLE => "BroadcastReason.PRECISE_DEGRADED_UNUSABLE",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

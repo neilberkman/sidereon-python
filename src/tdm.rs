@@ -845,6 +845,11 @@ impl PyTdmLeniency {
             Self::FORGIVE => "forgive",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Reader policy for departures from CCSDS 503.0-B-2 (8 axes).
@@ -1625,6 +1630,11 @@ impl PyTdmInputErrorKind {
         self.core_kind()
             .map(|kind| kind.to_string())
             .unwrap_or_else(|| "unknown".to_string())
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

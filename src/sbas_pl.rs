@@ -88,6 +88,11 @@ impl PySbasPlError {
             Self::UT1_OUTSIDE_COVERAGE => "SbasPlError.UT1_OUTSIDE_COVERAGE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// One SBAS protection-level geometry row.

@@ -490,9 +490,14 @@ def _find_detail(detail, family, kind):
 
 def test_rtk_arc_refuses_a_receiver_calibration_without_pcv():
     wtzr = json.loads((FIXTURES_DIR / "rtk_wtzr.json").read_text("utf-8"))
-    empty = sidereon.ReceiverAntennaCalibration([0.0, 0.0, 0.10])
-    assert empty.noazi_pcv_m == [] and empty.azi_pcv_m == []
-    corrections = sidereon.ReceiverAntennaCorrections(empty, empty)
+    for tables in ({}, {"noazi_pcv_m": []}, {"noazi_pcv_m": [], "azi_pcv_m": []}):
+        with pytest.raises(ValueError, match="noazi_pcv_m or azi_pcv_m is required"):
+            sidereon.ReceiverAntennaCalibration([0.0, 0.0, 0.10], **tables)
+    # A table without a usable zenith angle has no variation for any satellite.
+    unusable = sidereon.ReceiverAntennaCalibration(
+        [0.0, 0.0, 0.10], [(float("nan"), 0.0)]
+    )
+    corrections = sidereon.ReceiverAntennaCorrections(unusable, unusable)
     epochs = []
     for ep in wtzr["epochs"]:
         rows = ep["references"] + ep["nonref"]

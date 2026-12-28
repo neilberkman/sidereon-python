@@ -207,6 +207,11 @@ impl PyTriadVelocity {
     fn default() -> Self {
         scoring::TriadVelocity::default().into()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Clock comparison datum.
@@ -244,6 +249,11 @@ impl PyClockDatum {
     #[staticmethod]
     fn default() -> Self {
         scoring::ClockDatum::default().into()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -288,6 +298,11 @@ impl PyOrbitScoreGapPolicy {
     fn default() -> Self {
         scoring::GapPolicy::default().into()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Satellite point represented by a position.
@@ -304,6 +319,14 @@ pub enum PyOrbitScoreReferencePoint {
     CENTER_OF_MASS,
     /// The antenna phase centre, as in a broadcast ephemeris.
     ANTENNA_PHASE_CENTER,
+}
+
+#[pymethods]
+impl PyOrbitScoreReferencePoint {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyOrbitScoreReferencePoint> for scoring::OrbitReferencePoint {
@@ -369,6 +392,11 @@ impl PyOrbitRegime {
     fn from_inertial_state(position_m: [f64; 3], inertial_velocity_m_s: [f64; 3]) -> Option<Self> {
         scoring::OrbitRegime::from_inertial_state(position_m, inertial_velocity_m_s).map(Into::into)
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Source or reference product in an orbit comparison.
@@ -405,6 +433,11 @@ impl PyScoredProduct {
     /// Core display name.
     fn __str__(&self) -> String {
         scoring::ScoredProduct::from(*self).to_string()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

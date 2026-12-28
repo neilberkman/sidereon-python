@@ -91,6 +91,11 @@ impl PyPcMethod {
             PyPcMethod::ALFANO_2005 => "PcMethod.ALFANO_2005".to_string(),
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// One object's conjunction state: ECI position (km), velocity (km/s), and 3x3

@@ -166,6 +166,14 @@ enum PyHorizonCoveragePolicy {
     ALLOW_PARTIAL,
 }
 
+#[pymethods]
+impl PyHorizonCoveragePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyHorizonCoveragePolicy> for core::HorizonCoveragePolicy {
     fn from(value: PyHorizonCoveragePolicy) -> Self {
         match value {
@@ -371,6 +379,14 @@ enum PyHorizonVerdict {
     BLOCKED,
     CLEAR,
     UNKNOWN,
+}
+
+#[pymethods]
+impl PyHorizonVerdict {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl TryFrom<core::HorizonVerdict> for PyHorizonVerdict {

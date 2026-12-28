@@ -571,6 +571,14 @@ pub enum PyTrustRegionSubproblem {
     MINPACK_LMPAR,
 }
 
+#[pymethods]
+impl PyTrustRegionSubproblem {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyTrustRegionSubproblem: trust_region_least_squares::trf::TrustRegionSubproblem = trust_region_least_squares::trf::TrustRegionSubproblem::default(), [SCIPY, MINPACK_LMPAR]);
 
 /// Finite-difference step scaling used by the nonlinear fit.
@@ -580,6 +588,14 @@ crate::engine_default!(PyTrustRegionSubproblem: trust_region_least_squares::trf:
 enum PyFiniteDiffScaling {
     UNSCALED,
     FROM_X_SCALE,
+}
+
+#[pymethods]
+impl PyFiniteDiffScaling {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyFiniteDiffScaling: trust_region_least_squares::numdiff::FiniteDiffScaling = trust_region_least_squares::numdiff::FiniteDiffScaling::default(), [UNSCALED, FROM_X_SCALE]);

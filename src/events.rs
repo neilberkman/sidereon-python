@@ -221,6 +221,11 @@ impl PyEclipseStatus {
             PyEclipseStatus::UMBRA => "EclipseStatus.UMBRA",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Earth figure used for conical eclipse geometry.
@@ -269,6 +274,11 @@ impl PyEarthShadowModel {
             PyEarthShadowModel::SPHERICAL => "EarthShadowModel.SPHERICAL",
             PyEarthShadowModel::WGS84_OBLATE => "EarthShadowModel.WGS84_OBLATE",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -410,6 +420,11 @@ impl PyDopWeighting {
             Self::ELEVATION => "DopWeighting.ELEVATION",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 fn extract_dop_weighting(obj: &Bound<'_, PyAny>) -> PyResult<PyDopWeighting> {
@@ -468,6 +483,11 @@ impl PyEnuConvention {
             Self::GEODETIC_NORMAL => "EnuConvention.GEODETIC_NORMAL",
             Self::GEOCENTRIC_RADIAL => "EnuConvention.GEOCENTRIC_RADIAL",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

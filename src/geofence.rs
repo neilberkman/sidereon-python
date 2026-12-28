@@ -82,6 +82,11 @@ impl PyGeofenceProbabilityMethod {
             Self::PLANAR_QUADRATURE => "GeofenceProbabilityMethod.PLANAR_QUADRATURE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Options for geofence probability integration.
@@ -349,6 +354,11 @@ impl PyGeofenceCrossingKind {
             Self::ENTERED => "GeofenceCrossingKind.ENTERED",
             Self::LEFT => "GeofenceCrossingKind.LEFT",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

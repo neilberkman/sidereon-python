@@ -508,6 +508,11 @@ impl PyDtedInterpolation {
             Self::BILINEAR => "DtedInterpolation.BILINEAR",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "DtedLookupOptions")]

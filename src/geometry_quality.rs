@@ -55,6 +55,11 @@ impl PyObservabilityTier {
             Self::NOMINAL => "ObservabilityTier.NOMINAL",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Configurable cutoffs for `classify_geometry_quality` / `GeometryQuality.classify`.

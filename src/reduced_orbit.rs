@@ -117,6 +117,14 @@ pub enum PyReducedOrbitModel {
     ECCENTRIC_SECULAR,
 }
 
+#[pymethods]
+impl PyReducedOrbitModel {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyReducedOrbitModel> for Model {
     fn from(model: PyReducedOrbitModel) -> Self {
         match model {
@@ -147,6 +155,14 @@ pub enum PyReducedOrbitFrame {
     GCRS,
     /// Earth-fixed ITRF/IGS ECEF.
     ECEF,
+}
+
+#[pymethods]
+impl PyReducedOrbitFrame {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyReducedOrbitFrame> for Frame {

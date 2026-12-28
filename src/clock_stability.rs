@@ -276,6 +276,11 @@ impl PyGapPolicy {
             Self::OMIT_TERMS => "GapPolicy.OMIT_TERMS",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Estimator identifier for combined Allan-family options.
@@ -317,6 +322,11 @@ impl PyAllanEstimator {
             Self::HDEV => "AllanEstimator.HDEV",
             Self::TDEV => "AllanEstimator.TDEV",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -717,6 +727,11 @@ impl PyPowerLawNoiseType {
             Self::WHITE_PM => "PowerLawNoiseType.WHITE_PM",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Options for per-octave power-law identification.
@@ -852,6 +867,11 @@ impl PyPowerLawOctaveFlag {
             Self::DEGENERATE_DEVIATION => "PowerLawOctaveFlag.DEGENERATE_DEVIATION",
             Self::MISSING_MODIFIED_ALLAN => "PowerLawOctaveFlag.MISSING_MODIFIED_ALLAN",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

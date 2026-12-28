@@ -184,6 +184,14 @@ pub enum PySsrBiasStatus {
     UNKNOWN_SIGNAL,
 }
 
+#[pymethods]
+impl PySsrBiasStatus {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 fn bias_status(status: SsrBiasStatus) -> PyResult<PySsrBiasStatus> {
     Ok(match status {
         SsrBiasStatus::Available => PySsrBiasStatus::AVAILABLE,
@@ -546,6 +554,14 @@ pub enum PySsrVtecStatus {
     STALE,
     /// The model gave the delay.
     EVALUATED,
+}
+
+#[pymethods]
+impl PySsrVtecStatus {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// The delay of the ionosphere model of an SSR store, or why there is none.

@@ -72,6 +72,14 @@ pub enum PyDeBody {
     SOLAR_SYSTEM,
 }
 
+#[pymethods]
+impl PyDeBody {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyDeBody> for DeBody {
     fn from(body: PyDeBody) -> Self {
         match body {

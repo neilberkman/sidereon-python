@@ -198,6 +198,11 @@ impl PyCarrierBand {
             PyCarrierBand::G2 => "CarrierBand.G2",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Standard two-carrier ionosphere-free pair.
@@ -300,6 +305,11 @@ impl PyPseudorangeDropReason {
             Self::UNKNOWN_SYSTEM => "PseudorangeDropReason.UNKNOWN_SYSTEM",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Pseudorange measurement variance model.
@@ -354,6 +364,11 @@ impl PyPseudorangeVarianceModel {
             Self::ELEVATION => "PseudorangeVarianceModel.ELEVATION",
             Self::ELEVATION_CN0 => "PseudorangeVarianceModel.ELEVATION_CN0",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -675,6 +690,11 @@ impl PySlipReason {
             Self::GEOMETRY_FREE => "SlipReason.GEOMETRY_FREE",
             Self::MELBOURNE_WUBBENA => "SlipReason.MELBOURNE_WUBBENA",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1068,6 +1088,11 @@ impl PyVelocityObservable {
             Self::RANGE_RATE => "VelocityObservable.RANGE_RATE",
             Self::DOPPLER => "VelocityObservable.DOPPLER",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -2168,6 +2193,14 @@ fn solve_velocity_broadcast(
 enum PyDopplerEarthRotation {
     RTKLIB_RESDOP,
     RANGE_DERIVATIVE,
+}
+
+#[pymethods]
+impl PyDopplerEarthRotation {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyDopplerEarthRotation: sidereon_core::velocity::DopplerEarthRotation = sidereon_core::velocity::DopplerEarthRotation::default(), [RTKLIB_RESDOP, RANGE_DERIVATIVE]);

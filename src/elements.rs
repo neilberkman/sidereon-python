@@ -71,6 +71,11 @@ impl PyOrbitType {
     fn __repr__(&self) -> String {
         format!("OrbitType.{}", self.label().to_uppercase())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Classical (Keplerian) orbital elements.

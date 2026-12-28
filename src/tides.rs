@@ -72,6 +72,14 @@ enum PyTideInputErrorKind {
     INVALID_CIVIL_TIME,
 }
 
+#[pymethods]
+impl PyTideInputErrorKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<TideInputErrorKind> for PyTideInputErrorKind {
     fn from(value: TideInputErrorKind) -> Self {
         match value {
@@ -123,6 +131,11 @@ impl PyOceanTideConstituent {
             Self::Mm => "Mm",
             Self::Ssa => "Ssa",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -660,6 +673,14 @@ fn solid_earth_tide<'py>(
 pub(crate) enum PyStationTideConstants {
     CONVENTIONS,
     IERS_ROUTINE,
+}
+
+#[pymethods]
+impl PyStationTideConstants {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyStationTideConstants: sidereon_core::tides::StationTideConstants = sidereon_core::tides::StationTideConstants::default(), [CONVENTIONS, IERS_ROUTINE]);

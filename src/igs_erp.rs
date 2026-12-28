@@ -308,6 +308,14 @@ enum PyErpUt1Convention {
     UT1S_MINUS_TAI,
 }
 
+#[pymethods]
+impl PyErpUt1Convention {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::ErpUt1Convention> for PyErpUt1Convention {
     type Error = PyErr;
 
@@ -333,6 +341,14 @@ enum PyErpLodConvention {
     LODS,
 }
 
+#[pymethods]
+impl PyErpLodConvention {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::ErpLodConvention> for PyErpLodConvention {
     type Error = PyErr;
 
@@ -352,6 +368,14 @@ impl TryFrom<core::ErpLodConvention> for PyErpLodConvention {
 enum PyErpZonalTidePolicy {
     REFUSE_REGULARIZED,
     RESTORE_IERS2010,
+}
+
+#[pymethods]
+impl PyErpZonalTidePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyErpZonalTidePolicy: sidereon_core::igs_erp::ErpZonalTidePolicy = sidereon_core::igs_erp::ErpZonalTidePolicy::default(), [REFUSE_REGULARIZED, RESTORE_IERS2010]);
@@ -376,6 +400,14 @@ impl From<PyErpZonalTidePolicy> for core::ErpZonalTidePolicy {
 enum PyErpOutOfRangePolicy {
     STRICT,
     EXTRAPOLATE_RTKLIB,
+}
+
+#[pymethods]
+impl PyErpOutOfRangePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyErpOutOfRangePolicy: sidereon_core::igs_erp::ErpOutOfRangePolicy = sidereon_core::igs_erp::ErpOutOfRangePolicy::default(), [STRICT, EXTRAPOLATE_RTKLIB]);

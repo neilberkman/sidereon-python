@@ -98,6 +98,11 @@ impl PyIntegerStatus {
             PyIntegerStatus::NOT_FIXED => "IntegerStatus.NOT_FIXED",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// RTK stochastic measurement weighting model.
@@ -148,6 +153,11 @@ impl PyRtkStochasticModel {
             PyRtkStochasticModel::SIMPLE => "RtkStochasticModel.SIMPLE",
             PyRtkStochasticModel::RTKLIB => "RtkStochasticModel.RTKLIB",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1863,22 +1873,29 @@ impl PyReceiverAntennaCalibration {
     /// Build a receiver-antenna calibration from local NEU PCO (metres) and PCV tables.
     ///
     /// A solve takes the azimuth-dependent table where there is one and the
-    /// elevation-only one otherwise; without any it raises `SolveError`. For an
-    /// antenna with an offset only, state `[(0.0, 0.0), (90.0, 0.0)]`.
+    /// elevation-only one otherwise, so one of them is required; two empty ones raise
+    /// `ValueError`. For an antenna with an offset only, state
+    /// `noazi_pcv_m=[(0.0, 0.0), (90.0, 0.0)]`.
     #[new]
     #[pyo3(signature = (pco_neu_m, noazi_pcv_m=Vec::new(), azi_pcv_m=Vec::new()))]
     fn new(
         pco_neu_m: [f64; 3],
         noazi_pcv_m: Vec<(f64, f64)>,
         azi_pcv_m: Vec<(f64, f64, f64)>,
-    ) -> Self {
-        Self {
+    ) -> PyResult<Self> {
+        if noazi_pcv_m.is_empty() && azi_pcv_m.is_empty() {
+            return Err(PyValueError::new_err(
+                "noazi_pcv_m or azi_pcv_m is required, the phase center variations of the \
+                 antenna; state noazi_pcv_m=[(0.0, 0.0), (90.0, 0.0)] for an antenna without any",
+            ));
+        }
+        Ok(Self {
             inner: ReceiverAntennaCalibration {
                 pco_neu_m,
                 noazi_pcv_m,
                 azi_pcv_m,
             },
-        }
+        })
     }
 
     /// Local North/East/Up phase-center offset in metres.
@@ -2585,6 +2602,14 @@ pub enum PyRtkHoldReleaseReason {
     UNHELD_REFERENCE,
     /// Carrier wavelengths do not share an integer lattice.
     INCOMPATIBLE_WAVELENGTHS,
+}
+
+#[pymethods]
+impl PyRtkHoldReleaseReason {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// A released held ambiguity and its reason.
@@ -3378,6 +3403,14 @@ pub enum PyRtkRinexReceiver {
     BASE,
     /// The rover receiver's file.
     ROVER,
+}
+
+#[pymethods]
+impl PyRtkRinexReceiver {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<CoreRtkRinexReceiver> for PyRtkRinexReceiver {

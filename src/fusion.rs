@@ -309,6 +309,11 @@ impl PyImuGrade {
             Self::NAVIGATION => "ImuGrade.NAVIGATION",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(
@@ -352,6 +357,11 @@ impl PyImuSimulationOutput {
             Self::RATE => "rate",
             Self::INCREMENT => "increment",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -533,6 +543,14 @@ pub enum PyConingCorrection {
     OFF,
 }
 
+#[pymethods]
+impl PyConingCorrection {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyConingCorrection> for ConingCorrection {
     fn from(value: PyConingCorrection) -> Self {
         match value {
@@ -701,6 +719,11 @@ impl PyFusionFilterKind {
             Self::UKF => "FusionFilterKind.UKF",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Error-state covariance layout.
@@ -754,6 +777,11 @@ impl PyErrorStateLayout {
             Self::FIFTEEN => "ErrorStateLayout.FIFTEEN",
             Self::TWENTY_ONE => "ErrorStateLayout.TWENTY_ONE",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1920,6 +1948,11 @@ impl PyGnssFixStatus {
             Self::FLOAT => "GnssFixStatus.FLOAT",
             Self::FIXED => "GnssFixStatus.FIXED",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

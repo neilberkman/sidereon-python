@@ -275,6 +275,14 @@ pub enum PyBiasReadPolicy {
     LENIENT,
 }
 
+#[pymethods]
+impl PyBiasReadPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyBiasReadPolicy: sidereon_core::bias::BiasReadPolicy = sidereon_core::bias::BiasReadPolicy::default(), [STRICT, LENIENT]);
 
 impl From<PyBiasReadPolicy> for BiasReadPolicy {

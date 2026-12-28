@@ -158,6 +158,11 @@ impl PyCovarianceFrame {
             Self::RTN => "CovarianceFrame.RTN",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Validated 6x6 covariance with its reference frame.

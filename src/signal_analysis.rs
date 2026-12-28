@@ -215,6 +215,11 @@ impl PyDllProcessing {
             Self::NON_COHERENT => "DllProcessing.NON_COHERENT",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Inputs for code-tracking thermal-noise figures.

@@ -67,6 +67,11 @@ impl PyDirectionOfMotion {
             Self::LONG => "DirectionOfMotion.LONG",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Energy branch for a Lambert transfer.
@@ -117,6 +122,11 @@ impl PyDirectionOfEnergy {
             Self::LOW => "DirectionOfEnergy.LOW",
             Self::HIGH => "DirectionOfEnergy.HIGH",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

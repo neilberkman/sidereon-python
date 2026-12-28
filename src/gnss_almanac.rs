@@ -92,6 +92,14 @@ enum PyAlmanacFormat {
     YUMA,
 }
 
+#[pymethods]
+impl PyAlmanacFormat {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 #[pyclass(module = "sidereon._sidereon", name = "AlmanacHealth", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
@@ -99,6 +107,14 @@ enum PyAlmanacHealth {
     HEALTHY,
     PARTIALLY_HEALTHY,
     UNHEALTHY,
+}
+
+#[pymethods]
+impl PyAlmanacHealth {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "AlmanacParseOptions", frozen)]

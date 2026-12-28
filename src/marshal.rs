@@ -20,14 +20,7 @@ use sidereon_core::GnssSystem;
 pub(crate) type ArrayPairF64<'py> = (Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f64>>);
 
 /// GNSS constellation identifier shared across the RINEX and observable bindings.
-#[pyclass(
-    module = "sidereon._sidereon",
-    name = "GnssSystem",
-    eq,
-    eq_int,
-    hash,
-    frozen
-)]
+#[pyclass(module = "sidereon._sidereon", name = "GnssSystem", eq, eq_int, frozen)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(clippy::upper_case_acronyms)]
 pub enum PyGnssSystem {
@@ -99,6 +92,11 @@ impl PyGnssSystem {
             Self::NAVIC => "GnssSystem.NAVIC",
             Self::SBAS => "GnssSystem.SBAS",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

@@ -34,6 +34,8 @@ All notable changes to the Sidereon Python interface are documented here.
 - `residual_diagnostics`, the statistics of post-fit residuals.
 - `SppSolution.residual_rms_m`, `outer_iterations` and `final_robust_scale_m`, and
   `DgnssSolution.solution`, the whole solution of a differential solve.
+- The members of every enum class can be keys of a dict and members of a set. Most of them
+  had no hash.
 - `epoch_states_receive_time` of `RinexSppEpochInputs` and `RtcmSppEpochInputs`.
 - `solve_spp_batch_exact` has `parallel`, on by default as in `solve_spp_batch`.
 - The visibility, pass and dilution-of-precision functions, `observe`, `observe_batch`, the
@@ -141,7 +143,7 @@ All notable changes to the Sidereon Python interface are documented here.
   source, as before.
 - `solve_spp_from_rinex_obs`, `spp_inputs_from_rinex_obs`, `spp_inputs_from_rtcm_msm` and
   `rinex_spp_receive_time_scale` raise `TypeError`, not `ValueError`, for an object that is
-  no ephemeris source, and so does `ephemeris_sample`.
+  no ephemeris source, and so does `ephemeris_sample`. Catch `TypeError` for it.
 - `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
   while the ionosphere is corrected, which is the default. It subtracted the Klobuchar
   delay from a combination that has none left. State `SppCorrections(ionosphere=False)`.
@@ -160,7 +162,9 @@ All notable changes to the Sidereon Python interface are documented here.
   `solve_rtklib` scales it. It was scaled from L1, 1.8 % too large. No option gives the old
   result.
 - The precise solve of `solve_with_fallback` takes the ionosphere coefficients of the
-  broadcast product where the config states none, as the broadcast solve does.
+  broadcast product where the config states none, as the broadcast solve does. It took
+  RTKLIB's coefficients of 2004-01-01. To get the old result, state
+  `klobuchar=SppKlobucharCoeffs.GPS_2004_01_01`.
 - `solve_rtklib` refuses the settings of its config that it does not read and ignored
   before. `troposphere_model`, `qzss_clock` and `with_geodetic` raise `ValueError`; `met`,
   `robust` and, with the ionosphere corrected, `sbas_iono` raise `RtklibSppError`, and so
@@ -175,16 +179,28 @@ All notable changes to the Sidereon Python interface are documented here.
   satellite; the test raises `QualityError` otherwise. A satellite without one had the
   weight 1. State 1 for it to get the old result, or use `RaimWeights.unit()`.
 - A limit that is stated on its own and in `validation` raises `ValueError` when the two
-  differ. The one stated on its own was used.
+  differ. The one stated on its own was used; state only that one to get the old result.
 - `solve_static` starts at the `initial_guess` of the config of the first epoch when
   `StaticSolveOptions` states no `initial_position_m`; it started at the center of the
-  Earth. `StaticSolveOptions.initial_position_m` is `None` then.
+  Earth. `StaticSolveOptions.initial_position_m` is `None` then. State
+  `initial_position_m=[0.0, 0.0, 0.0]` for the old start.
 - `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` require the keyword
-  `time_scale`, the scale of the civil time. Before, they took the time as UTC without a
-  word. NeQuick converts the time to Galileo time, which changes the delay of a UTC time by
-  at most about 0.06 %; `TimeScale.GST` with the same numbers gives the result of before.
-  Klobuchar reads the time of day as stated: `TimeScale.GPST` is right for it, and
-  `TimeScale.UTC` with the same numbers gives the result of before. A civil time that is not valid raises `TimeConversionError`, a `ValueError` as before.
+  `time_scale`, the scale of the civil time. Before, they took the time as UTC. NeQuick
+  converts the time to Galileo time, which changes the delay of a UTC time by at most about
+  0.06 %; `TimeScale.GST` with the same numbers gives the result of before. Klobuchar reads
+  the time of day as stated: `TimeScale.GPST` is right for it, and `TimeScale.UTC` with the
+  same numbers gives the result of before. A civil time that is not valid raises
+  `TimeConversionError`, a `ValueError` as before.
+- `Sp3MergeOptions` raises `ValueError` when it is made for a target epoch interval,
+  tolerance or continuity option that no merge takes, such as an interval of 0, -1 or NaN.
+  Before, `merge_sp3` refused them, and `fetch_merged_sp3` only after the downloads. Leave
+  the option out for its default, or state a value above zero.
+- A window with equal ends is one instant: a search finds no event, a sampled series has
+  one sample. `eclipse_seasons` and `passes` give the season and the passes under way at
+  that instant. `Tle.find_passes`, `Constellation.passes`, `Constellation.passes_detailed` and
+  `eclipse_seasons` refused it. `lunar_solar_eclipses` and `lunar_solar_eclipses_jd` could
+  return an eclipse whose maximum is at that instant, and now return none; state a window
+  with some time on both sides of it.
 - A list that is stated and empty raises `ValueError` where leaving it out means all or
   the default, so that a list that comes out empty does not look like a search without a
   result. Leave it out, or state `None`.
@@ -212,6 +228,9 @@ All notable changes to the Sidereon Python interface are documented here.
   for BeiDou now. With such a file, a position of a station in Denmark from GPS and BeiDou
   moves by 0.56 m. To use the coefficients of 2004, state `SppConfig(...,
   beidou_klobuchar=SppKlobucharCoeffs.GPS_2004_01_01)`.
+- `solve_static` takes a `with_geodetic` that the configs of its epochs state, and raises
+  `ValueError` when they state different ones or when the options state another one. It
+  ignored the value of the configs. State it in the options only to get the old result.
 - `seasons`, `moon_phases`, `planetary_events`, `lunar_solar_eclipses`, `meridian_transits`
   and the `_jd` forms find each time to 1 s unless `time_tolerance_seconds` is stated; it
   was 60 s, and 30 s for `meridian_transits`. In 2026 the old tolerance moved a season by up
@@ -226,14 +245,16 @@ All notable changes to the Sidereon Python interface are documented here.
   the old result.
 - `Tle.propagate_with_decay_latch` gives one result per epoch, as a `DecayLatchPropagation`:
   a failed epoch has NaN states and a text in `errors`, and the others keep their states. It
-  raised `SolveError` at the first failure and gave none.
+  raised `SolveError` at the first failure and gave none. Look at `errors` where the
+  exception was caught.
 - `Sp3OutlierRejectOptions` with one tolerance stated and the other left out raises
   `ValueError`. State both, or none for 0.5 m and 5e-9 s.
 - `fetch_merged_sp3` raises `ValueError` for every option that no merge takes before the
-  first download.
+  first download. It raised the same error after the downloads.
 - A navigation file with a malformed `LEAP SECONDS` row is loaded. The row is in
   `BroadcastEphemeris.departures()` and `leap_seconds` is `None`. `load_rinex_nav` and
-  `parse_rinex_nav` raised `RinexNavParseError`.
+  `parse_rinex_nav` raised `RinexNavParseError`. To refuse such a file, look for the row in
+  `departures()`.
 - `Constellation.visible`, `visible_from_satellites`, `try_visible_mask`,
   `try_access_counts` and the deprecated `visible_mask` and `access_counts` raise
   `SolveError` for the first satellite that fails. They left it out, as if it were below
@@ -244,13 +265,16 @@ All notable changes to the Sidereon Python interface are documented here.
   a step of the window has no position. They used the other steps. Choose a window that the
   product covers.
 - `dgnss_apply_corrections` and `dgnss_solve` match the corrections by satellite, not by
-  the text of its name: a rover row `G5` takes the correction of `G05`. It was dropped.
+  the text of its name: a rover row `G5` takes the correction of `G05`. It was dropped;
+  leave the row out to get the old result.
 - `PppEpoch` and `PppCorrectionEpoch`: the solves and `ppp_corrections` refuse an epoch
   whose civil time, split Julian date and `t_rx_j2000_s` are not one instant. They read one
   or the other for each correction. State the same instant three times.
 - QZSS satellites take the QZSS coefficients of a RINEX 4 navigation file inside the area
   they are for, and NavIC satellites the NavIC coefficients. Both took the GPS set. At noon
-  in Tokyo the delays of QZSS satellites change by 1.2 m to 1.7 m.
+  in Tokyo the delays of QZSS satellites change by 1.2 m to 1.7 m. To correct them with the
+  GPS set, solve over an `IonosphereSetSource` whose `BroadcastIonosphere` states no set for
+  QZSS and NavIC.
 - Options without an effect raise an error where they differ from the default. They were
   ignored. Leave them out: `limit`, `earth` and `shadow_passes` of `gnss_turn_seasons`;
   `limit`, `scan_step_s`, `time_tolerance_s` and `shadow_passes` of `season_geometry`;
@@ -258,7 +282,7 @@ All notable changes to the Sidereon Python interface are documented here.
   `prediction_continuity`; `velocity_half_step_s` of `score_orbit_with_hermite_reference`;
   and the options for observation files in `repair_rinex_nav`.
 - `repair_rinex_obs` with `sort_records=False` keeps the order of the epochs. It sorted
-  them.
+  them, as `sort_records=True` does.
 - `ratio_threshold` of the integer searches and of the fixed PPP and RTK solves is 0,
   which turns the test off, or at least 1. Values between them accepted every result, as 0
   does, and raise an error. RTK refused 0 and takes it now.
@@ -266,7 +290,13 @@ All notable changes to the Sidereon Python interface are documented here.
   was ignored. Leave it out.
 - No download attempt starts once `total_timeout_s` is over, nor when the wait before it
   would last to its end: the download fails as a timeout without that wait. One more
-  attempt was started and cut off.
+  attempt was started and cut off. State a larger `total_timeout_s` for more attempts.
+- `ReceiverAntennaCalibration` without `noazi_pcv_m` and `azi_pcv_m`, or with both empty,
+  raises `ValueError`. It was accepted, and every solve with it raised `SolveError`. For an
+  antenna with an offset only, state `noazi_pcv_m=[(0.0, 0.0), (90.0, 0.0)]`.
+- The hash of a `GnssSystem`, an `AppliedIonosphere` and the other enum members that had one
+  is that of the integer they equal, so that a dict finds a member by its integer. The two
+  hashes differed. A stored hash of a member has to be made again.
 
 ## [4.15.0] - 2026-12-28
 

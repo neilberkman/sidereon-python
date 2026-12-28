@@ -180,6 +180,11 @@ impl PyPppFloatStatus {
     fn __repr__(&self) -> String {
         format!("PppFloatStatus.{}", self.label().to_ascii_uppercase())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// One residual row of a PPP float or fixed solution.
@@ -3018,7 +3023,6 @@ pub struct PyPppAutoInitOptions {
     name = "PppAutoInitStrategy",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -3046,6 +3050,11 @@ impl PyPppAutoInitStrategy {
     #[staticmethod]
     fn default() -> Self {
         <Self as Default>::default()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

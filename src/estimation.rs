@@ -163,6 +163,11 @@ impl PyTrackCoordinateFrame {
             Self::CALLER_DEFINED_CARTESIAN => "TrackCoordinateFrame.CALLER_DEFINED_CARTESIAN",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Configuration for a no-IMU constant-velocity track filter.

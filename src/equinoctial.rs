@@ -65,6 +65,11 @@ impl PyRetrogradeFactor {
             Self::RETROGRADE => "RetrogradeFactor.RETROGRADE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "EquinoctialElements")]

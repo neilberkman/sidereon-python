@@ -364,6 +364,11 @@ impl PyNavMessage {
             Self::GALILEO_UNCLASSIFIED => "NavMessage.GALILEO_UNCLASSIFIED",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// GPS/QZSS signal selector for CNAV-family group-delay correction.
@@ -404,6 +409,11 @@ impl PyCnavSignal {
             Self::L1C_PILOT => "l1c_pilot",
             Self::L1C_DATA => "l1c_data",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -465,6 +475,11 @@ impl PyBroadcastGroupDelayTerm {
             Self::CNAV_ISC_L1C_DATA => "cnav_isc_l1c_data",
             Self::CNAV_ISC_L1C_PILOT => "cnav_isc_l1c_pilot",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -759,6 +774,11 @@ impl PyNavMessagePreference {
             Self::PREFER_MODERN => "prefer_modern",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Observation kind inferred from a RINEX observation code.
@@ -825,6 +845,11 @@ impl PyObservationKind {
             Self::SIGNAL_STRENGTH => "ObservationKind.SIGNAL_STRENGTH",
             Self::UNKNOWN => "ObservationKind.UNKNOWN",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -4758,6 +4783,11 @@ impl PyRinexLintSeverity {
             Self::INFO => "info",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Source location for a RINEX lint finding.
@@ -5785,12 +5815,19 @@ enum PyBroadcastSelectionPolicy {
     LATEST_USABLE,
 }
 
+#[pymethods]
+impl PyBroadcastSelectionPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 #[pyclass(
     module = "sidereon._sidereon",
     name = "BeidouSppSignal",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -5828,6 +5865,11 @@ impl PyBeidouSppSignal {
     #[getter]
     fn frequency_hz(&self) -> f64 {
         sidereon_core::rinex::nav::BeidouSppSignal::from(*self).frequency_hz()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -5910,7 +5952,6 @@ impl PyNavEpoch {
     name = "ModernNavMessage",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -5964,6 +6005,11 @@ impl PyModernNavMessage {
     fn rinex_token(&self) -> &'static str {
         ModernNavMessage::from(*self).rinex_token()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Satellite orbit type in a BeiDou civilian message (RINEX 4.02 Tables A24–A26).
@@ -5972,7 +6018,6 @@ impl PyModernNavMessage {
     name = "BeidouSatelliteType",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -6022,6 +6067,11 @@ impl PyBeidouSatelliteType {
     #[getter]
     fn reference_axis_m(&self) -> f64 {
         BeidouSatelliteType::from(*self).reference_axis_m()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

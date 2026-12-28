@@ -309,6 +309,11 @@ impl PyAntennaKind {
             Self::SATELLITE => "AntennaKind.SATELLITE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Phase center variation type from `PCV TYPE / REFANT`: absolute values, or
@@ -321,6 +326,14 @@ pub enum PyAntexPcvType {
     ABSOLUTE,
     /// `R`: values relative to a reference antenna.
     RELATIVE,
+}
+
+#[pymethods]
+impl PyAntexPcvType {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PcvType> for PyAntexPcvType {
@@ -342,6 +355,14 @@ pub enum PyAntexPcvGrid {
     NO_AZIMUTH,
     /// A numeric-azimuth row, grouped by azimuth for lookup.
     AZIMUTH,
+}
+
+#[pymethods]
+impl PyAntexPcvGrid {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PcvGrid> for PyAntexPcvGrid {
