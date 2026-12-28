@@ -16,7 +16,8 @@ use sidereon_core::observables::{
     OBSERVABLE_STATE_MISSING_POSITION_ECEF_M,
 };
 
-use crate::ephemeris::{observable_state_batch_error, parse_satellites, with_observable_source};
+use crate::any_source::with_observables;
+use crate::ephemeris::{observable_state_batch_error, parse_satellites};
 use crate::ionex::PyIonex;
 use crate::marshal::rows3_to_array;
 use crate::np_array;
@@ -248,17 +249,17 @@ fn emission_media_batch_at_j2000_s(
             .with_carrier_hz(carrier_hz)
             .with_media(media)
             .with_min_elevation_rad(min_elevation_rad);
-        with_observable_source(source, |source| {
+        with_observables(source, true, |source| {
             core_emission_media_batch_at_j2000_s(
-                source,
+                source.source,
                 &satellites,
                 epochs,
                 receiver_ecef_m,
                 options,
             )
-            .map(Into::into)
-            .map_err(observable_state_batch_error)
-        })
+        })?
+        .map(Into::into)
+        .map_err(observable_state_batch_error)
     };
     match ionex {
         Some(ionex) => {

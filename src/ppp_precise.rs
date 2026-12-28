@@ -8,7 +8,7 @@ use pyo3::types::{PyDict, PyModule};
 use sidereon::raw::precise_positioning as core;
 use sidereon_core::carrier_phase::SlipReason;
 
-use crate::ephemeris::PySp3;
+use crate::any_source::{with_borrowed_source, with_source};
 use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
 use crate::gil::PyErrExt;
@@ -1926,7 +1926,7 @@ fn fault_free_accuracy_bounds(
 
 fn run_fde(
     py: Python<'_>,
-    source: &PySp3,
+    source: &Bound<'_, PyAny>,
     epoch: &PyPppEpoch,
     initial_state: &PyPppFloatState,
     solve_config: &PyPppFloatConfig,
@@ -1934,23 +1934,16 @@ fn run_fde(
     solve: bool,
 ) -> PyResult<PyRaimFdeResult> {
     solve_config.check_single_epoch()?;
-    let result = if solve {
-        core::solve_float_epoch_with_raim(
-            &source.inner,
-            epoch.inner.clone(),
-            initial_state.inner.clone(),
-            solve_config.inner.clone(),
-            raim_config.inner,
-        )
-    } else {
-        core::raim::fde_float_epoch(
-            &source.inner,
-            epoch.inner.clone(),
-            initial_state.inner.clone(),
-            solve_config.inner.clone(),
-            raim_config.inner,
-        )
-    };
+    let (epoch, state) = (epoch.inner.clone(), initial_state.inner.clone());
+    let (solve_config, raim_config) = (solve_config.inner.clone(), raim_config.inner);
+    let result = with_source(source, |source| {
+        let call = if solve {
+            core::solve_float_epoch_with_raim
+        } else {
+            core::raim::fde_float_epoch
+        };
+        call(source.plain(), epoch, state, solve_config, raim_config)
+    })?;
     result
         .map(|inner| PyRaimFdeResult { inner })
         .map_err(|e| raim_fde_error(py, e))
@@ -1963,7 +1956,7 @@ fn run_fde(
 #[pyfunction]
 fn fde_float_epoch(
     py: Python<'_>,
-    source: &PySp3,
+    source: &Bound<'_, PyAny>,
     epoch: &PyPppEpoch,
     initial_state: &PyPppFloatState,
     solve_config: &PyPppFloatConfig,
@@ -1984,7 +1977,7 @@ fn fde_float_epoch(
 #[pyfunction]
 fn solve_float_epoch_with_raim(
     py: Python<'_>,
-    source: &PySp3,
+    source: &Bound<'_, PyAny>,
     epoch: &PyPppEpoch,
     initial_state: &PyPppFloatState,
     solve_config: &PyPppFloatConfig,
@@ -2527,7 +2520,7 @@ impl PyKinematicEpochSolution {
 #[pyfunction]
 fn correct_kinematic_state(
     py: Python<'_>,
-    source: &PySp3,
+    source: &Bound<'_, PyAny>,
     epoch_index: usize,
     epoch: &PyPppEpoch,
     state: &mut PyKinematicState,
@@ -2535,22 +2528,27 @@ fn correct_kinematic_state(
     config: &PyKinematicConfig,
 ) -> PyResult<(PyKinematicUpdateSummary, Vec<Vec<f64>>)> {
     let mut covariance_m2 = covariance_m2;
-    let inner = core::correct_kinematic_state(
-        &source.inner,
-        epoch_index,
-        &epoch.inner,
-        &mut state.inner,
-        &mut covariance_m2,
-        &config.inner,
-    )
+    // An exception of a source leaves the state as it was.
+    let mut corrected = state.inner.clone();
+    let inner = with_borrowed_source(source, |source| {
+        core::correct_kinematic_state(
+            source.plain(),
+            epoch_index,
+            &epoch.inner,
+            &mut corrected,
+            &mut covariance_m2,
+            &config.inner,
+        )
+    })?
     .map_err(|error| kinematic_error(py, error))?;
+    state.inner = corrected;
     Ok((PyKinematicUpdateSummary { inner }, covariance_m2))
 }
 
 #[pyfunction]
 fn solve_kinematic_ppp(
     py: Python<'_>,
-    source: &PySp3,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     config: &PyKinematicConfig,
 ) -> PyResult<Vec<PyKinematicEpochSolution>> {
@@ -2558,14 +2556,17 @@ fn solve_kinematic_ppp(
         .iter()
         .map(|epoch| epoch.borrow(py).inner.clone())
         .collect::<Vec<_>>();
-    core::solve_kinematic_ppp(&source.inner, &epochs, config.inner.clone())
-        .map(|solutions| {
-            solutions
-                .into_iter()
-                .map(|inner| PyKinematicEpochSolution { inner })
-                .collect()
-        })
-        .map_err(|error| kinematic_error(py, error))
+    let config = config.inner.clone();
+    with_source(source, |source| {
+        core::solve_kinematic_ppp(source.plain(), &epochs, config)
+    })?
+    .map(|solutions| {
+        solutions
+            .into_iter()
+            .map(|inner| PyKinematicEpochSolution { inner })
+            .collect()
+    })
+    .map_err(|error| kinematic_error(py, error))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

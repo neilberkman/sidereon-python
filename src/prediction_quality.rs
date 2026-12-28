@@ -14,7 +14,8 @@ use sidereon::prediction_quality::{
     DEFAULT_GRID_LATITUDE_BANDS, DEFAULT_GRID_LONGITUDES, MAX_GRID_RECEIVERS, MAX_SPAN_EPOCHS,
 };
 
-use crate::ephemeris::{parse_satellites, with_ephemeris_source};
+use crate::any_source::with_borrowed_source;
+use crate::ephemeris::parse_satellites;
 use crate::frames::PyTimeScale;
 use crate::marshal::rows3_to_array;
 use crate::orbit_scoring::{
@@ -899,7 +900,6 @@ impl PyPredictionContinuityReport {
 #[pyfunction]
 #[pyo3(signature = (predicted, truth, satellites, span, options=None))]
 fn assess_prediction(
-    py: Python<'_>,
     predicted: &Bound<'_, PyAny>,
     truth: &Bound<'_, PyAny>,
     satellites: Vec<String>,
@@ -908,20 +908,19 @@ fn assess_prediction(
 ) -> PyResult<PyPredictionQualityReport> {
     let sats = parse_satellites(&satellites)?;
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
-    with_ephemeris_source(py, predicted, |pred_src| {
-        with_ephemeris_source(py, truth, |truth_src| {
-            core_assess_prediction(pred_src, truth_src, &sats, &span.inner, &opts)
-                .map(PyPredictionQualityReport::from)
-                .map_err(prediction_quality_error)
+    with_borrowed_source(predicted, |predicted| {
+        with_borrowed_source(truth, |truth| {
+            core_assess_prediction(predicted.plain(), truth.plain(), &sats, &span.inner, &opts)
         })
-    })
+    })??
+    .map(PyPredictionQualityReport::from)
+    .map_err(prediction_quality_error)
 }
 
 /// Assess largest orbit, clock, and line-of-sight discontinuities between two predictions over their overlap.
 #[pyfunction]
 #[pyo3(signature = (earlier, later, satellites, span, options=None))]
 fn prediction_continuity(
-    py: Python<'_>,
     earlier: &Bound<'_, PyAny>,
     later: &Bound<'_, PyAny>,
     satellites: Vec<String>,
@@ -930,13 +929,13 @@ fn prediction_continuity(
 ) -> PyResult<PyPredictionContinuityReport> {
     let sats = parse_satellites(&satellites)?;
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
-    with_ephemeris_source(py, earlier, |earlier_src| {
-        with_ephemeris_source(py, later, |later_src| {
-            core_prediction_continuity(earlier_src, later_src, &sats, &span.inner, &opts)
-                .map(PyPredictionContinuityReport::from)
-                .map_err(prediction_quality_error)
+    with_borrowed_source(earlier, |earlier| {
+        with_borrowed_source(later, |later| {
+            core_prediction_continuity(earlier.plain(), later.plain(), &sats, &span.inner, &opts)
         })
-    })
+    })??
+    .map(PyPredictionContinuityReport::from)
+    .map_err(prediction_quality_error)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

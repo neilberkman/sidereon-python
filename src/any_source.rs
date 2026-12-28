@@ -1,6 +1,7 @@
 //! The ephemeris sources that solves and predictions take, in one place.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -18,10 +19,11 @@ use sidereon_core::sbas::SbasCorrectedEphemerisOwned;
 use sidereon_core::GnssSatelliteId;
 
 use crate::ephemeris::{
-    PyPreciseEphemerisInterpolant, PyPreciseEphemerisSamples, PyPreciseInterpolantArtifact,
+    parse_satellites, PyPreciseEphemerisInterpolant, PyPreciseEphemerisSamples,
+    PyPreciseInterpolantArtifact,
 };
 use crate::frames::PyTimeScale;
-use crate::gil::detached;
+use crate::gil::{detached, detached_if};
 use crate::ionex::PyNequickGArithmetic;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::sbas_ssr::{PySbasCorrectedEphemeris, PySsrCorrectedEphemeris};
@@ -202,6 +204,92 @@ pub(crate) fn with_borrowed_source<R>(
     f: impl FnOnce(Source<'_>) -> R,
 ) -> PyResult<R> {
     resolve(source, true, f)
+}
+
+/// A source for states, predictions and geometry, which correct no ionosphere from it.
+#[derive(Clone, Copy)]
+pub(crate) struct Observables<'a> {
+    pub(crate) source: &'a (dyn ObservableEphemerisSource + 'a),
+    /// The same source for several threads. A function of the caller has none.
+    pub(crate) shared: Option<&'a (dyn ObservableEphemerisSource + Sync + 'a)>,
+}
+
+/// Call `f` with the engine source behind `source`. A `long` call is made as by
+/// [`with_source`], another one as by [`with_borrowed_source`].
+pub(crate) fn with_observables<R: Send>(
+    source: &Bound<'_, PyAny>,
+    long: bool,
+    f: impl FnOnce(Observables<'_>) -> R + Send,
+) -> PyResult<R> {
+    if let Ok(samples) = source.extract::<PyRef<'_, PyPreciseEphemerisSamples>>() {
+        let samples = &samples.inner;
+        return Ok(detached_if(long, || {
+            f(Observables {
+                source: samples,
+                shared: Some(samples),
+            })
+        }));
+    }
+    let f = |source: Source<'_>| {
+        f(Observables {
+            source: source.any,
+            shared: source.shared.map(|source| source as _),
+        })
+    };
+    if long {
+        with_source(source, f)
+    } else {
+        with_borrowed_source(source, f)
+    }
+}
+
+/// The satellites that a call over `source` looks at: the `stated` ones, or all of the
+/// source.
+pub(crate) fn satellites_of(
+    source: &Bound<'_, PyAny>,
+    stated: Option<Vec<String>>,
+) -> PyResult<Vec<GnssSatelliteId>> {
+    if let Some(stated) = stated {
+        if stated.is_empty() {
+            return Err(PyValueError::new_err("satellites must not be empty"));
+        }
+        return parse_satellites(&stated);
+    }
+    let py = source.py();
+    if let Ok(stated) = source.downcast::<PyIonosphereSetSource>() {
+        return satellites_of(stated.get().source.bind(py), None);
+    }
+    let of_broadcast = |broadcast: &BroadcastEphemeris| {
+        let mut found: BTreeSet<GnssSatelliteId> = BTreeSet::new();
+        found.extend(broadcast.records().iter().map(|r| r.satellite_id));
+        found.extend(broadcast.modern_records().iter().map(|r| r.satellite_id));
+        found.extend(broadcast.glonass_records().iter().map(|r| r.satellite_id));
+        found.extend(broadcast.sbas_records().iter().map(|r| r.satellite_id));
+        found.into_iter().collect()
+    };
+    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
+        Ok(sp3.inner.satellites().to_vec())
+    } else if let Ok(selection) = source.extract::<PyRef<'_, PySp3Selection>>() {
+        Ok(selection.sp3.satellites().to_vec())
+    } else if let Ok(samples) = source.extract::<PyRef<'_, PyPreciseEphemerisSamples>>() {
+        Ok(samples.inner.satellites().collect())
+    } else if let Ok(interpolant) = source.extract::<PyRef<'_, PyPreciseEphemerisInterpolant>>() {
+        Ok(interpolant.inner.satellites().collect())
+    } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
+        Ok(artifact.inner.satellites().to_vec())
+    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        Ok(of_broadcast(&broadcast.inner))
+    } else if let Ok(sbas) = source.extract::<PyRef<'_, PySbasCorrectedEphemeris>>() {
+        Ok(of_broadcast(&sbas.broadcast.borrow(py).inner))
+    } else if let Ok(ssr) = source.extract::<PyRef<'_, PySsrCorrectedEphemeris>>() {
+        Ok(of_broadcast(&ssr.broadcast.borrow(py).inner))
+    } else if source.is_instance_of::<PyEphemerisFunctionSource>() {
+        Err(PyValueError::new_err(
+            "satellites is required for an EphemerisFunctionSource, which lists none",
+        ))
+    } else {
+        Err(not_a_source(source))
+    }
 }
 
 /// Call `f` with the engine source behind `source`. With `borrow`, the products of the
