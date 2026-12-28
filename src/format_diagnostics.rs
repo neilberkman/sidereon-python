@@ -51,6 +51,11 @@ impl PyFieldErrorKind {
     fn __repr__(&self) -> String {
         format!("FieldErrorKind.{}", self.label().to_uppercase())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<&FieldError> for PyFieldErrorKind {
@@ -291,6 +296,11 @@ impl PyFormatSkipReasonKind {
     fn __repr__(&self) -> String {
         format!("FormatSkipReasonKind.{}", self.label().to_uppercase())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<&SkipReason> for PyFormatSkipReasonKind {
@@ -470,6 +480,11 @@ impl PyFormatWarningKind {
 
     fn __repr__(&self) -> String {
         format!("FormatWarningKind.{}", self.label().to_uppercase())
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

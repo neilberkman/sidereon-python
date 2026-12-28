@@ -93,6 +93,11 @@ impl PyTerrestrialFrame {
             Self::ETRF2020 => "TerrestrialFrame.ETRF2020",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 fn extract_terrestrial_frame(obj: &Bound<'_, PyAny>) -> PyResult<PyTerrestrialFrame> {
@@ -616,6 +621,11 @@ impl PyTectonicPlate {
     fn name(&self) -> &'static str {
         core_catalog::TectonicPlate::from(*self).name()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pymethods]
@@ -630,6 +640,11 @@ impl PyPlateMotionModel {
     #[getter]
     fn provenance(&self) -> &'static str {
         core_catalog::PlateMotionModel::from(*self).provenance()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

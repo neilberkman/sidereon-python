@@ -1592,6 +1592,11 @@ impl PyRaimStatus {
             Self::NOT_ENOUGH_REDUNDANCY => "not_enough_redundancy",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "PppSatelliteTestStatistic", eq)]
@@ -1836,6 +1841,11 @@ impl PyRaimFdeStatus {
             Self::CANNOT_EXCLUDE => "cannot_exclude",
             Self::INTEGRITY_NOT_RESTORED => "integrity_not_restored",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -2454,6 +2464,11 @@ impl PyKinematicEpochStatus {
             Self::UPDATED => "updated",
             Self::PREDICTED_ONLY => "predicted_only",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

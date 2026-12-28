@@ -367,6 +367,14 @@ pub enum PyIso8601DateFormat {
     ORDINAL,
 }
 
+#[pymethods]
+impl PyIso8601DateFormat {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyIso8601DateFormat: sidereon_core::astro::time::Iso8601DateFormat = sidereon_core::astro::time::Iso8601DateFormat::default(), [CALENDAR, ORDINAL]);
 
 impl From<PyIso8601DateFormat> for Iso8601DateFormat {
@@ -400,6 +408,14 @@ pub enum PyIso8601Separator {
     SPACE,
 }
 
+#[pymethods]
+impl PyIso8601Separator {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyIso8601Separator: sidereon_core::astro::time::Iso8601Separator = sidereon_core::astro::time::Iso8601Separator::default(), [T, SPACE]);
 
 impl From<PyIso8601Separator> for Iso8601Separator {
@@ -431,6 +447,14 @@ pub enum PyIso8601UtcSuffix {
     AUTO,
     /// Omit `'Z'` even for `TimeScale.UTC`.
     NONE,
+}
+
+#[pymethods]
+impl PyIso8601UtcSuffix {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyIso8601UtcSuffix: sidereon_core::astro::time::Iso8601UtcSuffix = sidereon_core::astro::time::Iso8601UtcSuffix::default(), [AUTO, NONE]);
@@ -1069,6 +1093,11 @@ impl PyCdsDayWidth {
     fn octets(&self) -> usize {
         CdsDayWidth::from(*self).octets()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Sub-millisecond resolution selector for CCSDS CDS timestamps.
@@ -1117,6 +1146,11 @@ impl PyCdsSubmillisResolution {
     #[getter]
     fn octets(&self) -> usize {
         CdsSubmillisResolution::from(*self).octets()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

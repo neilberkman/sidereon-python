@@ -67,6 +67,14 @@ pub enum PySbasPolicy {
     LENIENT,
 }
 
+#[pymethods]
+impl PySbasPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PySbasPolicy: sidereon_core::sbas::SbasPolicy = sidereon_core::sbas::SbasPolicy::default(), [STRICT, LENIENT]);
 
 impl From<PySbasPolicy> for SbasPolicy {
@@ -538,6 +546,11 @@ impl PySbasWireForm {
             Self::BODY226 => "SbasWireForm.BODY226",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "SbasSolveMode", eq, eq_int)]
@@ -575,6 +588,11 @@ impl PySbasSolveMode {
             Self::MIXED_AUGMENTATION => "SbasSolveMode.MIXED_AUGMENTATION",
             Self::SBAS_ONLY => "SbasSolveMode.SBAS_ONLY",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -653,6 +671,11 @@ impl PySbasMessageKind {
             Self::IONO_DELAYS => "SbasMessageKind.IONO_DELAYS",
             Self::UNSUPPORTED => "SbasMessageKind.UNSUPPORTED",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1758,6 +1781,14 @@ enum PySbasIonoVarianceModel {
     DO229,
 }
 
+#[pymethods]
+impl PySbasIonoVarianceModel {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PySbasIonoVarianceModel> for sidereon_core::sbas::SbasIonoVarianceModel {
     fn from(model: PySbasIonoVarianceModel) -> Self {
         match model {
@@ -2318,6 +2349,11 @@ impl PySsrKind {
             Self::HIGH_RATE_CLOCK => "SsrKind.HIGH_RATE_CLOCK",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "SsrSource", eq, eq_int)]
@@ -2367,6 +2403,11 @@ impl PySsrSource {
             Self::GALILEO_HAS => "SsrSource.GALILEO_HAS",
             Self::IGS_SSR => "SsrSource.IGS_SSR",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -2432,6 +2473,11 @@ impl PyOrbitReferencePoint {
             Self::CENTER_OF_MASS => "OrbitReferencePoint.CENTER_OF_MASS",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyOrbitReferencePoint> for OrbitReferencePoint {
@@ -2473,6 +2519,11 @@ impl PyMissingCorrectionAction {
             Self::DECLINE => "MissingCorrectionAction.DECLINE",
             Self::FALL_BACK_TO_BROADCAST => "MissingCorrectionAction.FALL_BACK_TO_BROADCAST",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -2904,6 +2955,14 @@ pub enum PyActiveProvenanceStatus {
     ACTIVE_HAS_UNAVAILABLE,
     ACTIVE_RTCM_USABLE,
     NO_ACTIVE_ENTRY,
+}
+
+#[pymethods]
+impl PyActiveProvenanceStatus {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<ActiveProvenanceStatus> for PyActiveProvenanceStatus {
@@ -3376,6 +3435,14 @@ pub enum PySsrSatelliteAttitude {
     NOMINAL_SUN_FIXED,
 }
 
+#[pymethods]
+impl PySsrSatelliteAttitude {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PySsrSatelliteAttitude: sidereon_core::ssr::SsrSatelliteAttitude = sidereon_core::ssr::SsrSatelliteAttitude::default(), [UNAVAILABLE, NOMINAL_SUN_FIXED]);
 
 impl From<PySsrSatelliteAttitude> for SsrSatelliteAttitude {
@@ -3397,6 +3464,14 @@ impl From<PySsrSatelliteAttitude> for SsrSatelliteAttitude {
 pub enum PySsrCorrectionSizePolicy {
     STRICT,
     LENIENT,
+}
+
+#[pymethods]
+impl PySsrCorrectionSizePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PySsrCorrectionSizePolicy: sidereon_core::ssr::SsrCorrectionSizePolicy = sidereon_core::ssr::SsrCorrectionSizePolicy::default(), [STRICT, LENIENT]);

@@ -127,6 +127,11 @@ impl PyEgm2008GridSpacing {
             Self::TWO_POINT_FIVE_MINUTE => "Egm2008GridSpacing.TWO_POINT_FIVE_MINUTE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Floating-point evaluation recipe for PROJ vertical-grid interpolation.
@@ -161,6 +166,11 @@ impl PyProjVgridshiftArithmetic {
             Self::SEPARATE_MULTIPLY_ADD => "ProjVgridshiftArithmetic.SEPARATE_MULTIPLY_ADD",
             Self::FUSED_MULTIPLY_ADD => "ProjVgridshiftArithmetic.FUSED_MULTIPLY_ADD",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -978,6 +988,14 @@ enum PyGeoidInterpolation {
     NGS_INTG_SPLINE,
 }
 
+#[pymethods]
+impl PyGeoidInterpolation {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyGeoidInterpolation> for GeoidInterpolation {
     fn from(value: PyGeoidInterpolation) -> Self {
         match value {
@@ -1014,6 +1032,14 @@ enum PyGeoidLengthUnit {
     CENTIMETERS,
     FEET,
     US_SURVEY_FEET,
+}
+
+#[pymethods]
+impl PyGeoidLengthUnit {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyGeoidLengthUnit: sidereon_core::geoid::GeoidLengthUnit = sidereon_core::geoid::GeoidLengthUnit::default(), [METERS, MILLIMETERS, CENTIMETERS, FEET, US_SURVEY_FEET]);
@@ -1055,6 +1081,14 @@ enum PyGridRegistration {
     CELL_CENTERED,
 }
 
+#[pymethods]
+impl PyGridRegistration {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyGridRegistration: sidereon_core::geoid::GridRegistration = sidereon_core::geoid::GridRegistration::default(), [NODE_CENTERED, CELL_CENTERED]);
 
 impl From<PyGridRegistration> for GridRegistration {
@@ -1086,6 +1120,14 @@ impl TryFrom<GridRegistration> for PyGridRegistration {
 enum PyGridRowOrder {
     SOUTH_TO_NORTH,
     NORTH_TO_SOUTH,
+}
+
+#[pymethods]
+impl PyGridRowOrder {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyGridRowOrder: sidereon_core::geoid::GridRowOrder = sidereon_core::geoid::GridRowOrder::default(), [SOUTH_TO_NORTH, NORTH_TO_SOUTH]);

@@ -178,8 +178,10 @@ pub(crate) fn has_navigation(source: &Bound<'_, PyAny>) -> bool {
         || source.is_instance_of::<PySsrCorrectedEphemeris>()
 }
 
-/// Whether `source` is a navigation product, corrected or not, which leaves nothing for
-/// a `broadcast_context` to add.
+/// Whether `source` is a navigation product itself, which leaves nothing for a
+/// `broadcast_context` to add. A product with SBAS or SSR corrections takes one: the
+/// assembly of observation files gets the GLONASS channels and the ionosphere
+/// coefficients of its epochs from the context only.
 pub(crate) fn is_navigation(source: &Bound<'_, PyAny>) -> bool {
     match source.downcast::<PyIonosphereSetSource>() {
         Ok(stated) => is_navigation(stated.get().source.bind(source.py())),

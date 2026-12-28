@@ -777,6 +777,14 @@ pub enum PyValidityMode {
     PERMISSIVE,
 }
 
+#[pymethods]
+impl PyValidityMode {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyValidityMode: sidereon_core::astro::time::ValidityMode = sidereon_core::astro::time::ValidityMode::default(), [STRICT, PERMISSIVE]);
 
 impl From<PyValidityMode> for sidereon_core::astro::time::ValidityMode {

@@ -23,6 +23,14 @@ pub enum PyShadowFunction {
     CONICAL,
 }
 
+#[pymethods]
+impl PyShadowFunction {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyShadowFunction> for ShadowFunction {
     fn from(value: PyShadowFunction) -> Self {
         match value {

@@ -19,13 +19,24 @@ macro_rules! selector {
         $class:ident $name:tt = $engine:ident {
             $($(#[$member_doc:meta])* $member:ident = $variant:ident,)+
         }
+        $({ $($method:tt)* })?
     ) => {
         $(#[$class_doc])*
-        #[pyclass(module = "sidereon._sidereon", name = $name, eq, eq_int, frozen, hash)]
+        #[pyclass(module = "sidereon._sidereon", name = $name, eq, eq_int, frozen)]
         #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         #[allow(non_camel_case_types)]
         pub enum $class {
             $($(#[$member_doc])* $member,)+
+        }
+
+        #[pymethods]
+        impl $class {
+            $($($method)*)?
+
+            /// Hash as the integer that the member equals.
+            fn __hash__(&self) -> isize {
+                *self as isize
+            }
         }
 
         impl From<$class> for $engine {
@@ -155,6 +166,13 @@ selector! {
         /// while the fit improves.
         PPP_FLOAT_LEAVE_ONE_OUT = PppFloatLeaveOneOut,
     }
+    {
+        /// How the test normalizes single residuals, or `None` for a test of their sum.
+        #[getter]
+        fn residual_norm(&self) -> Option<PyResidualNormRecipe> {
+            ScreenKind::from(*self).residual_norm().map(Into::into)
+        }
+    }
 }
 
 selector! {
@@ -174,15 +192,6 @@ selector! {
         DOUBLE_DIFFERENCE_PER_SYSTEM_REFERENCE = DoubleDifferencePerSystemReference,
         /// One ambiguity per satellite.
         UNDIFFERENCED = Undifferenced,
-    }
-}
-
-#[pymethods]
-impl PyScreenKind {
-    /// How the test normalizes single residuals, or `None` for a test of their sum.
-    #[getter]
-    fn residual_norm(&self) -> Option<PyResidualNormRecipe> {
-        ScreenKind::from(*self).residual_norm().map(Into::into)
     }
 }
 

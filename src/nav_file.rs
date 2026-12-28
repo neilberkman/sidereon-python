@@ -496,6 +496,14 @@ pub enum PyRinexNavEntryKind {
     STRAY,
 }
 
+#[pymethods]
+impl PyRinexNavEntryKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<NavEntryKind> for PyRinexNavEntryKind {
     fn from(kind: NavEntryKind) -> Self {
         match kind {

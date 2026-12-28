@@ -420,6 +420,11 @@ impl PyVerticalDatum {
             Self::EGM96_MSL_ORTHOMETRIC => "VerticalDatum.EGM96_MSL_ORTHOMETRIC",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Orthometric height `H` in metres above the EGM96 mean sea level geoid.

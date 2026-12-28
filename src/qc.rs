@@ -1569,6 +1569,11 @@ impl PyIntervalSource {
             Self::UNRESOLVED => "unresolved",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// RINEX SSI digit histogram.

@@ -310,6 +310,11 @@ impl PyTimeScale {
     fn __repr__(&self) -> String {
         format!("TimeScale.{}", TimeScale::from(*self).abbrev())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// A two-part Julian date (whole-day boundary plus residual fraction), mirroring
@@ -923,6 +928,11 @@ impl PyTimeOffsetErrorCode {
             Self::UNSUPPORTED => "TimeOffsetErrorCode.UNSUPPORTED",
             Self::NON_FINITE_EPOCH => "TimeOffsetErrorCode.NON_FINITE_EPOCH",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

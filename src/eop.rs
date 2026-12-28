@@ -504,6 +504,14 @@ enum PyEopFlag {
     PREDICTED,
 }
 
+#[pymethods]
+impl PyEopFlag {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::EopFlag> for PyEopFlag {
     type Error = PyErr;
 
@@ -523,6 +531,14 @@ enum PyFinalsValueSource {
     BULLETIN_B,
     BULLETIN_A_FINAL,
     BULLETIN_A_PREDICTED,
+}
+
+#[pymethods]
+impl PyFinalsValueSource {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl TryFrom<core::FinalsValueSource> for PyFinalsValueSource {
@@ -551,6 +567,14 @@ enum PyCelestialPoleConvention {
     IAU1980,
 }
 
+#[pymethods]
+impl PyCelestialPoleConvention {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::CelestialPoleConvention> for PyCelestialPoleConvention {
     type Error = PyErr;
 
@@ -571,6 +595,14 @@ impl TryFrom<core::CelestialPoleConvention> for PyCelestialPoleConvention {
 enum PyC04Series {
     EOP_20_C04,
     EOP_14_C04,
+}
+
+#[pymethods]
+impl PyC04Series {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl TryFrom<core::C04Series> for PyC04Series {
@@ -599,6 +631,14 @@ enum PyLeapSecondFileFormat {
     USNO_TAI_UTC_DAT,
 }
 
+#[pymethods]
+impl PyLeapSecondFileFormat {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::LeapSecondFileFormat> for PyLeapSecondFileFormat {
     type Error = PyErr;
 
@@ -619,6 +659,14 @@ pub(crate) enum PyMissingFieldPolicy {
     SKIP_ROW,
     ZERO,
     KEEP,
+}
+
+#[pymethods]
+impl PyMissingFieldPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyMissingFieldPolicy: sidereon_core::astro::time::eop::MissingFieldPolicy = sidereon_core::astro::time::eop::MissingFieldPolicy::default(), [SKIP_ROW, ZERO, KEEP]);

@@ -127,6 +127,11 @@ impl PyObservationClass {
             Self::MONTHLY_PREDICTED => "ObservationClass.MONTHLY_PREDICTED",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// The exact core variant and fields behind a space-weather refusal.

@@ -251,6 +251,16 @@ def test_a_broadcast_context_goes_with_every_source_but_a_navigation_product():
     for source in (nav(), s.IonosphereSetSource(nav(), sets)):
         with pytest.raises(ValueError, match="broadcast_context is not used"):
             s.solve_spp_from_rinex_obs(source, obs, broadcast_context=nav())
+    # The assembly finds the coefficients of its epochs in the context only.
+    for kind, source in ZERO_STORES.items():
+        bare = s.spp_inputs_from_rinex_obs(source(), obs)
+        assert all(epoch.inputs.klobuchar is None for epoch in bare), kind
+        given = s.spp_inputs_from_rinex_obs(source(), obs, broadcast_context=nav())
+        direct = s.spp_inputs_from_rinex_obs(nav(), obs)
+        assert [repr(epoch.inputs.klobuchar) for epoch in given] == [
+            repr(epoch.inputs.klobuchar) for epoch in direct
+        ]
+        assert all(epoch.inputs.klobuchar is not None for epoch in given), kind
 
 
 def test_a_function_without_a_time_scale_solves_no_observation_file():

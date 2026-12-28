@@ -46,6 +46,14 @@ pub enum PySeasonKind {
     DECEMBER_SOLSTICE,
 }
 
+#[pymethods]
+impl PySeasonKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::SeasonKind> for PySeasonKind {
     type Error = PyErr;
 
@@ -71,6 +79,14 @@ pub enum PyMoonPhaseKind {
     LAST_QUARTER,
 }
 
+#[pymethods]
+impl PyMoonPhaseKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::MoonPhaseKind> for PyMoonPhaseKind {
     type Error = PyErr;
 
@@ -91,6 +107,14 @@ impl TryFrom<core::MoonPhaseKind> for PyMoonPhaseKind {
 pub enum PyPlanetaryEventKind {
     CONJUNCTION,
     OPPOSITION,
+}
+
+#[pymethods]
+impl PyPlanetaryEventKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl PyPlanetaryEventKind {
@@ -122,6 +146,14 @@ pub enum PyCulminationKind {
     LOWER,
 }
 
+#[pymethods]
+impl PyCulminationKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl TryFrom<core::CulminationKind> for PyCulminationKind {
     type Error = PyErr;
 
@@ -146,6 +178,14 @@ pub enum PyEclipseKind {
     SOLAR_ANNULAR,
     SOLAR_TOTAL,
     SOLAR_HYBRID,
+}
+
+#[pymethods]
+impl PyEclipseKind {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl TryFrom<core::EclipseKind> for PyEclipseKind {
@@ -176,6 +216,14 @@ pub enum PyPlanet {
     SATURN,
     URANUS,
     NEPTUNE,
+}
+
+#[pymethods]
+impl PyPlanet {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl PyPlanet {
@@ -654,6 +702,14 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 enum PyAlmanacTimeScale {
     TT,
     TDB,
+}
+
+#[pymethods]
+impl PyAlmanacTimeScale {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyAlmanacTimeScale> for core::AlmanacTimeScale {

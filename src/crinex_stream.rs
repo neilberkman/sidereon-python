@@ -24,6 +24,14 @@ pub enum PyCrinexVersion {
     V3,
 }
 
+#[pymethods]
+impl PyCrinexVersion {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 /// The recovered values of one satellite at one epoch.
 ///
 /// `satellite` is the token of the epoch line, `values` the observations as the integers

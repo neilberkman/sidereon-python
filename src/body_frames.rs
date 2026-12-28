@@ -334,14 +334,7 @@ fn to_body_observe_err(py: Python<'_>, err: CoreBodyObserveError) -> PyErr {
 }
 
 /// Natural body with an IAU WGCCRE 2015 rotational model from `pck00011.tpc`.
-#[pyclass(
-    module = "sidereon._sidereon",
-    name = "IauBody",
-    eq,
-    eq_int,
-    hash,
-    frozen
-)]
+#[pyclass(module = "sidereon._sidereon", name = "IauBody", eq, eq_int, frozen)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(clippy::upper_case_acronyms)]
 pub enum PyIauBody {
@@ -605,6 +598,11 @@ impl PyIauBody {
     fn frame(&self) -> PyBodyFixedFrame {
         PyBodyFixedFrame::from(IauBody::from(*self).frame())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// JPL ephemeris series defining a lunar Principal-Axis / Mean-Earth frame pair.
@@ -613,7 +611,6 @@ impl PyIauBody {
     name = "MoonFrameSeries",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -676,6 +673,11 @@ impl PyMoonFrameSeries {
     #[getter]
     fn me_frame(&self) -> PyBodyFixedFrame {
         PyBodyFixedFrame::from(MoonFrameSeries::from(*self).me_frame())
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1257,7 +1259,6 @@ impl PyIauOrientationAngles {
     name = "DafByteOrder",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1265,6 +1266,14 @@ impl PyIauOrientationAngles {
 pub enum PyDafByteOrder {
     LITTLE_ENDIAN,
     BIG_ENDIAN,
+}
+
+#[pymethods]
+impl PyDafByteOrder {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<DafByteOrder> for PyDafByteOrder {
@@ -1882,7 +1891,6 @@ impl PyBodyEllipsoid {
     name = "PositiveLongitudeSense",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1927,6 +1935,11 @@ impl PyPositiveLongitudeSense {
     #[getter]
     fn sign(&self) -> f64 {
         PositiveLongitudeSense::from(*self).sign()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -2114,7 +2127,6 @@ impl PyPlanetographicPosition {
     name = "SubPointMethod",
     eq,
     eq_int,
-    hash,
     frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -2122,6 +2134,14 @@ impl PyPlanetographicPosition {
 pub enum PySubPointMethod {
     NEAR_POINT,
     INTERCEPT,
+}
+
+#[pymethods]
+impl PySubPointMethod {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PySubPointMethod> for SubPointMethod {

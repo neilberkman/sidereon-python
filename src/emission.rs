@@ -81,6 +81,11 @@ impl PyEmissionMediaStatus {
             Self::ERROR => "EmissionMediaStatus.ERROR",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Contiguous per-satellite outputs for emission-epoch state and media lookup.

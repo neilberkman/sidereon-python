@@ -44,6 +44,11 @@ impl PyAnalyticTheory {
         }
         .to_string()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 fn analytic_error(error: CoreError) -> PyErr {
@@ -449,6 +454,14 @@ enum MeanElementsValue {
 pub enum PyEcksteinHechlerTerms {
     OREKIT,
     PUBLISHED,
+}
+
+#[pymethods]
+impl PyEcksteinHechlerTerms {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyEcksteinHechlerTerms: sidereon_core::astro::propagator::analytic::EcksteinHechlerTerms = sidereon_core::astro::propagator::analytic::EcksteinHechlerTerms::default(), [OREKIT, PUBLISHED]);

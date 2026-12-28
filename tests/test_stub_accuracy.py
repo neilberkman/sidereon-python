@@ -235,7 +235,7 @@ def test_request_field_method_parameters_match_stubs():
 
 def test_time_scale_stub_members_match_runtime():
     _functions, classes, _variables = _stub_defs()
-    declared = classes["TimeScale"] - {"abbrev", "__repr__"}
+    declared = classes["TimeScale"] - {"abbrev", "__hash__", "__repr__"}
     runtime = {
         name
         for name, value in vars(sidereon.TimeScale).items()

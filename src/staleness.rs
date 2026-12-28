@@ -127,6 +127,11 @@ impl PyDegradationKind {
             Self::DIURNAL_SHIFT => "DegradationKind.DIURNAL_SHIFT",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Structured description of the product staleness behind a selection result.

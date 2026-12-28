@@ -697,6 +697,11 @@ impl PyUt1ProviderRole {
             Self::PROPAGATION => "Ut1ProviderRole.PROPAGATION",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// One ECEF SP3 state sample paired with the Earth orientation for that epoch.

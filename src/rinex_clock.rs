@@ -367,6 +367,11 @@ impl PyClockTimeSystem {
             .map(clock_time_system_to_py)
             .transpose()
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Column layout of a RINEX clock file: the 80-column layout of versions
@@ -417,6 +422,11 @@ impl PyClockLayout {
     #[staticmethod]
     fn for_version(version: f64) -> Self {
         CoreClockLayout::for_version(version).into()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -474,6 +484,11 @@ impl PyClockRecordType {
     fn from_code(code: &str) -> Option<Self> {
         CoreClockRecordType::from_code(code).map(Self::from)
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// Whether the RINEX clock writer may emit one kind of departure from what a
@@ -486,6 +501,14 @@ pub enum PyClockWriteLeniency {
     STRICT,
     /// Write, and report the departure as a `ClockWriteDeparture`.
     ALLOW,
+}
+
+#[pymethods]
+impl PyClockWriteLeniency {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyClockWriteLeniency: sidereon_core::rinex::clock::ClockWriteLeniency = sidereon_core::rinex::clock::ClockWriteLeniency::default(), [STRICT, ALLOW]);

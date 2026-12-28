@@ -539,6 +539,14 @@ pub enum PyPseudorangeCode {
     IONOSPHERE_FREE,
 }
 
+#[pymethods]
+impl PyPseudorangeCode {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyPseudorangeCode: sidereon_core::positioning::PseudorangeCode = sidereon_core::positioning::PseudorangeCode::default(), [SINGLE_FREQUENCY, IONOSPHERE_FREE]);
 
 #[pyclass(module = "sidereon._sidereon", name = "QzssClock", eq, eq_int)]
@@ -582,6 +590,11 @@ impl PyQzssClock {
     fn __repr__(&self) -> String {
         format!("QzssClock.{}", self.label().to_ascii_uppercase())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "TroposphereModel", eq, eq_int)]
@@ -624,6 +637,11 @@ impl PyTroposphereModel {
 
     fn __repr__(&self) -> String {
         format!("TroposphereModel.{}", self.label().to_ascii_uppercase())
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1277,6 +1295,14 @@ enum PyGalileoIonosphereModel {
     BROADCAST,
 }
 
+#[pymethods]
+impl PyGalileoIonosphereModel {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyGalileoIonosphereModel: sidereon_core::positioning::GalileoIonosphereModel = sidereon_core::positioning::GalileoIonosphereModel::default(), [GPS_KLOBUCHAR, NEQUICK_G, BROADCAST]);
 
 impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
@@ -1612,8 +1638,7 @@ impl PyRinexSppEpochSolution {
     name = "AppliedIonosphere",
     eq,
     eq_int,
-    frozen,
-    hash
+    frozen
 )]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(non_camel_case_types)]
@@ -1651,6 +1676,11 @@ impl PyAppliedIonosphere {
 
     fn __repr__(&self) -> String {
         format!("AppliedIonosphere.{}", self.label().to_ascii_uppercase())
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

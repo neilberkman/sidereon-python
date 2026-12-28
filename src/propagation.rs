@@ -180,6 +180,11 @@ impl PyOpsMode {
             PyOpsMode::IMPROVED => "OpsMode.IMPROVED",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// How a TLE reader treats column 69, the modulo-10 checksum of columns
@@ -195,6 +200,14 @@ pub enum PyTlePolicy {
     /// Accept both and report each in `checksum_warnings`, as Vallado's
     /// `twoline2rv` reads.
     LENIENT,
+}
+
+#[pymethods]
+impl PyTlePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 crate::engine_default!(PyTlePolicy: sidereon_core::astro::tle::TlePolicy = sidereon_core::astro::tle::TlePolicy::default(), [STRICT, LENIENT]);
@@ -405,6 +418,11 @@ impl PyForceModel {
             PyForceModel::TWO_BODY => "ForceModel.TWO_BODY",
             PyForceModel::TWO_BODY_J2 => "ForceModel.TWO_BODY_J2",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -723,6 +741,11 @@ impl PyTideSystem {
             Self::ZERO_TIDE => "zero_tide",
             Self::MEAN_TIDE => "mean_tide",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1192,6 +1215,11 @@ impl PyIntegrator {
             PyIntegrator::DP54 => "Integrator.DP54",
             PyIntegrator::RK4 => "Integrator.RK4",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -1898,6 +1926,11 @@ impl PyLoss {
             Self::CAUCHY => "Loss.CAUCHY",
             Self::ARCTAN => "Loss.ARCTAN",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

@@ -50,8 +50,8 @@ fn rtklib_satellite_system(sat: usize) -> Option<(PyGnssSystem, u16)> {
 
 macro_rules! relpos_enum {
     ($ty:ident, $name:literal, $core:ident, $($variant:ident => $value:ident),+ $(,)?) => {
-        #[pyclass(module = "sidereon._sidereon", name = $name, eq, frozen)]
-        #[derive(Clone, Copy, PartialEq, Eq)]
+        #[pyclass(module = "sidereon._sidereon", name = $name, eq, hash, frozen)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
         #[allow(non_camel_case_types)]
         enum $ty { $($variant),+ }
 

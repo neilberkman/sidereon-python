@@ -561,6 +561,11 @@ impl PyIonexAssumedMapping {
     fn __repr__(&self) -> String {
         format!("IonexAssumedMapping.{}", self.kind())
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<IonexAssumedMapping> for PyIonexAssumedMapping {
@@ -586,6 +591,14 @@ impl From<IonexAssumedMapping> for PyIonexAssumedMapping {
 pub enum PyIonexCoveragePolicy {
     STRICT,
     HOLD,
+}
+
+#[pymethods]
+impl PyIonexCoveragePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyIonexCoveragePolicy> for IonexCoveragePolicy {
@@ -620,6 +633,14 @@ pub enum PyIonexMissingNodePolicy {
     RENORMALIZE,
 }
 
+#[pymethods]
+impl PyIonexMissingNodePolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 impl From<PyIonexMissingNodePolicy> for IonexMissingNodePolicy {
     fn from(p: PyIonexMissingNodePolicy) -> Self {
         match p {
@@ -645,6 +666,14 @@ impl From<IonexMissingNodePolicy> for PyIonexMissingNodePolicy {
 pub enum PyIonexMappingPolicy {
     DECLARED,
     SINGLE_LAYER,
+}
+
+#[pymethods]
+impl PyIonexMappingPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 impl From<PyIonexMappingPolicy> for IonexMappingPolicy {
@@ -794,6 +823,11 @@ impl PyIonexCoverageError {
 
     fn __str__(&self) -> &'static str {
         self.message()
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

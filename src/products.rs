@@ -154,6 +154,11 @@ impl PySp3MergeCombine {
             Self::PRECEDENCE => "Sp3MergeCombine.PRECEDENCE",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 fn extract_merge_combine(obj: &Bound<'_, PyAny>) -> PyResult<PySp3MergeCombine> {
@@ -224,6 +229,11 @@ impl PySp3MergePrecedenceScope {
             Self::CELL => "Sp3MergePrecedenceScope.CELL",
             Self::SATELLITE_ARC => "Sp3MergePrecedenceScope.SATELLITE_ARC",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
@@ -352,6 +362,11 @@ impl PySp3ProvenanceMode {
             Self::SUMMARY => "Sp3ProvenanceMode.SUMMARY",
             Self::FULL => "Sp3ProvenanceMode.FULL",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 

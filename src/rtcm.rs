@@ -3220,6 +3220,14 @@ pub enum PyRtcmPolicy {
     LENIENT,
 }
 
+#[pymethods]
+impl PyRtcmPolicy {
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
 crate::engine_default!(PyRtcmPolicy: sidereon_core::rtcm::RtcmPolicy = sidereon_core::rtcm::RtcmPolicy::default(), [STRICT, LENIENT]);
 
 impl From<PyRtcmPolicy> for RtcmPolicy {

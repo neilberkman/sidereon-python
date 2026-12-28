@@ -259,6 +259,11 @@ impl PyTimeSeriesQuality {
             Self::SHORT_SPAN => "short_span",
         }
     }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
 }
 
 /// MIDAS diagnostics for one ENU component.
@@ -753,6 +758,11 @@ impl PyStepDetectionHeuristic {
         match self {
             Self::DETRENDED_SLIDING_MEDIAN => "detrended_sliding_median",
         }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
     }
 }
 
