@@ -979,16 +979,14 @@ impl PyOmm {
     /// missing required fields; SGP4 initialization failures raise
     /// `TleParseError`. The returned `OmmSatellite` propagates UTC unix-
     /// microsecond epochs to TEME states through `OmmSatellite.propagate`.
-    fn to_satellite(&self, py: Python<'_>) -> PyResult<crate::propagation::PyOmmSatellite> {
+    fn to_satellite(&self, py: Python<'_>) -> PyResult<Py<crate::propagation::PyOmmSatellite>> {
         // Keep the OMM bridge's typed field diagnostics, then initialize via
         // the engine's canonical Satellite::from_omm route.
         self.inner
             .to_element_set()
             .map_err(|err| to_omm_err(py, err))?;
         let satellite = Satellite::from_omm(&self.inner).map_err(crate::to_tle_err)?;
-        Ok(crate::propagation::PyOmmSatellite::from_satellite(
-            satellite,
-        ))
+        crate::propagation::PyOmmSatellite::from_satellite(py, satellite)
     }
 
     fn __repr__(&self) -> String {

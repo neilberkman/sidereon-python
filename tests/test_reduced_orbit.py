@@ -110,8 +110,8 @@ def test_sp3_source_fit_and_drift_match_manual_sampling():
     t1 = _epoch_for_node(FIRST + COUNT - 1)
     model = sidereon.ReducedOrbitModel.CIRCULAR_SECULAR
 
-    source_fit = sidereon.reduced_orbit_fit_sp3_source(
-        sp3, sat, t0, t1, float(NODE_STEP_S), model
+    source_fit = sidereon.reduced_orbit_fit_source(
+        sp3, t0, t1, float(NODE_STEP_S), model, satellite=sat
     )
     manual_fit = sidereon.reduced_orbit_fit(_samples(), sidereon.TimeScale.GPST, model)
 
@@ -121,8 +121,8 @@ def test_sp3_source_fit_and_drift_match_manual_sampling():
     assert abs(source_fit.orbit.rms_m - manual_fit.rms_m) < 1.0e-9
     assert abs(source_fit.orbit.max_m - manual_fit.max_m) < 1.0e-9
 
-    source_drift = sidereon.reduced_orbit_drift_sp3_source(
-        source_fit.orbit, sp3, sat, t0, t1, float(NODE_STEP_S), 1.0e9
+    source_drift = sidereon.reduced_orbit_drift_source(
+        source_fit.orbit, sp3, t0, t1, float(NODE_STEP_S), 1.0e9, satellite=sat
     )
     manual_drift = source_fit.orbit.drift(_samples(), threshold_m=1.0e9)
 
@@ -136,13 +136,33 @@ def test_sp3_source_fit_and_drift_match_manual_sampling():
     # A step without a position is an error in both.
     after = sidereon.CalendarEpoch(2020, 6, 27, 0, 0, 0.0)
     for call in (
-        lambda: sidereon.reduced_orbit_fit_sp3_source(
-            sp3, sat, t0, after, float(NODE_STEP_S), model
+        lambda: sidereon.reduced_orbit_fit_source(
+            sp3, t0, after, float(NODE_STEP_S), model, satellite=sat
         ),
-        lambda: sidereon.reduced_orbit_drift_sp3_source(
-            source_fit.orbit, sp3, sat, t0, after, float(NODE_STEP_S), 1.0e9
+        lambda: sidereon.reduced_orbit_drift_source(
+            source_fit.orbit, sp3, t0, after, float(NODE_STEP_S), 1.0e9, satellite=sat
         ),
     ):
         with pytest.raises(sidereon.SolveError) as refused:
             call()
         assert refused.value.detail["field"] == "source"
+
+
+def test_the_deprecated_sp3_calls_give_what_the_source_calls_give():
+    sp3 = _load_sp3()
+    sat = next(s for s in sp3.satellites if s.startswith("G"))
+    span = (_epoch_for_node(FIRST), _epoch_for_node(FIRST + COUNT - 1), 900.0)
+    model = sidereon.ReducedOrbitModel.CIRCULAR_SECULAR
+    fit = sidereon.reduced_orbit_fit_source(sp3, *span, model, satellite=sat)
+    drift = sidereon.reduced_orbit_drift_source(
+        fit.orbit, sp3, *span, 1.0e9, satellite=sat
+    )
+    with pytest.warns(DeprecationWarning, match="reduced_orbit_fit_source"):
+        old_fit = sidereon.reduced_orbit_fit_sp3_source(sp3, sat, *span, model)
+    with pytest.warns(DeprecationWarning, match="reduced_orbit_drift_source"):
+        old_drift = sidereon.reduced_orbit_drift_sp3_source(
+            fit.orbit, sp3, sat, *span, 1.0e9
+        )
+    assert old_fit.orbit.a_m == fit.orbit.a_m
+    assert old_fit.requested_samples == fit.requested_samples
+    assert old_drift.report.max_m == drift.report.max_m

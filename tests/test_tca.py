@@ -1,6 +1,6 @@
 """TCA finding, conjunction Pc, and catalog screening delegate to ``..::astro::tca``.
 
-The binding marshals TLE strings, the two-part Julian-date window, finder
+The binding marshals the satellites, the two-part Julian-date window, finder
 tolerances, and Pc options into the core finders and packages the results.
 """
 
@@ -12,6 +12,7 @@ from _helpers import core_goldens, hex_to_f64
 # A committed ISS TLE (also used by the propagation tests).
 PRIMARY_L1 = "1 25544U 98067A   18184.80969102  .00001614  00000-0  31745-4 0  9993"
 PRIMARY_L2 = "2 25544  51.6414 295.8524 0003435 262.6267 204.2868 15.54005638121106"
+PRIMARY = sidereon.Tle(PRIMARY_L1, PRIMARY_L2)
 
 # Search window bracketing the TLE epoch (JD 2458303.31), as (whole, fraction).
 WINDOW_START = (2458303.0, 0.0)
@@ -33,16 +34,14 @@ def _secondary():
     # A distinct orbit plane and phase so the pair has real close approaches and a
     # non-zero relative velocity; recompute the line-2 checksum after editing.
     l2 = PRIMARY_L2.replace("295.8524", "100.0000").replace("204.2868", "010.0000")
-    return PRIMARY_L1, _fix_checksum(l2)
+    return sidereon.Tle(PRIMARY_L1, _fix_checksum(l2))
 
 
 def test_find_tca_candidates_well_formed():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     candidates = sidereon.find_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         coarse_step_seconds=60.0,
@@ -61,12 +60,10 @@ def test_find_tca_candidates_well_formed():
 
 
 def test_find_tca_conjunctions_pc_in_range():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     conjunctions = sidereon.find_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         hard_body_radius_km=0.02,
@@ -80,11 +77,10 @@ def test_find_tca_conjunctions_pc_in_range():
 
 
 def test_screen_tca_candidates_returns_hits():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     hits = sidereon.screen_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=1.0e9,
@@ -96,11 +92,10 @@ def test_screen_tca_candidates_returns_hits():
 
 
 def test_screen_tca_conjunctions_returns_hits():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     hits = sidereon.screen_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=1.0e9,
@@ -113,14 +108,12 @@ def test_screen_tca_conjunctions_returns_hits():
 
 
 def test_find_tca_conjunctions_with_propagated_covariance_is_pinned():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
 
     conjunctions = sidereon.find_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         covariance0,
         covariance0,
         WINDOW_START,
@@ -147,14 +140,12 @@ def test_find_tca_conjunctions_with_propagated_covariance_is_pinned():
 
 
 def test_screen_tca_conjunctions_with_propagated_covariance_matches_pairwise():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
 
     pairwise = sidereon.find_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         covariance0,
         covariance0,
         WINDOW_START,
@@ -162,10 +153,9 @@ def test_screen_tca_conjunctions_with_propagated_covariance_matches_pairwise():
         hard_body_radius_km=0.02,
     )
     hits = sidereon.screen_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
+        PRIMARY,
         covariance0,
-        [(sl1, sl2, covariance0)],
+        [(secondary, covariance0)],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
@@ -186,7 +176,7 @@ def test_screen_tca_conjunctions_with_propagated_covariance_matches_pairwise():
 
 
 def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
     golden = core_goldens()["orbital_dynamics"]["covariance_transport"]
 
@@ -203,32 +193,26 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
 
     # All six TCA entry points default to Skyfield 1.54 range minima (0.0, 0.0).
     cand_default = sidereon.find_tca_candidates(
-        PRIMARY_L1, PRIMARY_L2, sl1, sl2, WINDOW_START, WINDOW_END
+        PRIMARY, secondary, WINDOW_START, WINDOW_END
     )
     cand_zero = sidereon.find_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         coarse_step_seconds=0.0,
         time_tolerance_seconds=0.0,
     )
     conj_default = sidereon.find_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         hard_body_radius_km=0.02,
     )
     prop_default = sidereon.find_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         covariance0,
         covariance0,
         WINDOW_START,
@@ -236,27 +220,24 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
         hard_body_radius_km=0.02,
     )
     screen_cand_default = sidereon.screen_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
     )
     screen_conj_default = sidereon.screen_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
         hard_body_radius_km=0.02,
     )
     screen_prop_default = sidereon.screen_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
+        PRIMARY,
         covariance0,
-        [(sl1, sl2, covariance0)],
+        [(secondary, covariance0)],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
@@ -287,38 +268,30 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
 
     # Explicit positive controls select the fixed-step scan across all six entry points.
     cand_fixed = sidereon.find_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         coarse_step_seconds=60.0,
         time_tolerance_seconds=1.0e-3,
     )
     cand_step_only = sidereon.find_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         coarse_step_seconds=60.0,
     )
     cand_tol_only = sidereon.find_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         time_tolerance_seconds=1.0e-3,
     )
     conj_fixed = sidereon.find_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         WINDOW_START,
         WINDOW_END,
         hard_body_radius_km=0.02,
@@ -326,10 +299,8 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
         time_tolerance_seconds=1.0e-3,
     )
     prop_fixed = sidereon.find_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        sl1,
-        sl2,
+        PRIMARY,
+        secondary,
         covariance0,
         covariance0,
         WINDOW_START,
@@ -339,9 +310,8 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
         time_tolerance_seconds=1.0e-3,
     )
     screen_cand_fixed = sidereon.screen_tca_candidates(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
@@ -349,9 +319,8 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
         time_tolerance_seconds=1.0e-3,
     )
     screen_conj_fixed = sidereon.screen_tca_conjunctions(
-        PRIMARY_L1,
-        PRIMARY_L2,
-        [(sl1, sl2)],
+        PRIMARY,
+        [secondary],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
@@ -360,10 +329,9 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
         time_tolerance_seconds=1.0e-3,
     )
     screen_prop_fixed = sidereon.screen_tca_conjunctions_with_propagated_covariance(
-        PRIMARY_L1,
-        PRIMARY_L2,
+        PRIMARY,
         covariance0,
-        [(sl1, sl2, covariance0)],
+        [(secondary, covariance0)],
         WINDOW_START,
         WINDOW_END,
         miss_distance_threshold_km=3000.0,
@@ -397,16 +365,14 @@ def test_tca_defaults_use_skyfield_and_positive_controls_select_fixed_step():
 
 @pytest.mark.parametrize("function", ["find", "screen"])
 def test_tca_covariance_transport_applies_the_largest_step(function):
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     covariance0 = np.diag([1.0e-6, 1.2e-6, 1.4e-6, 1.0e-10, 1.1e-10, 1.2e-10])
 
     def sigma(**options):
         if function == "find":
             conjunction = sidereon.find_tca_conjunctions_with_propagated_covariance(
-                PRIMARY_L1,
-                PRIMARY_L2,
-                sl1,
-                sl2,
+                PRIMARY,
+                secondary,
                 covariance0,
                 covariance0,
                 WINDOW_START,
@@ -416,10 +382,9 @@ def test_tca_covariance_transport_applies_the_largest_step(function):
             )[0]
         else:
             conjunction = sidereon.screen_tca_conjunctions_with_propagated_covariance(
-                PRIMARY_L1,
-                PRIMARY_L2,
+                PRIMARY,
                 covariance0,
-                [(sl1, sl2, covariance0)],
+                [(secondary, covariance0)],
                 WINDOW_START,
                 WINDOW_END,
                 miss_distance_threshold_km=3000.0,
@@ -438,13 +403,11 @@ def test_tca_covariance_transport_applies_the_largest_step(function):
     [("primary_covariance_km2", "object1"), ("secondary_covariance_km2", "object2")],
 )
 def test_tca_collision_covariances_belong_to_their_objects(argument, named):
-    sl1, sl2 = _secondary()
+    secondary = _secondary()
     with pytest.raises(sidereon.SolveError, match=rf"{named}\.covariance_km2"):
         sidereon.find_tca_conjunctions(
-            PRIMARY_L1,
-            PRIMARY_L2,
-            sl1,
-            sl2,
+            PRIMARY,
+            secondary,
             WINDOW_START,
             WINDOW_END,
             hard_body_radius_km=0.02,
@@ -452,26 +415,31 @@ def test_tca_collision_covariances_belong_to_their_objects(argument, named):
         )
 
 
+def _decayed():
+    # The whole orbit lies inside the Earth.
+    return sidereon.Tle(
+        PRIMARY_L1,
+        _fix_checksum(PRIMARY_L2[:52] + "17.90000000" + PRIMARY_L2[63:]),
+    )
+
+
 def _screenings():
     covariance = np.eye(6)
     window = (WINDOW_START, WINDOW_END, 1.0e9)
 
     def candidates(secondaries):
-        return sidereon.screen_tca_candidates(
-            PRIMARY_L1, PRIMARY_L2, secondaries, *window
-        )
+        return sidereon.screen_tca_candidates(PRIMARY, secondaries, *window)
 
     def conjunctions(secondaries):
         return sidereon.screen_tca_conjunctions(
-            PRIMARY_L1, PRIMARY_L2, secondaries, *window, hard_body_radius_km=0.02
+            PRIMARY, secondaries, *window, hard_body_radius_km=0.02
         )
 
     def propagated(secondaries):
         return sidereon.screen_tca_conjunctions_with_propagated_covariance(
-            PRIMARY_L1,
-            PRIMARY_L2,
+            PRIMARY,
             covariance,
-            [(*lines, covariance) for lines in secondaries],
+            [(secondary, covariance) for secondary in secondaries],
             *window,
             hard_body_radius_km=0.02,
         )
@@ -487,27 +455,22 @@ def _screenings():
 @pytest.mark.parametrize("position", [0, 1, 2, 3, 4])
 def test_a_screening_names_the_secondary_that_fails(screen, position):
     good = _secondary()
-    # The whole orbit lies inside the Earth.
-    decayed = (
-        PRIMARY_L1,
-        _fix_checksum(PRIMARY_L2[:52] + "17.90000000" + PRIMARY_L2[63:]),
-    )
-    not_a_tle = ("no line", "no line")
-    for failing, kind in ((decayed, "propagate"), (not_a_tle, "init")):
-        secondaries = [good] * position + [failing] + [good] * (4 - position)
-        with pytest.raises(
-            sidereon.SolveError, match=f"^secondary {position}: "
-        ) as error:
-            screen(secondaries)
-        assert error.value.detail["secondary_index"] == position
-        assert error.value.detail["object"] == "secondary"
-        assert error.value.detail["kind"] == kind
+    secondaries = [good] * position + [_decayed()] + [good] * (4 - position)
+    with pytest.raises(sidereon.SolveError, match=f"^secondary {position}: ") as error:
+        screen(secondaries)
+    assert error.value.detail["secondary_index"] == position
+    assert error.value.detail["object"] == "secondary"
+    assert error.value.detail["kind"] == "propagate"
+
+    lines = (PRIMARY_L1, PRIMARY_L2)
+    with pytest.raises(TypeError):
+        screen([good] * position + [lines] + [good] * (4 - position))
 
 
 def test_a_screening_with_a_bad_primary_names_no_secondary():
     with pytest.raises(sidereon.SolveError) as error:
         sidereon.screen_tca_candidates(
-            "no line", "no line", [_secondary()], WINDOW_START, WINDOW_END, 10.0
+            _decayed(), [_secondary()], WINDOW_START, WINDOW_END, 10.0
         )
     assert error.value.detail["object"] == "primary"
     assert "secondary_index" not in error.value.detail

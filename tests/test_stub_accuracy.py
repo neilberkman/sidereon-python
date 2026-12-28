@@ -947,6 +947,9 @@ def test_method_and_constructor_parameter_names_match_stub():
         for item in classes[class_name].body:
             if isinstance(item, ast.FunctionDef) and item.name == method_name:
                 return _param_names(item)
+        for base in classes[class_name].bases:
+            if isinstance(base, ast.Name) and base.id in classes:
+                return stub_method_params(base.id, method_name)
         raise KeyError(f"{class_name}.{method_name}")
 
     checked_methods = [

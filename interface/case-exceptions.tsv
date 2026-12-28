@@ -3,12 +3,6 @@ elements.from_state_ellipse	call	rv2coe takes the gravitational parameter as a r
 elements.to_state_ellipse	call	coe2rv takes the gravitational parameter as a required argument.
 nmea.write_gga_west	call	Not available yet: a GGA sentence with a stated geoid separation; write_gga takes it from the geoid.
 relative.state_zero_chief	field	The message names the zero position vector and not whose it is.
-sgp4.deep_space_afspc	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.deep_space_improved	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.minutes_before_epoch	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.minutes_decayed	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.minutes_epoch	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.minutes_six_hours	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
 time.from_week_bdt	call	Not available yet: the instant of a week and seconds of the week.
 time.from_week_gpst	call	Not available yet: the instant of a week and seconds of the week.
 time.week_of_bdt	call	Not available yet: the week and the seconds of the week of an instant.

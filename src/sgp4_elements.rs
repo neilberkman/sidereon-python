@@ -175,6 +175,43 @@ pub struct PyElementSet {
 }
 #[pymethods]
 impl PyElementSet {
+    /// The elements that SGP4 takes, in degrees and revolutions per day. `epoch` is a split
+    /// Julian date in UTC. SGP4 does not use the derivatives of the mean motion.
+    #[new]
+    #[pyo3(signature = (*, epoch, bstar, eccentricity, argument_of_perigee_deg, inclination_deg, mean_anomaly_deg, mean_motion_rev_per_day, right_ascension_deg, mean_motion_dot=None, mean_motion_double_dot=None, catalog_number=None, omm_epoch_days=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        epoch: (f64, f64),
+        bstar: f64,
+        eccentricity: f64,
+        argument_of_perigee_deg: f64,
+        inclination_deg: f64,
+        mean_anomaly_deg: f64,
+        mean_motion_rev_per_day: f64,
+        right_ascension_deg: f64,
+        mean_motion_dot: Option<f64>,
+        mean_motion_double_dot: Option<f64>,
+        catalog_number: Option<u32>,
+        omm_epoch_days: Option<f64>,
+    ) -> Self {
+        Self {
+            inner: sidereon_core::astro::sgp4::ElementSet {
+                epoch: sidereon_core::astro::sgp4::JulianDate(epoch.0, epoch.1),
+                bstar,
+                mean_motion_dot,
+                mean_motion_double_dot,
+                eccentricity,
+                argument_of_perigee_deg,
+                inclination_deg,
+                mean_anomaly_deg,
+                mean_motion_rev_per_day,
+                right_ascension_deg,
+                catalog_number,
+                omm_epoch_days,
+            },
+        }
+    }
+
     /// Epoch as a split Julian date in days.
     #[getter]
     fn epoch(&self) -> (f64, f64) {

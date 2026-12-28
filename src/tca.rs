@@ -1,6 +1,6 @@
 //! Time of closest approach (TCA) finding, conjunction Pc, and catalog screening.
 //!
-//! Thin INTERFACE over `sidereon_core::astro::tca`. It marshals TLE strings, the
+//! Thin INTERFACE over `sidereon_core::astro::tca`. It marshals the satellites, the
 //! two-part Julian-date search window, the finder tolerances, and the
 //! collision-probability options into the core TCA finders and screeners and
 //! packages the results. Every number (the refined TCA, miss distance, relative
@@ -17,18 +17,19 @@ use sidereon_core::astro::propagator::api::IntegratorOptions;
 use sidereon_core::astro::propagator::{IntegratorKind as CoreIntegratorKind, ProcessNoise};
 use sidereon_core::astro::sgp4::JulianDate;
 use sidereon_core::astro::tca::{
-    find_tca_candidates_from_tles as core_find_tca_candidates_from_tles,
-    find_tca_conjunctions_from_tles as core_find_tca_conjunctions_from_tles,
-    find_tca_conjunctions_with_propagated_covariance_from_tles as core_find_tca_conjunctions_with_propagated_covariance_from_tles,
-    screen_tca_candidates_from_tle_catalog_serial as core_screen_candidates,
-    screen_tca_conjunctions_from_tle_catalog_serial as core_screen_conjunctions,
-    screen_tca_conjunctions_with_propagated_covariance_from_tle_catalog_serial as core_screen_conjunctions_with_propagated_covariance,
+    find_tca_candidates as core_find_tca_candidates,
+    find_tca_conjunctions as core_find_tca_conjunctions,
+    find_tca_conjunctions_with_propagated_covariance as core_find_tca_conjunctions_propagated,
+    screen_tca_candidates_parallel, screen_tca_candidates_serial, screen_tca_conjunctions_parallel,
+    screen_tca_conjunctions_serial, screen_tca_conjunctions_with_propagated_covariance_parallel,
+    screen_tca_conjunctions_with_propagated_covariance_serial,
     tca_collision_probability as core_tca_collision_probability,
+    tca_collision_probability_with_propagated_covariance as core_tca_probability_propagated,
     teme_to_gcrs_position_covariance as core_teme_to_gcrs_position_covariance, TcaCandidate,
     TcaCatalogEntry, TcaCatalogHit, TcaCatalogSatelliteError, TcaCatalogScreeningOptions,
     TcaCatalogScreeningReport, TcaCatalogStageCounts, TcaConjunction, TcaError, TcaFinderOptions,
     TcaObject, TcaPcOptions, TcaPropagatedCovarianceOptions, TcaPropagatedCovariancePcOptions,
-    TcaScreeningConjunctionHit, TcaScreeningHit, TcaTle, TcaTleWithCovariance, TcaWindow,
+    TcaSatelliteWithCovariance, TcaScreeningConjunctionHit, TcaScreeningHit, TcaWindow,
     DEFAULT_CATALOG_GRID_MEMORY_BYTES,
 };
 
@@ -40,8 +41,10 @@ use crate::marshal::{
     covariance6_from_array, mat3_to_array, matrix3_from_array, option_py_or_default, FinitePolicy,
 };
 use crate::propagation::{
-    extract_explicit_integrator, ForceModelArgument, PyForceModel, PyIntegrator, PyOpsMode, PyTle,
+    extract_explicit_integrator, ForceModelArgument, PyForceModel, PyIntegrator, PyOpsMode,
+    PySgp4Satellite,
 };
+use crate::satellites::{satellites_of, SatelliteArgument};
 use crate::sgp4_elements::PyElementSet;
 use crate::variational::IntegrationMethodArgument;
 use crate::{np_array, to_solve_err, SolveError};
@@ -409,21 +412,20 @@ impl PyTcaScreeningConjunctionHit {
     }
 }
 
-/// Find local TCA candidates between two TLEs over a two-part Julian-date window.
+/// Find local TCA candidates between two satellites over a two-part Julian-date window.
 ///
+/// `primary` and `secondary` are a `Tle`, `OmmSatellite`, `Sgp4Satellite` or `ElementSet`.
 /// `window_start_jd` and `window_end_jd` are `(whole, fraction)` Julian dates.
 /// Both `coarse_step_seconds` and `time_tolerance_seconds` default to `0.0`,
 /// selecting Skyfield 1.54's TEME range-minima search (falling back to the
 /// fixed-step scan if a sample outside the window fails to propagate). Setting
 /// either control to a positive value selects the fixed-step scan, where a zero
 /// step uses `60.0` s and a zero tolerance uses `1.0e-3` s. Raises `SolveError`
-/// on TLE/SGP4 or finder failure.
+/// on SGP4 or finder failure.
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
-    secondary_line1,
-    secondary_line2,
+    primary,
+    secondary,
     window_start_jd,
     window_end_jd,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
@@ -431,34 +433,31 @@ impl PyTcaScreeningConjunctionHit {
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_candidates(
-    primary_line1: &str,
-    primary_line2: &str,
-    secondary_line1: &str,
-    secondary_line2: &str,
+    py: Python<'_>,
+    primary: SatelliteArgument,
+    secondary: SatelliteArgument,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
 ) -> PyResult<Vec<PyTcaCandidate>> {
     let candidates = detached(|| {
-        core_find_tca_candidates_from_tles(
-            primary_line1,
-            primary_line2,
-            secondary_line1,
-            secondary_line2,
+        core_find_tca_candidates(
+            &primary.0,
+            &secondary.0,
             julian_date(window_start_jd),
             julian_date(window_end_jd),
             finder_options(coarse_step_seconds, time_tolerance_seconds),
         )
     })
-    .map_err(to_solve_err)?;
+    .map_err(|error| tca_solve_error(py, error))?;
     Ok(candidates
         .into_iter()
         .map(|inner| PyTcaCandidate { inner })
         .collect())
 }
 
-/// Find TCA candidates between two TLEs and compute Pc at each TCA.
+/// Find TCA candidates between two satellites and compute Pc at each TCA.
 ///
 /// `hard_body_radius_km` and `method` drive the conjunction Pc module;
 /// `primary_covariance_km2` / `secondary_covariance_km2` must be `(3, 3)`
@@ -467,13 +466,11 @@ fn find_tca_candidates(
 /// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]).
 /// `coarse_step_seconds` and `time_tolerance_seconds` default to `0.0`
 /// (Skyfield 1.54 TEME range minima; positive values select the fixed-step
-/// scan). Raises `SolveError` on TLE/SGP4, finder, or Pc failure.
+/// scan). Raises `SolveError` on SGP4, finder, or Pc failure.
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
-    secondary_line1,
-    secondary_line2,
+    primary,
+    secondary,
     window_start_jd,
     window_end_jd,
     hard_body_radius_km,
@@ -485,10 +482,9 @@ fn find_tca_candidates(
 ))]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions(
-    primary_line1: &str,
-    primary_line2: &str,
-    secondary_line1: &str,
-    secondary_line2: &str,
+    py: Python<'_>,
+    primary: SatelliteArgument,
+    secondary: SatelliteArgument,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     hard_body_radius_km: f64,
@@ -506,16 +502,16 @@ fn find_tca_conjunctions(
         FinitePolicy::RequireFinite,
     )?;
     let conjunctions = detached(|| {
-        core_find_tca_conjunctions_from_tles(
-            TcaTle::new(primary_line1, primary_line2),
-            TcaTle::new(secondary_line1, secondary_line2),
+        core_find_tca_conjunctions(
+            &primary.0,
+            &secondary.0,
             julian_date(window_start_jd),
             julian_date(window_end_jd),
             finder_options(coarse_step_seconds, time_tolerance_seconds),
             pc,
         )
     })
-    .map_err(to_solve_err)?;
+    .map_err(|error| tca_solve_error(py, error))?;
     Ok(conjunctions
         .into_iter()
         .map(|inner| PyTcaConjunction { inner })
@@ -535,10 +531,8 @@ fn find_tca_conjunctions(
 /// directly.
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
-    secondary_line1,
-    secondary_line2,
+    primary,
+    secondary,
     primary_covariance0,
     secondary_covariance0,
     window_start_jd,
@@ -559,14 +553,12 @@ fn find_tca_conjunctions(
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
     *,
     integration_method=IntegrationMethodArgument::Omitted,
-), text_signature = "(primary_line1, primary_line2, secondary_line1, secondary_line2, primary_covariance0, secondary_covariance0, window_start_jd, window_end_jd, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=...)")]
+), text_signature = "(primary, secondary, primary_covariance0, secondary_covariance0, window_start_jd, window_end_jd, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=...)")]
 #[allow(clippy::too_many_arguments)]
 fn find_tca_conjunctions_with_propagated_covariance(
     py: Python<'_>,
-    primary_line1: &str,
-    primary_line2: &str,
-    secondary_line1: &str,
-    secondary_line2: &str,
+    primary: SatelliteArgument,
+    secondary: SatelliteArgument,
     primary_covariance0: PyReadonlyArray2<'_, f64>,
     secondary_covariance0: PyReadonlyArray2<'_, f64>,
     window_start_jd: (f64, f64),
@@ -622,61 +614,154 @@ fn find_tca_conjunctions_with_propagated_covariance(
     .with_process_noise(process_noise);
 
     let conjunctions = detached(|| {
-        core_find_tca_conjunctions_with_propagated_covariance_from_tles(
-            TcaTle::new(primary_line1, primary_line2),
-            TcaTle::new(secondary_line1, secondary_line2),
+        core_find_tca_conjunctions_propagated(
+            &primary.0,
+            &secondary.0,
             julian_date(window_start_jd),
             julian_date(window_end_jd),
             finder_options(coarse_step_seconds, time_tolerance_seconds),
             pc_options,
         )
     })
-    .map_err(to_solve_err)?;
+    .map_err(|error| tca_solve_error(py, error))?;
     Ok(conjunctions
         .into_iter()
         .map(|inner| PyTcaConjunction { inner })
         .collect())
 }
 
-/// Screen a primary TLE against a catalog of secondary TLEs, keeping TCAs at or
+/// The conjunction of a [`TcaCandidate`] of two satellites, with each object's initial 6x6
+/// covariance propagated to its time. The options are those of
+/// [`find_tca_conjunctions_with_propagated_covariance`].
+#[pyfunction]
+#[pyo3(signature = (
+    primary,
+    secondary,
+    candidate,
+    primary_covariance0,
+    secondary_covariance0,
+    hard_body_radius_km,
+    method=PyPcMethod::default(),
+    force_model=ForceModelArgument::Model(PyForceModel::TWO_BODY_J2),
+    integrator=None,
+    abs_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().abs_tol,
+    rel_tol=sidereon_core::astro::propagator::api::IntegratorOptions::default().rel_tol,
+    initial_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().initial_step,
+    min_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().min_step,
+    max_step_s=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_step,
+    max_steps=sidereon_core::astro::propagator::api::IntegratorOptions::default().max_steps,
+    mu_km3_s2=None,
+    process_noise=None,
+    *,
+    integration_method=IntegrationMethodArgument::Omitted,
+), text_signature = "(primary, secondary, candidate, primary_covariance0, secondary_covariance0, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, *, integration_method=...)")]
+#[allow(clippy::too_many_arguments)]
+fn tca_collision_probability_with_propagated_covariance(
+    py: Python<'_>,
+    primary: SatelliteArgument,
+    secondary: SatelliteArgument,
+    candidate: PyTcaCandidate,
+    primary_covariance0: PyReadonlyArray2<'_, f64>,
+    secondary_covariance0: PyReadonlyArray2<'_, f64>,
+    hard_body_radius_km: f64,
+    method: PyPcMethod,
+    #[pyo3(from_py_with = ForceModelArgument::extract)] force_model: ForceModelArgument,
+    #[pyo3(from_py_with = extract_explicit_integrator)] integrator: Option<PyIntegrator>,
+    abs_tol: f64,
+    rel_tol: f64,
+    initial_step_s: f64,
+    min_step_s: f64,
+    max_step_s: f64,
+    max_steps: u32,
+    mu_km3_s2: Option<f64>,
+    process_noise: Option<Py<PyProcessNoise>>,
+    #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
+    integration_method: IntegrationMethodArgument,
+) -> PyResult<PyTcaConjunction> {
+    let primary_covariance0 = covariance6_from_array(&primary_covariance0, "primary_covariance0")?;
+    let secondary_covariance0 =
+        covariance6_from_array(&secondary_covariance0, "secondary_covariance0")?;
+    let process_noise = option_py_or_default(
+        py,
+        process_noise.as_ref(),
+        PyProcessNoise::inner,
+        ProcessNoise::default,
+    );
+    let force_model = force_model.resolve(mu_km3_s2)?;
+    let integrator_options = IntegratorOptions::default()
+        .with_method(integration_method.resolve(integrator.is_some()))
+        .with_abs_tol(abs_tol)
+        .with_rel_tol(rel_tol)
+        .with_initial_step(initial_step_s)
+        .with_min_step(min_step_s)
+        .with_max_step(max_step_s)
+        .with_max_steps(max_steps)
+        .with_dense_output(false);
+
+    let pc_options = TcaPropagatedCovariancePcOptions::new(
+        hard_body_radius_km,
+        method.into(),
+        primary_covariance0,
+        secondary_covariance0,
+    )
+    .with_covariance_propagator(
+        force_model,
+        CoreIntegratorKind::from(integrator.unwrap_or(PyIntegrator::DP54)),
+        integrator_options,
+    )
+    .with_process_noise(process_noise);
+
+    detached(|| {
+        core_tca_probability_propagated(&primary.0, &secondary.0, candidate.inner, pc_options)
+    })
+    .map(|inner| PyTcaConjunction { inner })
+    .map_err(|error| tca_solve_error(py, error))
+}
+
+/// Screen a primary satellite against a list of secondaries, keeping TCAs at or
 /// below `miss_distance_threshold_km`.
 ///
-/// `secondaries` is a list of `(line1, line2)` tuples; each returned hit carries
-/// the secondary's index in that list. Raises `SolveError` on TLE/SGP4 or finder
+/// `primary` and each of `secondaries` are a `Tle`, `OmmSatellite`, `Sgp4Satellite` or
+/// `ElementSet`. `parallel` has no effect on the result. Each returned hit carries
+/// the secondary's index in that list. Raises `SolveError` on SGP4 or finder
 /// failure; `detail["secondary_index"]` is the secondary that failed.
 /// [`screen_tca_catalog_serial`] keeps the other satellites.
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
+    primary,
     secondaries,
     window_start_jd,
     window_end_jd,
     miss_distance_threshold_km,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
-))]
+    *,
+    parallel=sidereon_core::DEFAULT_PARALLEL,
+), text_signature = "(primary, secondaries, window_start_jd, window_end_jd, miss_distance_threshold_km, coarse_step_seconds=..., time_tolerance_seconds=..., *, parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_candidates(
     py: Python<'_>,
-    primary_line1: &str,
-    primary_line2: &str,
-    secondaries: Vec<(String, String)>,
+    primary: SatelliteArgument,
+    secondaries: Vec<Bound<'_, PyAny>>,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     miss_distance_threshold_km: f64,
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
+    parallel: bool,
 ) -> PyResult<Vec<PyTcaScreeningHit>> {
-    let secondary_tles: Vec<TcaTle<'_>> = secondaries
-        .iter()
-        .map(|(line1, line2)| TcaTle::new(line1, line2))
-        .collect();
-    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
-        core_screen_candidates(
-            TcaTle::new(primary_line1, primary_line2),
+    let secondaries = satellites_of(&secondaries)?;
+    let hits = screen_secondaries(py, &secondaries, |secondaries| {
+        let screen = if parallel {
+            screen_tca_candidates_parallel
+        } else {
+            screen_tca_candidates_serial
+        };
+        screen(
+            &primary.0,
             secondaries,
-            TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
+            julian_date(window_start_jd),
+            julian_date(window_end_jd),
             miss_distance_threshold_km,
             finder_options(coarse_step_seconds, time_tolerance_seconds),
         )
@@ -687,21 +772,20 @@ fn screen_tca_candidates(
         .collect())
 }
 
-/// Screen a primary TLE against a catalog of secondary TLEs and compute Pc for
+/// Screen a primary satellite against a list of secondaries and compute Pc for
 /// each threshold breach.
 ///
-/// `secondaries` is a list of `(line1, line2)` tuples. `hard_body_radius_km` and
+/// The satellites are those of [`screen_tca_candidates`]. `hard_body_radius_km` and
 /// `method` drive the Pc module; `primary_covariance_km2` /
 /// `secondary_covariance_km2` must be `(3, 3)` **GCRS** position covariances in
 /// km^2 (not TEME; each defaults to the 1 km^2 identity). Rotate TEME position
 /// covariances into GCRS at the TCA epoch with
 /// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]). Raises
-/// `SolveError` on TLE/SGP4, finder, or Pc failure; `detail["secondary_index"]` is
+/// `SolveError` on SGP4, finder, or Pc failure; `detail["secondary_index"]` is
 /// the secondary that failed.
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
+    primary,
     secondaries,
     window_start_jd,
     window_end_jd,
@@ -712,13 +796,14 @@ fn screen_tca_candidates(
     secondary_covariance_km2=None,
     coarse_step_seconds=TcaFinderOptions::default().coarse_step_seconds,
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
-))]
+    *,
+    parallel=sidereon_core::DEFAULT_PARALLEL,
+), text_signature = "(primary, secondaries, window_start_jd, window_end_jd, miss_distance_threshold_km, hard_body_radius_km, method=..., primary_covariance_km2=None, secondary_covariance_km2=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions(
     py: Python<'_>,
-    primary_line1: &str,
-    primary_line2: &str,
-    secondaries: Vec<(String, String)>,
+    primary: SatelliteArgument,
+    secondaries: Vec<Bound<'_, PyAny>>,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     miss_distance_threshold_km: f64,
@@ -728,6 +813,7 @@ fn screen_tca_conjunctions(
     secondary_covariance_km2: Option<PyReadonlyArray2<'_, f64>>,
     coarse_step_seconds: f64,
     time_tolerance_seconds: f64,
+    parallel: bool,
 ) -> PyResult<Vec<PyTcaScreeningConjunctionHit>> {
     let pc = pc_options(
         hard_body_radius_km,
@@ -736,15 +822,18 @@ fn screen_tca_conjunctions(
         secondary_covariance_km2,
         FinitePolicy::RequireFinite,
     )?;
-    let secondary_tles: Vec<TcaTle<'_>> = secondaries
-        .iter()
-        .map(|(line1, line2)| TcaTle::new(line1, line2))
-        .collect();
-    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
-        core_screen_conjunctions(
-            TcaTle::new(primary_line1, primary_line2),
+    let secondaries = satellites_of(&secondaries)?;
+    let hits = screen_secondaries(py, &secondaries, |secondaries| {
+        let screen = if parallel {
+            screen_tca_conjunctions_parallel
+        } else {
+            screen_tca_conjunctions_serial
+        };
+        screen(
+            &primary.0,
             secondaries,
-            TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
+            julian_date(window_start_jd),
+            julian_date(window_end_jd),
             miss_distance_threshold_km,
             finder_options(coarse_step_seconds, time_tolerance_seconds),
             pc,
@@ -756,8 +845,9 @@ fn screen_tca_conjunctions(
         .collect())
 }
 
-/// Screen a TLE catalog and propagate each object's initial 6x6 covariance to TCA.
+/// Screen a list of satellites and propagate each object's initial 6x6 covariance to TCA.
 ///
+/// `secondaries` is a list of `(satellite, covariance0)`.
 /// `force_model` is a `ForceModel` selector (resolved with `mu_km3_s2`) or a
 /// concrete `ForceModelKind` (custom J2 constants or a composite model), which
 /// has its own gravitational parameter: `mu_km3_s2` given beside it raises
@@ -769,8 +859,7 @@ fn screen_tca_conjunctions(
 /// directly. Raises as [`screen_tca_conjunctions`].
 #[pyfunction]
 #[pyo3(signature = (
-    primary_line1,
-    primary_line2,
+    primary,
     primary_covariance0,
     secondaries,
     window_start_jd,
@@ -792,14 +881,14 @@ fn screen_tca_conjunctions(
     time_tolerance_seconds=TcaFinderOptions::default().time_tolerance_seconds,
     *,
     integration_method=IntegrationMethodArgument::Omitted,
-), text_signature = "(primary_line1, primary_line2, primary_covariance0, secondaries, window_start_jd, window_end_jd, miss_distance_threshold_km, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=...)")]
+    parallel=sidereon_core::DEFAULT_PARALLEL,
+), text_signature = "(primary, primary_covariance0, secondaries, window_start_jd, window_end_jd, miss_distance_threshold_km, hard_body_radius_km, method=..., force_model=..., integrator=None, abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, process_noise=None, coarse_step_seconds=..., time_tolerance_seconds=..., *, integration_method=..., parallel=True)")]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions_with_propagated_covariance(
     py: Python<'_>,
-    primary_line1: &str,
-    primary_line2: &str,
+    primary: SatelliteArgument,
     primary_covariance0: PyReadonlyArray2<'_, f64>,
-    secondaries: Vec<(String, String, PyReadonlyArray2<'_, f64>)>,
+    secondaries: Vec<(Bound<'_, PyAny>, PyReadonlyArray2<'_, f64>)>,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     miss_distance_threshold_km: f64,
@@ -819,13 +908,20 @@ fn screen_tca_conjunctions_with_propagated_covariance(
     time_tolerance_seconds: f64,
     #[pyo3(from_py_with = IntegrationMethodArgument::extract)]
     integration_method: IntegrationMethodArgument,
+    parallel: bool,
 ) -> PyResult<Vec<PyTcaScreeningConjunctionHit>> {
     let primary_covariance0 = covariance6_from_array(&primary_covariance0, "primary_covariance0")?;
-    let mut secondary_tles = Vec::with_capacity(secondaries.len());
-    for (index, (line1, line2, covariance0)) in secondaries.iter().enumerate() {
-        let covariance0 = covariance6_from_array(covariance0, &format!("secondaries[{index}][2]"))?;
-        secondary_tles.push(TcaTleWithCovariance::new(line1, line2, covariance0));
-    }
+    let (satellites, covariances): (Vec<_>, Vec<_>) = secondaries.into_iter().unzip();
+    let satellites = satellites_of(&satellites)?;
+    let secondaries = satellites
+        .iter()
+        .zip(&covariances)
+        .enumerate()
+        .map(|(index, (satellite, covariance0))| {
+            covariance6_from_array(covariance0, &format!("secondaries[{index}][1]"))
+                .map(|covariance0| TcaSatelliteWithCovariance::new(satellite, covariance0))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
     let process_noise = option_py_or_default(
         py,
         process_noise.as_ref(),
@@ -850,9 +946,14 @@ fn screen_tca_conjunctions_with_propagated_covariance(
             integrator_options,
         )
         .with_process_noise(process_noise);
-    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
-        core_screen_conjunctions_with_propagated_covariance(
-            TcaTleWithCovariance::new(primary_line1, primary_line2, primary_covariance0),
+    let hits = screen_secondaries(py, &secondaries, |secondaries| {
+        let screen = if parallel {
+            screen_tca_conjunctions_with_propagated_covariance_parallel
+        } else {
+            screen_tca_conjunctions_with_propagated_covariance_serial
+        };
+        screen(
+            TcaSatelliteWithCovariance::new(&primary.0, primary_covariance0),
             secondaries,
             TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
             miss_distance_threshold_km,
@@ -940,6 +1041,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         find_tca_conjunctions_with_propagated_covariance,
         m
     )?)?;
+    m.add_function(wrap_pyfunction!(
+        tca_collision_probability_with_propagated_covariance,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(screen_tca_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(screen_tca_conjunctions, m)?)?;
     m.add_function(wrap_pyfunction!(
@@ -967,6 +1072,15 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 #[pyclass(module = "sidereon._sidereon", name = "TcaCatalogEntry", frozen)]
 struct PyTcaCatalogEntry(TcaCatalogEntry);
 
+impl PyTcaCatalogEntry {
+    fn of(name: String, satellite: &sidereon_core::astro::sgp4::Satellite) -> Self {
+        Self(
+            TcaCatalogEntry::new(name, satellite.elements().clone())
+                .with_opsmode(satellite.opsmode()),
+        )
+    }
+}
+
 #[pymethods]
 impl PyTcaCatalogEntry {
     #[new]
@@ -975,13 +1089,16 @@ impl PyTcaCatalogEntry {
         Self(TcaCatalogEntry::new(name, elements.inner.clone()).with_opsmode(opsmode.into()))
     }
 
+    /// An entry with the elements and the operation mode of a satellite.
     #[staticmethod]
-    fn from_tle(name: String, tle: &PyTle) -> Self {
-        let satellite = tle.satellite();
-        Self(
-            TcaCatalogEntry::new(name, satellite.elements().clone())
-                .with_opsmode(satellite.opsmode()),
-        )
+    fn from_satellite(name: String, satellite: PyRef<'_, PySgp4Satellite>) -> Self {
+        Self::of(name, satellite.satellite())
+    }
+
+    /// As `from_satellite`.
+    #[staticmethod]
+    fn from_tle(name: String, tle: PyRef<'_, PySgp4Satellite>) -> Self {
+        Self::of(name, tle.satellite())
     }
 
     #[getter]

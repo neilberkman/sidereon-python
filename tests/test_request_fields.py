@@ -602,6 +602,8 @@ TCA_PRIMARY_L2 = "2 25544  51.6414 295.8524 0003435 262.6267 204.2868 15.5400563
 TCA_SECONDARY_L2 = (
     "2 25544  51.6414 100.0000 0003435 262.6267 010.0000 15.54005638121103"
 )
+TCA_PRIMARY = sidereon.Tle(TCA_L1, TCA_PRIMARY_L2)
+TCA_SECONDARY = sidereon.Tle(TCA_L1, TCA_SECONDARY_L2)
 TCA_WINDOW = ((2458303.0, 0.30), (2458303.0, 0.40))
 
 
@@ -628,10 +630,8 @@ def test_tca_covariance_transport_takes_force_model_and_integrator():
 
     def pairwise(**kwargs):
         return sidereon.find_tca_conjunctions_with_propagated_covariance(
-            TCA_L1,
-            TCA_PRIMARY_L2,
-            TCA_L1,
-            TCA_SECONDARY_L2,
+            TCA_PRIMARY,
+            TCA_SECONDARY,
             covariance,
             covariance,
             *TCA_WINDOW,
@@ -656,10 +656,9 @@ def test_tca_covariance_transport_takes_force_model_and_integrator():
     _assert_conjunction(found[0], g["custom_first"])
 
     hits = sidereon.screen_tca_conjunctions_with_propagated_covariance(
-        TCA_L1,
-        TCA_PRIMARY_L2,
+        TCA_PRIMARY,
         covariance,
-        [(TCA_L1, TCA_SECONDARY_L2, covariance)],
+        [(TCA_SECONDARY, covariance)],
         *TCA_WINDOW,
         miss_distance_threshold_km=3000.0,
         hard_body_radius_km=0.02,

@@ -183,6 +183,11 @@ ALLOWED: list[tuple[str, str, str]] = [
         WAIT,
     ),
     (
+        "src/propagation.rs",
+        "const LONG_SGP4_MINUTES: f64 = 1.0e6;",
+        "minutes from an epoch, a duration",
+    ),
+    (
         "src/ephemeris.rs",
         "use sidereon_core::constants::J2000_JD;",
         SAMPLE,
