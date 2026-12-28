@@ -11,6 +11,7 @@ single-epoch entry at the window start.
 import os
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES
 
@@ -88,3 +89,10 @@ def test_uniform_series_step_indices_are_monotone():
     indices = [p.step_index for p in points]
     assert indices == sorted(indices)
     assert all(p.geometry.dop.pdop > 0.0 for p in points)
+
+
+def test_a_series_refuses_a_receiver_without_a_local_frame():
+    sp3 = _load_sp3()
+    epochs = np.asarray(sp3.epochs_j2000_seconds[:2], dtype=np.float64)
+    with pytest.raises(ValueError, match="receiver_ecef_m"):
+        sidereon.gnss_dop_series(sp3, np.zeros(3), epochs)

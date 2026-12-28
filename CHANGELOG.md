@@ -427,6 +427,8 @@ All notable changes to the Sidereon Python interface are documented here.
   `IonosphereSetSource`.
 - An ambiguity that is named twice in an epoch, a state or `ambiguity_ids` of an RTK solve
   raises an error with its name. One of the two was taken for both.
+- `gnss_dop_series` raises `ValueError` for a receiver at the center of the Earth. It
+  returned a series without samples.
 - The error of `ephemeris_sample` for a grid above the limit names `max_rows` as the
   `field` of its `detail`. It named `step_s`.
 - `encode_rinex_nav_modern` and `ModernBroadcastRecord.to_rinex` raise an error for a record
