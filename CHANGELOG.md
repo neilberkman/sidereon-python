@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.14.0] - 2026-12-27
 
 ### Added
 
@@ -21,6 +21,7 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.14.0 and `sidereon-core` 4.14.0.
 - `sp3_orbit_events` judges the hold-out residual by `orbit_residual_tolerance`, no longer
   by a flat 1 m. `hold_out_tolerance_m` is `None` by default, and a stated value is used as
   a flat tolerance instead. `orbit_residual_tolerance=None` leaves the check out;
