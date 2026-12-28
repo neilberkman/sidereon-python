@@ -14,11 +14,15 @@ All notable changes to the Sidereon Python interface are documented here.
 
 - Use the published engine crates `sidereon` 4.15.0 and `sidereon-core` 4.15.0.
 - `SppCorrections`: a switch that is left out is on, the default of the engine, in every
-  call that takes it. Before, stating one switch turned the other one off, so
+  call that takes it. `SppConfig` without `corrections` applies both corrections; before,
+  it applied none, so the same call gives another position. In an example with six GPS
+  satellites it moves by 10.4 m. Before, stating one switch turned the other one off, so
   `SppCorrections(ionosphere=True)` solved without the troposphere correction and
-  `SppCorrections()` without both, while a call without `corrections` applied both. State
-  `False` for each correction that is not wanted: `SppCorrections(ionosphere=True,
-  troposphere=False)`. Coefficients and models of a correction no longer need its switch.
+  `SppCorrections()` without both. Only `RinexSppOptions`
+  without `corrections` applied both, and still does. State `False` for each correction that
+  is not wanted: `SppCorrections(ionosphere=False, troposphere=False)` gives the result of
+  before for a config without `corrections`. Coefficients and models of a correction no
+  longer need its switch.
 - `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
   until `corrections` states the ionosphere switch. Without `corrections` it subtracted
   the Klobuchar delay from a combination that has none left. State
