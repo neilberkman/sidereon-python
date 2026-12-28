@@ -5,48 +5,26 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
 use sidereon_core::rinex::nav::{
-    encode_nav_file, parse_nav_file, GalileoNequickCoeffs, HeaderIonoRow, IonoCorrections,
-    IonosphereFrame, IonosphereModel, KlobucharAlphaBeta, NavDiagnostic, NavEntry, NavEntryKind,
-    NavFile, NavHeader, NavItem, NavVersion, TimeSystemCorrection, UndecodedBlock, UndecodedReason,
+    encode_nav_file, parse_nav_file, GalileoNequickCoeffs, HeaderIonoRow, IonosphereFrame,
+    IonosphereModel, KlobucharAlphaBeta, NavDiagnostic, NavEntry, NavEntryKind, NavFile, NavHeader,
+    NavItem, NavVersion, NavicNequick, NavicNequickRegion, TimeSystemCorrection, UndecodedBlock,
+    UndecodedReason,
 };
 use sidereon_core::rinex::observations::PgmRunByDate;
-use sidereon_core::GnssSystem;
+use sidereon_core::{GnssSatelliteId, GnssSystem};
 
-use crate::ephemeris::parse_sat;
+use crate::any_source::{least_and_greatest, PyKlobucharArea};
 use crate::gil::{detached_if, LONG_TEXT};
 use crate::marshal::PyGnssSystem;
 use crate::rinex::{
-    to_nav_err, PyBroadcastRecord, PyGlonassRecord, PyIonoCorrections, PyModernBroadcastRecord,
-    PyNavDiagnostic, PyNavEpoch, PyObsLeapSeconds, PyRinexNavEarthOrientation, PySbasRecord,
-    PySystemTimeOffset,
+    finite_values, marker_satellite, stated, to_nav_err, PyBroadcastRecord, PyGlonassRecord,
+    PyIonoCorrections, PyModernBroadcastRecord, PyNavDiagnostic, PyNavEpoch, PyObsLeapSeconds,
+    PyRinexNavEarthOrientation, PySbasRecord, PySystemTimeOffset,
 };
-use crate::to_rinex_nav_write_err;
+use crate::{to_rinex_nav_entry_err, to_rinex_nav_write_err};
 
 /// Entries from which a file takes a millisecond to write.
 const LONG_FILE: usize = 200;
-
-/// The file that the writer makes of `file`, read again. A value that the format has no
-/// room for is found here and not lost in a written file.
-fn written_and_read(py: Python<'_>, file: &NavFile) -> PyResult<NavFile> {
-    let text = encode_nav_file(file).map_err(|error| to_rinex_nav_write_err(py, error))?;
-    parse_nav_file(&text).map_err(to_nav_err)
-}
-
-fn require_representable(holds: bool, what: &str) -> PyResult<()> {
-    if holds {
-        return Ok(());
-    }
-    Err(PyValueError::new_err(format!(
-        "a navigation file of this version cannot hold {what} as stated"
-    )))
-}
-
-fn one_line(what: &str, text: &str) -> PyResult<()> {
-    if text.contains(['\n', '\r']) {
-        return Err(PyValueError::new_err(format!("{what} must be one line")));
-    }
-    Ok(())
-}
 
 /// One ionosphere coefficient record of a navigation header.
 ///
@@ -187,58 +165,14 @@ impl PyRinexNavTimeSystemCorrection {
     }
 }
 
-/// The coefficient sets that `rows` state, by the rules of the reader: a later row of a
-/// label replaces an earlier one, and a set needs all of its coefficients.
-fn sets_of_rows(rows: &[HeaderIonoRow]) -> IonoCorrections {
-    let last = |label: &str| rows.iter().rev().find(|row| row.label == label);
-    let four = |label: &str| -> Option<[f64; 4]> {
-        match last(label)?.values {
-            [Some(a), Some(b), Some(c), Some(d)] => Some([a, b, c, d]),
-            _ => None,
-        }
-    };
-    let klobuchar = |alpha: &str, beta: &str| {
-        Some(KlobucharAlphaBeta {
-            alpha: four(alpha)?,
-            beta: four(beta)?,
-        })
-    };
-    let galileo = last("GAL").and_then(|row| match row.values {
-        [Some(ai0), Some(ai1), Some(ai2), flags] => {
-            Some((GalileoNequickCoeffs { ai0, ai1, ai2 }, flags))
-        }
-        _ => None,
-    });
-    IonoCorrections {
-        gps: klobuchar("GPSA", "GPSB"),
-        beidou: klobuchar("BDSA", "BDSB"),
-        galileo: galileo.map(|(set, _)| set),
-        galileo_disturbance_flags: galileo.and_then(|(_, flags)| flags),
-        qzss: klobuchar("QZSA", "QZSB"),
-        navic: klobuchar("IRNA", "IRNB"),
-        beidou_bdgim: None,
-    }
-}
-
-/// Which coefficient sets there are.
-fn stated_sets(iono: &IonoCorrections) -> [bool; 6] {
-    [
-        iono.gps.is_some(),
-        iono.beidou.is_some(),
-        iono.galileo.is_some(),
-        iono.galileo_disturbance_flags.is_some(),
-        iono.qzss.is_some(),
-        iono.navic.is_some(),
-    ]
-}
-
 /// The header of a RINEX navigation file.
 ///
 /// `version` is the pair of numbers of the format, `(3, 5)` for 3.05, and `program` the
 /// three texts of `PGM / RUN BY / DATE`. `other_records` are the lines of the records without
-/// a field here, each with its label from column 61. A value the format has no room for is a
-/// `ValueError`; the coefficients of `iono_rows` and `time_system_corrections` are written
-/// with the digits of the format.
+/// a field here, each with its label from column 61. A row of `iono_rows` that lacks a
+/// coefficient of its set is a `ValueError`, and a value the format has no room for a
+/// `RinexNavWriteError`, which is one too. The numbers of `iono_rows` and
+/// `time_system_corrections` are written with the digits of the format.
 #[pyclass(module = "sidereon._sidereon", name = "RinexNavHeader", frozen)]
 #[derive(Clone)]
 pub struct PyRinexNavHeader(pub(crate) NavHeader);
@@ -270,8 +204,9 @@ impl PyRinexNavHeader {
             }
             "iono_rows" => {
                 let rows: Vec<PyRinexNavIonoRow> = value.extract()?;
-                header.iono_rows = rows.into_iter().map(|row| row.0).collect();
-                header.iono = sets_of_rows(&header.iono_rows);
+                header
+                    .set_iono_rows(rows.into_iter().map(|row| row.0).collect())
+                    .map_err(|error| PyValueError::new_err(error.to_string()))?;
             }
             "time_system_corrections" => {
                 let rows: Vec<PyRinexNavTimeSystemCorrection> = value.extract()?;
@@ -292,71 +227,10 @@ impl PyRinexNavHeader {
         Ok(())
     }
 
-    /// `header`, where the format holds each of its values.
+    /// `header`, where the writer can state each of its values.
     fn checked(py: Python<'_>, header: NavHeader) -> PyResult<Self> {
-        for (what, texts) in [
-            ("a comment", &header.comments),
-            ("a header record", &header.other_records),
-        ] {
-            for text in texts {
-                one_line(what, text)?;
-            }
-        }
-        let built = NavHeader {
-            text: Vec::new(),
-            ..header.clone()
-        };
-        let read = written_and_read(py, &NavFile::new(built))?.header;
-        let iono_shape = |rows: &[HeaderIonoRow]| -> Vec<_> {
-            rows.iter()
-                .map(|row| {
-                    (
-                        row.label.clone(),
-                        row.values.map(|value| value.is_some()),
-                        row.time_mark,
-                        row.satellite.clone(),
-                    )
-                })
-                .collect()
-        };
-        let time_shape = |rows: &[TimeSystemCorrection]| -> Vec<_> {
-            rows.iter()
-                .map(|row| {
-                    (
-                        row.code.clone(),
-                        row.a1_s_s.is_some(),
-                        row.reference_time_s.map(f64::to_bits),
-                        row.reference_week.map(f64::to_bits),
-                        row.source.clone(),
-                        row.utc_id.clone(),
-                    )
-                })
-                .collect()
-        };
-        for (holds, what) in [
-            (read.version == header.version, "version"),
-            (read.file_type == header.file_type, "file_type"),
-            (
-                read.satellite_system == header.satellite_system,
-                "satellite_system",
-            ),
-            (read.program == header.program, "program"),
-            (read.comments == header.comments, "comments"),
-            (read.leap_seconds == header.leap_seconds, "leap_seconds"),
-            (
-                iono_shape(&read.iono_rows) == iono_shape(&header.iono_rows)
-                    && stated_sets(&read.iono) == stated_sets(&header.iono),
-                "iono_rows",
-            ),
-            (
-                time_shape(&read.time_system_corrections)
-                    == time_shape(&header.time_system_corrections),
-                "time_system_corrections",
-            ),
-            (read.other_records == header.other_records, "other_records"),
-        ] {
-            require_representable(holds, what)?;
-        }
+        encode_nav_file(&NavFile::new(header.clone()))
+            .map_err(|error| to_rinex_nav_write_err(py, error))?;
         Ok(Self(header))
     }
 }
@@ -518,11 +392,15 @@ impl From<NavEntryKind> for PyRinexNavEntryKind {
 
 /// Ionosphere coefficients of a RINEX 4 `> ION` frame.
 ///
-/// `values` are the numbers of the frame in their order, `None` for a blank one. The satellite
+/// `values` are the numbers of the frame in their order, `None` for a blank one. The system
 /// and `message_token` say which model they form: `LNAV` and `CNVX` of GPS and QZSS, `D1D2` of
 /// BeiDou and `LNAV` of NavIC hold eight Klobuchar coefficients and an area code, `IFNV` of
 /// Galileo the three NeQuick-G coefficients and the disturbance flags, and `CNVX` of BeiDou the
-/// nine coefficients of its global model.
+/// nine coefficients of its global model. `L1NV` of NavIC holds the issue of data, two blanks,
+/// eight Klobuchar coefficients, and the least and greatest longitude and the least and
+/// greatest latitude of their area in degrees. The other `L1NV` frame is a `NavicNequick`.
+///
+/// A frame that states its system alone has the `satellite_id` `None` and names the `system`.
 #[pyclass(
     module = "sidereon._sidereon",
     name = "RinexNavIonosphereFrame",
@@ -565,6 +443,21 @@ fn ionosphere_model(
                 region_code: values.get(8).copied().flatten(),
             })
         }
+        (GnssSystem::Navic, "L1NV") => {
+            at_most(15)?;
+            if values.iter().skip(1).take(2).any(Option::is_some) {
+                return Err(PyValueError::new_err(
+                    "values[1] and values[2] of the frame are blank",
+                ));
+            }
+            Ok(IonosphereModel::Klobuchar {
+                coefficients: KlobucharAlphaBeta {
+                    alpha: [need(3)?, need(4)?, need(5)?, need(6)?],
+                    beta: [need(7)?, need(8)?, need(9)?, need(10)?],
+                },
+                region_code: None,
+            })
+        }
         (GnssSystem::Galileo, "IFNV") => {
             at_most(4)?;
             Ok(IonosphereModel::NequickG {
@@ -593,13 +486,16 @@ fn ionosphere_model(
 #[pymethods]
 impl PyRinexNavIonosphereFrame {
     #[new]
+    #[pyo3(signature = (satellite_id, message_token, transmission_epoch, values, *, system=None))]
     fn new(
-        satellite_id: &str,
+        satellite_id: Option<&str>,
         message_token: String,
         transmission_epoch: &PyNavEpoch,
         mut values: Vec<Option<f64>>,
+        system: Option<PyGnssSystem>,
     ) -> PyResult<Self> {
-        let satellite_id = parse_sat(satellite_id)?;
+        let satellite_id = marker_satellite(satellite_id, system)?;
+        finite_values("values", values.iter().copied())?;
         while values.last().is_some_and(Option::is_none) {
             values.pop();
         }
@@ -613,9 +509,15 @@ impl PyRinexNavIonosphereFrame {
         }))
     }
 
+    /// The satellite that sent the values, `None` where the frame states only its system.
     #[getter]
-    fn satellite_id(&self) -> String {
-        self.0.satellite_id.to_string()
+    fn satellite_id(&self) -> Option<String> {
+        self.0.satellite().map(|satellite| satellite.to_string())
+    }
+
+    #[getter]
+    fn system(&self) -> PyGnssSystem {
+        self.0.satellite_id.system.into()
     }
 
     #[getter]
@@ -659,12 +561,143 @@ impl PyRinexNavIonosphereFrame {
         }
     }
 
+    /// The area that a frame `L1NV` of NavIC states for its set, `None` for the others and
+    /// where a limit is blank.
+    #[getter]
+    fn area(&self) -> Option<PyKlobucharArea> {
+        self.0.area().map(PyKlobucharArea)
+    }
+
+    /// The issue of data of a frame `L1NV` of NavIC, `None` for the others.
+    #[getter]
+    fn issue_of_data(&self) -> Option<f64> {
+        self.0.issue_of_data()
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RinexNavIonosphereFrame(satellite_id='{}', message_token={:?}, model='{}')",
-            self.0.satellite_id,
+            stated(self.0.satellite_id),
             self.0.message_token,
             self.model()
+        )
+    }
+}
+
+/// One region of a `NavicNequick` frame.
+///
+/// `coefficients` are `a0` in sfu, `a1` in sfu/deg and `a2` in sfu/deg² of the effective
+/// ionisation level `a0 + a1 μ + a2 μ²` at the modified dip latitude `μ` in degrees.
+/// `longitude_deg` and `modip_deg` are the least and the greatest value of the region. A
+/// `disturbance_flag` of 0 warns of a large error of the coefficients.
+#[pyclass(module = "sidereon._sidereon", name = "NavicNequickRegion", eq, frozen)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PyNavicNequickRegion(NavicNequickRegion);
+
+#[pymethods]
+impl PyNavicNequickRegion {
+    #[new]
+    #[pyo3(signature = (coefficients, longitude_deg, modip_deg, *, disturbance_flag=None))]
+    fn new(
+        coefficients: [f64; 3],
+        longitude_deg: [f64; 2],
+        modip_deg: [f64; 2],
+        disturbance_flag: Option<f64>,
+    ) -> PyResult<Self> {
+        finite_values("coefficients", coefficients.map(Some))?;
+        finite_values("disturbance_flag", [disturbance_flag])?;
+        for (name, limits) in [("longitude_deg", longitude_deg), ("modip_deg", modip_deg)] {
+            least_and_greatest(name, limits)?;
+        }
+        let mut region = NavicNequickRegion::new(coefficients, longitude_deg, modip_deg);
+        region.disturbance_flag = disturbance_flag;
+        Ok(Self(region))
+    }
+
+    #[getter]
+    fn coefficients(&self) -> [f64; 3] {
+        self.0.coefficients
+    }
+
+    #[getter]
+    fn disturbance_flag(&self) -> Option<f64> {
+        self.0.disturbance_flag
+    }
+
+    #[getter]
+    fn longitude_deg(&self) -> [f64; 2] {
+        self.0.longitude_deg
+    }
+
+    #[getter]
+    fn modip_deg(&self) -> [f64; 2] {
+        self.0.modip_deg
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "NavicNequickRegion(coefficients={:?}, longitude_deg={:?}, modip_deg={:?})",
+            self.0.coefficients, self.0.longitude_deg, self.0.modip_deg
+        )
+    }
+}
+
+/// The NeQuick-N ionosphere frame of NavIC, `L1NV` with the subtype `NEQN`.
+///
+/// `transmission_epoch` is in NavIC time and `regions` are the three regions in the order of
+/// the frame. `satellite_id` is `None` where the frame states only its system. The delay of
+/// the model is that on L5. No solve uses the model.
+#[pyclass(module = "sidereon._sidereon", name = "NavicNequick", eq, frozen)]
+#[derive(Clone, PartialEq, Debug)]
+pub struct PyNavicNequick(NavicNequick);
+
+#[pymethods]
+impl PyNavicNequick {
+    #[new]
+    #[pyo3(signature = (transmission_epoch, regions, *, satellite_id=None, issue_of_data=None))]
+    fn new(
+        transmission_epoch: &PyNavEpoch,
+        regions: [PyNavicNequickRegion; 3],
+        satellite_id: Option<&str>,
+        issue_of_data: Option<f64>,
+    ) -> PyResult<Self> {
+        let mut frame = NavicNequick::new(transmission_epoch.inner, regions.map(|region| region.0));
+        frame.satellite = satellite_id
+            .map(|_| marker_satellite(satellite_id, Some(GnssSystem::Navic.into())))
+            .transpose()?;
+        finite_values("issue_of_data", [issue_of_data])?;
+        frame.issue_of_data = issue_of_data;
+        Ok(Self(frame))
+    }
+
+    #[getter]
+    fn satellite_id(&self) -> Option<String> {
+        self.0.satellite.map(|satellite| satellite.to_string())
+    }
+
+    #[getter]
+    fn transmission_epoch(&self) -> PyNavEpoch {
+        self.0.transmission_epoch.into()
+    }
+
+    #[getter]
+    fn issue_of_data(&self) -> Option<f64> {
+        self.0.issue_of_data
+    }
+
+    #[getter]
+    fn regions(&self) -> [PyNavicNequickRegion; 3] {
+        self.0.regions.map(PyNavicNequickRegion)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "NavicNequick(satellite_id='{}', transmission_epoch={})",
+            stated(self.0.satellite.unwrap_or(GnssSatelliteId {
+                system: GnssSystem::Navic,
+                prn: 0,
+            })),
+            self.transmission_epoch().__repr__()
         )
     }
 }
@@ -725,55 +758,6 @@ fn diagnostics(found: Vec<NavDiagnostic>) -> Vec<PyNavDiagnostic> {
         .collect()
 }
 
-/// What of an entry reads again as it is; the numbers are rounded to the digits of the
-/// format.
-fn entry_shape(item: &NavItem) -> (String, Vec<String>) {
-    let terms = |terms: &[Option<f64>]| {
-        let stated: Vec<bool> = terms.iter().map(Option::is_some).collect();
-        format!("{stated:?}")
-    };
-    let (satellite, texts) = match item {
-        NavItem::Ephemeris(record) => (record.satellite_id, vec![format!("{:?}", record.message)]),
-        NavItem::Glonass(record) => (record.satellite_id, vec!["glonass".into()]),
-        NavItem::Sbas(record) => (record.satellite_id, vec![format!("{:?}", record.epoch)]),
-        NavItem::SystemTimeOffset(frame) => (
-            frame.satellite_id,
-            vec![
-                frame.message_token.clone(),
-                format!("{:?}", frame.reference_epoch),
-                frame.offset_code.clone(),
-                format!("{:?} {:?}", frame.sbas_id, frame.utc_id),
-                terms(&[frame.a1_s_s, frame.a2_s_s2]),
-            ],
-        ),
-        NavItem::EarthOrientation(frame) => (
-            frame.satellite_id,
-            vec![
-                frame.message_token.clone(),
-                format!("{:?}", frame.reference_epoch),
-                terms(&frame.xp),
-                terms(&frame.yp),
-                terms(&frame.dut1),
-            ],
-        ),
-        NavItem::Ionosphere(frame) => (
-            frame.satellite_id,
-            vec![
-                frame.message_token.clone(),
-                format!("{:?}", frame.transmission_epoch),
-                terms(&frame.values),
-            ],
-        ),
-        NavItem::Undecoded(block) => {
-            return (
-                block.satellite.clone(),
-                block.message_token.iter().cloned().collect(),
-            )
-        }
-    };
-    (satellite.to_string(), texts)
-}
-
 /// One block of a navigation file.
 ///
 /// An entry built from `item` is written from it. An entry that was read keeps its lines, and
@@ -802,11 +786,15 @@ impl PyRinexNavEntry {
             return NavEntry::from_modern_ephemeris(&record.inner)
                 .map(Self)
                 .map_err(|error| to_rinex_nav_write_err(py, error));
+        } else if let Ok(frame) = item.extract::<PyRef<'_, PyNavicNequick>>() {
+            return NavEntry::from_navic_nequick(&frame.0)
+                .map(Self)
+                .map_err(|error| to_rinex_nav_write_err(py, error));
         } else {
             return Err(PyTypeError::new_err(format!(
                 "item must be BroadcastRecord, GlonassRecord, SbasRecord, \
-                 ModernBroadcastRecord, SystemTimeOffset, RinexNavEarthOrientation or \
-                 RinexNavIonosphereFrame, not {}",
+                 ModernBroadcastRecord, SystemTimeOffset, RinexNavEarthOrientation, \
+                 RinexNavIonosphereFrame or NavicNequick, not {}",
                 item.get_type().name()?
             )));
         };
@@ -846,11 +834,19 @@ impl PyRinexNavEntry {
             NavItem::Ionosphere(frame) => {
                 Py::new(py, PyRinexNavIonosphereFrame(frame.clone()))?.into_any()
             }
-            NavItem::Undecoded(block) => match self.0.modern_ephemeris() {
-                Ok(Some(record)) => Py::new(py, PyModernBroadcastRecord::from(record))?.into_any(),
-                Ok(None) => Py::new(py, undecoded(block, None))?.into_any(),
-                Err(error) => Py::new(py, undecoded(block, Some(error.to_string())))?.into_any(),
-            },
+            NavItem::Undecoded(block) => {
+                let unread = match (self.0.modern_ephemeris(), self.0.navic_nequick()) {
+                    (Ok(Some(record)), _) => {
+                        return Ok(Py::new(py, PyModernBroadcastRecord::from(record))?.into_any())
+                    }
+                    (_, Ok(Some(frame))) => {
+                        return Ok(Py::new(py, PyNavicNequick(frame))?.into_any())
+                    }
+                    (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
+                    (Ok(None), Ok(None)) => None,
+                };
+                Py::new(py, undecoded(block, unread))?.into_any()
+            }
         })
     }
 
@@ -867,7 +863,15 @@ impl PyRinexNavEntry {
     }
 
     fn __repr__(&self) -> String {
-        let (satellite, _) = entry_shape(&self.0.item);
+        let satellite = match &self.0.item {
+            NavItem::Ephemeris(record) => record.satellite_id.to_string(),
+            NavItem::Glonass(record) => record.satellite_id.to_string(),
+            NavItem::Sbas(record) => record.satellite_id.to_string(),
+            NavItem::SystemTimeOffset(frame) => stated(frame.satellite_id),
+            NavItem::EarthOrientation(frame) => stated(frame.satellite_id),
+            NavItem::Ionosphere(frame) => stated(frame.satellite_id),
+            NavItem::Undecoded(block) => block.satellite.clone(),
+        };
         format!(
             "RinexNavEntry(line={}, satellite={satellite:?})",
             self.0.line
@@ -879,33 +883,27 @@ impl PyRinexNavEntry {
 ///
 /// Every line of a file that was read is in the header or in an entry, and `encode` gives the
 /// text back as it was. A changed file is a new object, from `replace` or from the
-/// constructor.
+/// constructor. Both raise `RinexNavWriteError`, a `ValueError`, for an entry that states a
+/// value a file of the version of `header` has no place for, or would state differently; the
+/// message names the entry and the field. No field is left out on its own: to write the entry
+/// without the value, clear the field first, in a record with its method `without`. Numbers
+/// are rounded to the digits of their column.
 #[pyclass(module = "sidereon._sidereon", name = "RinexNavFile", frozen)]
 pub struct PyRinexNavFile(NavFile);
 
 impl PyRinexNavFile {
-    /// Refuse an entry that was built and that a file with this header cannot hold.
+    /// Refuse an entry that a file with this header cannot hold.
     fn checked(py: Python<'_>, file: NavFile) -> PyResult<Self> {
-        let mut header = NavHeader::new(file.header.version);
-        header.file_type = file.header.file_type;
-        header.satellite_system = file.header.satellite_system;
-        let mut alone = NavFile::new(header);
-        for (index, entry) in file.entries.iter().enumerate() {
-            if !entry.text.is_empty() {
-                continue;
-            }
-            alone.entries = vec![entry.clone()];
-            let read = written_and_read(py, &alone)?;
-            let holds = match read.entries.as_slice() {
-                [back] => {
-                    entry_shape(&back.item) == entry_shape(&entry.item)
-                        && back.departures.is_empty()
-                }
-                _ => false,
-            };
-            require_representable(holds, &format!("entries[{index}]"))?;
+        let refused = detached_if(file.entries.len() >= LONG_FILE, || {
+            file.entries
+                .iter()
+                .enumerate()
+                .find_map(|(index, entry)| Some((index, file.check_entry(entry).err()?)))
+        });
+        match refused {
+            Some((index, error)) => Err(to_rinex_nav_entry_err(py, index, error)),
+            None => Ok(Self(file)),
         }
-        Ok(Self(file))
     }
 }
 
@@ -1000,7 +998,7 @@ impl PyRinexNavFile {
         diagnostics(self.0.header_departures())
     }
 
-    /// The text of the file. A block that the version of the header cannot hold is a
+    /// The text of the file. What the version of the header cannot hold is a
     /// `RinexNavWriteError`.
     fn encode(&self, py: Python<'_>) -> PyResult<String> {
         detached_if(self.0.entries.len() >= LONG_FILE, || {
@@ -1029,6 +1027,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRinexNavHeader>()?;
     m.add_class::<PyRinexNavEntryKind>()?;
     m.add_class::<PyRinexNavIonosphereFrame>()?;
+    m.add_class::<PyNavicNequickRegion>()?;
+    m.add_class::<PyNavicNequick>()?;
     m.add_class::<PyRinexNavUndecodedBlock>()?;
     m.add_class::<PyRinexNavEntry>()?;
     m.add_class::<PyRinexNavFile>()?;

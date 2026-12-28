@@ -12,8 +12,8 @@ use sidereon_core::astro::time::{ExactEpoch, ExactEpochQuery, TimeScale, Validat
 use sidereon_core::ephemeris::{BroadcastEphemeris, PreciseEphemerisInterpolant};
 use sidereon_core::observables::{ObservableEphemerisSource, ObservableState, ObservablesError};
 use sidereon_core::positioning::{
-    BroadcastIonosphere, ClockRelativity, EphemerisSource, NequickGArithmeticSource,
-    RinexSppAssemblySource, RinexSppSource,
+    BroadcastIonosphere, ClockRelativity, EphemerisSource, KlobucharArea, NavicL1Klobuchar,
+    NequickGArithmeticSource, RinexSppAssemblySource, RinexSppSource,
 };
 use sidereon_core::sbas::SbasCorrectedEphemerisOwned;
 use sidereon_core::GnssSatelliteId;
@@ -22,6 +22,7 @@ use crate::ephemeris::{
     parse_satellites, PyPreciseEphemerisInterpolant, PyPreciseEphemerisSamples,
     PyPreciseInterpolantArtifact,
 };
+use crate::events::PyWgs84Geodetic;
 use crate::frames::PyTimeScale;
 use crate::gil::{detached, detached_if};
 use crate::ionex::PyNequickGArithmetic;
@@ -796,6 +797,99 @@ impl ObservableEphemerisSource for FunctionSource<'_> {
     }
 }
 
+/// Refuse limits that are not finite or in the wrong order.
+pub(crate) fn least_and_greatest(name: &str, [least, greatest]: [f64; 2]) -> PyResult<()> {
+    if !least.is_finite() || !greatest.is_finite() {
+        return Err(PyValueError::new_err(format!("{name} must be finite")));
+    }
+    if least > greatest {
+        return Err(PyValueError::new_err(format!(
+            "{name} must be the least and the greatest value, got {least} and {greatest}"
+        )));
+    }
+    Ok(())
+}
+
+/// The area a broadcast Klobuchar set is for, by the geodetic position of the receiver.
+///
+/// `longitude_deg` and `latitude_deg` are the least and the greatest value in degrees, which
+/// belong to the area. A least value above the greatest and a value that is not finite raise
+/// `ValueError`.
+#[pyclass(module = "sidereon._sidereon", name = "KlobucharArea", frozen)]
+#[derive(Clone, Copy)]
+pub struct PyKlobucharArea(pub(crate) KlobucharArea);
+
+#[pymethods]
+impl PyKlobucharArea {
+    #[new]
+    fn new(longitude_deg: [f64; 2], latitude_deg: [f64; 2]) -> PyResult<Self> {
+        least_and_greatest("longitude_deg", longitude_deg)?;
+        least_and_greatest("latitude_deg", latitude_deg)?;
+        Ok(Self(KlobucharArea::new(longitude_deg, latitude_deg)))
+    }
+
+    #[getter]
+    fn longitude_deg(&self) -> [f64; 2] {
+        self.0.longitude_deg
+    }
+
+    #[getter]
+    fn latitude_deg(&self) -> [f64; 2] {
+        self.0.latitude_deg
+    }
+
+    /// Whether the receiver at this geodetic position is in the area.
+    fn contains(&self, position: &PyWgs84Geodetic) -> PyResult<bool> {
+        Ok(self.0.contains(position.try_into()?))
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .downcast::<Self>()
+            .is_ok_and(|other| other.get().0 == self.0)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "KlobucharArea(longitude_deg={:?}, latitude_deg={:?})",
+            self.0.longitude_deg, self.0.latitude_deg
+        )
+    }
+}
+
+/// The Klobuchar set of the NavIC L1 message with the area the message states for it. The
+/// delay of the set is that on L5.
+#[pyclass(module = "sidereon._sidereon", name = "NavicL1Klobuchar", frozen)]
+#[derive(Clone, Copy)]
+pub struct PyNavicL1Klobuchar(NavicL1Klobuchar);
+
+#[pymethods]
+impl PyNavicL1Klobuchar {
+    #[new]
+    fn new(coefficients: PySppKlobucharCoeffs, area: PyKlobucharArea) -> Self {
+        Self(NavicL1Klobuchar::new(coefficients.inner, area.0))
+    }
+
+    #[getter]
+    fn coefficients(&self) -> PySppKlobucharCoeffs {
+        PySppKlobucharCoeffs {
+            inner: self.0.coefficients,
+        }
+    }
+
+    #[getter]
+    fn area(&self) -> PyKlobucharArea {
+        PyKlobucharArea(self.0.area)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "NavicL1Klobuchar(area={})",
+            PyKlobucharArea(self.0.area).__repr__()
+        )
+    }
+}
+
 /// Broadcast ionosphere coefficients for one epoch, per system.
 ///
 /// `gps`, `beidou`, `qzss_wide_area`, `qzss_japan_area` and `navic` are
@@ -803,8 +897,9 @@ impl ObservableEphemerisSource for FunctionSource<'_> {
 /// is that on B1I and the delay of the NavIC set that on L5; the others give the delay on L1.
 /// The QZSS set for the wide area holds from 60° S to 60° N and from 90° E to 180° E, the one
 /// for the area around Japan from 22° N to 50° N and from 110° E to 160° E, and `navic` from the
-/// equator to 40° N and from 60° E to 105° E. A satellite without a set of its own takes the GPS
-/// set. A Klobuchar set of eight zeros counts as not stated.
+/// equator to 40° N and from 60° E to 105° E. `navic_l1`, a `NavicL1Klobuchar`, holds in the
+/// area it states; outside that area the NavIC satellites take `navic`. A satellite without a
+/// set of its own takes the GPS set. A Klobuchar set of eight zeros counts as not stated.
 #[pyclass(module = "sidereon._sidereon", name = "BroadcastIonosphere", frozen)]
 #[derive(Clone, Copy)]
 pub struct PyBroadcastIonosphere(BroadcastIonosphere);
@@ -812,7 +907,7 @@ pub struct PyBroadcastIonosphere(BroadcastIonosphere);
 #[pymethods]
 impl PyBroadcastIonosphere {
     #[new]
-    #[pyo3(signature = (*, gps=None, beidou=None, galileo=None, qzss_wide_area=None, qzss_japan_area=None, navic=None))]
+    #[pyo3(signature = (*, gps=None, beidou=None, galileo=None, qzss_wide_area=None, qzss_japan_area=None, navic=None, navic_l1=None))]
     fn new(
         gps: Option<PySppKlobucharCoeffs>,
         beidou: Option<PySppKlobucharCoeffs>,
@@ -820,6 +915,7 @@ impl PyBroadcastIonosphere {
         qzss_wide_area: Option<PySppKlobucharCoeffs>,
         qzss_japan_area: Option<PySppKlobucharCoeffs>,
         navic: Option<PySppKlobucharCoeffs>,
+        navic_l1: Option<PyNavicL1Klobuchar>,
     ) -> Self {
         let stated = |set: Option<PySppKlobucharCoeffs>| set.and_then(|set| set.stated());
         let mut sets = BroadcastIonosphere::default();
@@ -829,6 +925,9 @@ impl PyBroadcastIonosphere {
         sets.qzss_wide_area = stated(qzss_wide_area);
         sets.qzss_japan_area = stated(qzss_japan_area);
         sets.navic = stated(navic);
+        sets.navic_l1 = navic_l1
+            .filter(|set| set.coefficients().stated().is_some())
+            .map(|set| set.0);
         Self(sets)
     }
 
@@ -866,6 +965,12 @@ impl PyBroadcastIonosphere {
         self.0.navic.map(|inner| PySppKlobucharCoeffs { inner })
     }
 
+    /// The set of the NavIC L1 message with its area.
+    #[getter]
+    fn navic_l1(&self) -> Option<PyNavicL1Klobuchar> {
+        self.0.navic_l1.map(PyNavicL1Klobuchar)
+    }
+
     /// These sets, and those of `other` where these state none.
     fn or_else(&self, other: Self) -> Self {
         Self(self.0.or(other.0))
@@ -880,6 +985,7 @@ impl PyBroadcastIonosphere {
             ("qzss_wide_area", sets.qzss_wide_area.is_some()),
             ("qzss_japan_area", sets.qzss_japan_area.is_some()),
             ("navic", sets.navic.is_some()),
+            ("navic_l1", sets.navic_l1.is_some()),
         ]
         .into_iter()
         .filter_map(|(name, stated)| stated.then_some(name))
@@ -939,6 +1045,8 @@ impl PyIonosphereSetSource {
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEphemerisFunctionState>()?;
     m.add_class::<PyEphemerisFunctionSource>()?;
+    m.add_class::<PyKlobucharArea>()?;
+    m.add_class::<PyNavicL1Klobuchar>()?;
     m.add_class::<PyBroadcastIonosphere>()?;
     m.add_class::<PyIonosphereSetSource>()?;
     Ok(())

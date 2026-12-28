@@ -81,7 +81,15 @@ All notable changes to the Sidereon Python interface are documented here.
   `RinexNavEntry` and every line of its text. `encode` gives the text back as it was, and
   `replace` makes a file with another header or other blocks. Frames of system time offsets,
   Earth orientation and ionosphere coefficients (`RinexNavIonosphereFrame`) can be built and
-  written, and `ObsLeapSeconds` can be built.
+  written, also for a system without a satellite, and `ObsLeapSeconds` can be built. The
+  constructor and `replace` refuse an entry that states a value the version of the file has
+  no place for, and name the field.
+- `BroadcastRecord.without`, `GlonassRecord.without` and `SbasRecord.without`, a copy of a
+  record without the named fields, to write it in a version that has no place for them.
+- The ionosphere frames of the NavIC L1 message: the Klobuchar set with its `KlobucharArea`
+  in a `RinexNavIonosphereFrame`, and the NeQuick-N frame as `NavicNequick`. A solve takes
+  the Klobuchar set for NavIC satellites inside its area. `BroadcastIonosphere.navic_l1`
+  states one as a `NavicL1Klobuchar`.
 - `BroadcastEphemeris.header`, and `iono_corrections_at` for the coefficients in effect at a
   time. `IonoCorrections` has `galileo`, `galileo_disturbance_flags`, `qzss`, `navic` and
   `beidou_bdgim` beside the GPS and BeiDou sets.
@@ -424,6 +432,17 @@ All notable changes to the Sidereon Python interface are documented here.
   than the product. It read the epochs of the orbit in the scale of the product, which moves
   the orbit by the difference of the scales. Fit the orbit to samples with times in the scale
   of the product.
+- `encode_rinex_nav` raises `RinexNavWriteError` for a record with a value that the file has
+  no place for, or would state differently, and names the field. It left the value out or
+  changed it. Leave the field out with `BroadcastRecord.without` to write the others.
+- `encode_rinex_nav_modern` and `ModernBroadcastRecord.to_rinex` raise an error for a record
+  whose `toc` or `toe` contradicts its clock epoch and its time of week. They wrote the clock
+  epoch and the time of week. State the same instants.
+- `parse_rinex_iono_corrections`, `parse_rinex_nav_frames` and `load_rinex_nav` read RINEX 4
+  frames of time offsets, Earth orientation and ionosphere coefficients that name a system
+  without a satellite. They were listed as malformed blocks. `satellite_id` of such a
+  `SystemTimeOffset` or `RinexNavEarthOrientation` is `None`, and the new `system` names the
+  system.
 - `SyntheticObservationSet.to_rinex_string` writes the position, the epochs and the interval
   in the digits of their fields, and leaves out `INTERVAL` for a cadence that the record
   cannot state. The arrays of the set are not rounded.

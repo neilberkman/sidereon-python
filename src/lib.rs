@@ -622,7 +622,27 @@ pub(crate) fn to_rinex_nav_write_err(
     py: Python<'_>,
     err: sidereon_core::rinex::nav::NavWriteError,
 ) -> PyErr {
-    let message = err.to_string();
+    rinex_nav_write_err(py, None, err)
+}
+
+/// [`to_rinex_nav_write_err`] for `entries[index]`, which the message and the detail name.
+pub(crate) fn to_rinex_nav_entry_err(
+    py: Python<'_>,
+    index: usize,
+    err: sidereon_core::rinex::nav::NavWriteError,
+) -> PyErr {
+    rinex_nav_write_err(py, Some(index), err)
+}
+
+fn rinex_nav_write_err(
+    py: Python<'_>,
+    entry: Option<usize>,
+    err: sidereon_core::rinex::nav::NavWriteError,
+) -> PyErr {
+    let message = match entry {
+        Some(index) => format!("entries[{index}]: {err}"),
+        None => err.to_string(),
+    };
     let py_err = match rinex_nav_write_error_type(py) {
         Ok(ty) => PyErr::from_type(ty, message.clone()),
         Err(e) => return e,
@@ -631,6 +651,9 @@ pub(crate) fn to_rinex_nav_write_err(
     let attach = (|| -> PyResult<()> {
         detail.set_item("family", "NavWriteError")?;
         detail.set_item("message", &message)?;
+        if let Some(index) = entry {
+            detail.set_item("entry", index)?;
+        }
         match err {
             sidereon_core::rinex::nav::NavWriteError::NotRepresentable { line, reason } => {
                 detail.set_item("kind", "not_representable")?;

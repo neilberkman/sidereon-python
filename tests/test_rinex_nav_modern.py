@@ -295,6 +295,27 @@ def test_build_write_and_reparse_every_modern_field():
     reloaded = sidereon.parse_rinex_nav_modern(encoded)
     assert reloaded == [cnav1, custom_navic]
 
+    # A record whose clock instant is not its clock epoch is not written.
+    toc = navic_rec.toc
+    next_week = sidereon.GnssWeekTow(toc.system, toc.week + 1, toc.tow_s)
+    later = sidereon.ModernBroadcastRecord(
+        "I10",
+        sidereon.ModernNavMessage.NAVIC_L1,
+        navic_rec.clock_epoch,
+        next_week,
+        next_week,
+        navic_rec.elements,
+        navic_rec.clock,
+        sidereon.ModernNavParameters.navic(navic_fields),
+        stated_transmission_time_sow=300.0,
+    )
+    for write in (
+        later.to_rinex,
+        lambda: sidereon.encode_rinex_nav_modern([later]),
+    ):
+        with pytest.raises(ValueError, match="toc is not the instant of clock_epoch"):
+            write()
+
     # Verify KeplerianElements direct constructor matches parsed record.
     e = bds_records[0].elements
     rebuilt_e = sidereon.KeplerianElements(

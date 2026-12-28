@@ -5439,6 +5439,7 @@ class BroadcastEvaluation:
 class BroadcastRecord:
     """One GPS, Galileo, or BeiDou NAV record with SI elements and clock fields."""
 
+    def without(self, *fields: str) -> BroadcastRecord: ...
     @property
     def satellite(self) -> str: ...
     @property
@@ -5499,6 +5500,7 @@ class BroadcastRecord:
 
 class GlonassRecord:
     """One GLONASS NAV state vector, PZ-90.11 ECEF `(3,)` arrays in SI units."""
+    def without(self, *fields: str) -> GlonassRecord: ...
     @property
     def known_message_frame_time_s(self) -> float | None: ...
     @property
@@ -6956,6 +6958,37 @@ class EphemerisFunctionSource:
     def time_scale(self) -> TimeScale | None: ...
     def __repr__(self) -> str: ...
 
+class KlobucharArea:
+    """The area a broadcast Klobuchar set is for, by the position of the receiver.
+
+    `longitude_deg` and `latitude_deg` are the least and the greatest value in degrees,
+    which belong to the area."""
+
+    def __init__(
+        self, longitude_deg: Sequence[float], latitude_deg: Sequence[float]
+    ) -> None: ...
+    @property
+    def longitude_deg(self) -> list[float]: ...
+    @property
+    def latitude_deg(self) -> list[float]: ...
+    def contains(self, position: Wgs84Geodetic) -> bool:
+        """Whether the receiver at this geodetic position is in the area."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class NavicL1Klobuchar:
+    """The Klobuchar set of the NavIC L1 message with its area; its delay is on L5."""
+
+    def __init__(
+        self, coefficients: SppKlobucharCoeffs, area: KlobucharArea
+    ) -> None: ...
+    @property
+    def coefficients(self) -> SppKlobucharCoeffs: ...
+    @property
+    def area(self) -> KlobucharArea: ...
+    def __repr__(self) -> str: ...
+
 class BroadcastIonosphere:
     """Broadcast ionosphere coefficients for one epoch, per system.
 
@@ -6977,6 +7010,7 @@ class BroadcastIonosphere:
         qzss_wide_area: SppKlobucharCoeffs | None = ...,
         qzss_japan_area: SppKlobucharCoeffs | None = ...,
         navic: SppKlobucharCoeffs | None = ...,
+        navic_l1: NavicL1Klobuchar | None = ...,
     ) -> None: ...
     @property
     def gps(self) -> SppKlobucharCoeffs | None: ...
@@ -6990,6 +7024,8 @@ class BroadcastIonosphere:
     def qzss_japan_area(self) -> SppKlobucharCoeffs | None: ...
     @property
     def navic(self) -> SppKlobucharCoeffs | None: ...
+    @property
+    def navic_l1(self) -> NavicL1Klobuchar | None: ...
     def or_else(self, other: BroadcastIonosphere) -> BroadcastIonosphere:
         """These sets, and those of `other` where these state none."""
 
@@ -34322,6 +34358,7 @@ class BeidouSppSignal:
     def __hash__(self) -> int: ...
 
 class SbasRecord:
+    def without(self, *fields: str) -> SbasRecord: ...
     @property
     def satellite_id(self) -> str: ...
     @property
@@ -34350,7 +34387,7 @@ class SbasRecord:
 class SystemTimeOffset:
     def __init__(
         self,
-        satellite_id: str,
+        satellite_id: str | None,
         message_token: str,
         reference_epoch: NavEpoch,
         offset_code: str,
@@ -34361,11 +34398,14 @@ class SystemTimeOffset:
         *,
         sbas_id: str | None = ...,
         utc_id: str | None = ...,
+        system: GnssSystem | None = ...,
     ) -> None: ...
     @property
     def reference_epoch(self) -> NavEpoch: ...
     @property
-    def satellite_id(self) -> str: ...
+    def satellite_id(self) -> str | None: ...
+    @property
+    def system(self) -> GnssSystem: ...
     @property
     def reference_epoch_j2000_s(self) -> float: ...
     @property
@@ -34390,7 +34430,7 @@ class SystemTimeOffset:
 class RinexNavEarthOrientation:
     def __init__(
         self,
-        satellite_id: str,
+        satellite_id: str | None,
         message_token: str,
         reference_epoch: NavEpoch,
         *,
@@ -34398,11 +34438,14 @@ class RinexNavEarthOrientation:
         xp: Sequence[float | None],
         yp: Sequence[float | None],
         dut1: Sequence[float | None],
+        system: GnssSystem | None = ...,
     ) -> None: ...
     @property
     def reference_epoch(self) -> NavEpoch: ...
     @property
-    def satellite_id(self) -> str: ...
+    def satellite_id(self) -> str | None: ...
+    @property
+    def system(self) -> GnssSystem: ...
     @property
     def reference_epoch_j2000_s(self) -> float: ...
     @property
@@ -34478,8 +34521,10 @@ class RinexNavTimeSystemCorrection:
     def __repr__(self) -> str: ...
 
 class RinexNavHeader:
-    """The header of a RINEX navigation file. A value the format has no room for is a
-    ``ValueError``."""
+    """The header of a RINEX navigation file.
+
+    A row of `iono_rows` that lacks a coefficient of its set is a ``ValueError``, and a
+    value the format has no room for a `RinexNavWriteError`, which is one too."""
 
     def __init__(
         self,
@@ -34540,17 +34585,24 @@ class RinexNavEntryKind:
     def __hash__(self) -> int: ...
 
 class RinexNavIonosphereFrame:
-    """Ionosphere coefficients of a RINEX 4 ``> ION`` frame."""
+    """Ionosphere coefficients of a RINEX 4 ``> ION`` frame.
+
+    A frame that states its system alone has the ``satellite_id`` ``None`` and names the
+    ``system``."""
 
     def __init__(
         self,
-        satellite_id: str,
+        satellite_id: str | None,
         message_token: str,
         transmission_epoch: NavEpoch,
         values: Sequence[float | None],
+        *,
+        system: GnssSystem | None = ...,
     ) -> None: ...
     @property
-    def satellite_id(self) -> str: ...
+    def satellite_id(self) -> str | None: ...
+    @property
+    def system(self) -> GnssSystem: ...
     @property
     def message_token(self) -> str: ...
     @property
@@ -34563,6 +34615,59 @@ class RinexNavIonosphereFrame:
     def model(self) -> Literal["klobuchar", "nequick_g", "bdgim"]: ...
     @property
     def region_code(self) -> float | None: ...
+    @property
+    def area(self) -> KlobucharArea | None: ...
+    @property
+    def issue_of_data(self) -> float | None: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class NavicNequickRegion:
+    """One region of a `NavicNequick` frame.
+
+    `coefficients` are `a0` in sfu, `a1` in sfu/deg and `a2` in sfu/deg^2 of the
+    effective ionisation level at the modified dip latitude in degrees."""
+
+    def __init__(
+        self,
+        coefficients: Sequence[float],
+        longitude_deg: Sequence[float],
+        modip_deg: Sequence[float],
+        *,
+        disturbance_flag: float | None = ...,
+    ) -> None: ...
+    @property
+    def coefficients(self) -> list[float]: ...
+    @property
+    def disturbance_flag(self) -> float | None: ...
+    @property
+    def longitude_deg(self) -> list[float]: ...
+    @property
+    def modip_deg(self) -> list[float]: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class NavicNequick:
+    """The NeQuick-N ionosphere frame of NavIC, whose delay is that on L5.
+
+    No solve uses the model."""
+
+    def __init__(
+        self,
+        transmission_epoch: NavEpoch,
+        regions: Sequence[NavicNequickRegion],
+        *,
+        satellite_id: str | None = ...,
+        issue_of_data: float | None = ...,
+    ) -> None: ...
+    @property
+    def satellite_id(self) -> str | None: ...
+    @property
+    def transmission_epoch(self) -> NavEpoch: ...
+    @property
+    def issue_of_data(self) -> float | None: ...
+    @property
+    def regions(self) -> list[NavicNequickRegion]: ...
     def __eq__(self, other: object) -> bool: ...
     def __repr__(self) -> str: ...
 
@@ -34593,6 +34698,7 @@ class RinexNavEntry:
             | SystemTimeOffset
             | RinexNavEarthOrientation
             | RinexNavIonosphereFrame
+            | NavicNequick
         ),
     ) -> None: ...
     @property
@@ -34612,6 +34718,7 @@ class RinexNavEntry:
         | SystemTimeOffset
         | RinexNavEarthOrientation
         | RinexNavIonosphereFrame
+        | NavicNequick
         | RinexNavUndecodedBlock
     ): ...
     @property
@@ -34621,7 +34728,12 @@ class RinexNavEntry:
     def __repr__(self) -> str: ...
 
 class RinexNavFile:
-    """A RINEX navigation file as one object, with every line of its text."""
+    """A RINEX navigation file as one object, with every line of its text.
+
+    The constructor and `replace` raise `RinexNavWriteError`, a ``ValueError``, for an
+    entry that states a value a file of the version of `header` has no place for, or
+    would state differently. The method `without` of a record makes a copy without a
+    field that can be absent."""
 
     def __init__(
         self,
