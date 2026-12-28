@@ -1450,6 +1450,10 @@ fn load_code_dcb_lossy(
 
 #[pyfunction]
 /// Write a bias set as Bias-SINEX text without changing its values.
+///
+/// The names of receivers have at most nine characters there. A CODE DCB product whose
+/// receivers have a DOMES number raises `BiasError`: read it from a text that names them by
+/// their four-character codes alone.
 fn write_bias_sinex(bias_set: &PyBiasSet) -> PyResult<String> {
     sidereon_core::bias::write_bias_sinex(&bias_set.inner).map_err(to_bias_err)
 }

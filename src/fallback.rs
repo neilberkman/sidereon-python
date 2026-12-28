@@ -449,8 +449,11 @@ fn solve_broadcast(
 /// product-staleness selection layer; `broadcast` is the fallback source, any
 /// ephemeris source, most often a `BroadcastEphemeris`. Both solves take its
 /// ionosphere coefficients where the config states none. Over an `SbasCorrectedEphemeris`
-/// the fallback solve takes the ionosphere grid of the GEO as `solve_spp` does; the
-/// precise solve takes no grid.
+/// the fallback solve takes the ionosphere grid of the GEO as `solve_spp` does, and the
+/// precise solve takes none. The inputs of `spp_inputs_from_rinex_obs` and
+/// `spp_inputs_from_rtcm_msm` over such a source state the grid as `sbas_iono`, and then
+/// both solves take it. To solve on precise orbits without it, give the inputs assembled
+/// over the navigation product as `config` and those with the grid as `broadcast_config`.
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
 /// may be before broadcast is preferred (default: a three-day cap).
 /// The solve takes the epoch of `config` in seconds; the exact epoch of an assembled

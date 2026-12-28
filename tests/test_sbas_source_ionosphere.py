@@ -176,6 +176,21 @@ def test_the_precise_solve_of_a_fallback_takes_the_sets_and_no_grid():
     assert s.AppliedIonosphere.NEQUICK_G in models(fixed.solution)
 
 
+def test_inputs_assembled_over_the_source_state_the_grid():
+    def assembled(of):
+        return s.spp_inputs_from_rinex_obs(of, observations())[0].inputs
+
+    fixed = s.solve_with_fallback([sp3()], source(), assembled(source()))
+    assert fixed.is_precise and models(fixed.solution) == {GRID}
+    fixed = s.solve_with_fallback(
+        [sp3()], source(), assembled(nav()), broadcast_config=assembled(source())
+    )
+    assert fixed.is_precise and GRID not in models(fixed.solution)
+    epoch = s.RtklibEpoch(int(config().t_rx_j2000_s), 0.0)
+    with pytest.raises(s.RtklibSppError, match="sbas_iono"):
+        s.solve_rtklib(nav(), assembled(source()), epoch)
+
+
 # --- Areas --------------------------------------------------------------------
 
 

@@ -3028,7 +3028,9 @@ impl PyRtklibSppSolution {
 /// `qzss_clock` or `with_geodetic` raises `ValueError`. A stated `met`, `robust` or, with
 /// the ionosphere corrected, `sbas_iono` raises `RtklibSppError`, and so do
 /// `beidou_klobuchar`, `galileo_nequick` and `glonass_channels` that differ from what
-/// `source` states. The time fields of `config` are not used.
+/// `source` states. The inputs of an epoch assembled over an `SbasCorrectedEphemeris` state
+/// a grid as `sbas_iono`; assemble them over the navigation product instead. The time fields
+/// of `config` are not used.
 #[pyfunction]
 #[pyo3(signature = (source, config, receive_epoch, options=None))]
 fn solve_rtklib(
