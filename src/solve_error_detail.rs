@@ -1091,6 +1091,54 @@ fn solve_error_for_rtk<'py>(
     solve_error(py, message, payload)
 }
 
+pub(crate) fn rtk_cycle_slip_error(py: Python<'_>, error: CycleSlipPrepError) -> PyErr {
+    let message = match &error {
+        CycleSlipPrepError::InvalidInput { field, reason } => format!("invalid {field}: {reason}"),
+        CycleSlipPrepError::CycleSlipDetected {
+            satellite_id,
+            epoch_index,
+            ..
+        } => format!("cycle slip of {satellite_id} at epoch {epoch_index}"),
+    };
+    solve_error_for_rtk(py, message, cycle_slip_prep_detail(py, &error))
+}
+
+pub(crate) fn rtk_code_smoothing_error(py: Python<'_>, error: CodeSmoothingError) -> PyErr {
+    let message = match &error {
+        CodeSmoothingError::InvalidWindowCap => "hatch_window_cap must be at least 1".to_owned(),
+    };
+    solve_error_for_rtk(py, message, code_smoothing_detail(py, &error))
+}
+
+pub(crate) fn rtk_double_difference_error(py: Python<'_>, error: DoubleDifferenceError) -> PyErr {
+    use DoubleDifferenceError as E;
+    let message = match &error {
+        E::InvalidInput { field, reason } => format!("invalid {field}: {reason}"),
+        E::DuplicateObservation(satellite) => format!("two observations of {satellite}"),
+        E::TooFewCommonSatellites { count, minimum } => format!(
+            "base and rover have {count} satellites in common; at least {minimum} are needed"
+        ),
+        E::NoCommonReferenceSatellite(system) => {
+            format!("no satellite of system {system} is in every epoch")
+        }
+        E::MissingSatellitePosition(satellite) => {
+            format!("no position or elevation of {satellite}")
+        }
+        E::ReferenceSatelliteMissing(satellite) => {
+            format!("reference satellite {satellite} is not observed throughout")
+        }
+        E::ReferenceSatelliteSingleSystem(satellite) => format!(
+            "reference satellite {satellite} is stated for more than one system; state one for \
+             each"
+        ),
+        E::ReferenceSatelliteMissingSystem(system) => {
+            format!("no reference satellite is stated for system {system}")
+        }
+        E::InvalidReferenceOption => "invalid reference satellite".to_owned(),
+    };
+    solve_error_for_rtk(py, message, double_difference_detail(py, &error))
+}
+
 pub(crate) fn rtk_update_error(py: Python<'_>, error: UpdateError) -> PyErr {
     let message = error.to_string();
     solve_error_for_rtk(py, message, update_detail(py, &error))

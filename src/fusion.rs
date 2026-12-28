@@ -46,14 +46,15 @@ use sidereon_core::inertial::{
     ImuSimulator, ImuSpec, InertialError as CoreInertialError, MechanizationConfig, NavState,
     StrapdownMechanizer,
 };
+use sidereon_core::observables::ObservableEphemerisSource;
 use sidereon_core::GnssSatelliteId;
 
-use crate::ephemeris::with_observable_source;
+use crate::any_source::{calls_python, with_observables};
 use crate::gil::PyErrExt;
 use crate::marshal::{mat3_to_array, matrix3_from_array, FinitePolicy};
 use crate::np_array;
 
-trait FusionBindingError: std::fmt::Display {
+pub(crate) trait FusionBindingError: std::fmt::Display {
     fn family(&self) -> &'static str;
     fn kind(&self) -> &'static str;
     fn add_detail_fields(&self, detail: &Bound<'_, PyDict>) -> PyResult<()>;
@@ -150,7 +151,7 @@ impl FusionBindingError for CoreFusionStateCodecError {
     }
 }
 
-fn fusion_err(err: impl FusionBindingError) -> PyErr {
+pub(crate) fn fusion_err(err: impl FusionBindingError) -> PyErr {
     Python::with_gil(|py| {
         let py_error = PyValueError::new_err(err.to_string());
         let detail = PyDict::new(py);
@@ -206,7 +207,7 @@ fn identity3() -> [[f64; 3]; 3] {
     [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 }
 
-fn square_matrix_from_array(
+pub(crate) fn square_matrix_from_array(
     values: &PyReadonlyArray2<'_, f64>,
     name: &str,
     expected: Option<usize>,
@@ -237,7 +238,10 @@ fn square_matrix_from_array(
     Ok(out)
 }
 
-fn matrix_to_array<'py>(py: Python<'py>, values: &[Vec<f64>]) -> Bound<'py, PyArray2<f64>> {
+pub(crate) fn matrix_to_array<'py>(
+    py: Python<'py>,
+    values: &[Vec<f64>],
+) -> Bound<'py, PyArray2<f64>> {
     let nrows = values.len();
     let ncols = values.first().map_or(0, Vec::len);
     let mut array = Array2::<f64>::zeros((nrows, ncols));
@@ -359,7 +363,7 @@ pub struct PyImuSpec {
 }
 
 impl PyImuSpec {
-    fn inner(&self) -> ImuSpec {
+    pub(crate) fn inner(&self) -> ImuSpec {
         self.inner
     }
 }
@@ -767,7 +771,7 @@ impl From<NavState> for PyNavState {
 }
 
 impl PyNavState {
-    fn inner(&self) -> NavState {
+    pub(crate) fn inner(&self) -> NavState {
         self.inner
     }
 }
@@ -1604,7 +1608,7 @@ impl From<InsFilterState> for PyInsFilterState {
 }
 
 impl PyInsFilterState {
-    fn inner(&self) -> InsFilterState {
+    pub(crate) fn inner(&self) -> InsFilterState {
         self.inner.clone()
     }
 }
@@ -1662,6 +1666,19 @@ impl PyInsFilterState {
         self.inner.dimension()
     }
 
+    /// Estimated scale factors of the accelerometers, which are zero without error states
+    /// for them.
+    #[getter]
+    fn accel_scale_factor<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.accel_scale_factor)
+    }
+
+    /// Estimated scale factors of the gyros, which are zero without error states for them.
+    #[getter]
+    fn gyro_scale_factor<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.gyro_scale_factor)
+    }
+
     fn __repr__(&self) -> String {
         format!("InsFilterState(dimension={})", self.inner.dimension())
     }
@@ -1715,7 +1732,7 @@ pub struct PyEkfUpdateOptions {
 }
 
 impl PyEkfUpdateOptions {
-    fn inner(&self) -> EkfUpdateOptions {
+    pub(crate) fn inner(&self) -> EkfUpdateOptions {
         self.inner
     }
 }
@@ -1803,7 +1820,7 @@ pub struct PyUkfUpdateOptions {
 }
 
 impl PyUkfUpdateOptions {
-    fn inner(&self) -> UkfUpdateOptions {
+    pub(crate) fn inner(&self) -> UkfUpdateOptions {
         self.inner
     }
 }
@@ -3754,6 +3771,22 @@ fn smooth_fusion_rts(history: &PyFusionRtsHistory) -> PyResult<PySmoothedFusionT
         .map_err(fusion_err)
 }
 
+/// Update `filter` over `source`. An exception of a function of the caller leaves it as it
+/// was.
+fn with_filter<R: Send>(
+    filter: &mut InertialFilter,
+    source: &Bound<'_, PyAny>,
+    update: impl FnOnce(&mut InertialFilter, &dyn ObservableEphemerisSource) -> Result<R, CoreFusionError>
+        + Send,
+) -> PyResult<R> {
+    let kept = calls_python(source).then(|| filter.clone());
+    let updated = with_observables(source, false, |source| update(filter, source.source));
+    if let (Err(_), Some(kept)) = (&updated, kept) {
+        *filter = kept;
+    }
+    updated?.map_err(fusion_err)
+}
+
 /// Stateful closed-loop INS filter with loose and tight GNSS update methods.
 #[pyclass(module = "sidereon._sidereon", name = "InertialFilter")]
 #[derive(Clone)]
@@ -3916,46 +3949,56 @@ impl PyInertialFilter {
     }
 
     /// Apply a tight raw GNSS update at the current propagated epoch.
+    ///
+    /// `source` is any ephemeris source. An exception of an `EphemerisFunctionSource`
+    /// leaves the filter as it was.
     fn update_tight(
         &mut self,
         source: &Bound<'_, PyAny>,
         epoch: &PyTightGnssEpoch,
     ) -> PyResult<PyFusionUpdate> {
-        with_observable_source(source, |source| {
-            self.inner
-                .update_tight(source, &epoch.inner())
-                .map(Into::into)
-                .map_err(fusion_err)
+        let epoch = epoch.inner();
+        with_filter(&mut self.inner, source, |filter, source| {
+            filter.update_tight(source, &epoch)
         })
+        .map(Into::into)
     }
 
     /// Apply a tight raw GNSS update and record checkpoints for RTS smoothing.
+    ///
+    /// `source` is any ephemeris source. An exception of an `EphemerisFunctionSource`
+    /// leaves the filter and the history as they were.
     fn update_tight_recorded(
         &mut self,
         source: &Bound<'_, PyAny>,
         epoch: &PyTightGnssEpoch,
         history: &mut PyFusionRtsHistoryBuilder,
     ) -> PyResult<PyFusionUpdate> {
-        with_observable_source(source, |source| {
-            self.inner
-                .update_tight_recorded(source, &epoch.inner(), &mut history.inner)
-                .map(Into::into)
-                .map_err(fusion_err)
-        })
+        let epoch = epoch.inner();
+        let kept = calls_python(source).then(|| history.inner.clone());
+        let updated = with_filter(&mut self.inner, source, |filter, source| {
+            filter.update_tight_recorded(source, &epoch, &mut history.inner)
+        });
+        if let (Err(_), Some(kept)) = (&updated, kept) {
+            history.inner = kept;
+        }
+        updated.map(Into::into)
     }
 
     /// Apply a tight raw GNSS update at the measurement epoch, replaying history if needed.
+    ///
+    /// `source` is any ephemeris source. An exception of an `EphemerisFunctionSource`
+    /// leaves the filter as it was.
     fn update_tight_time_sync(
         &mut self,
         source: &Bound<'_, PyAny>,
         epoch: &PyTightGnssEpoch,
     ) -> PyResult<PyTimeSyncUpdate> {
-        with_observable_source(source, |source| {
-            self.inner
-                .update_tight_time_sync(source, &epoch.inner())
-                .map(Into::into)
-                .map_err(fusion_err)
+        let epoch = epoch.inner();
+        with_filter(&mut self.inner, source, |filter, source| {
+            filter.update_tight_time_sync(source, &epoch)
         })
+        .map(Into::into)
     }
 
     /// Borrow the current receiver-clock state carried by tight coupling.

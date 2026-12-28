@@ -215,7 +215,8 @@ The Python package mirrors the full breadth of the engine.
   robust weighting, RTK (float and fixed, sequential and static arcs with
   optional receiver antenna PCO/PCV calibration via
   `ReceiverAntennaCalibration` and `ReceiverAntennaCorrections` on
-  `RtkArcUpdateOptions`, and wide-lane fixed RTK arcs supporting both
+  `RtkArcUpdateOptions`, `RtkFloatConfig` and `RtkFixedConfig`, the steps before a
+  solve such as `prepare_rtk_cycle_slips` and `rtk_double_differences`, and wide-lane fixed RTK arcs supporting both
   `RtkArcConfig` and `RtkStaticArcConfig` via
   `solve_wide_lane_fixed_rtk_arc`), PPP (float and fixed, including automatic
   initialization across SP3, interpolant, artifact, broadcast, SBAS, and SSR

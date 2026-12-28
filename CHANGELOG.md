@@ -55,6 +55,26 @@ All notable changes to the Sidereon Python interface are documented here.
   `rotate_covariance_ecef_to_enu` and `horizontal_error_ellipse`.
 - `default_spp_carrier` and `default_spp_frequency_hz`, the carrier a position solve assumes
   for a system.
+- The steps before a baseline solve as calls of their own: `prepare_rtk_cycle_slips`,
+  `prepare_dual_rtk_cycle_slips`, `smooth_rtk_code`, `apply_rtk_elevation_mask`,
+  `rtk_reference_satellites` and `rtk_double_differences`, with `RtkObservationEpoch` and
+  `RtkDualFrequencyObservationEpoch` for the observations of base and rover.
+- `receiver_antenna_corrections` of `RtkFloatConfig`, `RtkFixedConfig` and
+  `solve_moving_baseline`.
+- `RtkFixedSolution` gives its integers, float ambiguities, residuals, iterations, the
+  statistics of its residuals, the test of them as an `RtkResidualValidation`, the integer
+  search and the float solution. `RtkFloatSolution` has `residuals`,
+  `MovingBaselineEpochSolution` its whole `solution`, and `RtkArcIntegerSearch` the float
+  ambiguities, their covariance and the search over a part of them.
+- The functions that build or solve a baseline from RINEX files and the tightly coupled
+  updates of `InertialFilter` take every ephemeris source. An exception of an
+  `EphemerisFunctionSource` leaves the filter as it was.
+- The steps of the inertial filter as calls of their own: `linearize_error_state`,
+  `error_state_transition_matrix`, `error_state_process_noise`,
+  `predict_error_state_covariance`, `ekf_correct` and `ukf_correct` with stated rows,
+  `joseph_covariance_update` and `apply_error_state`, and `fusion_covariance_is_psd` and
+  `reproject_covariance_psd` for a covariance of any size. `InsFilterState` gives its
+  `accel_scale_factor` and `gyro_scale_factor`.
 
 ### Changed
 
@@ -67,6 +87,11 @@ All notable changes to the Sidereon Python interface are documented here.
   `visibility_series`, `passes`, `gnss_dop_series`, `gnss_dop_at_epoch`,
   `gnss_dop_series_uniform`, `observe` and `observe_batch`. Calls that state it by
   position stay as they are; write `source=` for `sp3=`.
+- The first argument of `build_rinex_rtk_arc`, `build_dual_frequency_rinex_rtk_arc`,
+  `solve_static_rinex_rtk_baseline` and `solve_wide_lane_fixed_rinex_rtk_baseline` is
+  called `source`, not `ephemeris`; write `source=` for `ephemeris=`. They and the tightly
+  coupled updates of `InertialFilter` raise `TypeError` for an object that is no ephemeris
+  source, as before.
 - `solve_spp_from_rinex_obs`, `spp_inputs_from_rinex_obs`, `spp_inputs_from_rtcm_msm` and
   `rinex_spp_receive_time_scale` raise `TypeError`, not `ValueError`, for an object that is
   no ephemeris source, and so does `ephemeris_sample`.

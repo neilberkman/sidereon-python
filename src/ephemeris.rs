@@ -62,7 +62,6 @@ use crate::frames::PyTimeScale;
 use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::marshal::{rows3_to_array, PyGnssSystem};
 use crate::products::{continuity_cell_role, PySp3Coverage, PySp3OrbitResidualTolerance};
-use crate::rinex::PyBroadcastEphemeris;
 use crate::rinex_clock::PyClockInstant;
 use crate::time_convert::split_epoch_j2000_seconds;
 use crate::{
@@ -4786,27 +4785,6 @@ pub(crate) fn observable_state_batch_error(err: ObservablesError) -> PyErr {
         ObservablesError::NoEphemeris | ObservablesError::Ephemeris(_) => to_solve_err(err.clone()),
     };
     attach_observables_error_detail(python_error, &err)
-}
-
-pub(crate) fn with_observable_source<R>(
-    source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&dyn ObservableEphemerisSource) -> PyResult<R>,
-) -> PyResult<R> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        f(&sp3.inner)
-    } else if let Ok(samples) = source.extract::<PyRef<'_, PyPreciseEphemerisSamples>>() {
-        f(&samples.inner)
-    } else if let Ok(interpolant) = source.extract::<PyRef<'_, PyPreciseEphemerisInterpolant>>() {
-        f(&interpolant.inner)
-    } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
-        f(&artifact.inner)
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&*broadcast.inner)
-    } else {
-        Err(PyTypeError::new_err(
-            "source must be Sp3, PreciseEphemerisSamples, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, or BroadcastEphemeris",
-        ))
-    }
 }
 
 /// Evaluate ECEF states for parallel satellite and epoch arrays.
