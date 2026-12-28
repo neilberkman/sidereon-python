@@ -344,8 +344,9 @@ The Python package mirrors the full breadth of the engine.
   raises a typed `Sp3WriteError` rather than round a value; see
   `docs/sp3.md`), RINEX 4 BeiDou-3 CNAV-1/2/3 and NavIC L1 records
   (`ModernBroadcastRecord`, `BeidouCnavFields`, `NavicL1Fields`,
-  `parse_rinex_nav_modern`, `encode_rinex_nav_modern`, and code-specific
-  BeiDou/NavIC group delays in `BroadcastEphemeris`, `solve_broadcast`,
+  `parse_rinex_nav_modern`, `encode_rinex_nav_modern`), whole navigation files that
+  can be changed and written back line for line (`RinexNavFile`), and code-specific
+  BeiDou/NavIC group delays (in `BroadcastEphemeris`, `solve_broadcast`,
   `solve_rtklib`, and `solve_with_placement_pseudoranges`), JPL SPK (DAF/.bsp)
   kernels covering segment types 1, 2, 3, 5, 8, 9, 12, 13, 14, 15, 17, 18, 19,
   and 21 in little- and big-endian files, uniform satellite-state sampling across broadcast and

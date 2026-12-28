@@ -18,9 +18,9 @@ use sidereon_core::ephemeris::{
     cnav_ura_ned_m as core_cnav_ura_ned_m, cnav_ura_nominal_m as core_cnav_ura_nominal_m,
     is_beidou_geo, satellite_state, satellite_state_cnav,
     BroadcastEphemeris as CoreBroadcastEphemeris, BroadcastGroupDelayTerm, BroadcastGroupDelays,
-    BroadcastRecord, ClockPolynomial, CnavParameters, CnavRates, CnavSignal, GlonassRecord,
-    IonoCorrections, KeplerianElements, KlobucharAlphaBeta, NavMessage, NavMessagePreference,
-    SatelliteState,
+    BroadcastIssue, BroadcastRecord, ClockPolynomial, CnavParameters, CnavRates, CnavSignal,
+    GlonassRecord, IonoCorrections, KeplerianElements, KlobucharAlphaBeta, NavMessage,
+    NavMessagePreference, SatelliteState,
 };
 use sidereon_core::rinex::crinex::{
     decode as core_decode_crinex, decode_to as core_decode_crinex_to,
@@ -60,10 +60,12 @@ use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::frames::{PyGnssWeekTow, PyTimeScale};
 use crate::marshal::{option_py_or_default, PyGnssSystem};
+use crate::nav_file::PyRinexNavHeader;
+use crate::spp::PyGalileoNequickCoeffs;
 use crate::{np_array, CrinexParseError, RinexNavParseError};
 use crate::{RinexClockParseError, RinexObsParseError, RinexObsWriteError};
 
-fn to_nav_err(err: NavParseError) -> PyErr {
+pub(crate) fn to_nav_err(err: NavParseError) -> PyErr {
     let message = err.to_string();
     let py_err = RinexNavParseError::new_err(message.clone());
     Python::with_gil(|py| {
@@ -1013,7 +1015,7 @@ impl PyObsScaleFactor {
 #[pyclass(module = "sidereon._sidereon", name = "ObsLeapSeconds")]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PyObsLeapSeconds {
-    inner: CoreObsLeapSeconds,
+    pub(crate) inner: CoreObsLeapSeconds,
 }
 
 impl From<CoreObsLeapSeconds> for PyObsLeapSeconds {
@@ -1024,6 +1026,27 @@ impl From<CoreObsLeapSeconds> for PyObsLeapSeconds {
 
 #[pymethods]
 impl PyObsLeapSeconds {
+    /// Build the record of a header from its fields; `None` leaves one blank.
+    #[new]
+    #[pyo3(signature = (current, *, delta_future=None, week=None, day=None, time_system=None))]
+    fn new(
+        current: i64,
+        delta_future: Option<i64>,
+        week: Option<i64>,
+        day: Option<i64>,
+        time_system: Option<String>,
+    ) -> Self {
+        Self {
+            inner: CoreObsLeapSeconds {
+                current,
+                delta_future,
+                week,
+                day,
+                time_system,
+            },
+        }
+    }
+
     /// Current leap-second count.
     #[getter]
     fn current(&self) -> i64 {
@@ -2832,7 +2855,7 @@ pub(crate) fn to_obs_write_err(py: Python<'_>, err: CoreRinexObsWriteError) -> P
 #[pyclass(module = "sidereon._sidereon", name = "RinexObs")]
 #[derive(Clone)]
 pub struct PyRinexObs {
-    inner: CoreRinexObs,
+    pub(crate) inner: CoreRinexObs,
 }
 
 impl PyRinexObs {
@@ -3599,7 +3622,7 @@ impl PyBroadcastRecord {
 #[pyclass(module = "sidereon._sidereon", name = "GlonassRecord")]
 #[derive(Clone, Copy)]
 pub struct PyGlonassRecord {
-    inner: GlonassRecord,
+    pub(crate) inner: GlonassRecord,
 }
 
 impl From<GlonassRecord> for PyGlonassRecord {
@@ -3815,9 +3838,10 @@ impl PyKlobucharAlphaBeta {
 
 /// Broadcast ionosphere coefficients of a RINEX NAV file.
 ///
-/// GPS and BeiDou Klobuchar-8 coefficient sets are exposed independently. A set comes
-/// from the latest RINEX 4 `> ION` frame that has one, or else from the header, and is
-/// `None` when the file has none. Eight zeros count as no set.
+/// The Klobuchar sets of GPS, BeiDou, QZSS and NavIC, the NeQuick-G set of Galileo and the
+/// global model of BeiDou are independent. A set comes from the latest RINEX 4 `> ION` frame
+/// that has one, or else from the header, and is `None` when the file has none. Eight zeros
+/// count as no set.
 #[pyclass(module = "sidereon._sidereon", name = "IonoCorrections")]
 #[derive(Clone, Copy)]
 pub struct PyIonoCorrections {
@@ -3832,25 +3856,73 @@ impl From<IonoCorrections> for PyIonoCorrections {
 
 #[pymethods]
 impl PyIonoCorrections {
-    /// GPS Klobuchar coefficients, if the header has GPSA and GPSB.
+    /// GPS Klobuchar coefficients.
     #[getter]
     fn gps(&self) -> Option<PyKlobucharAlphaBeta> {
         self.inner.gps.map(Into::into)
     }
 
-    /// BeiDou Klobuchar coefficients, if the header has BDSA and BDSB.
+    /// BeiDou Klobuchar coefficients.
     #[getter]
     fn beidou(&self) -> Option<PyKlobucharAlphaBeta> {
         self.inner.beidou.map(Into::into)
     }
 
+    /// Galileo NeQuick-G coefficients.
+    #[getter]
+    fn galileo(&self) -> Option<PyGalileoNequickCoeffs> {
+        self.inner.galileo.map(PyGalileoNequickCoeffs::from_core)
+    }
+
+    /// Galileo ionospheric disturbance flags, as stated beside the coefficients.
+    #[getter]
+    fn galileo_disturbance_flags(&self) -> Option<f64> {
+        self.inner.galileo_disturbance_flags
+    }
+
+    /// QZSS Klobuchar coefficients.
+    #[getter]
+    fn qzss(&self) -> Option<PyKlobucharAlphaBeta> {
+        self.inner.qzss.map(Into::into)
+    }
+
+    /// NavIC Klobuchar coefficients.
+    #[getter]
+    fn navic(&self) -> Option<PyKlobucharAlphaBeta> {
+        self.inner.navic.map(Into::into)
+    }
+
+    /// The nine coefficients of the BeiDou global model, which only RINEX 4 has.
+    #[getter]
+    fn beidou_bdgim(&self) -> Option<[f64; 9]> {
+        self.inner.beidou_bdgim
+    }
+
     fn __repr__(&self) -> String {
         format!(
-            "IonoCorrections(gps={}, beidou={})",
+            "IonoCorrections(gps={}, beidou={}, galileo={}, qzss={}, navic={}, beidou_bdgim={})",
             self.inner.gps.is_some(),
-            self.inner.beidou.is_some()
+            self.inner.beidou.is_some(),
+            self.inner.galileo.is_some(),
+            self.inner.qzss.is_some(),
+            self.inner.navic.is_some(),
+            self.inner.beidou_bdgim.is_some()
         )
     }
+}
+
+fn require_time(t_j2000_s: f64) -> PyResult<()> {
+    if t_j2000_s.is_finite() {
+        return Ok(());
+    }
+    Err(PyValueError::new_err("t_j2000_s must be finite"))
+}
+
+/// Whether a BeiDou satellite is geostationary: C01 to C05 and C59 to C63. It is false for
+/// every other satellite, of BeiDou or not.
+#[pyfunction(name = "is_beidou_geo")]
+fn py_is_beidou_geo(satellite: &str) -> PyResult<bool> {
+    Ok(is_beidou_geo(crate::ephemeris::parse_sat(satellite)?))
 }
 
 /// Parsed broadcast ephemeris store from a RINEX NAV file.
@@ -3894,6 +3966,114 @@ impl PyBroadcastEphemeris {
     #[getter]
     fn iono_corrections(&self) -> PyIonoCorrections {
         self.inner.iono_corrections().into()
+    }
+
+    /// The coefficients in effect at a GPS time in seconds since J2000: those of the
+    /// header, each replaced by the latest RINEX 4 `> ION` frame of its system sent at or
+    /// before that time.
+    fn iono_corrections_at(&self, t_j2000_s: f64) -> PyResult<PyIonoCorrections> {
+        require_time(t_j2000_s)?;
+        Ok(self.inner.iono_corrections_at(t_j2000_s).into())
+    }
+
+    /// The header of the file; `None` for a store built from records.
+    #[getter]
+    fn header(&self) -> Option<PyRinexNavHeader> {
+        self.inner.header().cloned().map(PyRinexNavHeader)
+    }
+
+    /// Keep the records for which `keep` returns true.
+    ///
+    /// `keep` takes a `BroadcastRecord` of GPS, QZSS, Galileo, BeiDou or NavIC; the modern,
+    /// GLONASS and SBAS records stay. It is also called for Galileo messages that the store
+    /// holds without listing them in `records`. If it raises, the store stays as it was.
+    fn retain(slf: &Bound<'_, Self>, keep: &Bound<'_, PyAny>) -> PyResult<()> {
+        let mut raised = None;
+        let kept = {
+            // `keep` can read the store but not change it.
+            let this = slf.try_borrow()?;
+            let mut kept = CoreBroadcastEphemeris::clone(&this.inner);
+            kept.retain(|record| {
+                if raised.is_some() {
+                    return true;
+                }
+                match keep
+                    .call1((PyBroadcastRecord::from(*record),))
+                    .and_then(|answer| answer.extract::<bool>())
+                {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        raised = Some(error);
+                        true
+                    }
+                }
+            });
+            kept
+        };
+        if let Some(error) = raised {
+            return Err(error);
+        }
+        slf.try_borrow_mut()?.inner = Arc::new(kept);
+        Ok(())
+    }
+
+    /// The record of GPS, QZSS, Galileo, BeiDou or NavIC that a solve uses at a GPS time in
+    /// seconds since J2000, or `None`. `select_modern_record_at` gives the modern ones.
+    fn select_record_at(
+        &self,
+        satellite: &str,
+        t_j2000_s: f64,
+    ) -> PyResult<Option<PyBroadcastRecord>> {
+        require_time(t_j2000_s)?;
+        let satellite = crate::ephemeris::parse_sat(satellite)?;
+        Ok(self
+            .inner
+            .select_record_at(satellite, t_j2000_s)
+            .copied()
+            .map(Into::into))
+    }
+
+    /// The record with a stated issue of data and message at a GPS time in seconds since
+    /// J2000, or `None`. The issue is the IODE of GPS and QZSS, the IODnav of Galileo, the
+    /// AODE of BeiDou and the IODEC of NavIC.
+    fn select_by_issue_at(
+        &self,
+        satellite: &str,
+        issue: u32,
+        message: PyNavMessage,
+        t_j2000_s: f64,
+    ) -> PyResult<Option<PyBroadcastRecord>> {
+        require_time(t_j2000_s)?;
+        let satellite = crate::ephemeris::parse_sat(satellite)?;
+        let message = message.into();
+        Ok(self
+            .inner
+            .select_by_issue_at(
+                satellite,
+                BroadcastIssue { issue, message },
+                message,
+                t_j2000_s,
+            )
+            .copied()
+            .map(Into::into))
+    }
+
+    /// The position in ECEF metres and the clock in seconds of a GPS satellite from its LNAV
+    /// record with the IODE `iode`, or `None` without such a record.
+    fn state_by_iode_at(
+        &self,
+        satellite: &str,
+        iode: u8,
+        t_j2000_s: f64,
+    ) -> PyResult<Option<([f64; 3], f64)>> {
+        require_time(t_j2000_s)?;
+        let satellite = crate::ephemeris::parse_sat(satellite)?;
+        if satellite.system != GnssSystem::Gps {
+            return Err(PyValueError::new_err(
+                "state_by_iode_at takes GPS satellites; select_by_issue_at takes every system",
+            ));
+        }
+        Ok(self.inner.state_by_iode_at(satellite, iode, t_j2000_s))
     }
 
     /// GPS minus UTC leap seconds from the NAV header, if present.
@@ -4264,9 +4444,9 @@ impl PySkippedNavBlock {
 #[pyclass(module = "sidereon._sidereon", name = "NavDiagnostic")]
 #[derive(Clone)]
 pub struct PyNavDiagnostic {
-    line: usize,
-    satellite: String,
-    message: String,
+    pub(crate) line: usize,
+    pub(crate) satellite: String,
+    pub(crate) message: String,
 }
 
 #[pymethods]
@@ -5126,8 +5306,8 @@ fn parse_rinex_glonass_records(text: &str) -> PyResult<Vec<PyGlonassRecord>> {
         .collect())
 }
 
-/// Parse the GPS and BeiDou Klobuchar coefficients of a RINEX NAV file: the latest
-/// RINEX 4 `> ION` frame with a set, or else the header. Eight zeros count as no set.
+/// Parse the broadcast ionosphere coefficients of a RINEX NAV file: for each set the latest
+/// RINEX 4 `> ION` frame, or else the header. Eight zeros count as no set.
 #[pyfunction]
 fn parse_rinex_iono_corrections(text: &str) -> PyResult<PyIonoCorrections> {
     Ok(parse_iono_corrections(text).map_err(to_nav_err)?.into())
@@ -5296,6 +5476,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyModernNavParameters>()?;
     m.add_class::<PyModernBroadcastEvaluation>()?;
     m.add_class::<PyModernBroadcastRecord>()?;
+    m.add_function(wrap_pyfunction!(py_is_beidou_geo, m)?)?;
     m.add_function(wrap_pyfunction!(parse_rinex_nav_frames, m)?)?;
     m.add_function(wrap_pyfunction!(parse_rinex_nav_modern, m)?)?;
     m.add_function(wrap_pyfunction!(encode_rinex_nav_modern, m)?)?;
@@ -5533,7 +5714,7 @@ impl PyBeidouSppSignal {
 #[pyclass(module = "sidereon._sidereon", name = "NavEpoch", eq, frozen)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PyNavEpoch {
-    inner: NavEpoch,
+    pub(crate) inner: NavEpoch,
 }
 
 impl From<NavEpoch> for PyNavEpoch {
@@ -6146,7 +6327,7 @@ fn extract_modern_parameters(value: &Bound<'_, PyAny>) -> PyResult<ModernNavPara
 )]
 #[derive(Clone, PartialEq, Debug)]
 pub struct PyModernBroadcastRecord {
-    inner: ModernBroadcastRecord,
+    pub(crate) inner: ModernBroadcastRecord,
 }
 
 impl From<ModernBroadcastRecord> for PyModernBroadcastRecord {
@@ -6475,7 +6656,7 @@ fn parse_rinex_nav_frames(text: &str) -> PyResult<PyRinexNavFrames> {
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "SbasRecord", frozen)]
-struct PySbasRecord(sidereon_core::rinex::nav::SbasRecord);
+pub(crate) struct PySbasRecord(pub(crate) sidereon_core::rinex::nav::SbasRecord);
 
 #[pymethods]
 impl PySbasRecord {
@@ -6541,10 +6722,50 @@ impl PySbasRecord {
 }
 
 #[pyclass(module = "sidereon._sidereon", name = "SystemTimeOffset", frozen)]
-struct PySystemTimeOffset(sidereon_core::rinex::nav::SystemTimeOffset);
+pub(crate) struct PySystemTimeOffset(pub(crate) sidereon_core::rinex::nav::SystemTimeOffset);
 
 #[pymethods]
 impl PySystemTimeOffset {
+    /// Build a frame for a RINEX 4 file. `reference_epoch` is in the time scale of the
+    /// system and `transmission_time_sow` in seconds of its week.
+    #[new]
+    #[pyo3(signature = (
+        satellite_id, message_token, reference_epoch, offset_code, transmission_time_sow, a0_s,
+        a1_s_s=None, a2_s_s2=None, *, sbas_id=None, utc_id=None,
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        satellite_id: &str,
+        message_token: String,
+        reference_epoch: &PyNavEpoch,
+        offset_code: String,
+        transmission_time_sow: f64,
+        a0_s: f64,
+        a1_s_s: Option<f64>,
+        a2_s_s2: Option<f64>,
+        sbas_id: Option<String>,
+        utc_id: Option<String>,
+    ) -> PyResult<Self> {
+        Ok(Self(sidereon_core::rinex::nav::SystemTimeOffset {
+            satellite_id: crate::ephemeris::parse_sat(satellite_id)?,
+            message_token,
+            reference_epoch: reference_epoch.inner,
+            offset_code,
+            sbas_id,
+            utc_id,
+            transmission_time_sow,
+            a0_s,
+            a1_s_s,
+            a2_s_s2,
+        }))
+    }
+
+    /// The reference epoch as stated, in the time scale of the system.
+    #[getter]
+    fn reference_epoch(&self) -> PyNavEpoch {
+        self.0.reference_epoch.into()
+    }
+
     #[getter]
     fn satellite_id(&self) -> String {
         self.0.satellite_id.to_string()
@@ -6606,10 +6827,44 @@ impl PySystemTimeOffset {
     name = "RinexNavEarthOrientation",
     frozen
 )]
-struct PyRinexNavEarthOrientation(sidereon_core::rinex::nav::EarthOrientation);
+pub(crate) struct PyRinexNavEarthOrientation(
+    pub(crate) sidereon_core::rinex::nav::EarthOrientation,
+);
 
 #[pymethods]
 impl PyRinexNavEarthOrientation {
+    /// Build a frame for a RINEX 4 file. `xp` and `yp` are a value in arcseconds, its rate
+    /// per day and its rate per day squared, and `dut1` the same in seconds.
+    #[new]
+    #[pyo3(signature = (
+        satellite_id, message_token, reference_epoch, *, transmission_time_sow, xp, yp, dut1,
+    ))]
+    fn new(
+        satellite_id: &str,
+        message_token: String,
+        reference_epoch: &PyNavEpoch,
+        transmission_time_sow: f64,
+        xp: [Option<f64>; 3],
+        yp: [Option<f64>; 3],
+        dut1: [Option<f64>; 3],
+    ) -> PyResult<Self> {
+        Ok(Self(sidereon_core::rinex::nav::EarthOrientation {
+            satellite_id: crate::ephemeris::parse_sat(satellite_id)?,
+            message_token,
+            reference_epoch: reference_epoch.inner,
+            xp,
+            yp,
+            transmission_time_sow,
+            dut1,
+        }))
+    }
+
+    /// The reference epoch as stated, in the time scale of the system.
+    #[getter]
+    fn reference_epoch(&self) -> PyNavEpoch {
+        self.0.reference_epoch.into()
+    }
+
     #[getter]
     fn satellite_id(&self) -> String {
         self.0.satellite_id.to_string()

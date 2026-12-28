@@ -14,10 +14,12 @@ use sidereon_core::clock_stability::{
     fit_power_law_noise as core_fit_power_law_noise, hadamard_deviation as core_hadamard_deviation,
     modified_adev as core_modified_adev,
     modified_allan_deviation_power_law_slope as core_modified_allan_deviation_power_law_slope,
-    overlapping_adev as core_overlapping_adev, time_deviation as core_time_deviation,
-    AllanDeviationCurves, AllanError, AllanEstimatorSet, AllanInput, AllanOptions, AllanResult,
-    AllanSeries, GapPolicy, PowerLawNoiseFit, PowerLawNoiseOptions, PowerLawNoiseRegion,
-    PowerLawNoiseType, PowerLawOctave, PowerLawOctaveDominance, PowerLawOctaveFlag, TauGrid,
+    overlapping_adev as core_overlapping_adev,
+    receiver_clock_phase_deviations as core_receiver_clock_phase_deviations,
+    time_deviation as core_time_deviation, AllanDeviationCurves, AllanError, AllanEstimatorSet,
+    AllanInput, AllanOptions, AllanResult, AllanSeries, GapPolicy, PowerLawNoiseFit,
+    PowerLawNoiseOptions, PowerLawNoiseRegion, PowerLawNoiseType, PowerLawOctave,
+    PowerLawOctaveDominance, PowerLawOctaveFlag, TauGrid,
 };
 
 use crate::np_array;
@@ -1205,6 +1207,15 @@ fn allan_variance_power_law_tau_exponent(noise_type: PyPowerLawNoiseType) -> i32
     core_allan_variance_power_law_tau_exponent(noise_type.into())
 }
 
+/// The receiver clock offsets of an observation file in seconds, one for each epoch.
+///
+/// It is `None` for an epoch without an offset and for an event record.
+/// `AllanSeries.phase_seconds_with_gaps` takes the list.
+#[pyfunction]
+fn receiver_clock_phase_deviations(obs: &crate::rinex::PyRinexObs) -> Vec<Option<f64>> {
+    core_receiver_clock_phase_deviations(&obs.inner)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAllanSeries>()?;
     m.add_class::<PyTauGrid>()?;
@@ -1228,6 +1239,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(modified_adev, m)?)?;
     m.add_function(wrap_pyfunction!(hadamard_deviation, m)?)?;
     m.add_function(wrap_pyfunction!(time_deviation, m)?)?;
+    m.add_function(wrap_pyfunction!(receiver_clock_phase_deviations, m)?)?;
     m.add_function(wrap_pyfunction!(fit_power_law_noise, m)?)?;
     m.add_function(wrap_pyfunction!(allan_deviation_power_law_slope, m)?)?;
     m.add_function(wrap_pyfunction!(
