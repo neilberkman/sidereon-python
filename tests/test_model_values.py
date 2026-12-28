@@ -188,14 +188,16 @@ def test_gga_fields():
         {"differential_station_id": 10000},
         {"hdop": -1.0},
         {"altitude_msl_m": math.nan},
+        {"geoid_separation_m": math.inf},
+        {"differential_age_s": math.nan},
         {"lat_deg": 91.0},
         {"time": (24, 0, 0, 0, 2)},
-        {"lat_deg": 1.0, "minute_decimals": 10},
+        {"time": (12, 0, 0, 5, 2)},
+        {"lat_deg": 1.0, "lon_deg": 1.0, "minute_decimals": 10},
+        {"lat_deg": 1.0},
     ):
         with pytest.raises(ValueError):
             s.NmeaGga(**refused)
-    with pytest.raises(ValueError):
-        s.write_gga_fields(s.NmeaGga(lat_deg=1.0))
 
 
 def test_the_start_of_an_nmea_stream():

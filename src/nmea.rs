@@ -66,7 +66,7 @@ pub struct PyNmeaGga {
 #[pymethods]
 impl PyNmeaGga {
     /// The fields of a GGA sentence, for `write_gga_fields`. A field that is not stated is
-    /// left empty.
+    /// left empty. Fields that a sentence cannot state raise `ValueError`.
     ///
     /// `time` is hour, minute, second, nanosecond and the number of decimals, which a
     /// sentence has two of. `altitude_msl_m` is above mean sea level and
@@ -90,18 +90,10 @@ impl PyNmeaGga {
         minute_decimals: u8,
     ) -> PyResult<Self> {
         for (name, value) in [("hdop", hdop), ("differential_age_s", differential_age_s)] {
-            if value.is_some_and(|value| !(value.is_finite() && value >= 0.0)) {
+            if value.is_some_and(|value| value < 0.0) {
                 return Err(PyValueError::new_err(format!(
-                    "{name} must be finite and not negative"
+                    "{name} must not be negative"
                 )));
-            }
-        }
-        for (name, value) in [
-            ("altitude_msl_m", altitude_msl_m),
-            ("geoid_separation_m", geoid_separation_m),
-        ] {
-            if value.is_some_and(|value| !value.is_finite()) {
-                return Err(PyValueError::new_err(format!("{name} must be finite")));
             }
         }
         if satellites_used.is_some_and(|count| count > 99) {
@@ -112,11 +104,6 @@ impl PyNmeaGga {
                 "differential_station_id must be at most 9999",
             ));
         }
-        if time.is_some_and(|(hour, minute, second, nanos, _)| {
-            hour > 23 || minute > 59 || second > 60 || nanos > 999_999_999
-        }) {
-            return Err(PyValueError::new_err("time is not a time of day"));
-        }
         let coordinate = |name: &str, degrees: Option<f64>, is_latitude| {
             degrees
                 .map(|value| {
@@ -125,23 +112,20 @@ impl PyNmeaGga {
                 .transpose()
                 .map_err(|error| PyValueError::new_err(format!("{name}: {error}")))
         };
-        if minute_decimals > 9 {
-            return Err(PyValueError::new_err("minute_decimals must be at most 9"));
-        }
-        Ok(Self {
-            inner: Gga {
-                time: time.map(nmea_time),
-                latitude: coordinate("lat_deg", lat_deg, true)?,
-                longitude: coordinate("lon_deg", lon_deg, false)?,
-                quality: quality.map(self::quality),
-                satellites_used,
-                hdop,
-                altitude_msl_m,
-                geoid_separation_m,
-                differential_age_s,
-                differential_station_id,
-            },
-        })
+        let inner = Gga {
+            time: time.map(nmea_time),
+            latitude: coordinate("lat_deg", lat_deg, true)?,
+            longitude: coordinate("lon_deg", lon_deg, false)?,
+            quality: quality.map(self::quality),
+            satellites_used,
+            hdop,
+            altitude_msl_m,
+            geoid_separation_m,
+            differential_age_s,
+            differential_station_id,
+        };
+        core_write_gga(NmeaTalker::parse("GP"), &inner).map_err(to_nmea_err)?;
+        Ok(Self { inner })
     }
 
     #[getter]
