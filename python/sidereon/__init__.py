@@ -3177,6 +3177,7 @@ __all__ = [
     "parse_rinex_leap_seconds",
     "parse_rinex_obs",
     "load_rinex_obs",
+    "downgrade_to_rinex2",
     "parse_rinex_clock",
     "load_rinex_clock",
     "parse_rinex_clock_lossy",

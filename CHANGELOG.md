@@ -42,6 +42,12 @@ All notable changes to the Sidereon Python interface are documented here.
   `ValueError` when they state different ones or when the options state another one. It
   ignored the value of the configs.
 
+### Fixed
+
+- `downgrade_to_rinex2`, `data.AbsentCenter`, `data.Contributor` and
+  `data.predicted_day_offset` are in `__all__` of their modules, so that an import with
+  `*` takes them.
+
 ## [4.14.0] - 2026-12-27
 
 ### Added
