@@ -11,7 +11,10 @@ use pyo3::types::{PyAny, PyModule};
 use serde::Deserialize;
 
 use sidereon_core::astro::time::{Instant, InstantRepr};
-use sidereon_core::data::ArchiveCompression;
+use sidereon_core::data::{
+    AnalysisCenter, ArchiveCompression, DistributionSource, ProductCampaign, ProductDate,
+    ProductFormat, ProductIdentity, ProductPublisher, ProductType, SolutionClass,
+};
 use sidereon_core::ephemeris::{
     merge, AgreementMetric, CellProvenance, CellSelection, ClockOmission, ClockOmissionReason,
     ContinuityDefect, ContinuityOptions, ContributorCoverage, DroppedEpochReason,
@@ -681,8 +684,9 @@ impl PySp3MergeOptions {
     /// `target_epoch_interval_s` is seconds or `None`, and `systems` is an
     /// optional sequence of RINEX system letters or names.
     ///
-    /// `target_epoch_interval_s` must be a whole number of the 10-nanosecond
-    /// ticks an SP3 interval states; the core merge refuses one that is not.
+    /// Values that no merge takes raise `ValueError` here, before a product is read
+    /// or downloaded. `target_epoch_interval_s` must be a positive whole number of
+    /// the 10-nanosecond ticks an SP3 interval states, below 100000 s.
     /// `provenance` (`Sp3ProvenanceMode` or `"summary"`/`"full"`) records
     /// per-epoch provenance on the report; `None` records nothing.
     /// `verify_continuity` runs the continuity checks on the merged product and
@@ -690,7 +694,8 @@ impl PySp3MergeOptions {
     /// Neither changes the merged product.
     ///
     /// `merge_sp3` raises `ValueError` for a `precedence_scope` of `SATELLITE_ARC`
-    /// without `combine` of `PRECEDENCE`.
+    /// and for `outlier_reject` without `combine` of `PRECEDENCE`. The mean and the
+    /// median leave out outliers by `position_tolerance_m` and `clock_tolerance_s`.
     #[new]
     #[pyo3(signature = (
         position_tolerance_m=sidereon_core::ephemeris::MergeOptions::default().position_tolerance_m,
@@ -741,7 +746,7 @@ impl PySp3MergeOptions {
         let systems = systems.map(parse_systems).transpose()?;
         let asserted_frame_label_sets = parse_asserted_frame_label_sets(asserted_frame_label_sets)?;
 
-        Ok(Self {
+        let options = Self {
             position_tolerance_m: normalize_nonnegative_zero(position_tolerance_m),
             clock_tolerance_s: normalize_nonnegative_zero(clock_tolerance_s),
             min_agree,
@@ -755,7 +760,9 @@ impl PySp3MergeOptions {
             helmert,
             provenance,
             verify_continuity: verify_continuity.cloned(),
-        })
+        };
+        check_merge_policy(py, &options.to_core())?;
+        Ok(options)
     }
 
     /// Maximum agreeing-source 3D position difference, metres.
@@ -3043,6 +3050,53 @@ impl From<EpochAgreement> for PySp3EpochAgreement {
     }
 }
 
+/// Refuse the merge controls that the engine refuses for every set of products.
+///
+/// The engine checks them with the contributors, controls first. The contributor
+/// here only has to exist, so a refusal of it says nothing.
+fn check_merge_policy(py: Python<'_>, options: &MergeOptions) -> PyResult<()> {
+    let product = ProductIdentity {
+        family: ProductType::Sp3,
+        analysis_center: AnalysisCenter::Cod,
+        publisher: ProductPublisher::Code,
+        solution: SolutionClass::Final,
+        campaign: ProductCampaign::MultiGnss,
+        version: 0,
+        date: ProductDate {
+            year: 2020,
+            month: 1,
+            day: 1,
+        },
+        issue: None,
+        span: String::new(),
+        sample: String::new(),
+        official_filename: String::new(),
+        format: ProductFormat::Sp3,
+        format_version: None,
+        prediction_horizon_days: None,
+    };
+    let contributor = Sp3ArtifactIdentity {
+        requested_identity: product.clone(),
+        resolved_identity: product,
+        distribution_source: DistributionSource::Direct,
+        official_filename: String::new(),
+        product_sha256: String::new(),
+        product_byte_length: 0,
+        archive_sha256: String::new(),
+        archive_byte_length: 0,
+        compression: ArchiveCompression::None,
+    };
+    match Sp3MergeInputIdentity::new(&[contributor], options) {
+        Err(
+            error @ (Sp3MergeInputIdentityError::InvalidTolerance(_)
+            | Sp3MergeInputIdentityError::TargetEpochInterval(_)
+            | Sp3MergeInputIdentityError::ContinuityOptions(_)
+            | Sp3MergeInputIdentityError::InvalidPolicy(_)),
+        ) => Err(merge_identity_error(py, error)),
+        _ => Ok(()),
+    }
+}
+
 /// Merge SP3 products with the core consensus merge path.
 ///
 /// `sources` is ordered by source precedence. Returns `(sp3, report)`, where
@@ -3075,10 +3129,13 @@ fn merge_sp3(
     if opts.combine != MergeCombine::Precedence {
         check_applies(
             "combine=Sp3MergeCombine.PRECEDENCE",
-            &[(
-                "precedence_scope",
-                opts.precedence_scope != default.precedence_scope,
-            )],
+            &[
+                (
+                    "precedence_scope",
+                    opts.precedence_scope != default.precedence_scope,
+                ),
+                ("outlier_reject", opts.outlier_reject.is_some()),
+            ],
         )?;
     }
     let (merged, report) =
