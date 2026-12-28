@@ -284,6 +284,20 @@ pub(crate) fn spp_error(py: Python<'_>, error: SppError, prefix: &str) -> PyErr 
     attach_detail(py, python_error, detail)
 }
 
+/// A finished solution outside the limits; malformed limits are a `ValueError`.
+pub(crate) fn validation_error(py: Python<'_>, error: SolutionValidationError) -> PyErr {
+    let message = error.to_string();
+    let detail = match validation_detail(py, &error) {
+        Ok(detail) => detail,
+        Err(error) => return error,
+    };
+    let python_error = match &error {
+        SolutionValidationError::InvalidOptions { .. } => PyValueError::new_err(message),
+        _ => crate::SolveError::new_err(message),
+    };
+    attach_detail(py, python_error, detail)
+}
+
 pub(crate) fn facade_spp_error(
     py: Python<'_>,
     error: sidereon::Error,

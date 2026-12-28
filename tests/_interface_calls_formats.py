@@ -164,6 +164,17 @@ def tle_read(given, options, folder):
     }
 
 
+SYSTEMS = (
+    s.GnssSystem.GPS,
+    s.GnssSystem.GLONASS,
+    s.GnssSystem.GALILEO,
+    s.GnssSystem.BEIDOU,
+    s.GnssSystem.QZSS,
+    s.GnssSystem.NAVIC,
+    s.GnssSystem.SBAS,
+)
+
+
 @call("rinex_obs.pseudoranges")
 def rinex_obs_pseudoranges(given, options, folder):
     index = given["epoch_index"]
@@ -171,7 +182,12 @@ def rinex_obs_pseudoranges(given, options, folder):
         obs = s.load_rinex_obs(given_file(given["observations"], folder))
         if index >= len(obs.epochs):
             raise CaseError("not_found", f"no epoch {index}")
-        rows = obs.pseudoranges(index)
+        policy = None
+        if "signals" in options:
+            systems = {member.letter: member for member in SYSTEMS}
+            signals = options["signals"].items()
+            policy = s.SignalPolicy([(systems[name], codes) for name, codes in signals])
+        rows = obs.pseudoranges(index, policy)
     except CaseError:
         raise
     except Exception as error:

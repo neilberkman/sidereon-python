@@ -600,7 +600,8 @@ def test_the_total_time_holds_for_all_attempts(ftp_server, monkeypatch):
         )
     assert caught.value.kind == "timeout"
     assert server.connections == 1
-    assert len(waits) == 1 and waits[0] <= 0.4
+    # The wait for the next attempt would last longer than the time that is left.
+    assert waits == []
 
 
 def test_a_malformed_epsv_reply_is_a_transport_failure(ftp_server):

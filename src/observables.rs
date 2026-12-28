@@ -532,7 +532,7 @@ impl PyRaimWeights {
         }
     }
 
-    /// Per-satellite inverse-variance weights.
+    /// Per-satellite inverse-variance weights, one for every used satellite.
     #[staticmethod]
     fn by_satellite(
         satellite_ids: Vec<String>,
@@ -554,7 +554,11 @@ impl PyRaimWeights {
                     sidereon_core::quality::QualityError::InvalidWeight,
                 ));
             }
-            map.insert(satellite_id, weight);
+            if map.insert(satellite_id.clone(), weight).is_some() {
+                return Err(PyValueError::new_err(format!(
+                    "satellite_ids has {satellite_id} twice"
+                )));
+            }
         }
 
         Ok(Self {
@@ -2208,9 +2212,10 @@ impl PyDopplerVelocityOptions {
 /// too, for a config without a usable `initial_guess`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, doppler_observations, *, options=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
@@ -2224,7 +2229,11 @@ fn solve_spp_with_doppler_velocity(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        false,
+    )?;
     let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
     let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {

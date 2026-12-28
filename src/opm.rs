@@ -17,7 +17,7 @@ use sidereon_core::astro::ndm::TextIssue;
 use sidereon_core::astro::opm::{
     encode_kvn, encode_xml, parse_kvn, parse_xml, Opm, OpmAnomaly, OpmCovariance, OpmError,
     OpmInputErrorKind, OpmKeplerian, OpmManeuver, OpmMetadata, OpmSpacecraft, OpmState,
-    OpmUserDefined,
+    OpmUserDefined, DEFAULT_OPM_VERSION,
 };
 
 use crate::gil::PyErrExt;
@@ -919,7 +919,7 @@ impl PyOpm {
     ) -> Self {
         Self {
             inner: Opm {
-                ccsds_opm_vers: ccsds_opm_vers.unwrap_or_else(|| "2.0".to_string()),
+                ccsds_opm_vers: ccsds_opm_vers.unwrap_or_else(|| DEFAULT_OPM_VERSION.to_string()),
                 comments,
                 classification,
                 creation_date,

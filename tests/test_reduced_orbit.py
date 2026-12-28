@@ -11,6 +11,7 @@ up with the fit.
 import os
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES
 
@@ -131,3 +132,17 @@ def test_sp3_source_fit_and_drift_match_manual_sampling():
     )
     assert abs(source_drift.report.max_m - manual_drift.max_m) < 1.0e-9
     assert abs(source_drift.report.rms_m - manual_drift.rms_m) < 1.0e-9
+
+    # A step without a position is an error in both.
+    after = sidereon.CalendarEpoch(2020, 6, 27, 0, 0, 0.0)
+    for call in (
+        lambda: sidereon.reduced_orbit_fit_sp3_source(
+            sp3, sat, t0, after, float(NODE_STEP_S), model
+        ),
+        lambda: sidereon.reduced_orbit_drift_sp3_source(
+            source_fit.orbit, sp3, sat, t0, after, float(NODE_STEP_S), 1.0e9
+        ),
+    ):
+        with pytest.raises(sidereon.SolveError) as refused:
+            call()
+        assert refused.value.detail["field"] == "source"

@@ -441,7 +441,7 @@ impl PyEclipseEvent {
 }
 
 #[pyfunction]
-#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 /// Find seasonal marker events in a Unix-microsecond interval.
 ///
 /// Pass an SPK kernel for ephemeris-backed evaluation, or omit it for the analytic source.
@@ -474,7 +474,7 @@ fn seasons(
 }
 
 #[pyfunction]
-#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 /// Find principal lunar phase events in a Unix-microsecond interval.
 ///
 /// Pass an SPK kernel for ephemeris-backed evaluation, or omit it for the analytic source.
@@ -507,7 +507,7 @@ fn moon_phases(
 }
 
 #[pyfunction]
-#[pyo3(signature = (spk, planet, kind, start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0))]
+#[pyo3(signature = (spk, planet, kind, start_unix_us, end_unix_us, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS))]
 /// Find planetary conjunctions or oppositions using an SPK kernel.
 ///
 /// The search interval is supplied as Unix microseconds.
@@ -543,11 +543,13 @@ fn planetary_events(
 }
 
 #[pyfunction]
-#[pyo3(signature = (body, latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, step_seconds=3_600.0, time_tolerance_seconds=30.0, spk=None))]
+#[pyo3(signature = (body, latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, step_seconds=core::DEFAULT_TRANSIT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 #[allow(clippy::too_many_arguments)]
 /// Find upper and lower meridian transits for a body at a ground station.
 ///
-/// Latitude and longitude are supplied in degrees.
+/// Latitude and longitude are supplied in degrees. The search steps 1800 s unless
+/// `step_seconds` is stated, and finds each time within `time_tolerance_seconds`,
+/// 1 s unless stated.
 fn meridian_transits(
     body: PyTransitBody,
     latitude_deg: f64,
@@ -585,7 +587,7 @@ fn meridian_transits(
 }
 
 #[pyfunction]
-#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 /// Find lunar and solar eclipse events in a Unix-microsecond interval.
 ///
 /// Pass an SPK kernel for ephemeris-backed evaluation, or omit it for the analytic source.
@@ -726,7 +728,7 @@ impl PySeasonEventJd {
 /// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
 /// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
-#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 fn seasons_jd(
     start: &PyJulianDate,
     end: &PyJulianDate,
@@ -776,7 +778,7 @@ impl PyMoonPhaseEventJd {
 /// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
 /// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
-#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 fn moon_phases_jd(
     start: &PyJulianDate,
     end: &PyJulianDate,
@@ -846,7 +848,7 @@ impl PyEclipseEventJd {
 /// Without `spk`, dates outside two centuries from J2000.0 (TT Julian dates
 /// 2378495.0 to 2524595.0) raise `ValueError`.
 #[pyfunction]
-#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]
+#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=core::DEFAULT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None))]
 fn lunar_solar_eclipses_jd(
     start: &PyJulianDate,
     end: &PyJulianDate,

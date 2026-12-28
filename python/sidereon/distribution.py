@@ -1710,8 +1710,12 @@ def _attempts(
             if deadline.expired:
                 raise TransportFailure("timeout", url)
             return download
-        if backoff_s:
-            time.sleep(min(backoff_s * (2 ** (attempt - 1)), deadline.left()))
+        # A wait that ends with the time leaves none for another attempt.
+        wait = backoff_s * (2 ** (attempt - 1))
+        if wait >= deadline.left():
+            raise TransportFailure("timeout", url)
+        if wait:
+            time.sleep(wait)
         if deadline.expired:
             raise TransportFailure("timeout", url)
     raise TransportFailure("other", url)

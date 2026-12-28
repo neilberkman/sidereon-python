@@ -72,7 +72,9 @@ def test_parsed_tle_propagates_and_look_angles():
     radius = float(np.linalg.norm(prop.position_km[0]))
     assert 6.6e3 < radius < 7.0e3
 
-    station = sidereon.GroundStation(latitude_deg=51.5, longitude_deg=-0.1)
+    station = sidereon.GroundStation(
+        latitude_deg=51.5, longitude_deg=-0.1, altitude_m=0.0
+    )
     look = tle.look_angles(station, epochs)
     assert look.azimuth_deg.shape == (1,)
     assert np.all(np.isfinite(look.azimuth_deg))

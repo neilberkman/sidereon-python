@@ -111,7 +111,9 @@ def test_coverage_threshold_must_be_finite(method):
         "1 25544U 98067A   18184.80969102  .00001614  00000-0  31745-4 0  9993",
         "2 25544  51.6414 295.8524 0003435 262.6267 204.2868 15.54005638121106",
     )
-    grid = s.coverage_look_angles([tle], [s.GroundStation(0.0, 0.0)], int(EPOCHS[0]))
+    grid = s.coverage_look_angles(
+        [tle], [s.GroundStation(0.0, 0.0, 0.0)], int(EPOCHS[0])
+    )
     with pytest.warns(DeprecationWarning), pytest.raises(ValueError):
         getattr(grid, method)(float("nan"))
 

@@ -2,6 +2,150 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Added
+
+- `SppSolution.ionosphere_models` says which model corrected each system, as members of
+  the new `AppliedIonosphere`, and `ionosphere_applied` and `troposphere_applied` whether
+  the solve made these corrections.
+- `SppKlobucharCoeffs.GPS_2004_01_01`, the GPS coefficients RTKLIB takes where it has none.
+- `GalileoIonosphereModel.BROADCAST`, the new default of `RinexSppOptions`, and
+  `SppConfig(galileo_nequick=GalileoIonosphereModel.GPS_KLOBUCHAR)`, which corrects Galileo
+  with the GPS coefficients. `SppConfig.klobuchar` gives the stated GPS coefficients.
+- `SignalPolicy.rtcm_default()`. `RinexSppOptions()` without `obs` and `signal_policy` takes
+  it; before, it raised `ValueError`.
+- `validate_solution` and `validate_solution_values` check a finished solution, or its
+  values, against the limits of a `SolutionValidationOptions`.
+
+### Changed
+
+- `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
+  while the ionosphere is corrected, which is the default. It subtracted the Klobuchar
+  delay from a combination that has none left. State `SppCorrections(ionosphere=False)`.
+- Eight zeros in `SppKlobucharCoeffs`, and a GPS set that is left out, state no set: a solve
+  takes the GPS coefficients of the navigation product at reception. Without any there it
+  raises `SolveError`, unless every observed system has its own set. It took RTKLIB's
+  coefficients of 2004-01-01 in both cases, which moves a position by day by about 6 m. To
+  get the old result, state `klobuchar=SppKlobucharCoeffs.GPS_2004_01_01`.
+- Galileo satellites are corrected with NeQuick-G where the navigation product has Galileo
+  coefficients, in solves of an `SppConfig` and of files. They took the GPS Klobuchar delay
+  unless NeQuick-G was stated. Positions of a station with GPS and Galileo move by 0.47 m
+  on average at night. An epoch with 7 Galileo satellites takes about 4 ms instead of
+  0.1 ms. To get the old result, state `GalileoIonosphereModel.GPS_KLOBUCHAR` as
+  `galileo_nequick` of `SppConfig` or `galileo_ionosphere` of `RinexSppOptions`.
+- The BeiDou coefficients give the delay on B1I, from which every solve except
+  `solve_rtklib` scales it. It was scaled from L1, 1.8 % too large. No option gives the old
+  result.
+- The precise solve of `solve_with_fallback` takes the ionosphere coefficients of the
+  broadcast product where the config states none, as the broadcast solve does.
+- `solve_rtklib` refuses the settings of its config that it does not read and ignored
+  before. `troposphere_model`, `qzss_clock` and `with_geodetic` raise `ValueError`; `met`,
+  `robust` and, with the ionosphere corrected, `sbas_iono` raise `RtklibSppError`, and so
+  do `beidou_klobuchar`, `galileo_nequick` and `glonass_channels` that differ from what the
+  navigation product states. Leave them out; `solve_spp` applies them.
+- `SignalPolicy(entries)` and `with_override` replace the codes of the systems they name and
+  keep the default codes of the others, which had no pseudoranges before. To use one
+  system only, state its `satellites` in `RinexSppOptions`. An empty list of codes, a code
+  that is no pseudorange code of the system, and a system or code that is there twice raise
+  `ValueError`.
+- `RaimWeights.by_satellite`, or a dict as `weights`, has to hold a weight for every used
+  satellite; the test raises `QualityError` otherwise. A satellite without one had the
+  weight 1. State 1 for it to get the old result, or use `RaimWeights.unit()`.
+- A limit that is stated on its own and in `validation` raises `ValueError` when the two
+  differ. The one stated on its own was used.
+- `solve_static` starts at the `initial_guess` of the config of the first epoch when
+  `StaticSolveOptions` states no `initial_position_m`; it started at the center of the
+  Earth. `StaticSolveOptions.initial_position_m` is `None` then.
+- `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` require the keyword
+  `time_scale`, the scale of the civil time. Before, they took the time as UTC without a
+  word. NeQuick converts the time to Galileo time, which changes the delay of a UTC time by
+  at most about 0.06 %; `TimeScale.GST` with the same numbers gives the result of before.
+  Klobuchar reads the time of day as stated: `TimeScale.GPST` is right for it, and
+  `TimeScale.UTC` with the same numbers gives the result of before. A civil time that is not valid raises `TimeConversionError`, a `ValueError` as before.
+- A list that is stated and empty raises `ValueError` where leaving it out means all or
+  the default, so that a list that comes out empty does not look like a search without a
+  result. Leave it out, or state `None`.
+  - `systems` of `visible`, `visibility_series` and `passes`: the result was empty or
+    counted no satellite.
+  - `satellites` of `RinexSppOptions`: no epoch was assembled or solved.
+  - `ObservationFilter([])` and `SignalPolicy([])`: the functions that take them returned
+    no row. The list of codes of one system may still be empty in an `ObservationFilter`.
+  - `base_satellite_positions_m` and `rover_satellite_positions_m` of `RtkArcEpoch` and
+    `RtkDualFrequencyArcEpoch`: the shared positions were used, as when they are left out.
+  - `SatelliteSelection.satellites([])`: the report of the event searches was empty.
+  - `systems` of `RelposOptions`: no satellite was used.
+  - `weights` of `StaticEpoch`: `solve_static` refused them.
+- With the ionosphere corrected and no `beidou_klobuchar` stated, a solve over broadcast
+  ephemerides takes the BeiDou coefficients of the navigation product for BeiDou
+  satellites. It took the GPS coefficients, as it still does when the product has none. To
+  correct BeiDou with other coefficients, state them as `beidou_klobuchar`.
+- A Klobuchar set of eight zeros in a navigation file, in the header or in a RINEX 4
+  `> ION` frame, counts as not transmitted. The latest earlier frame with coefficients
+  gives the set, then the header, and otherwise it is `None`. Before,
+  `BroadcastEphemeris.iono_corrections`, `parse_rinex_iono_corrections` and
+  `RinexNavRepair.iono_corrections` gave the zeros, and `spp_inputs_from_rinex_obs`,
+  `spp_inputs_from_rtcm_msm` and the solves of RINEX observations passed them on. A solve
+  took built-in coefficients of 2004 for a set of zeros; it takes the GPS coefficients
+  for BeiDou now. With such a file, a position of a station in Denmark from GPS and BeiDou
+  moves by 0.56 m. To use the coefficients of 2004, state `SppConfig(...,
+  beidou_klobuchar=SppKlobucharCoeffs.GPS_2004_01_01)`.
+- `seasons`, `moon_phases`, `planetary_events`, `lunar_solar_eclipses`, `meridian_transits`
+  and the `_jd` forms find each time to 1 s unless `time_tolerance_seconds` is stated; it
+  was 60 s, and 30 s for `meridian_transits`. In 2026 the old tolerance moved a season by up
+  to 19.4 s and a phase of the Moon by up to 19.9 s. `meridian_transits` searches in steps
+  of 1800 s, no longer 3600 s. State the old values to get the old results.
+- `PppMeasurementWeights` takes keywords that say what a number is: `code_sigma_m` and
+  `phase_sigma_m` for standard deviations in metres, or `code_weight` and `phase_weight` for
+  their inverses. They replace `code` and `phase`, which were the inverses; the attributes
+  are `code_weight` and `phase_weight`. Write `PppMeasurementWeights(code_weight=1.0,
+  phase_weight=100.0)` for `PppMeasurementWeights(1.0, 100.0)`.
+- `GroundStation` requires `altitude_m`. It was 0 when it was left out; state 0.0 to get
+  the old result.
+- `Tle.propagate_with_decay_latch` gives one result per epoch, as a `DecayLatchPropagation`:
+  a failed epoch has NaN states and a text in `errors`, and the others keep their states. It
+  raised `SolveError` at the first failure and gave none.
+- `Sp3OutlierRejectOptions` with one tolerance stated and the other left out raises
+  `ValueError`. State both, or none for 0.5 m and 5e-9 s.
+- `fetch_merged_sp3` raises `ValueError` for every option that no merge takes before the
+  first download.
+- A navigation file with a malformed `LEAP SECONDS` row is loaded. The row is in
+  `BroadcastEphemeris.departures()` and `leap_seconds` is `None`. `load_rinex_nav` and
+  `parse_rinex_nav` raised `RinexNavParseError`.
+- `Constellation.visible`, `visible_from_satellites`, `try_visible_mask`,
+  `try_access_counts` and the deprecated `visible_mask` and `access_counts` raise
+  `SolveError` for the first satellite that fails. They left it out, as if it were below
+  the mask. `Constellation.look_angle_arcs`, `look_angle_arcs_at_instants` and
+  `ground_tracks` raise it with the `satellite_index` in `detail`; they gave an empty arc or
+  track. The `_detailed` forms of these three keep the other satellites.
+- `reduced_orbit_fit_sp3_source` and `reduced_orbit_drift_sp3_source` raise `SolveError` when
+  a step of the window has no position. They used the other steps. Choose a window that the
+  product covers.
+- `dgnss_apply_corrections` and `dgnss_solve` match the corrections by satellite, not by
+  the text of its name: a rover row `G5` takes the correction of `G05`. It was dropped.
+- `PppEpoch` and `PppCorrectionEpoch`: the solves and `ppp_corrections` refuse an epoch
+  whose civil time, split Julian date and `t_rx_j2000_s` are not one instant. They read one
+  or the other for each correction. State the same instant three times.
+- QZSS satellites take the QZSS coefficients of a RINEX 4 navigation file inside the area
+  they are for, and NavIC satellites the NavIC coefficients. Both took the GPS set. At noon
+  in Tokyo the delays of QZSS satellites change by 1.2 m to 1.7 m.
+- Options without an effect raise an error where they differ from the default. They were
+  ignored. Leave them out: `limit`, `earth` and `shadow_passes` of `gnss_turn_seasons`;
+  `limit`, `scan_step_s`, `time_tolerance_s` and `shadow_passes` of `season_geometry`;
+  `satellites` of `clock_series_jumps` and `post_event_broadcast_seed`; `sisre_weights` of
+  `prediction_continuity`; `velocity_half_step_s` of `score_orbit_with_hermite_reference`;
+  and the options for observation files in `repair_rinex_nav`.
+- `repair_rinex_obs` with `sort_records=False` keeps the order of the epochs. It sorted
+  them.
+- `ratio_threshold` of the integer searches and of the fixed PPP and RTK solves is 0,
+  which turns the test off, or at least 1. Values between them accepted every result, as 0
+  does, and raise an error. RTK refused 0 and takes it now.
+- A `broadcast_context` beside a `BroadcastEphemeris` as the source raises `ValueError`. It
+  was ignored. Leave it out.
+- No download attempt starts once `total_timeout_s` is over, nor when the wait before it
+  would last to its end: the download fails as a timeout without that wait. One more
+  attempt was started and cut off.
+
 ## [4.15.0] - 2026-12-28
 
 ### Added

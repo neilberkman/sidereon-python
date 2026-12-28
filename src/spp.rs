@@ -22,8 +22,8 @@ use sidereon::{
 };
 use sidereon_core::astro::time::ExactEpoch;
 use sidereon_core::positioning::{
-    residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, Corrections,
-    EphemerisSource, ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs,
+    residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, AppliedIonosphere,
+    Corrections, EphemerisSource, ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs,
     NequickGArithmeticSource, Observation, PseudorangeCode, QzssClock, ReceiverSolution,
     RejectedSat, RejectionReason, RinexSppSource, RobustConfig, RtklibFaultExclusion,
     RtklibSppError as CoreRtklibSppError, RtklibSppOptions, RtklibSppSolution, SolveInputs,
@@ -38,6 +38,8 @@ use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexObs, PySignalPolicy};
 use crate::{binding_error, np_array, PySp3, SolveError};
+use pyo3::IntoPyObjectExt;
+use sidereon_core::rinex::observations::SignalPolicy as CoreSignalPolicy;
 
 type PyRejectedSatelliteRow = (String, &'static str, Option<(f64, f64)>);
 
@@ -165,7 +167,7 @@ pub struct PySppCorrections {
 
 impl PySppCorrections {
     fn to_core(self) -> Corrections {
-        let default = Corrections::IONO_TROPO;
+        let default = Corrections::default();
         Corrections {
             ionosphere: self.ionosphere.unwrap_or(default.ionosphere),
             troposphere: self.troposphere.unwrap_or(default.troposphere),
@@ -228,24 +230,62 @@ pub(crate) fn check_met_is_read(
     Ok(())
 }
 
+/// How a solve corrects the ionosphere of Galileo satellites.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GalileoDelay {
+    NequickG,
+    /// NeQuick-G where the navigation product of the source has coefficients.
+    OfProduct,
+    /// The GPS Klobuchar set or an SBAS grid.
+    Other,
+}
+
+impl GalileoDelay {
+    pub(crate) fn of_inputs(
+        galileo_nequick: Option<GalileoNequickCoeffs>,
+        has_sbas_grid: bool,
+    ) -> Self {
+        match galileo_nequick {
+            _ if has_sbas_grid => Self::Other,
+            Some(GalileoNequickCoeffs::USE_GPS_KLOBUCHAR) => Self::Other,
+            Some(_) => Self::NequickG,
+            None => Self::OfProduct,
+        }
+    }
+}
+
 /// What one config or epoch says about the ionosphere.
 #[derive(Clone, Copy)]
 pub(crate) struct IonosphereSwitch {
     pub(crate) on: bool,
-    /// Whether Galileo satellites are corrected with NeQuick-G when it is on.
-    pub(crate) nequick_g: bool,
+    pub(crate) galileo: GalileoDelay,
+}
+
+/// Whether `source` holds a navigation product, whose ionosphere coefficients a solve
+/// takes where the config states none.
+pub(crate) fn has_navigation(source: &Bound<'_, PyAny>) -> bool {
+    source.is_instance_of::<PyBroadcastEphemeris>()
+        || source.is_instance_of::<crate::sbas_ssr::PySbasCorrectedEphemeris>()
+        || source.is_instance_of::<crate::sbas_ssr::PySsrCorrectedEphemeris>()
 }
 
 /// Refuse a NeQuick-G arithmetic for solves that do not evaluate NeQuick-G,
 /// unless each of them states that the ionosphere correction is off.
+/// `has_navigation` says whether the source holds a navigation product.
 pub(crate) fn check_nequick_g_arithmetic(
     arithmetic: PyNequickGArithmetic,
     switches: &[IonosphereSwitch],
+    has_navigation: bool,
 ) -> PyResult<()> {
     let corrected = || switches.iter().filter(|switch| switch.on);
+    let evaluates = |switch: &IonosphereSwitch| match switch.galileo {
+        GalileoDelay::NequickG => true,
+        GalileoDelay::OfProduct => has_navigation,
+        GalileoDelay::Other => false,
+    };
     if arithmetic != PyNequickGArithmetic::default()
         && corrected().next().is_some()
-        && !corrected().any(|switch| switch.nequick_g)
+        && !corrected().any(evaluates)
     {
         return Err(PyValueError::new_err(
             "nequick_g_arithmetic is not used: nothing corrects the ionosphere with NeQuick-G",
@@ -254,7 +294,10 @@ pub(crate) fn check_nequick_g_arithmetic(
     Ok(())
 }
 
-/// GPS Klobuchar ionosphere coefficients.
+/// Klobuchar ionosphere coefficients.
+///
+/// Eight zeros, the default, state no set: a solve takes the one of the navigation
+/// product then, as if the argument were left out.
 #[pyclass(module = "sidereon._sidereon", name = "SppKlobucharCoeffs")]
 #[derive(Clone, Copy)]
 pub struct PySppKlobucharCoeffs {
@@ -269,6 +312,16 @@ impl PySppKlobucharCoeffs {
     fn new(alpha: [f64; 4], beta: [f64; 4]) -> Self {
         Self {
             inner: KlobucharCoeffs { alpha, beta },
+        }
+    }
+
+    /// The GPS coefficients of 2004-01-01, which RTKLIB takes where it has no set. They
+    /// describe an average ionosphere, not that of the day.
+    #[classattr]
+    #[allow(non_snake_case)]
+    fn GPS_2004_01_01() -> Self {
+        Self {
+            inner: KlobucharCoeffs::GPS_2004_01_01,
         }
     }
 
@@ -292,14 +345,10 @@ impl PySppKlobucharCoeffs {
     }
 }
 
-impl Default for PySppKlobucharCoeffs {
-    fn default() -> Self {
-        Self {
-            inner: KlobucharCoeffs {
-                alpha: [0.0; 4],
-                beta: [0.0; 4],
-            },
-        }
+impl PySppKlobucharCoeffs {
+    /// The set, unless it is eight zeros.
+    fn stated(&self) -> Option<KlobucharCoeffs> {
+        (self.inner != KlobucharCoeffs::UNSTATED).then_some(self.inner)
     }
 }
 
@@ -622,6 +671,33 @@ impl PyGalileoNequickCoeffs {
     }
 }
 
+/// The `galileo_nequick` argument: coefficients, or the word for the GPS set.
+#[derive(FromPyObject)]
+enum GalileoNequickArg {
+    Coefficients(PyGalileoNequickCoeffs),
+    Model(PyGalileoIonosphereModel),
+}
+
+impl GalileoNequickArg {
+    /// `None` leaves the choice to the navigation product.
+    fn to_core(&self) -> PyResult<Option<GalileoNequickCoeffs>> {
+        match self {
+            Self::Coefficients(c) => Ok(Some(GalileoNequickCoeffs {
+                ai0: c.ai0,
+                ai1: c.ai1,
+                ai2: c.ai2,
+            })),
+            Self::Model(PyGalileoIonosphereModel::GPS_KLOBUCHAR) => {
+                Ok(Some(GalileoNequickCoeffs::USE_GPS_KLOBUCHAR))
+            }
+            Self::Model(PyGalileoIonosphereModel::BROADCAST) => Ok(None),
+            Self::Model(PyGalileoIonosphereModel::NEQUICK_G) => Err(PyValueError::new_err(
+                "galileo_nequick: state the GalileoNequickCoeffs for NeQuick-G",
+            )),
+        }
+    }
+}
+
 /// The models and switches that the caller of a constructor named, whatever their
 /// value.
 #[derive(Clone, Copy, Default)]
@@ -630,13 +706,7 @@ pub(crate) struct StatedModels {
     pub(crate) troposphere_model: bool,
     pub(crate) ionosphere: bool,
     pub(crate) troposphere: bool,
-    /// NeQuick-G for Galileo, by its coefficients or by the assembly option.
-    pub(crate) nequick_g: bool,
-    /// The GPS Klobuchar coefficients of a config.
-    pub(crate) klobuchar: bool,
-    pub(crate) met: bool,
     pub(crate) with_geodetic: bool,
-    pub(crate) glonass_channels: bool,
 }
 
 /// An argument that was given; its default is `None`.
@@ -667,11 +737,15 @@ impl PySppConfig {
     /// `sbas_iono`, and `met` beside a stated `troposphere_model` of `RTKLIB`, raise
     /// `ValueError`: nothing reads them. An ionosphere-free `pseudorange_code` has no
     /// ionosphere delay left to correct, so it raises `ValueError` until `corrections`
-    /// states the ionosphere switch.
+    /// states `ionosphere=False`.
     ///
-    /// Without `beidou_klobuchar` a solve over broadcast ephemerides takes the BeiDou
-    /// coefficients of the navigation product, and `klobuchar` when it has none. Eight
-    /// zeros in the product count as none.
+    /// Each set that is left out, or eight zeros, is the one the navigation product of
+    /// the source states for the reception time. Where neither states a set, BeiDou,
+    /// Galileo, QZSS and NavIC take the GPS set, and a solve without a GPS set raises
+    /// `SolveError`. `SppKlobucharCoeffs.GPS_2004_01_01` is a set to state then. The
+    /// delay of the BeiDou set is that on B1I. `galileo_nequick` takes the coefficients
+    /// of NeQuick-G or `GalileoIonosphereModel.GPS_KLOBUCHAR`, which corrects Galileo
+    /// with the GPS set and saves the few milliseconds that NeQuick-G takes for an epoch.
     #[new]
     #[pyo3(signature = (
         observations,
@@ -709,7 +783,7 @@ impl PySppConfig {
         pseudorange_code: PyPseudorangeCode,
         #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
         #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
-        galileo_nequick: Option<PyGalileoNequickCoeffs>,
+        galileo_nequick: Option<GalileoNequickArg>,
         beidou_klobuchar: Option<Py<PySppKlobucharCoeffs>>,
         sbas_iono: Option<Py<crate::sbas_ssr::PySbasIonoGrid>>,
     ) -> PyResult<Self> {
@@ -720,19 +794,12 @@ impl PySppConfig {
             troposphere_model: troposphere_model.is_some(),
             ionosphere: switches.ionosphere.is_some(),
             troposphere: switches.troposphere.is_some(),
-            nequick_g: galileo_nequick.is_some(),
-            klobuchar: klobuchar.is_some(),
-            met: met
-                .as_ref()
-                .is_some_and(|met| met.borrow(py).stated().is_some()),
             with_geodetic: with_geodetic.is_some(),
-            glonass_channels: glonass_channels.is_some(),
         };
-        if pseudorange_code == PyPseudorangeCode::IONOSPHERE_FREE && !stated.ionosphere {
+        if pseudorange_code == PyPseudorangeCode::IONOSPHERE_FREE && switches.to_core().ionosphere {
             return Err(PyValueError::new_err(
-                "an ionosphere-free pseudorange_code needs a stated ionosphere switch: state \
-                 SppCorrections(ionosphere=False), because the combination has no ionosphere \
-                 delay left to correct",
+                "corrections: an ionosphere-free pseudorange_code has no ionosphere delay \
+                 left to correct; state SppCorrections(ionosphere=False)",
             ));
         }
         let qzss_clock = qzss_clock.unwrap_or_default();
@@ -741,13 +808,12 @@ impl PySppConfig {
             .iter()
             .map(|obs| obs.borrow(py).to_core())
             .collect();
-        let klobuchar = option_py_or_default(
-            py,
-            klobuchar.as_ref(),
-            |value| value.inner,
-            || PySppKlobucharCoeffs::default().inner,
-        );
-        let beidou_klobuchar = beidou_klobuchar.map(|cfg| cfg.borrow(py).inner);
+        let klobuchar = klobuchar.and_then(|cfg| cfg.borrow(py).stated());
+        let beidou_klobuchar = beidou_klobuchar.and_then(|cfg| cfg.borrow(py).stated());
+        let galileo_nequick = galileo_nequick
+            .map(|galileo| galileo.to_core())
+            .transpose()?
+            .flatten();
         let sbas_iono = sbas_iono.map(|grid| grid.borrow(py).inner.clone());
         let met = option_py_or_default(
             py,
@@ -757,7 +823,7 @@ impl PySppConfig {
         );
         if switches.to_core().ionosphere && sbas_iono.is_some() {
             for (name, given) in [
-                ("klobuchar", stated.klobuchar),
+                ("klobuchar", klobuchar.is_some()),
                 ("galileo_nequick", galileo_nequick.is_some()),
                 ("beidou_klobuchar", beidou_klobuchar.is_some()),
             ] {
@@ -782,13 +848,9 @@ impl PySppConfig {
             day_of_year,
             initial_guess,
             corrections: switches.to_core(),
-            klobuchar,
+            klobuchar: klobuchar.unwrap_or(KlobucharCoeffs::UNSTATED),
             beidou_klobuchar,
-            galileo_nequick: galileo_nequick.map(|c| GalileoNequickCoeffs {
-                ai0: c.ai0,
-                ai1: c.ai1,
-                ai2: c.ai2,
-            }),
+            galileo_nequick,
             sbas_iono,
             glonass_channels: glonass_channels.unwrap_or_default(),
             met,
@@ -807,6 +869,15 @@ impl PySppConfig {
         })
     }
 
+    /// The stated GPS set, or `None`.
+    #[getter]
+    fn klobuchar(&self) -> Option<PySppKlobucharCoeffs> {
+        let set = PySppKlobucharCoeffs {
+            inner: self.inputs.klobuchar,
+        };
+        set.stated().map(|inner| PySppKlobucharCoeffs { inner })
+    }
+
     #[getter]
     fn beidou_klobuchar(&self) -> Option<PySppKlobucharCoeffs> {
         self.inputs
@@ -822,12 +893,20 @@ impl PySppConfig {
             .map(|inner| crate::sbas_ssr::PySbasIonoGrid { inner })
     }
 
+    /// The Galileo coefficients, `GalileoIonosphereModel.GPS_KLOBUCHAR` where the GPS
+    /// set is stated for Galileo, or `None`.
     #[getter]
-    fn galileo_nequick(&self) -> Option<PyGalileoNequickCoeffs> {
+    fn galileo_nequick<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
         self.inputs
             .galileo_nequick
-            .as_ref()
-            .map(|c| PyGalileoNequickCoeffs::new(c.ai0, c.ai1, c.ai2))
+            .map(|c| {
+                if c == GalileoNequickCoeffs::USE_GPS_KLOBUCHAR {
+                    PyGalileoIonosphereModel::GPS_KLOBUCHAR.into_bound_py_any(py)
+                } else {
+                    PyGalileoNequickCoeffs::new(c.ai0, c.ai1, c.ai2).into_bound_py_any(py)
+                }
+            })
+            .transpose()
     }
 
     #[getter]
@@ -953,22 +1032,12 @@ impl PySppConfig {
         self.assembled
     }
 
-    /// Refuse the stated settings that `solve_rtklib` does not read. What an
-    /// assembly took from its files is not stated.
+    /// Refuse the stated settings that `solve_rtklib` does not read and the engine
+    /// cannot tell from their defaults.
     fn check_read_by_rtklib(&self) -> PyResult<()> {
-        let own = !self.assembled;
         let unread = [
-            ("met", self.stated.met),
-            ("robust", self.inputs.robust.is_some()),
             ("troposphere_model", self.stated.troposphere_model),
-            ("galileo_nequick", self.stated.nequick_g),
-            (
-                "beidou_klobuchar",
-                own && self.inputs.beidou_klobuchar.is_some(),
-            ),
-            ("sbas_iono", self.inputs.sbas_iono.is_some()),
             ("qzss_clock", self.stated.qzss_clock),
-            ("glonass_channels", self.stated.glonass_channels),
             ("with_geodetic", self.stated.with_geodetic),
         ];
         match unread.iter().find(|(_, stated)| *stated) {
@@ -979,10 +1048,30 @@ impl PySppConfig {
         }
     }
 
+    /// The settings of this config that `solve_rtklib` may have refused.
+    fn unread_by_rtklib(&self) -> Vec<&'static str> {
+        let inputs = &self.inputs;
+        let on = inputs.corrections.ionosphere;
+        [
+            ("met", inputs.met != SurfaceMet::UNSTATED),
+            ("robust", inputs.robust.is_some()),
+            ("sbas_iono", on && inputs.sbas_iono.is_some()),
+            ("beidou_klobuchar", on && inputs.beidou_klobuchar.is_some()),
+            ("galileo_nequick", on && inputs.galileo_nequick.is_some()),
+            ("glonass_channels", !inputs.glonass_channels.is_empty()),
+        ]
+        .into_iter()
+        .filter_map(|(name, stated)| stated.then_some(name))
+        .collect()
+    }
+
     pub(crate) fn ionosphere_switch(&self) -> IonosphereSwitch {
         IonosphereSwitch {
             on: self.inputs.corrections.ionosphere,
-            nequick_g: self.stated.nequick_g && self.inputs.sbas_iono.is_none(),
+            galileo: GalileoDelay::of_inputs(
+                self.inputs.galileo_nequick,
+                self.inputs.sbas_iono.is_some(),
+            ),
         }
     }
 
@@ -991,9 +1080,7 @@ impl PySppConfig {
         self.inputs.sbas_iono.is_some()
             || self.inputs.galileo_nequick.is_some()
             || self.inputs.beidou_klobuchar.is_some()
-            || self.stated.klobuchar
-            // Those of a navigation file; zero where it has none.
-            || (self.assembled && self.inputs.klobuchar != PySppKlobucharCoeffs::default().inner)
+            || self.inputs.klobuchar != KlobucharCoeffs::UNSTATED
     }
 
     pub(crate) fn stated_models(&self) -> StatedModels {
@@ -1025,8 +1112,8 @@ pub(crate) fn check_coarse_search_seeds(coarse_search_seeds: Option<usize>) -> P
 /// receiver-solution validation gates and a cold-start coarse-search seed
 /// count. A non-positive `max_pdop` or a zero `coarse_search_seeds` is rejected
 /// here rather than silently ignored. `validation` supplies every gate at once;
-/// a gate given on its own replaces that field. The core validates the
-/// resolved gates and refuses malformed ones with a typed
+/// a gate given on its own beside it has to state the same value. The core
+/// validates the resolved gates and refuses malformed ones with a typed
 /// `SolutionValidationError::InvalidOptions`.
 #[allow(clippy::too_many_arguments)]
 fn build_policy(
@@ -1053,7 +1140,7 @@ fn build_policy(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
-    );
+    )?;
     Ok(SolvePolicy {
         validation,
         coarse_search_seeds,
@@ -1094,15 +1181,13 @@ fn rinex_spp_options(
     qzss_clock: PyQzssClock,
     troposphere_model: PyTroposphereModel,
 ) -> PyResult<RinexSppOptions> {
-    let mut options = match (signal_policy.and_then(PySignalPolicy::stated), obs) {
-        (Some(policy), _) => RinexSppOptions::new(policy),
+    let mut options = match (signal_policy, obs) {
+        (Some(policy), obs) => {
+            RinexSppOptions::new(policy.resolve(obs.map(|obs| obs.inner().header().version))?)
+        }
         (None, Some(obs)) => RinexSppOptions::default_for(obs.inner())
             .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?,
-        (None, None) => {
-            return Err(PyValueError::new_err(
-                "supply obs or a signal_policy with entries",
-            ))
-        }
+        (None, None) => RinexSppOptions::new(CoreSignalPolicy::rtcm_default()),
     };
     if let Some(corrections) = corrections {
         options = options.with_corrections(corrections.to_core());
@@ -1143,17 +1228,24 @@ fn rinex_spp_options(
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
 enum PyGalileoIonosphereModel {
+    /// The GPS Klobuchar set.
     GPS_KLOBUCHAR,
+    /// NeQuick-G. An epoch with a Galileo pseudorange and without coefficients in
+    /// effect is refused.
     NEQUICK_G,
+    /// NeQuick-G where the navigation product has coefficients in effect, otherwise the
+    /// GPS Klobuchar set. The default.
+    BROADCAST,
 }
 
-crate::engine_default!(PyGalileoIonosphereModel: sidereon_core::positioning::GalileoIonosphereModel = sidereon_core::positioning::GalileoIonosphereModel::default(), [GPS_KLOBUCHAR, NEQUICK_G]);
+crate::engine_default!(PyGalileoIonosphereModel: sidereon_core::positioning::GalileoIonosphereModel = sidereon_core::positioning::GalileoIonosphereModel::default(), [GPS_KLOBUCHAR, NEQUICK_G, BROADCAST]);
 
 impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
     fn from(value: PyGalileoIonosphereModel) -> Self {
         match value {
             PyGalileoIonosphereModel::GPS_KLOBUCHAR => Self::GpsKlobuchar,
             PyGalileoIonosphereModel::NEQUICK_G => Self::NequickG,
+            PyGalileoIonosphereModel::BROADCAST => Self::Broadcast,
         }
     }
 }
@@ -1167,10 +1259,11 @@ pub struct PyRinexSppOptions {
 
 #[pymethods]
 impl PyRinexSppOptions {
-    /// Build SPP assembly options. For RTCM, supply a signal policy without an observation file.
+    /// Build SPP assembly options.
     ///
-    /// If `signal_policy` is omitted, the default policy for the observation
-    /// file's RINEX version is used. If `initial_guess` is omitted, the RINEX
+    /// If `signal_policy` is omitted, the default policy for the RINEX version of `obs`
+    /// is used, and without `obs` the one for RTCM. A policy replaces the codes of the
+    /// systems it names and keeps those of the others. If `initial_guess` is omitted, the RINEX
     /// header `APPROX POSITION XYZ` value seeds the receiver position. If
     /// `corrections`, or a switch of it, is omitted, the correction is applied. With
     /// a switch stated as `False`, `galileo_ionosphere` (ionosphere), `met` and
@@ -1208,8 +1301,6 @@ impl PyRinexSppOptions {
             troposphere_model: troposphere_model.is_some(),
             ionosphere: switches.ionosphere.is_some(),
             troposphere: switches.troposphere.is_some(),
-            nequick_g: galileo_ionosphere == PyGalileoIonosphereModel::NEQUICK_G,
-            met: met.is_some_and(|met| met.stated().is_some()),
             ..StatedModels::default()
         };
         let qzss_clock = qzss_clock.unwrap_or_default();
@@ -1243,10 +1334,7 @@ impl PyRinexSppOptions {
     /// Return a copy with the specified Galileo ionosphere model.
     fn with_galileo_ionosphere(&self, model: PyGalileoIonosphereModel) -> Self {
         Self {
-            stated: StatedModels {
-                nequick_g: model == PyGalileoIonosphereModel::NEQUICK_G,
-                ..self.stated
-            },
+            stated: self.stated,
             inner: self.inner().with_galileo_ionosphere(model.into()),
         }
     }
@@ -1256,6 +1344,7 @@ impl PyRinexSppOptions {
         match self.inner.galileo_ionosphere {
             GalileoIonosphereModel::GpsKlobuchar => Ok(PyGalileoIonosphereModel::GPS_KLOBUCHAR),
             GalileoIonosphereModel::NequickG => Ok(PyGalileoIonosphereModel::NEQUICK_G),
+            GalileoIonosphereModel::Broadcast => Ok(PyGalileoIonosphereModel::BROADCAST),
             _ => Err(PyValueError::new_err("unknown Galileo ionosphere model")),
         }
     }
@@ -1469,6 +1558,71 @@ impl PyRinexSppEpochSolution {
     }
 }
 
+/// The ionosphere model that corrected the satellites of a system.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "AppliedIonosphere",
+    eq,
+    eq_int,
+    frozen,
+    hash
+)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(non_camel_case_types)]
+pub enum PyAppliedIonosphere {
+    /// The Klobuchar model with the GPS set.
+    GPS_KLOBUCHAR,
+    /// The Klobuchar model with the BeiDou set, scaled from B1I.
+    BEIDOU_KLOBUCHAR,
+    /// NeQuick-G with the Galileo coefficients.
+    NEQUICK_G,
+    /// The Klobuchar model with the QZSS set for the wide area.
+    QZSS_WIDE_AREA_KLOBUCHAR,
+    /// The Klobuchar model with the QZSS set for the area around Japan.
+    QZSS_JAPAN_AREA_KLOBUCHAR,
+    /// The Klobuchar model with the NavIC set, scaled from L5.
+    NAVIC_KLOBUCHAR,
+    /// The SBAS ionosphere grid.
+    SBAS_GRID,
+}
+
+#[pymethods]
+impl PyAppliedIonosphere {
+    #[getter]
+    fn label(&self) -> &'static str {
+        match self {
+            Self::GPS_KLOBUCHAR => "gps_klobuchar",
+            Self::BEIDOU_KLOBUCHAR => "beidou_klobuchar",
+            Self::NEQUICK_G => "nequick_g",
+            Self::QZSS_WIDE_AREA_KLOBUCHAR => "qzss_wide_area_klobuchar",
+            Self::QZSS_JAPAN_AREA_KLOBUCHAR => "qzss_japan_area_klobuchar",
+            Self::NAVIC_KLOBUCHAR => "navic_klobuchar",
+            Self::SBAS_GRID => "sbas_grid",
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("AppliedIonosphere.{}", self.label().to_ascii_uppercase())
+    }
+}
+
+impl TryFrom<AppliedIonosphere> for PyAppliedIonosphere {
+    type Error = PyErr;
+
+    fn try_from(model: AppliedIonosphere) -> PyResult<Self> {
+        Ok(match model {
+            AppliedIonosphere::GpsKlobuchar => Self::GPS_KLOBUCHAR,
+            AppliedIonosphere::BeidouKlobuchar => Self::BEIDOU_KLOBUCHAR,
+            AppliedIonosphere::NequickG => Self::NEQUICK_G,
+            AppliedIonosphere::QzssWideAreaKlobuchar => Self::QZSS_WIDE_AREA_KLOBUCHAR,
+            AppliedIonosphere::QzssJapanAreaKlobuchar => Self::QZSS_JAPAN_AREA_KLOBUCHAR,
+            AppliedIonosphere::NavicKlobuchar => Self::NAVIC_KLOBUCHAR,
+            AppliedIonosphere::SbasGrid => Self::SBAS_GRID,
+            _ => return Err(PyValueError::new_err("unknown ionosphere model")),
+        })
+    }
+}
+
 /// The result of an SPP solve.
 ///
 /// `position` is the ECEF receiver position as a numpy `float64` array of shape
@@ -1635,6 +1789,18 @@ impl PySppSolution {
             .collect()
     }
 
+    /// The ionosphere model that corrected each system of the solution, as
+    /// `(system, AppliedIonosphere)` pairs in ascending system order. Empty for a solve
+    /// without the ionosphere correction.
+    #[getter]
+    fn ionosphere_models(&self) -> PyResult<Vec<(PyGnssSystem, PyAppliedIonosphere)>> {
+        self.inner
+            .ionosphere_models
+            .iter()
+            .map(|&(system, model)| Ok((system.into(), model.try_into()?)))
+            .collect()
+    }
+
     /// Per-constellation time (clock) DOP as `(system, tdop)` pairs, one entry
     /// per GNSS in the solve in ascending system order. The first entry's value
     /// equals the geometry's scalar `tdop` (the reference clock). One entry for
@@ -1676,6 +1842,18 @@ impl PySppSolution {
     #[getter]
     fn status(&self) -> &'static str {
         crate::static_positioning::status_label(self.inner.metadata.status)
+    }
+
+    /// Whether the solve corrected the ionosphere.
+    #[getter]
+    fn ionosphere_applied(&self) -> bool {
+        self.inner.metadata.ionosphere_applied
+    }
+
+    /// Whether the solve corrected the troposphere.
+    #[getter]
+    fn troposphere_applied(&self) -> bool {
+        self.inner.metadata.troposphere_applied
     }
 
     /// Whether the whole solve converged.
@@ -1805,9 +1983,10 @@ impl PySppPlacementOptions {
 /// too, for a config without a usable `initial_guess`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (source, config, placement, *, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_with_placement_pseudoranges(
@@ -1819,7 +1998,11 @@ fn solve_with_placement_pseudoranges(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        has_navigation(source),
+    )?;
     let policy = solve_policy(coarse_search_seeds, validation)?;
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
@@ -1863,11 +2046,13 @@ fn solve_with_placement_pseudoranges(
 /// `max_plausible_radius_m` and `max_converged_residual_rms_m` set the remaining
 /// receiver-solution gates (for example a wider radius band for a spaceborne
 /// receiver); `validation` supplies all five gates as one
-/// `SolutionValidationOptions`, and a gate given on its own replaces that field.
+/// `SolutionValidationOptions`; a gate given on its own as well has to state the same
+/// value, or `ValueError` is raised.
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
@@ -1884,7 +2069,7 @@ fn solve_spp(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()], false)?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -1914,9 +2099,10 @@ fn solve_spp(
 /// the result and the errors are those of `solve_spp`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
@@ -1934,7 +2120,7 @@ fn solve_spp_exact(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()], false)?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -1973,9 +2159,10 @@ fn solve_spp_exact(
 /// if an epoch fails to solve.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless a config corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or every config states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or every config states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, configs, *, parallel=sidereon_core::DEFAULT_PARALLEL, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()), text_signature = "(sp3, configs, *, parallel=True, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
@@ -1997,7 +2184,7 @@ fn solve_spp_batch(
         .iter()
         .map(|config| config.ionosphere_switch())
         .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, false)?;
     let epochs: Vec<_> = configs
         .iter()
         .map(|config| {
@@ -2057,9 +2244,10 @@ fn solve_spp_batch(
 /// `solve_spp_batch`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless a config corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or every config states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or every config states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
@@ -2081,7 +2269,7 @@ fn solve_spp_batch_exact(
         .iter()
         .map(|config| config.ionosphere_switch())
         .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, false)?;
     if configs.len() != receive_epochs.len() {
         return Err(PyValueError::new_err(
             "configs and receive_epochs must have equal lengths",
@@ -2153,6 +2341,16 @@ fn default_or_supplied_rinex_options(
     }
 }
 
+/// Refuse a `broadcast_context` beside a source that is a broadcast product itself.
+fn check_broadcast_context_is_read(stated: bool) -> PyResult<()> {
+    if stated {
+        return Err(PyValueError::new_err(
+            "broadcast_context is not used: the source is a BroadcastEphemeris",
+        ));
+    }
+    Ok(())
+}
+
 fn with_source<T>(
     source: &Bound<'_, PyAny>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
@@ -2167,6 +2365,7 @@ fn with_source<T>(
         return precise(&delegated);
     }
     if let Ok(broadcast_source) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        check_broadcast_context_is_read(broadcast_context.is_some())?;
         return broadcast(&broadcast_source.inner);
     }
     Err(PyValueError::new_err(
@@ -2312,10 +2511,10 @@ fn spp_inputs_from_rtcm_msm(
 
 /// Assemble RINEX OBS epochs and solve each epoch serially with SPP.
 ///
-/// `nequick_g_arithmetic` applies when `options` select
-/// `GalileoIonosphereModel.NEQUICK_G`. With `GPS_KLOBUCHAR` NeQuick-G is not
-/// evaluated, and `FAST` raises `ValueError` unless the correction is stated as
-/// off.
+/// `nequick_g_arithmetic` applies to `GalileoIonosphereModel.NEQUICK_G` and `BROADCAST`
+/// of `options`. NeQuick-G is not evaluated with `GPS_KLOBUCHAR`, nor with `BROADCAST`
+/// without a navigation product, and `FAST` raises `ValueError` then unless the
+/// correction is stated as off.
 #[pyfunction]
 #[pyo3(signature = (
     source,
@@ -2350,19 +2549,19 @@ fn solve_spp_from_rinex_obs(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PyRinexSppEpochSolution>> {
-    let mut options = default_or_supplied_rinex_options(py, obs, options)?;
+    let options = default_or_supplied_rinex_options(py, obs, options)?;
     check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[IonosphereSwitch {
             on: options.corrections.ionosphere,
-            nequick_g: options.galileo_ionosphere == GalileoIonosphereModel::NequickG,
+            galileo: match options.galileo_ionosphere {
+                GalileoIonosphereModel::Broadcast => GalileoDelay::OfProduct,
+                GalileoIonosphereModel::GpsKlobuchar => GalileoDelay::Other,
+                _ => GalileoDelay::NequickG,
+            },
         }],
+        has_navigation(source) || broadcast_context.is_some(),
     )?;
-    if nequick_g_arithmetic == PyNequickGArithmetic::FAST
-        && options.galileo_ionosphere == GalileoIonosphereModel::NequickG
-    {
-        options.galileo_ionosphere = GalileoIonosphereModel::NequickGFast;
-    }
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2381,7 +2580,7 @@ fn solve_spp_from_rinex_obs(
                 None => RinexSppSource::new(sp3),
             };
             sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                &source,
+                &NequickGArithmeticSource::new(&source, nequick_g_arithmetic.into()),
                 obs.inner(),
                 &options,
                 with_geodetic,
@@ -2389,13 +2588,12 @@ fn solve_spp_from_rinex_obs(
             )
         })
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
+        check_broadcast_context_is_read(broadcast_context.is_some())?;
         let store = Arc::clone(&broadcast.inner);
         drop(broadcast);
-        // Unused with a broadcast source; its borrow ends before the solve too.
-        drop(broadcast_context);
         detached(|| {
             sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                &*store,
+                &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
                 obs.inner(),
                 &options,
                 with_geodetic,
@@ -2419,8 +2617,16 @@ create_exception!(
     "Failure of the RTKLIB single-frequency broadcast SPP estimator."
 );
 
-fn rtklib_spp_error(error: CoreRtklibSppError) -> PyErr {
-    let exception = RtklibSppError::new_err(error.to_string());
+/// `unread` are the settings of the config that the solve does not read.
+fn rtklib_spp_error(error: CoreRtklibSppError, unread: &[&str]) -> PyErr {
+    let mut message = error.to_string();
+    if error == CoreRtklibSppError::InvalidInput && !unread.is_empty() {
+        message = format!(
+            "{message}: solve_rtklib does not read {}",
+            unread.join(", ")
+        );
+    }
+    let exception = RtklibSppError::new_err(message);
     let kind = match error {
         CoreRtklibSppError::InvalidInput => "invalid_input",
         CoreRtklibSppError::Singular => "singular",
@@ -2627,11 +2833,12 @@ impl PyRtklibSppSolution {
 /// `receive_epoch` in GPST supplies reception time for ephemeris selection, light time
 /// and ionosphere corrections. From `config`, this solver reads `observations`,
 /// `initial_guess[:3]`, `pseudorange_code` (must be `SINGLE_FREQUENCY`), `corrections`,
-/// and `klobuchar`. Any other setting that the caller stated raises `ValueError`:
-/// `met`, `robust`, `troposphere_model`, `galileo_nequick`, `beidou_klobuchar`,
-/// `sbas_iono`, `qzss_clock`, `glonass_channels` and `with_geodetic`. For the `inputs`
-/// of an assembled epoch that means the settings of its options, not what the
-/// assembly took from the files. The time fields of `config` are not used.
+/// and `klobuchar`, and the GPS set of `source` where `klobuchar` is left out. Like
+/// RTKLIB it corrects every system with the GPS set. A stated `troposphere_model`,
+/// `qzss_clock` or `with_geodetic` raises `ValueError`. A stated `met`, `robust` or, with
+/// the ionosphere corrected, `sbas_iono` raises `RtklibSppError`, and so do
+/// `beidou_klobuchar`, `galileo_nequick` and `glonass_channels` that differ from what
+/// `source` states. The time fields of `config` are not used.
 #[pyfunction]
 #[pyo3(signature = (source, config, receive_epoch, options=None))]
 fn solve_rtklib(
@@ -2645,7 +2852,7 @@ fn solve_rtklib(
     let options = options.map(|opt| opt.inner).unwrap_or_default();
     core_solve_rtklib(&source.inner, &inputs, receive_epoch.inner, options)
         .map(|inner| PyRtklibSppSolution { inner })
-        .map_err(rtklib_spp_error)
+        .map_err(|error| rtklib_spp_error(error, &config.unread_by_rtklib()))
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -2654,6 +2861,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRtklibSppOptions>()?;
     m.add_class::<PyRtklibSppSolution>()?;
     m.add_function(wrap_pyfunction!(solve_rtklib, m)?)?;
+    m.add_class::<PyAppliedIonosphere>()?;
     m.add_class::<PySppSolution>()?;
     m.add_class::<PyPseudorangeCode>()?;
     m.add_class::<PyQzssClock>()?;

@@ -2079,7 +2079,11 @@ def _attempts(
                 if deadline.expired:
                     raise _total_timeout(url, total)
                 return fetched
-            _sleep(min(backoff * (2 ** (attempt - 1)), deadline.left()))
+            # A wait that ends with the time leaves none for another attempt.
+            wait = backoff * (2 ** (attempt - 1))
+            if wait >= deadline.left():
+                raise _total_timeout(url, total)
+            _sleep(wait)
             if deadline.expired:
                 raise _total_timeout(url, total)
 
@@ -7241,23 +7245,16 @@ def fetch_merged_sp3(
       product is absent only if no source failed.
 
     A ``precedence_scope`` of satellite arcs or an ``outlier_reject`` in
-    ``merge_options`` that do not combine by precedence raises ``ValueError``. An
+    ``merge_options`` that do not combine by precedence raises ``ValueError``, as
+    every other option that no merge takes, before the first download. An
     ``epoch_interval_s`` that no merge takes raises it before the first download, and
     :class:`Sp3MergeOptions` refuses its values when it is made.
     """
     from sidereon import distribution
 
     _check_earthdata_auth(fetch_opts.get("earthdata_auth"), distributors)
-    if (
-        merge_options is not None
-        and merge_options.combine != sidereon.Sp3MergeCombine.PRECEDENCE
-    ):
-        default = sidereon.Sp3MergeOptions()
-        for name in ("precedence_scope", "outlier_reject"):
-            if getattr(merge_options, name) != getattr(default, name):
-                raise ValueError(
-                    f"{name} applies only with combine=Sp3MergeCombine.PRECEDENCE"
-                )
+    if merge_options is not None:
+        _sidereon._check_sp3_merge_options(merge_options)
     if merge_options is not None and (
         systems is not None or epoch_interval_s is not None
     ):

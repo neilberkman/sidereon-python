@@ -1226,7 +1226,7 @@ impl PyGroundStation {
 #[pymethods]
 impl PyGroundStation {
     #[new]
-    #[pyo3(signature = (latitude_deg, longitude_deg, altitude_m=0.0))]
+    #[pyo3(signature = (latitude_deg, longitude_deg, altitude_m))]
     fn new(latitude_deg: f64, longitude_deg: f64, altitude_m: f64) -> Self {
         Self {
             inner: GroundStation {
@@ -1256,6 +1256,53 @@ impl PyGroundStation {
         format!(
             "GroundStation(latitude_deg={}, longitude_deg={}, altitude_m={})",
             self.inner.latitude_deg, self.inner.longitude_deg, self.inner.altitude_m
+        )
+    }
+}
+
+/// One result per epoch of a propagation with a [`DecayLatch`].
+#[pyclass(module = "sidereon._sidereon", name = "DecayLatchPropagation")]
+pub struct PyDecayLatchPropagation {
+    positions_km: Vec<[f64; 3]>,
+    velocities_km_s: Vec<[f64; 3]>,
+    errors: Vec<Option<String>>,
+}
+
+#[pymethods]
+impl PyDecayLatchPropagation {
+    /// TEME positions, `(n_epochs, 3)`, kilometres; NaN where `errors` has a text.
+    #[getter]
+    fn position_km<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        rows3_to_array(py, &self.positions_km)
+    }
+
+    /// TEME velocities, `(n_epochs, 3)`, km/s; NaN where `errors` has a text.
+    #[getter]
+    fn velocity_km_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
+        rows3_to_array(py, &self.velocities_km_s)
+    }
+
+    /// Per epoch, why it has no state, or `None`.
+    #[getter]
+    fn errors(&self) -> Vec<Option<String>> {
+        self.errors.clone()
+    }
+
+    /// Number of epochs asked for.
+    #[getter]
+    fn epoch_count(&self) -> usize {
+        self.errors.len()
+    }
+
+    fn __len__(&self) -> usize {
+        self.errors.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DecayLatchPropagation(epoch_count={}, failed={})",
+            self.errors.len(),
+            self.errors.iter().flatten().count()
         )
     }
 }
@@ -2598,30 +2645,38 @@ impl PyTle {
         })
     }
 
-    /// Propagate with a mutable decay latch.
+    /// Propagate with a mutable decay latch, with one result per epoch.
     ///
-    /// Once a decay-like SGP4 failure is observed, the latch rejects later
-    /// epochs even if the raw SGP4 call would otherwise return a state.
+    /// Once a decay-like SGP4 failure is observed, the latch rejects the epochs
+    /// past it even if the raw SGP4 call would otherwise return a state. The
+    /// states of a rejected epoch are NaN and its entry in `errors` says why; the
+    /// other epochs keep their states. `latch` can be passed to later calls.
     fn propagate_with_decay_latch(
         &self,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
         mut latch: PyRefMut<'_, PyDecayLatch>,
-    ) -> PyResult<PyTlePropagation> {
+    ) -> PyResult<PyDecayLatchPropagation> {
         let micros = unix_microseconds_slice(&epochs_unix_us, EmptyPolicy::Allow)?;
         let mut positions_km = Vec::with_capacity(micros.len());
         let mut velocities_km_s = Vec::with_capacity(micros.len());
+        let mut errors = Vec::with_capacity(micros.len());
         for &unix_microseconds in micros {
             let jd = sgp4_julian_date_from_unix_microseconds(unix_microseconds);
-            let prediction = self
+            let result = self
                 .satellite
-                .propagate_jd_with_decay_latch(jd, &mut latch.inner)
-                .map_err(to_solve_err)?;
-            positions_km.push(prediction.position);
-            velocities_km_s.push(prediction.velocity);
+                .propagate_jd_with_decay_latch(jd, &mut latch.inner);
+            let (position, velocity, error) = match result {
+                Ok(prediction) => (prediction.position, prediction.velocity, None),
+                Err(err) => ([f64::NAN; 3], [f64::NAN; 3], Some(err.to_string())),
+            };
+            positions_km.push(position);
+            velocities_km_s.push(velocity);
+            errors.push(error);
         }
-        Ok(PyTlePropagation {
+        Ok(PyDecayLatchPropagation {
             positions_km,
             velocities_km_s,
+            errors,
         })
     }
 
@@ -4116,8 +4171,8 @@ impl PyConstellation {
     ///
     /// `epoch_unix_us` is a UTC unix-microsecond instant. The constellation form
     /// of [`visible_from_satellites`] (Elixir `Constellation.visible_from`).
-    /// Per-satellite propagation or frame failures are skipped. Raises
-    /// `SidereonError` on an invalid station or threshold.
+    /// Raises `SolveError` for the first satellite that fails, and on an invalid
+    /// station or threshold.
     #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg), text_signature = "($self, station, epoch_unix_us, min_elevation_deg=0.0)")]
     fn visible(
         &self,
@@ -4143,9 +4198,9 @@ impl PyConstellation {
     /// Topocentric az/el/range arcs from `station` for every satellite over a
     /// shared epoch grid, in fleet order (element `i` is satellite `i`'s arc).
     ///
-    /// A satellite that fails to propagate yields an empty [`LookAngles`] arc, so
-    /// the result stays index-aligned with the constellation. The batched form of
-    /// [`Tle.look_angles`].
+    /// Raises `SolveError` for the first satellite that fails, with its
+    /// `satellite_index` in `detail`; `look_angle_arcs_detailed` keeps the others.
+    /// The batched form of [`Tle.look_angles`].
     fn look_angle_arcs(
         &self,
         py: Python<'_>,
@@ -4158,27 +4213,12 @@ impl PyConstellation {
         let results = crate::gil::release(py, || {
             look_angle_batch_parallel(satellites, ground_station, &instants)
         });
-        Ok(results
-            .into_iter()
-            .map(|arc| match arc {
-                Ok(looks) => PyLookAngles {
-                    azimuth_deg: looks.iter().map(|l| l.azimuth_deg).collect(),
-                    elevation_deg: looks.iter().map(|l| l.elevation_deg).collect(),
-                    range_km: looks.iter().map(|l| l.range_km).collect(),
-                },
-                Err(_) => PyLookAngles {
-                    azimuth_deg: Vec::new(),
-                    elevation_deg: Vec::new(),
-                    range_km: Vec::new(),
-                },
-            })
-            .collect())
+        fleet_results(py, results, |looks| looks_to_py_arc(&looks))
     }
 
     /// Detailed per-satellite outcomes for `look_angle_arcs`. Each dictionary
     /// has `satellite_index`, `value` (the angle arrays, or `None`), and `error`
-    /// (the complete typed core error mapping, or `None`). The legacy method
-    /// keeps returning its index-aligned empty-arc placeholders.
+    /// (the complete typed core error mapping, or `None`).
     fn look_angle_arcs_detailed<'py>(
         &self,
         py: Python<'py>,
@@ -4228,7 +4268,9 @@ impl PyConstellation {
     }
 
     /// Topocentric look-angle arcs from `station` over full-precision
-    /// [`ClockInstant`] epochs for every satellite, in fleet order.
+    /// [`ClockInstant`] epochs for every satellite, in fleet order. Raises
+    /// `SolveError` for the first satellite that fails, with its `satellite_index` in
+    /// `detail`; `look_angle_arcs_at_instants_detailed` keeps the others.
     fn look_angle_arcs_at_instants(
         &self,
         py: Python<'_>,
@@ -4241,17 +4283,7 @@ impl PyConstellation {
         let results = crate::gil::release(py, || {
             look_angle_batch_at_instants_parallel(satellites, ground_station, &core_instants)
         });
-        Ok(results
-            .into_iter()
-            .map(|arc| match arc {
-                Ok(looks) => looks_to_py_arc(&looks),
-                Err(_) => PyLookAngles {
-                    azimuth_deg: Vec::new(),
-                    elevation_deg: Vec::new(),
-                    range_km: Vec::new(),
-                },
-            })
-            .collect())
+        fleet_results(py, results, |looks| looks_to_py_arc(&looks))
     }
 
     /// Detailed per-satellite outcomes for `look_angle_arcs_at_instants`.
@@ -4304,9 +4336,9 @@ impl PyConstellation {
     /// grid, in fleet order (element `i` is satellite `i`'s track).
     ///
     /// Each track is reduced TEME->GCRS->ITRS->geodetic by the engine's
-    /// validated transforms (the same path as [`Tle.ground_track`]). A satellite
-    /// that fails yields an empty [`GroundTrack`], keeping the result
-    /// index-aligned with the constellation.
+    /// validated transforms (the same path as [`Tle.ground_track`]). Raises
+    /// `SolveError` for the first satellite that fails, with its `satellite_index` in
+    /// `detail`; `ground_tracks_detailed` keeps the others.
     fn ground_tracks(
         &self,
         py: Python<'_>,
@@ -4316,21 +4348,11 @@ impl PyConstellation {
         let satellites = &self.satellites;
         let results =
             crate::gil::release(py, || ground_track_batch_parallel(satellites, &instants));
-        Ok(results
-            .into_iter()
-            .map(|track| match track {
-                Ok(points) => PyGroundTrack {
-                    latitude_deg: points.iter().map(|g| g.lat_rad.to_degrees()).collect(),
-                    longitude_deg: points.iter().map(|g| g.lon_rad.to_degrees()).collect(),
-                    altitude_km: points.iter().map(|g| g.height_m / 1000.0).collect(),
-                },
-                Err(_) => PyGroundTrack {
-                    latitude_deg: Vec::new(),
-                    longitude_deg: Vec::new(),
-                    altitude_km: Vec::new(),
-                },
-            })
-            .collect())
+        fleet_results(py, results, |points| PyGroundTrack {
+            latitude_deg: points.iter().map(|g| g.lat_rad.to_degrees()).collect(),
+            longitude_deg: points.iter().map(|g| g.lon_rad.to_degrees()).collect(),
+            altitude_km: points.iter().map(|g| g.height_m / 1000.0).collect(),
+        })
     }
 
     /// Detailed per-satellite outcomes for `ground_tracks`, with one indexed
@@ -4665,6 +4687,23 @@ fn extract_clock_instants(
     instants
         .iter()
         .map(|instant| instant.borrow(py).to_core())
+        .collect()
+}
+
+/// One value per satellite, or the error of the first satellite that failed.
+fn fleet_results<T, U>(
+    py: Python<'_>,
+    results: Vec<Result<Vec<T>, CoreLookAngleError>>,
+    value: impl Fn(Vec<T>) -> U,
+) -> PyResult<Vec<U>> {
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            result
+                .map(&value)
+                .map_err(|error| batch_look_angle_solve_error(py, index, error))
+        })
         .collect()
 }
 
@@ -5177,6 +5216,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyFitStatistics>()?;
     m.add_class::<PyTleFit>()?;
     m.add_class::<PyDecayLatch>()?;
+    m.add_class::<PyDecayLatchPropagation>()?;
     m.add_class::<PyOmmSatellite>()?;
     m.add_class::<PyTle>()?;
     m.add_class::<PyNamedTle>()?;

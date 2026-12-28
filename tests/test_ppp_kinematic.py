@@ -7,9 +7,9 @@ import sidereon
 def empty_epoch(observations=()):
     return sidereon.PppEpoch(
         sidereon.PppCivilDateTime(2026, 4, 30, 9, 45, 0.0),
-        2_461_160.0,
-        -0.09375,
-        830_000_000.0,
+        2_461_160.5,
+        0.40625,
+        830_814_300.0,
         observations,
     )
 
@@ -68,7 +68,7 @@ def test_kinematic_defaults_variants_and_value_equality():
         for row in range(5)
     ]
     assert config.new_ambiguity_variance_m2 == 100_000_000.0
-    assert (config.weights.code, config.weights.phase) == (1.0, 100.0)
+    assert (config.weights.code_weight, config.weights.phase_weight) == (1.0, 100.0)
     assert config == sidereon.PppKinematicConfig()
 
 

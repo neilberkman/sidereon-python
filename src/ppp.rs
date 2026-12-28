@@ -26,11 +26,11 @@ use sidereon_core::precise_positioning::{
     solve_ppp_auto_init_float as core_solve_ppp_auto_init_float, AmbiguitySearch,
     FixedAmbiguityOptions, FixedSolution, FixedSolveConfig, FloatEpoch, FloatObservation,
     FloatObservationSignals, FloatResidual, FloatSolution, FloatSolveConfig, FloatSolveOptions,
-    FloatState, FloatStatus, IntegerStatus as PppIntegerStatus, MeasurementWeights, PcvSample,
-    PppAutoInitOptions, PppAutoInitStrategy, PppCorrectionLookup, PppInitialGuess,
-    RangeCorrections, RangeRatePrediction, ReceiverAntennaFrequency, ReceiverAntennaOptions,
-    ReceiverVelocityState, SatelliteClockCorrections, SsrBiasExclusion, SsrIfCombinationStatus,
-    SsrObsApplicationReport, SsrObsSignalReport, SsrTransmitTimeFailure,
+    FloatState, FloatStatus, IntegerStatus as PppIntegerStatus, KinematicConfig,
+    MeasurementWeights, PcvSample, PppAutoInitOptions, PppAutoInitStrategy, PppCorrectionLookup,
+    PppInitialGuess, RangeCorrections, RangeRatePrediction, ReceiverAntennaFrequency,
+    ReceiverAntennaOptions, ReceiverVelocityState, SatelliteClockCorrections, SsrBiasExclusion,
+    SsrIfCombinationStatus, SsrObsApplicationReport, SsrObsSignalReport, SsrTransmitTimeFailure,
     TemporalCorrelationSummary, TropoMapping, TroposphereOptions, UnplacedObservation,
     UnplacedObservationReason, VelocityConfig, VelocityObservation, VelocityRobustConfig,
     VelocitySolution, VmfSiteSample, VmfSiteSeries,
@@ -1108,7 +1108,12 @@ impl PyPppFloatState {
     }
 }
 
-/// PPP measurement weights.
+/// The noise of the code and phase observations of a PPP solve.
+///
+/// A standard deviation in metres is stated as `code_sigma_m` or `phase_sigma_m`,
+/// its inverse as `code_weight` or `phase_weight`; both for one kind raise
+/// `ValueError`. One that is not stated has the weight 1 for code (1 m) and 100
+/// for phase (1 cm).
 #[pyclass(module = "sidereon._sidereon", name = "PppMeasurementWeights", eq)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyPppMeasurementWeights {
@@ -1117,26 +1122,68 @@ pub struct PyPppMeasurementWeights {
 
 #[pymethods]
 impl PyPppMeasurementWeights {
-    /// Create PPP measurement weights.
+    /// State the noise of the observations.
     #[new]
-    #[pyo3(signature = (code=1.0, phase=100.0, elevation_weighting=false))]
-    fn new(code: f64, phase: f64, elevation_weighting: bool) -> Self {
-        Self {
+    #[pyo3(signature = (
+        *,
+        code_sigma_m=None,
+        phase_sigma_m=None,
+        code_weight=None,
+        phase_weight=None,
+        elevation_weighting=KinematicConfig::default().weights.elevation_weighting,
+    ))]
+    fn new(
+        code_sigma_m: Option<f64>,
+        phase_sigma_m: Option<f64>,
+        code_weight: Option<f64>,
+        phase_weight: Option<f64>,
+        elevation_weighting: bool,
+    ) -> PyResult<Self> {
+        for (kind, sigma_m, weight) in [
+            ("code", code_sigma_m, code_weight),
+            ("phase", phase_sigma_m, phase_weight),
+        ] {
+            if sigma_m.is_some() && weight.is_some() {
+                return Err(PyValueError::new_err(format!(
+                    "{kind}_sigma_m and {kind}_weight state the same noise; state one of them"
+                )));
+            }
+        }
+        // The engine converts both; the value of the kind stated as a weight, or
+        // not at all, is not used.
+        let sigmas = MeasurementWeights::from_sigmas(
+            code_sigma_m.unwrap_or(1.0),
+            phase_sigma_m.unwrap_or(1.0),
+            elevation_weighting,
+        )
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        let default = KinematicConfig::default().weights;
+        Ok(Self {
             inner: MeasurementWeights {
-                code,
-                phase,
+                code: match code_sigma_m {
+                    Some(_) => sigmas.code,
+                    None => code_weight.unwrap_or(default.code),
+                },
+                phase: match phase_sigma_m {
+                    Some(_) => sigmas.phase,
+                    None => phase_weight.unwrap_or(default.phase),
+                },
                 elevation_weighting,
             },
-        }
+        })
     }
 
+    /// Weight of the code observations, the inverse of their standard deviation in
+    /// metres.
     #[getter]
-    fn code(&self) -> f64 {
+    fn code_weight(&self) -> f64 {
         self.inner.code
     }
 
+    /// Weight of the phase observations, the inverse of their standard deviation in
+    /// metres.
     #[getter]
-    fn phase(&self) -> f64 {
+    fn phase_weight(&self) -> f64 {
         self.inner.phase
     }
 
@@ -1147,7 +1194,7 @@ impl PyPppMeasurementWeights {
 
     fn __repr__(&self) -> String {
         format!(
-            "PppMeasurementWeights(code={:.3}, phase={:.3}, elevation_weighting={})",
+            "PppMeasurementWeights(code_weight={}, phase_weight={}, elevation_weighting={})",
             self.inner.code, self.inner.phase, self.inner.elevation_weighting
         )
     }
@@ -1155,7 +1202,9 @@ impl PyPppMeasurementWeights {
 
 impl Default for PyPppMeasurementWeights {
     fn default() -> Self {
-        Self::new(1.0, 100.0, false)
+        Self {
+            inner: KinematicConfig::default().weights,
+        }
     }
 }
 
@@ -3373,9 +3422,7 @@ impl PyPppAutoInitOptions {
     /// Limits the solution of the pseudorange solve has to meet.
     #[getter]
     fn spp_validation(&self) -> crate::qc::PySolutionValidationOptions {
-        crate::qc::PySolutionValidationOptions {
-            inner: self.inner.spp_policy.validation,
-        }
+        self.inner.spp_policy.validation.into()
     }
 
     /// Number of further starting points of the pseudorange solve, if any.

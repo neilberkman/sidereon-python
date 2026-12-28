@@ -86,9 +86,16 @@ def test_rinex_obs_pseudoranges_are_numpy_series():
     assert by_sat["R01"] == 19307563.721
 
     gps_policy = sidereon.SignalPolicy([(sidereon.GnssSystem.GPS, ["C1C"])])
+    # The other systems keep their lists.
     gps_ranges = obs.pseudoranges(0, gps_policy)
-    assert all(sat.startswith("G") for sat in gps_ranges.satellites)
-    assert len(gps_ranges) == 12
+    assert gps_ranges.satellites == ranges.satellites
+    assert sum(sat.startswith("G") for sat in gps_ranges.satellites) == 12
+    other = obs.pseudoranges(
+        0, sidereon.SignalPolicy([(sidereon.GnssSystem.GPS, ["C5Q"])])
+    )
+    changed = dict(zip(other.satellites, other.ranges_m))
+    assert changed["R01"] == by_sat["R01"]
+    assert 0 < sum(sat.startswith("G") for sat in changed) < 12
 
 
 def test_rinex_obs_raw_values_and_carrier_rows_are_filtered_numpy_series():
@@ -196,6 +203,7 @@ def test_rinex_obs_spp_inputs_and_solve_convenience_with_broadcast_nav():
     options = sidereon.RinexSppOptions(
         obs,
         signal_policy=sidereon.SignalPolicy([(sidereon.GnssSystem.GPS, ["C1C"])]),
+        satellites=[sat for sat in obs.epochs[0].satellites if sat.startswith("G")],
         corrections=sidereon.SppCorrections(ionosphere=False, troposphere=True),
         qzss_clock=sidereon.QzssClock.SEPARATE,
         troposphere_model=sidereon.TroposphereModel.SAASTAMOINEN_NIELL,
@@ -249,7 +257,10 @@ def test_rinex_spp_config_preserves_fractional_receive_epoch():
     sp3 = sidereon.load_sp3(
         os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
     )
-    options = sidereon.RinexSppOptions(obs)
+    # An SP3 product states no ionosphere coefficients.
+    options = sidereon.RinexSppOptions(
+        obs, corrections=sidereon.SppCorrections(ionosphere=False)
+    )
     row = sidereon.spp_inputs_from_rinex_obs(sp3, obs, options)[0]
     expected = sidereon.solve_spp_from_rinex_obs(sp3, obs, options)[0].solution
     assert expected is not None

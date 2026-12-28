@@ -1227,3 +1227,19 @@ def test_a_static_rinex_solve_splits_the_ambiguities_at_slips():
     )
     assert len(default.split_cycle_slip_arcs) == 4
     assert off.split_cycle_slip_arcs == []
+
+
+def test_empty_positions_of_one_receiver_are_refused():
+    positions = {"G01": [20.0e6, 0.0, 0.0]}
+    epochs = (
+        lambda **maps: sidereon.RtkArcEpoch([], [], positions, **maps),
+        lambda **maps: sidereon.RtkDualFrequencyArcEpoch(
+            2_461_160.5, 0.0, [], positions, **maps
+        ),
+    )
+    for epoch in epochs:
+        epoch()
+        for name in ("base_satellite_positions_m", "rover_satellite_positions_m"):
+            epoch(**{name: positions})
+            with pytest.raises(ValueError, match=f"^{name} is empty"):
+                epoch(**{name: {}})

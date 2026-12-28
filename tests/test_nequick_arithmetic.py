@@ -306,6 +306,7 @@ def test_fast_is_refused_without_nequick_g():
     )
     solve = s.solve_spp_from_rinex_obs
     assert solve(nav, obs, options, nequick_g_arithmetic=EXACT)[0].solution
-    for stated in (options, None):
-        with pytest.raises(ValueError, match="^nequick_g_arithmetic is not used"):
-            solve(nav, obs, stated, nequick_g_arithmetic=FAST)
+    with pytest.raises(ValueError, match="^nequick_g_arithmetic is not used"):
+        solve(nav, obs, options, nequick_g_arithmetic=FAST)
+    # The default takes the coefficients of the navigation product.
+    assert solve(nav, obs, nequick_g_arithmetic=FAST)[0].solution

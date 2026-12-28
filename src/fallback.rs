@@ -393,9 +393,10 @@ fn staleness_detail<'py>(
 /// too, for a config without a usable `initial_guess`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (broadcast, config, *, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_broadcast(
@@ -406,7 +407,11 @@ fn solve_broadcast(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        true,
+    )?;
     let policy = solve_policy(coarse_search_seeds, validation)?;
     let inputs = config.to_inputs();
     let store = Arc::clone(&broadcast.inner);
@@ -436,10 +441,10 @@ fn solve_broadcast(
 /// The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
 /// RINEX config, less than a microsecond away, is not used.
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated in the precise and in the broadcast solve. `FAST` raises `ValueError`
-/// unless `config` corrects the ionosphere of Galileo satellites with
-/// `galileo_nequick` coefficients and has no `sbas_iono` grid, or states that the
-/// correction is off. Returns a
+/// evaluated in the precise and in the broadcast solve. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off. Returns a
 /// [`SourcedSolution`] whose `source` and metadata are never silently dropped.
 /// Raises `FallbackError` when the selected precise product solve fails (a
 /// genuine error, not masked by a silent broadcast re-solve) or the broadcast
@@ -471,7 +476,7 @@ fn solve_with_fallback(
         .chain(broadcast_config)
         .map(PySppConfig::ionosphere_switch)
         .collect();
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
+    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, true)?;
     let limits = solve_policy(coarse_search_seeds, validation)?;
     let broadcast_inputs = broadcast_config.map(PySppConfig::to_inputs);
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();

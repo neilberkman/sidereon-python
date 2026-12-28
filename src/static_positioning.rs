@@ -28,9 +28,9 @@ use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
-    check_met_is_read, check_nequick_g_arithmetic, given, rejected_rows,
-    rejected_rows_with_details, solve_policy, IonosphereSwitch, PyQzssClock, PySppConfig,
-    PySppRobustConfig, PyTroposphereModel, StatedModels,
+    check_met_is_read, check_nequick_g_arithmetic, given, has_navigation, rejected_rows,
+    rejected_rows_with_details, solve_policy, GalileoDelay, IonosphereSwitch, PyQzssClock,
+    PySppConfig, PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
 use crate::{np_array, PySp3};
 
@@ -139,6 +139,8 @@ pub struct PyStaticEpoch {
     inner: StaticEpoch,
     /// The options the config states for its own solve.
     config: StaticSolveOptions,
+    /// The initial position of the config.
+    start_m: [f64; 3],
     stated: StatedModels,
 }
 
@@ -207,7 +209,8 @@ impl PyStaticEpoch {
     ///
     /// The observations, the times, the initial clock and the measurement model
     /// are taken from the config. All epochs share one position and one set of
-    /// `StaticSolveOptions`, so the initial position is read there. A `robust`,
+    /// `StaticSolveOptions`. The solve starts at the initial position of the options, or
+    /// at that of the config of the first epoch when they state none. A `robust`,
     /// `with_geodetic`, `qzss_clock` or `troposphere_model` that the config states
     /// is taken for the solve when the options do not state it;
     /// `solve_static` refuses epochs that state different ones. An empty `weights`
@@ -221,11 +224,13 @@ impl PyStaticEpoch {
         let stated = config.stated_models();
         let inputs = config.to_inputs();
         let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
+        let start_m = config.initial_position_m;
         let mut inner = StaticEpoch::from_solve_inputs(inputs);
         inner.weights = weights;
         Ok(Self {
             inner,
             config,
+            start_m,
             stated,
         })
     }
@@ -287,6 +292,7 @@ impl PyStaticEpoch {
 #[derive(Clone, Copy, Default)]
 pub struct PyStaticSolveOptions {
     inner: StaticSolveOptions,
+    states_start: bool,
     stated: StatedModels,
 }
 
@@ -328,6 +334,9 @@ impl PyStaticSolveOptions {
                 troposphere_model,
             )?;
         }
+        if let (false, Some(first)) = (self.states_start, epochs.first()) {
+            options.initial_position_m = first.start_m;
+        }
         options.with_geodetic = with_geodetic.unwrap_or(options.with_geodetic);
         options.qzss_clock = qzss_clock.unwrap_or(options.qzss_clock);
         options.troposphere_model = troposphere_model.unwrap_or(options.troposphere_model);
@@ -339,6 +348,8 @@ impl PyStaticSolveOptions {
 impl PyStaticSolveOptions {
     /// Create static solve options.
     ///
+    /// Without `initial_position_m` the solve starts at the `initial_guess` of the config
+    /// of the first epoch.
     /// A `robust`, `qzss_clock` or `troposphere_model` that is left out is the one
     /// the configs of the epochs state, and the default when none does.
     /// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
@@ -347,7 +358,7 @@ impl PyStaticSolveOptions {
     /// surface too. `subproblem` is the method of the trust-region step.
     #[new]
     #[pyo3(signature = (
-        initial_position_m=[0.0; 3],
+        initial_position_m=None,
         with_geodetic=None,
         robust=None,
         qzss_clock=None,
@@ -356,10 +367,10 @@ impl PyStaticSolveOptions {
         coarse_search_seeds=None,
         validation=None,
         subproblem=PyTrustRegionSubproblem::default(),
-    ), text_signature = "(initial_position_m=..., with_geodetic=True, robust=None, qzss_clock=..., troposphere_model=..., *, coarse_search_seeds=None, validation=None, subproblem=...)")]
+    ), text_signature = "(initial_position_m=None, with_geodetic=True, robust=None, qzss_clock=..., troposphere_model=..., *, coarse_search_seeds=None, validation=None, subproblem=...)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
-        initial_position_m: [f64; 3],
+        initial_position_m: Option<[f64; 3]>,
         #[pyo3(from_py_with = given)] with_geodetic: Option<bool>,
         robust: Option<&PySppRobustConfig>,
         #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
@@ -379,18 +390,22 @@ impl PyStaticSolveOptions {
             .with_validation(policy.validation)
             .with_coarse_search_seeds(policy.coarse_search_seeds)
             .with_subproblem(subproblem.into());
-        inner.initial_position_m = initial_position_m;
+        inner.initial_position_m = initial_position_m.unwrap_or(inner.initial_position_m);
         inner.with_geodetic = with_geodetic.unwrap_or(inner.with_geodetic);
         inner.robust = robust.map(PySppRobustConfig::inner);
         inner.qzss_clock = qzss_clock.unwrap_or_default().into();
         inner.troposphere_model = troposphere_model.unwrap_or_default().into();
-        Ok(Self { inner, stated })
+        Ok(Self {
+            inner,
+            states_start: initial_position_m.is_some(),
+            stated,
+        })
     }
 
-    /// Initial shared receiver ECEF position, metres.
+    /// The stated initial receiver ECEF position, metres, or `None`.
     #[getter]
-    fn initial_position_m(&self) -> [f64; 3] {
-        self.inner.initial_position_m
+    fn initial_position_m(&self) -> Option<[f64; 3]> {
+        self.states_start.then_some(self.inner.initial_position_m)
     }
 
     /// Whether the solution includes geodetic coordinates.
@@ -420,9 +435,7 @@ impl PyStaticSolveOptions {
     /// Limits the fix has to meet.
     #[getter]
     fn validation(&self) -> PySolutionValidationOptions {
-        PySolutionValidationOptions {
-            inner: self.inner.validation,
-        }
+        self.inner.validation.into()
     }
 
     /// Number of further starting points near the surface, if any.
@@ -440,7 +453,7 @@ impl PyStaticSolveOptions {
     fn __repr__(&self) -> String {
         format!(
             "StaticSolveOptions(initial_position_m={:?}, with_geodetic={}, qzss_clock={:?}, troposphere_model={:?})",
-            self.inner.initial_position_m,
+            self.initial_position_m(),
             self.inner.with_geodetic,
             self.inner.qzss_clock,
             self.inner.troposphere_model
@@ -780,9 +793,10 @@ impl PyStaticSolution {
 /// Solve one static receiver position from multiple pseudorange epochs.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless the config of an epoch corrects
-/// the ionosphere of Galileo satellites with `galileo_nequick` coefficients and
-/// has no `sbas_iono` grid, or every config states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// the config of an epoch corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or every config states that the correction is off.
 ///
 /// A `robust`, `with_geodetic`, `qzss_clock` or `troposphere_model` that `options`
 /// does not state is the one the configs of the epochs state. Raises `ValueError`
@@ -805,10 +819,13 @@ fn solve_static(
         .iter()
         .map(|epoch| IonosphereSwitch {
             on: epoch.inner.corrections.ionosphere,
-            nequick_g: epoch.stated.nequick_g && epoch.inner.sbas_iono.is_none(),
+            galileo: GalileoDelay::of_inputs(
+                epoch.inner.galileo_nequick,
+                epoch.inner.sbas_iono.is_some(),
+            ),
         })
         .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches)?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     let epochs = epochs
         .iter()
         .map(PyStaticEpoch::to_core)

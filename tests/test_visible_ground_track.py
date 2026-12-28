@@ -147,12 +147,21 @@ def test_visible_filters_and_sorts_by_elevation_descending():
     assert seen_above
 
     # Sorting: a multi-satellite call is returned by descending elevation.
-    ds = sidereon.Tle(_DS_L1, _DS_L2)
+    # The second one is half a revolution away.
+    away = sidereon.Tle(_ISS_L1, _ISS_L2.replace("204.2868", " 24.2868"))
     multi = sidereon.visible_from_satellites(
-        [tle, ds], ["iss", "ds"], st, _ISS_EPOCH_US, min_elevation_deg=-90.0
+        [tle, away], ["iss", "away"], st, _ISS_EPOCH_US, min_elevation_deg=-90.0
     )
     elevs = [v.elevation_deg for v in multi]
+    assert len(elevs) == 2
     assert elevs == sorted(elevs, reverse=True)
+
+    # Elements without a state at the time are an error, not a missing satellite.
+    decayed = sidereon.Tle(_DS_L1, _DS_L2)
+    with pytest.raises(sidereon.SolveError, match="decayed"):
+        sidereon.visible_from_satellites(
+            [tle, decayed], ["iss", "decayed"], st, _ISS_EPOCH_US
+        )
 
 
 def test_visible_ids_length_mismatch_raises():

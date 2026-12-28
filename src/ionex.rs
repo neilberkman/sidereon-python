@@ -3846,10 +3846,9 @@ fn ionosphere_delay_klobuchar(
 ///
 /// Delegates to the core `ionosphere_delay` dispatcher with a NeQuick-G model,
 /// which derives the Galileo second-of-day and day-of-year from the epoch.
-/// `time_scale` is the scale of `year` to `second` and has no default. The model
-/// reads the day of the year and the second of the day in that scale, without a
-/// conversion; it is defined for Galileo System Time, so state the epoch in GST for
-/// an exact result. Receiver
+/// `time_scale` is the scale of `year` to `second` and has no default. The epoch is
+/// converted to Galileo System Time, in which the model reads the day of the year and
+/// the second of the day. Receiver
 /// latitude/longitude and the satellite azimuth/elevation are in degrees;
 /// `height_m` is the receiver ellipsoidal height. `ai0` / `ai1` / `ai2` are the
 /// three broadcast NeQuick-G coefficients. Raises `ValueError` on out-of-range

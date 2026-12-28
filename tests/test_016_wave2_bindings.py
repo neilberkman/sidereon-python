@@ -250,12 +250,26 @@ def test_016_sgp4_decay_latch_preserves_first_decay_epoch():
     assert latched_good.velocity_km_s.tobytes() == raw_good.velocity_km_s.tobytes()
     assert np.isfinite(tle.propagate(later).position_km).all()
 
+    assert latched_good.errors == [None]
+
+    # One result per epoch: a failure keeps the states before and after it.
     latch = sidereon.DecayLatch()
-    with pytest.raises(sidereon.SolveError, match="first failed"):
-        tle.propagate_with_decay_latch(decay, latch)
+    both = tle.propagate_with_decay_latch(np.concatenate([good, decay, good]), latch)
+    assert (both.epoch_count, len(both)) == (3, 3)
     assert latch.first_failing_minutes_since_epoch == 1440.0
-    with pytest.raises(sidereon.SolveError, match="first failed"):
-        tle.propagate_with_decay_latch(later, latch)
+    assert both.errors[0] is None and both.errors[2] is None
+    assert "first failed" in both.errors[1]
+    for states, raw in (
+        (both.position_km, raw_good.position_km),
+        (both.velocity_km_s, raw_good.velocity_km_s),
+    ):
+        assert states[0].tobytes() == states[2].tobytes() == raw[0].tobytes()
+        assert np.isnan(states[1]).all()
+    # A later call takes the latch over.
+    after = tle.propagate_with_decay_latch(later, latch)
+    assert "MinutesSinceEpoch(1440.0)" in after.errors[0]
+    latch.clear()
+    assert latch.first_failing_minutes_since_epoch is None
 
 
 def test_016_troposphere_low_elevation_error_and_oblate_eclipse_bits():

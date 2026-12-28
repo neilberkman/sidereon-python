@@ -428,7 +428,13 @@ def test_a_static_solve_takes_the_qzss_clock_its_epochs_state():
 
     def solve(stated, **options):
         config = sidereon.SppConfig(
-            observations, t_rx, t_rx % 86400.0, 177.0, [*receiver, 0.0], **stated
+            observations,
+            t_rx,
+            t_rx % 86400.0,
+            177.0,
+            [*receiver, 0.0],
+            klobuchar=sidereon.SppKlobucharCoeffs.GPS_2004_01_01,
+            **stated,
         )
         options = sidereon.StaticSolveOptions([*receiver], **options)
         solved = sidereon.solve_static(sp3, [sidereon.StaticEpoch(config)], options)
@@ -445,3 +451,55 @@ def test_a_static_solve_takes_the_qzss_clock_its_epochs_state():
     observations = everything
     assert solve(separate) == solve({}, **separate)
     assert solve(separate)[0] == solve({})[0] + 1
+
+
+def test_a_finished_solution_is_checked_against_limits():
+    sp3, config = _load_sp3_and_config(_load_fixture())
+    solution = sidereon.solve_spp(sp3, config)
+    limits = sidereon.SolutionValidationOptions
+    sidereon.validate_solution(solution)
+    values = (solution.position.tolist(), solution.residuals_m)
+    pdop = solution.dop.pdop
+    sidereon.validate_solution_values(*values, pdop=pdop)
+    tight = limits(max_pdop=pdop / 2.0)
+    with pytest.raises(sidereon.SolveError) as of_solution:
+        sidereon.validate_solution(solution, tight)
+    with pytest.raises(sidereon.SolveError) as of_values:
+        sidereon.validate_solution_values(*values, pdop=pdop, validation=tight)
+    assert of_solution.value.detail == of_values.value.detail
+    with pytest.raises(sidereon.SolveError):
+        sidereon.validate_solution_values(*values)
+
+
+def test_the_solution_says_which_corrections_it_has():
+    fixture = _load_fixture()
+    sp3, config = _load_sp3_and_config(fixture)
+    solution = sidereon.solve_spp(sp3, config)
+    assert solution.ionosphere_applied is solution.troposphere_applied is False
+    assert solution.ionosphere_models == []
+    corrected = sidereon.SppConfig(
+        [
+            sidereon.SppObservation(row["sat_id"], hex_to_f64(row["p_meas_m"]))
+            for row in fixture["inputs"]["observations"]
+        ],
+        config.t_rx_j2000_s,
+        config.t_rx_second_of_day_s,
+        config.day_of_year,
+        config.initial_guess,
+        klobuchar=sidereon.SppKlobucharCoeffs.GPS_2004_01_01,
+    )
+    solution = sidereon.solve_spp(sp3, corrected)
+    assert solution.ionosphere_applied is solution.troposphere_applied is True
+    assert solution.ionosphere_models == [
+        (sidereon.GnssSystem.GPS, sidereon.AppliedIonosphere.GPS_KLOBUCHAR)
+    ]
+
+
+def test_a_static_solve_starts_at_the_guess_of_the_first_epoch():
+    sp3, config = _load_sp3_and_config(_load_fixture())
+    epochs = [sidereon.StaticEpoch(config)]
+    assert sidereon.StaticSolveOptions().initial_position_m is None
+    stated = sidereon.StaticSolveOptions(initial_position_m=config.initial_guess[:3])
+    default = sidereon.solve_static(sp3, epochs)
+    expected = sidereon.solve_static(sp3, epochs, stated)
+    assert default.position.tolist() == expected.position.tolist()

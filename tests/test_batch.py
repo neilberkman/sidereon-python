@@ -144,7 +144,9 @@ def test_look_angles_batch_parallel_equals_serial_bits():
     tles = _tle_pairs(fx)
     epochs = _epochs_int64(fx)
     opsmode = fx["opsmode"]
-    station = sidereon.GroundStation(latitude_deg=40.0, longitude_deg=-105.0)
+    station = sidereon.GroundStation(
+        latitude_deg=40.0, longitude_deg=-105.0, altitude_m=0.0
+    )
 
     parallel = sidereon.look_angles_batch(
         tles, station, epochs, opsmode=opsmode, parallel=True, policy=LENIENT
@@ -162,7 +164,9 @@ def test_look_angles_batch_opsmode_enum_matches_string_alias():
     fx = _load_fixture()
     tles = _tle_pairs(fx)
     epochs = _epochs_int64(fx)
-    station = sidereon.GroundStation(latitude_deg=40.0, longitude_deg=-105.0)
+    station = sidereon.GroundStation(
+        latitude_deg=40.0, longitude_deg=-105.0, altitude_m=0.0
+    )
 
     legacy = sidereon.look_angles_batch(
         tles, station, epochs, opsmode=fx["opsmode"], policy=LENIENT
@@ -243,7 +247,9 @@ def test_ground_tracks_batch_opsmode_enum_matches_string_alias():
 def test_batch_look_angles_and_ground_tracks_reject_out_of_range_instants():
     fx = _load_fixture()
     tles = _tle_pairs(fx)[:2]
-    station = sidereon.GroundStation(latitude_deg=40.0, longitude_deg=-105.0)
+    station = sidereon.GroundStation(
+        latitude_deg=40.0, longitude_deg=-105.0, altitude_m=0.0
+    )
     msg = "invalid look-angle input datetime: invalid UTC instant"
     for extreme in (-(1 << 63), (1 << 63) - 1):
         epochs = np.asarray([extreme], dtype=np.int64)
@@ -260,7 +266,9 @@ def test_batch_look_angles_and_ground_tracks_reject_out_of_range_instants():
 def test_empty_fleet_returns_empty_batches():
     fx = _load_fixture()
     epochs = _epochs_int64(fx)
-    station = sidereon.GroundStation(latitude_deg=40.0, longitude_deg=-105.0)
+    station = sidereon.GroundStation(
+        latitude_deg=40.0, longitude_deg=-105.0, altitude_m=0.0
+    )
 
     prop = sidereon.propagate_batch([], epochs)
     looks = sidereon.look_angles_batch([], station, epochs)
@@ -286,7 +294,9 @@ def test_empty_epochs_return_empty_batches():
     fx = _load_fixture()
     tles = _tle_pairs(fx)
     epochs = np.asarray([], dtype=np.int64)
-    station = sidereon.GroundStation(latitude_deg=40.0, longitude_deg=-105.0)
+    station = sidereon.GroundStation(
+        latitude_deg=40.0, longitude_deg=-105.0, altitude_m=0.0
+    )
 
     prop = sidereon.propagate_batch(tles, epochs, policy=LENIENT)
     looks = sidereon.look_angles_batch(tles, station, epochs, policy=LENIENT)

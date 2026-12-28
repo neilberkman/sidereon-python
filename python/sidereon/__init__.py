@@ -19,7 +19,7 @@ Propagate a TLE over an epoch grid and compute topocentric look angles:
     >>> tle = sidereon.Tle(line1, line2)
     >>> epochs = np.asarray(times, "datetime64[us]").astype("int64")
     >>> prop = tle.propagate(epochs)          # TEME (n, 3) position/velocity
-    >>> station = sidereon.GroundStation(latitude_deg=51.5, longitude_deg=-0.1)
+    >>> station = sidereon.GroundStation(51.5, -0.1, 10.0)  # deg, deg, m
     >>> look = tle.look_angles(station, epochs)  # az/el/range arrays
 
 Propagate a whole fleet with the GIL released, saturating all cores:
@@ -683,6 +683,7 @@ from ._sidereon import (
     GeofenceCrossingEvent,
     Geofence,
     SppSolution,
+    AppliedIonosphere,
     SppDopplerSolution,
     StaticEpoch,
     StaticSolveOptions,
@@ -730,6 +731,7 @@ from ._sidereon import (
     Integrator,
     GroundStation,
     TlePropagation,
+    DecayLatchPropagation,
     LookAngles,
     VisibilitySeries,
     SatellitePass,
@@ -1365,6 +1367,8 @@ from ._sidereon import (
     RaimResult,
     raim,
     raim_for_solution,
+    validate_solution,
+    validate_solution_values,
     FdeResult,
     qc_raim,
     qc_fde,
@@ -2965,6 +2969,7 @@ __all__ = [
     "GeofenceCrossingEvent",
     "Geofence",
     "SppSolution",
+    "AppliedIonosphere",
     "SppDopplerSolution",
     "StaticEpoch",
     "StaticSolveOptions",
@@ -3012,6 +3017,7 @@ __all__ = [
     "Integrator",
     "GroundStation",
     "TlePropagation",
+    "DecayLatchPropagation",
     "LookAngles",
     "VisibilitySeries",
     "SatellitePass",
@@ -3653,6 +3659,8 @@ __all__ = [
     "RaimResult",
     "raim",
     "raim_for_solution",
+    "validate_solution",
+    "validate_solution_values",
     "FdeResult",
     "qc_raim",
     "qc_fde",

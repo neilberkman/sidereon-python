@@ -14,14 +14,15 @@ import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, FIXTURES
 
-BIAS_PATH = (
-    pathlib.Path(CORE_FIXTURES) / "bias" / "COD0OPSFIN_20261330000_01D_01D_OSB.BIA"
-)
+BIAS_PATH = pathlib.Path(CORE_FIXTURES) / "bias" / "GPS_20261330000_01D_OSB.BIA"
 
 
 def _bias_bytes():
+    """The code biases of a day, with a phase bias in the place of one of them."""
     with open(BIAS_PATH, "rb") as fh:
-        return fh.read()
+        content = fh.read()
+    assert content.count(b" G01           C1W ") == 1
+    return content.replace(b" G01           C1W ", b" G01           L1C ")
 
 
 def _unique_record_index(bias, predicate):
@@ -147,7 +148,7 @@ def test_bias_writers_restate_exact_source_and_preserve_non_utf8_bytes():
     assert sinex_output == sinex_bytes
 
     core_fixtures = pathlib.Path(CORE_FIXTURES)
-    dcb_path = core_fixtures / "bias" / "P1C1_RINEX.DCB"
+    dcb_path = core_fixtures / "bias" / "made_up_p1c1_202606.dcb"
     dcb_bytes = dcb_path.read_bytes()
     dcb = sidereon.parse_code_dcb(dcb_bytes, options=None)
     assert sidereon.write_code_dcb(dcb) == dcb_bytes.decode("utf-8")
@@ -168,7 +169,7 @@ def test_bias_writers_restate_exact_source_and_preserve_non_utf8_bytes():
     assert dcb_refusal.value.kind == "invalid_utf8_line"
     assert dcb_refusal.value.details["line"] > 0
 
-    invalid_bytes = (core_fixtures / "bias" / "CODE.BIA").read_bytes()
+    invalid_bytes = (core_fixtures / "bias" / "made_up_osb_202606.bia").read_bytes()
     invalid = sidereon.parse_bias_sinex(
         invalid_bytes, policy=sidereon.BiasReadPolicy.LENIENT
     )

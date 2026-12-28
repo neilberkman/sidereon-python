@@ -34,6 +34,7 @@ FIELD_NAMES = {
     "receiver_position_m": ("receiver_ecef_m",),
     "satellites": ("used_sats",),
     "scale": ("time_scale",),
+    "signals": ("signal policy",),
     "step_s": ("step_seconds", "coarse_step_seconds"),
     "system_count": ("n_systems",),
     "time": ("calendar field",),
@@ -191,6 +192,11 @@ def _solution(solution):
         "gdop": dop.gdop if dop else None,
         "pdop": dop.pdop if dop else None,
         "converged": solution.converged,
+        "ionosphere_applied": solution.ionosphere_applied,
+        "troposphere_applied": solution.troposphere_applied,
+        "ionosphere_models": {
+            system.letter: model.label for system, model in solution.ionosphere_models
+        },
         "redundancy": solution.redundancy,
     }
 
@@ -262,6 +268,9 @@ def _row_config(given, options):
     if "galileo_nequick" in options:
         values = s.GalileoNequickCoeffs(*options["galileo_nequick"])
         keywords["galileo_nequick"] = values
+    if "galileo_ionosphere" in options:
+        model = options["galileo_ionosphere"].upper()
+        keywords["galileo_nequick"] = getattr(s.GalileoIonosphereModel, model)
     if "glonass_channels" in options:
         rows = options["glonass_channels"]
         keywords["glonass_channels"] = {row["slot"]: row["channel"] for row in rows}
@@ -363,6 +372,8 @@ def raim_check(given, options, folder):
     keywords = stated(options, p_fa="p_fa", n_systems="system_count")
     if "weights" in options:
         keywords["weights"] = getattr(s.RaimWeights, options["weights"])()
+    if "satellite_weights" in options:
+        keywords["weights"] = dict(options["satellite_weights"].items())
     try:
         result = s.raim(**stated(given, **names), **keywords)
     except Exception as error:
@@ -377,6 +388,20 @@ def raim_check(given, options, folder):
     }
 
 
+@call("quality.check_solution")
+def check_solution(given, options, folder):
+    try:
+        s.validate_solution_values(
+            given["position_m"],
+            given["residuals_m"],
+            **stated(given, pdop="pdop", single_clock_gdop="gdop"),
+            **_validation(options),
+        )
+    except Exception as error:
+        raise refusal(error, "no_solution") from error
+    return {"accepted": True}
+
+
 @call("raim.chi2_inv")
 def chi2_inv(given, options, folder):
     try:
@@ -384,6 +409,29 @@ def chi2_inv(given, options, folder):
     except Exception as error:
         raise refusal(error, "no_solution") from error
     return {"quantile": quantile}
+
+
+# --- Almanac -------------------------------------------------------------------
+
+
+@call("almanac.seasons")
+def almanac_seasons(given, options, folder):
+    keywords = stated(
+        options, step_seconds="step_s", time_tolerance_seconds="time_tolerance_s"
+    )
+    try:
+        start, end = (unix_microseconds(given[name]) for name in ("start", "end"))
+        events = s.seasons(start, end, **keywords)
+    except Exception as error:
+        raise refusal(error, "no_solution") from error
+    kinds = [getattr(s.SeasonKind, name.upper()) for name in SEASONS]
+    return {
+        "kinds": [SEASONS[kinds.index(event.kind)] for event in events],
+        "times_unix_us": [event.time_unix_us for event in events],
+    }
+
+
+SEASONS = ("march_equinox", "june_solstice", "september_equinox", "december_solstice")
 
 
 # --- Products ------------------------------------------------------------------

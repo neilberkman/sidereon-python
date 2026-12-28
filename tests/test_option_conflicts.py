@@ -206,13 +206,17 @@ def test_a_left_out_switch_solves_like_a_stated_one(left_out):
         assert np.linalg.norm(position - np.asarray(solve(off).position)) > 1.0
 
 
-def test_an_ionosphere_free_code_needs_a_stated_ionosphere_switch():
+def test_an_ionosphere_free_code_takes_no_ionosphere_correction():
     code = {"pseudorange_code": s.PseudorangeCode.IONOSPHERE_FREE}
-    for corrections in (None, s.SppCorrections(), s.SppCorrections(troposphere=True)):
+    for corrections in (
+        None,
+        s.SppCorrections(),
+        s.SppCorrections(troposphere=True),
+        s.SppCorrections(ionosphere=True),
+    ):
         with pytest.raises(ValueError, match="ionosphere=False"):
             _spp_config(corrections, **code)
-    for state in (True, False):
-        _spp_config(s.SppCorrections(ionosphere=state), **code)
+    _spp_config(s.SppCorrections(ionosphere=False), **code)
 
 
 @pytest.mark.parametrize(
@@ -251,7 +255,14 @@ def test_a_nequick_g_arithmetic_needs_a_solve_that_evaluates_nequick_g():
         return s.solve_spp_from_rinex_obs(sp3, obs, assembly, **options)
 
     epoch = s.ExactEpoch.from_j2000_seconds(0.0)
+    navigation = [
+        lambda c, **o: s.solve_broadcast(nav, c, **o),
+        lambda c, **o: s.solve_with_fallback([sp3], nav, c, **o),
+        lambda c, **o: s.qc_fde_broadcast(nav, c, **o),
+        lambda c, **o: s.fde_broadcast(nav, c, **o),
+    ]
     solves = [
+        *navigation,
         lambda c, **o: s.solve_spp(sp3, c, **o),
         lambda c, **o: s.solve_spp_exact(sp3, c, epoch, **o),
         lambda c, **o: s.solve_spp_batch(sp3, [c], **o),
@@ -259,24 +270,24 @@ def test_a_nequick_g_arithmetic_needs_a_solve_that_evaluates_nequick_g():
         lambda c, **o: s.solve_with_placement_pseudoranges(
             sp3, c, s.SppPlacementOptions({}), **o
         ),
-        lambda c, **o: s.solve_broadcast(nav, c, **o),
-        lambda c, **o: s.solve_with_fallback([sp3], nav, c, **o),
         lambda c, **o: s.solve_spp_with_doppler_velocity(sp3, c, [], **o),
         lambda c, **o: s.qc_fde(sp3, c, **o),
-        lambda c, **o: s.qc_fde_broadcast(nav, c, **o),
-        lambda c, **o: s.fde_broadcast(nav, c, **o),
         lambda c, **o: s.solve_spp_robust_fde(sp3, c, robust, **o),
         static,
     ]
+    gps = {"galileo_nequick": s.GalileoIonosphereModel.GPS_KLOBUCHAR}
     for solve in solves:
-        # Corrected, but not with NeQuick-G.
+        # Corrected, but not with NeQuick-G. A navigation product may have the
+        # coefficients for it.
         for corrections in (None, s.SppCorrections(ionosphere=True)):
-            with pytest.raises(
-                ValueError, match="corrects the ionosphere with NeQuick-G"
-            ):
-                solve(_spp_config(corrections), **fast)
+            for galileo in (gps,) if solve in navigation else (gps, {}):
+                with pytest.raises(
+                    ValueError, match="corrects the ionosphere with NeQuick-G"
+                ):
+                    solve(_spp_config(corrections, **galileo), **fast)
         # The empty config fails in the solve, not in the check.
         for config, options in (
+            *([(_spp_config(), fast)] if solve in navigation else []),
             (_spp_config(s.SppCorrections(ionosphere=False)), fast),
             (_spp_config(), {"nequick_g_arithmetic": s.NequickGArithmetic.EXACT}),
         ):
@@ -705,32 +716,42 @@ def test_a_dgnss_solve_refuses_observations_it_does_not_use():
             solve(rows)
 
 
+# The refusals of the package, of the engine, and of the engine while the ionosphere
+# is corrected.
 RTKLIB_UNREAD = [
-    ("met", s.SppSurfaceMet(**WEATHER)),
-    ("robust", s.SppRobustConfig()),
-    ("troposphere_model", NIELL),
-    ("galileo_nequick", s.GalileoNequickCoeffs(100.0, 0.1, 0.01)),
-    ("beidou_klobuchar", COEFFS),
-    ("qzss_clock", s.QzssClock.GPS),
-    ("glonass_channels", {1: 1}),
-    ("with_geodetic", True),
+    ("troposphere_model", NIELL, ValueError),
+    ("qzss_clock", s.QzssClock.GPS, ValueError),
+    ("with_geodetic", True, ValueError),
+    ("met", s.SppSurfaceMet(**WEATHER), s.RtklibSppError),
+    ("robust", s.SppRobustConfig(), s.RtklibSppError),
+    ("glonass_channels", {1: 2}, s.RtklibSppError),
+    ("galileo_nequick", s.GalileoNequickCoeffs(100.0, 0.1, 0.01), None),
+    ("beidou_klobuchar", COEFFS, None),
 ]
 
 
-@pytest.mark.parametrize(("name", "value"), RTKLIB_UNREAD)
-def test_the_rtklib_solve_refuses_settings_it_does_not_read(name, value):
-    nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
+@pytest.mark.parametrize(("name", "value", "refusal"), RTKLIB_UNREAD)
+def test_the_rtklib_solve_refuses_settings_it_does_not_read(name, value, refusal):
+    # The channel of a GLONASS satellite differs only from one the records state.
+    kind = "RN" if name == "glonass_channels" else "MN"
+    file = f"ESBC00DNK_R_20201770000_01D_{kind}.rnx"
+    nav = s.load_rinex_nav(_core_fixture("nav", file))
     epoch = s.RtklibEpoch.from_civil(2020, 6, 25, 0, 0, 0.0)
 
     def solve(**options):
         return s.solve_rtklib(nav, _spp_config(**options), epoch)
 
-    with pytest.raises(ValueError, match=f"^config: {name} is not used"):
+    unread = f"does not read .*{name}|^config: {name} is not used"
+    with pytest.raises(refusal or s.RtklibSppError, match=unread):
         solve(**{name: value})
-    # A correction that is off does not make the setting one that the solve reads.
     off = s.SppCorrections(ionosphere=False, troposphere=False)
-    with pytest.raises(ValueError, match=f"^config: {name} is not used"):
-        solve(corrections=off, **{name: value})
+    if refusal is not None:
+        with pytest.raises(refusal, match=unread):
+            solve(corrections=off, **{name: value})
+    else:
+        with pytest.raises(s.RtklibSppError) as caught:
+            solve(corrections=off, **{name: value})
+        assert "does not read" not in str(caught.value)
     for read in ({}, {"klobuchar": COEFFS}, {"corrections": off}):
         with pytest.raises(s.RtklibSppError):
             solve(**read)
@@ -749,15 +770,14 @@ def test_the_rtklib_solve_takes_an_assembled_epoch():
         return s.solve_rtklib(nav, config, epoch)
 
     assert len(solve().used_satellites) > 4
+    for name, value in (("qzss_clock", s.QzssClock.GPS), ("troposphere_model", NIELL)):
+        _refused(name, lambda name=name, value=value: solve(**{name: value}))
     for name, value in (
         ("met", s.SppSurfaceMet(**WEATHER)),
         ("robust", s.SppRobustConfig()),
-        ("qzss_clock", s.QzssClock.GPS),
-        ("troposphere_model", NIELL),
     ):
-        _refused(name, lambda name=name, value=value: solve(**{name: value}))
-    nequick = {"galileo_ionosphere": s.GalileoIonosphereModel.NEQUICK_G}
-    _refused("galileo_nequick", lambda: solve(**nequick))
+        with pytest.raises(s.RtklibSppError, match=f"does not read .*{name}"):
+            solve(**{name: value})
 
 
 def test_a_static_solve_takes_with_geodetic_of_its_epochs():
@@ -792,7 +812,7 @@ def test_a_static_solve_takes_with_geodetic_of_its_epochs():
 def test_a_solve_of_one_ppp_epoch_refuses_settings_of_an_arc():
     sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
     time = s.PppCivilDateTime(2026, 4, 30, 9, 45, 0.0)
-    epoch = s.PppEpoch(time, 2_461_160.0, -0.09375, 830_000_000.0, [])
+    epoch = s.PppEpoch(time, 2_461_160.5, 0.40625, 830_814_300.0, [])
     state = s.PppFloatState([0.0, 0.0, 0.0], [0.0], {})
     raim = s.PppRaimConfig()
     for solve in (
@@ -981,3 +1001,30 @@ def test_the_terrain_functions_refuse_an_unknown_option(tmp_path):
         with pytest.raises(TypeError, match="retry"):
             fetch(retry=5, **options)
         fetch(retries=5, strict=False, **options)
+
+
+def test_a_broadcast_context_belongs_to_a_precise_source():
+    nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
+    obs = s.load_rinex_obs(
+        _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
+    )
+    options = s.RinexSppOptions(obs)
+    for call in (
+        lambda **context: s.rinex_spp_receive_time_scale(nav, **context),
+        lambda **context: s.spp_inputs_from_rinex_obs(nav, obs, options, **context),
+        lambda **context: s.solve_spp_from_rinex_obs(nav, obs, options, **context),
+        lambda **context: s.spp_inputs_from_rtcm_msm(
+            nav, [], options, lambda *_: None, **context
+        ),
+    ):
+        call()
+        _refused("broadcast_context", lambda call=call: call(broadcast_context=nav))
+
+
+def test_a_ratio_threshold_is_zero_or_at_least_one():
+    cycles, covariance = np.array([0.1, 0.2]), np.eye(2) * 0.01
+    for search in (s.lambda_ils_search, s.bounded_ils_search):
+        for threshold in (0.0, 1.0, 3.0):
+            search(cycles, covariance, ratio_threshold=threshold)
+        with pytest.raises(ValueError, match="ratio"):
+            search(cycles, covariance, ratio_threshold=0.5)
