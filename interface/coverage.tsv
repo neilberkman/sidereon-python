@@ -554,11 +554,11 @@ spk.inertial_frames	33f2390b2713	full	spk_inertial_frame_name spk_inertial_frame
 spk.read	667fefcf0d7d	full	load_spk Spk SpkKernels SpkKernels.push Spk.segments	
 spk.segments	01508d668b59	full	spk_segment_state Spk.segments SpkSegment	
 spk.state	8001a9cba985	full	Spk.state Spk.state_in_frame SpkKernels.state SpkKernels.state_in_frame SpkState	
-spp.ephemeris_source	711036e57261	full	solve_spp solve_broadcast solve_static EphemerisFunctionSource EphemerisFunctionState IonosphereSetSource BroadcastIonosphere NavicL1Klobuchar KlobucharArea	
+spp.ephemeris_source	874f30af5cf3	full	solve_spp solve_broadcast solve_static EphemerisFunctionSource EphemerisFunctionState IonosphereSetSource BroadcastIonosphere NavicL1Klobuchar KlobucharArea	
 spp.from_rtcm	a383e1fff821	full	spp_inputs_from_rtcm_msm RtcmSppEpochInputs	
 spp.models	975c692bbf01	full	GalileoIonosphereModel QzssClock TroposphereModel SppCorrections AppliedIonosphere SppKlobucharCoeffs.GPS_2004_01_01	
 spp.robust	1f5f03f1baf1	full	SppRobustConfig SppConfig	
-spp.solve_assembled	1ce1194b71a3	full	spp_inputs_from_rinex_obs RinexSppEpochInputs solve_broadcast solve_spp_exact	
+spp.solve_assembled	59bc5d302eb7	full	spp_inputs_from_rinex_obs RinexSppEpochInputs solve_broadcast solve_spp_exact	
 spp.solve_batch	8370f22b36b8	full	solve_spp_batch solve_spp_batch_exact	
 spp.solve_exact_epoch	db28a58add08	full	solve_spp_exact ExactEpoch	
 spp.solve_rinex	006832727746	full	solve_spp_from_rinex_obs RinexSppOptions RinexSppEpochSolution	
@@ -566,7 +566,7 @@ spp.solve_rows	2a77d1c33985	full	solve_spp solve_broadcast SppConfig SppSolution
 spp.solve_rtklib	b7ba1cbe60b5	full	solve_rtklib RtklibFaultExclusion RtklibSppSolution RtklibSppOptions	
 spp.solve_with_fallback	902fa7d32baf	full	solve_with_fallback SourcedSolution BroadcastReason	
 spp.solve_with_placement	ec0a3cea92b0	full	solve_with_placement_pseudoranges	
-spp.solve_with_solver	7fb87369a5ea	full	solve_spp SolverRecipe	
+spp.solve_with_solver	7fb87369a5ea	partial	solve_spp SolverRecipe	The solvers of the engine can be chosen by name. A solver of the caller would exchange residuals and partial derivatives with Python in every step of the iteration.
 spp.solve_with_velocity	c3d522cb4a35	full	solve_spp_with_doppler_velocity SppDopplerSolution DopplerVelocityOptions	
 ssr.bias_lookup	6faf031981f3	full	SsrCorrectionStore.code_bias SsrCorrectionStore.phase_bias SsrCorrectionStore.query_code_bias SsrCorrectionStore.query_phase_bias SsrCodeBiasQueryResult SsrPhaseBiasQueryResult SsrBiasStatus SsrBiasDetails SsrDiscontinuityDetails	
 ssr.corrected_source	50c74555abd8	full	SsrCorrectedEphemeris SsrCorrectedEphemeris.corrected_state_checked SsrCorrectedEphemeris.corrected_state_at_epoch_query SsrCorrectedEphemeris.position_clock_at_j2000_s	

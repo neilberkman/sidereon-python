@@ -136,8 +136,9 @@ def test_the_length_of_a_sample_and_a_replica_has_a_limit():
         )
 
     assert len(sample()) == len(sample(max_rows=6)) == 6
-    with pytest.raises(sidereon.SolveError):
+    with pytest.raises(sidereon.SolveError, match="max_rows") as refused:
         sample(max_rows=5)
+    assert refused.value.detail["field"] == "max_rows"
     whole = sidereon.replica(1)
     assert (sidereon.replica(1, max_samples=len(whole)) == whole).all()
     with pytest.raises(ValueError, match="num_samples"):
