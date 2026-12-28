@@ -129,8 +129,8 @@ de.sun_moon	ac4cd82c1a13	full	DeEphemeris.sun_moon_at_tdb_seconds DeEphemeris.su
 density.local_solar_time	95f05b2fab05	partial	atmosphere_density	Not available yet: the local solar time as a value of its own; atmosphere_density computes it when none is stated.
 density.nrlmsise00	2966f25ef182	partial	atmosphere_density NeutralDensity	Not available yet: the composition, the exospheric temperature and the switches of the model.
 dgnss.apply	43e6b4b41ad5	full	dgnss_apply_corrections	
-dgnss.corrections	1900783e1598	partial	dgnss_pseudorange_corrections	Not available yet: other ephemeris sources than an SP3 product.
-dgnss.solve	d267793dd9ed	partial	dgnss_solve DgnssSolution	Not available yet: the dilution of precision, the covariance, the rejected and the extrapolated satellites of the solution, and other ephemeris sources than an SP3 product.
+dgnss.corrections	1900783e1598	full	dgnss_pseudorange_corrections	
+dgnss.solve	d267793dd9ed	full	dgnss_solve DgnssSolution	
 dop.error_ellipse	b4b7b17ff2b1	partial	error_ellipse_2x2 error_ellipse_2x2_unit error_ellipse_from_enu_m2 ErrorEllipse2	Not available yet: the ellipse straight from a geometry.
 dop.from_line_of_sight	d49f86812900	full	gnss_dop gnss_dop_with_convention Dop EnuConvention	
 dop.geometry_cofactor	b49758daa6f0	absent		Not available yet: the cofactor matrix of a geometry.
@@ -164,7 +164,7 @@ error_metrics.ellipse	fee8d2f3abbe	full	error_ellipse_from_enu_m2 ErrorEllipse
 error_metrics.from_covariance	e4d63d2079f7	full	metrics_from_ecef_covariance_m2 metrics_from_enu_covariance_m2 metrics_from_position_covariance PositionErrorMetrics	
 error_metrics.from_kinematic_solution	a749b485f2aa	full	metrics_from_kinematic_solution	
 error_metrics.percentile_radius	c763c65dea35	full	horizontal_radius_at spherical_radius_at vertical_radius_at PercentileRadius	
-estimation.strategies	436ed535296c	absent		Not available yet: a solve under a named estimation strategy and the description of its recipe.
+estimation.strategies	436ed535296c	full	EstimationStrategy EstimationRecipe EstimationTechnique ReferenceTarget AmbiguityIdPolicy ScreenKind solve_spp solve_rtk_float solve_rtk_fixed solve_ppp_float solve_ppp_fixed	
 events.bisect	3cd6ffcd8c6c	absent		Not available yet: refining a zero crossing of a function of the caller.
 events.constellation_seasons	da5db30cb1bd	full	constellation_seasons_parallel constellation_seasons_serial SatelliteSeasons	
 events.eclipse_seasons	7bcdec985853	full	eclipse_seasons season_geometry EclipseSeason EclipseSeasonLimit SeasonGeometry SeasonSpan ShadowPass SeasonOptions	
@@ -174,8 +174,8 @@ events.lighting_ratio	1556812ef7b1	full	orekit_earth_lighting_ratio_m orekit_ear
 events.shadow	7548181b3320	full	moon_shadow_fraction shadow_fraction shadow_fraction_with_gradient shadow_fraction_with_model shadow_fraction_with_model_and_gradient shadow_fraction_with_model_and_moon	
 events.yaw_turn_seasons	dddd3d944378	full	gnss_turn_limits gnss_turn_seasons yaw_rate_beta_limit_rad BetaLimit GnssTurnLimits GnssTurnSeasons TurnLimit YawTurnSeason	
 fde.linearized	f3163f05cb8b	full	qc_raim_fde_design RangeChiSquareTest RangeFdeResult RangeFdeRow RangeMeasurementDiagnostic	
-fde.robust	b0d287c1b624	partial	spp_robust_fde_driver solve_spp_robust_fde	Not available yet: other ephemeris sources than an SP3 product.
-fde.solve_rows	71675ee3347b	partial	qc_fde qc_fde_broadcast FdeResult	Not available yet: SBAS-corrected, SSR-corrected and interpolated sources.
+fde.robust	b0d287c1b624	full	spp_robust_fde_driver solve_spp_robust_fde	
+fde.solve_rows	71675ee3347b	full	qc_fde qc_fde_broadcast FdeResult	
 filter.alpha_beta	e52582c288fa	full	alpha_beta_apply_measurement alpha_beta_filter_step alpha_beta_predict AlphaBetaState AlphaBetaStep	
 filter.alpha_beta_gains	489437fa3f39	full	alpha_beta_steady_state_gains kalman_cv_steady_state_gains AlphaBetaGains ScalarKalmanGains	
 filter.cfar	e779b5861305	full	cfar_ca_false_alarm_probability cfar_ca_multiplier_from_pfa cfar_ca_pfa_from_multiplier cfar_ca_threshold	
@@ -396,7 +396,7 @@ propagation.integrators	c563d8e7e418	full	Integrator IntegrationMethod Integrato
 propagation.state	b041e33244a8	full	propagate_state StatePropagator StatePropagator.propagate_to CartesianState PropagationResult	
 propagation.transition_matrix	ca05a6aa2790	full	StatePropagator.state_transition_matrix_to_with_context propagate_variational VariationalState	
 quality.normality	69415e23ef17	full	jarque_bera kurtosis moments shapiro_wilk skewness MomentStats	
-quality.residual_diagnostics	9a4139ab7951	absent		Not available yet: the diagnostics of post-fit residuals.
+quality.residual_diagnostics	9a4139ab7951	full	residual_diagnostics ResidualDiagnostics	
 quality.validate_solution	9ab67afa70ed	full	SolutionValidationOptions validate_solution validate_solution_values	
 quality.weights	ced4c40f2524	full	pseudorange_variance sigmas weight_vector PseudorangeVarianceModel WeightEntry PseudorangeVarianceOptions	
 raim.check	7fc09656c855	full	qc_raim raim raim_for_solution RaimInput RaimResult RaimWeights	
@@ -411,7 +411,7 @@ reduced_orbit.piecewise_fit_source	e689a6b89b48	absent		Not available yet: the f
 reduced_orbit.piecewise_position	2bd32d2566f6	full	PiecewiseOrbit PiecewiseSegment	
 reduced_orbit.position	2a2e2693141a	full	ReducedOrbit.position ReducedOrbit.position_velocity	
 reduced_orbit.sample_source	4744f50b8081	absent		Not available yet.
-reference_station.solve	7e408847b2f3	partial	solve_static_reference_station_rinex StaticReferenceCodeSolution StaticReferenceCarrierSolution StaticReferenceModeReport	Not available yet: other ephemeris sources than an SP3 product.
+reference_station.solve	7e408847b2f3	full	solve_static_reference_station_rinex StaticReferenceCodeSolution StaticReferenceCarrierSolution StaticReferenceModeReport	
 relative.axes	bd0dbd474963	full	lvlh_to_inertial_rotation ric_to_inertial_rotation rsw_to_inertial_rotation rtn_to_inertial_rotation	
 relative.clohessy_wiltshire	cd21137819cc	full	cw_propagate cw_stm	
 relative.mean_motion	a54728f3f50e	full	mean_motion_circular mean_motion_from_state	
@@ -554,20 +554,20 @@ spk.inertial_frames	33f2390b2713	full	spk_inertial_frame_name spk_inertial_frame
 spk.read	667fefcf0d7d	full	load_spk Spk SpkKernels SpkKernels.push Spk.segments	
 spk.segments	01508d668b59	partial	Spk.state Spk.segments	Not available yet: the evaluation of one segment by itself; Spk.state evaluates the data types.
 spk.state	8001a9cba985	full	Spk.state Spk.state_in_frame SpkKernels.state SpkKernels.state_in_frame SpkState	
-spp.ephemeris_source	2ac26694a6cd	partial	solve_spp solve_broadcast solve_static	Not available yet: SBAS-corrected, SSR-corrected and interpolated sources in the position solves.
-spp.from_rtcm	a383e1fff821	partial	spp_inputs_from_rtcm_msm RtcmSppEpochInputs	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris, and whether the epoch label states the receive time.
+spp.ephemeris_source	2ac26694a6cd	full	solve_spp solve_broadcast solve_static EphemerisFunctionSource EphemerisFunctionState IonosphereSetSource BroadcastIonosphere	
+spp.from_rtcm	a383e1fff821	full	spp_inputs_from_rtcm_msm RtcmSppEpochInputs	
 spp.models	975c692bbf01	full	GalileoIonosphereModel QzssClock TroposphereModel SppCorrections AppliedIonosphere SppKlobucharCoeffs.GPS_2004_01_01	
-spp.robust	1f5f03f1baf1	partial	SppRobustConfig SppConfig	Not available yet: the number of outer iterations and the final scale of the solution.
-spp.solve_assembled	1ce1194b71a3	partial	spp_inputs_from_rinex_obs RinexSppEpochInputs solve_broadcast solve_spp_exact	Not available yet: whether the epoch label states the receive time.
-spp.solve_batch	8370f22b36b8	partial	solve_spp_batch solve_spp_batch_exact	Not available yet: other ephemeris sources than an SP3 product.
-spp.solve_exact_epoch	db28a58add08	partial	solve_spp_exact ExactEpoch	Not available yet: other ephemeris sources than an SP3 product.
-spp.solve_rinex	006832727746	partial	solve_spp_from_rinex_obs RinexSppOptions RinexSppEpochSolution	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
-spp.solve_rows	2a77d1c33985	partial	solve_spp solve_broadcast SppConfig SppSolution spp_residual_rms_m	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+spp.robust	1f5f03f1baf1	full	SppRobustConfig SppConfig	
+spp.solve_assembled	1ce1194b71a3	full	spp_inputs_from_rinex_obs RinexSppEpochInputs solve_broadcast solve_spp_exact	
+spp.solve_batch	8370f22b36b8	full	solve_spp_batch solve_spp_batch_exact	
+spp.solve_exact_epoch	db28a58add08	full	solve_spp_exact ExactEpoch	
+spp.solve_rinex	006832727746	full	solve_spp_from_rinex_obs RinexSppOptions RinexSppEpochSolution	
+spp.solve_rows	2a77d1c33985	full	solve_spp solve_broadcast SppConfig SppSolution spp_residual_rms_m	
 spp.solve_rtklib	b7ba1cbe60b5	full	solve_rtklib RtklibFaultExclusion RtklibSppSolution RtklibSppOptions	
-spp.solve_with_fallback	902fa7d32baf	partial	solve_with_fallback SourcedSolution BroadcastReason	Not available yet: SBAS-corrected and SSR-corrected broadcast ephemeris as the second source.
+spp.solve_with_fallback	902fa7d32baf	full	solve_with_fallback SourcedSolution BroadcastReason	
 spp.solve_with_placement	ec0a3cea92b0	full	solve_with_placement_pseudoranges	
-spp.solve_with_solver	7fb87369a5ea	absent		Not available yet: a least-squares solver of the caller.
-spp.solve_with_velocity	c3d522cb4a35	partial	solve_spp_with_doppler_velocity SppDopplerSolution DopplerVelocityOptions	Not available yet: other ephemeris sources than an SP3 product.
+spp.solve_with_solver	7fb87369a5ea	full	solve_spp SolverRecipe	
+spp.solve_with_velocity	c3d522cb4a35	full	solve_spp_with_doppler_velocity SppDopplerSolution DopplerVelocityOptions	
 ssr.bias_lookup	6faf031981f3	partial	SsrCorrectionStore.code_bias SsrCorrectionStore.phase_bias	Not available yet: the reason why a bias is missing and the discontinuity counter of a phase bias.
 ssr.corrected_source	50c74555abd8	full	SsrCorrectedEphemeris SsrCorrectedEphemeris.corrected_state_checked SsrCorrectedEphemeris.corrected_state_at_epoch_query SsrCorrectedEphemeris.position_clock_at_j2000_s	
 ssr.correction_limits	091ee93d9406	full	SsrCorrectionSizePolicy SsrCorrectionSize SsrCorrectedEphemeris.correction_size_refusal_at_epoch_query	
@@ -583,7 +583,7 @@ ssr.ut1_validity	48ed03c9675e	full	SsrCorrectedEphemeris ValidityMode
 ssr.vtec	064bd592bdd8	partial	RtcmSsrVtecMessage RtcmSsrVtecEvaluation	Not available yet: the ionosphere model in the store with a check of its age; one decoded message can be evaluated.
 staleness.select_ionex	e0db3629ea80	full	select_ionex select_ionex_at_instant select_ionex_over_range select_ionex_over_instant_range IonexSelection StalenessPolicy	
 staleness.select_sp3	61a0ed2c4eac	full	select_sp3 select_sp3_over_range Sp3Selection Sp3Selection.sp3	
-static.solve	f6c547ab3d06	partial	solve_static StaticCovariance StaticEpoch StaticSolution StaticSolutionMetadata StaticSolveOptions	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+static.solve	f6c547ab3d06	full	solve_static StaticCovariance StaticEpoch StaticSolution StaticSolutionMetadata StaticSolveOptions	
 station_series.network_field	995fbe09fc39	full	network_field MotionField NetworkFrame StationMotion	
 station_series.steps	f3c9302c5436	full	detect_steps PositionSeries PositionSample StepCandidate StepDetectionHeuristic StepDetectionOptions	
 station_series.trajectory	fa1bdfc98032	full	fit_trajectory Trajectory TrajectoryComponent TrajectoryModel TrajectoryTerm TrajectoryFitOptions	
@@ -642,5 +642,5 @@ troposphere.slant_delay	1d2c594f476d	full	tropo_slant_delay tropo_slant_at_rtkli
 troposphere.wet_profile	2e8e21f52bfe	full	tropo_zwd_delay_xyz zwd_zenith_wet_delay AltitudeClamp ZwdEpoch ZwdProfile ZwdSlantOptions	
 troposphere.zenith_delay	3bd23e6a6ce2	full	tropo_zenith_delay TropoModel	
 velocity.doppler_to_range_rate	ee91c789b08e	full	doppler_to_range_rate range_rate_to_doppler	
-velocity.solve_doppler	205dbac4b1f9	partial	solve_velocity solve_velocity_broadcast VelocityObservation VelocitySolution	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
-velocity.solve_rows	d065e9caebbc	partial	solve_velocity solve_velocity_broadcast solve_velocity_least_squares predict_range_rate_m_s	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+velocity.solve_doppler	205dbac4b1f9	full	solve_velocity solve_velocity_broadcast VelocityObservation VelocitySolution	
+velocity.solve_rows	d065e9caebbc	full	solve_velocity solve_velocity_broadcast solve_velocity_least_squares predict_range_rate_m_s	

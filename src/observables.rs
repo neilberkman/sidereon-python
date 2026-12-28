@@ -37,8 +37,7 @@ use sidereon_core::observables::{
 };
 use sidereon_core::positioning::{
     solve_with_doppler_velocity_with_policy as core_solve_with_doppler_velocity,
-    solve_with_exact_epoch_and_policy, DopplerEarthRotation,
-    DopplerObservation as CoreDopplerObservation, DopplerVelocityOptions, NequickGArithmeticSource,
+    DopplerEarthRotation, DopplerObservation as CoreDopplerObservation, DopplerVelocityOptions,
     ReceiverSolution,
 };
 use sidereon_core::quality::{
@@ -54,6 +53,7 @@ use sidereon_core::velocity::{
 };
 use sidereon_core::GnssSatelliteId;
 
+use crate::any_source::{has_navigation, with_source};
 use crate::core_error_detail::attach_observables_error_detail;
 use crate::exact_time::PyExactEpoch;
 use crate::gil::{detached, PyErrExt};
@@ -2088,11 +2088,13 @@ fn spp_solve_error(py: Python<'_>, error: sidereon_core::positioning::SppError) 
 }
 
 /// Solve receiver ECEF velocity and clock drift from one epoch of observations.
+///
+/// `source` is any ephemeris source.
 #[pyfunction]
-#[pyo3(signature = (sp3, observations, receiver_ecef_m, t_rx_j2000_s, options=None))]
+#[pyo3(signature = (source, observations, receiver_ecef_m, t_rx_j2000_s, options=None))]
 fn solve_velocity(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     observations: Vec<Py<PyVelocityObservation>>,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     t_rx_j2000_s: f64,
@@ -2113,55 +2115,40 @@ fn solve_velocity(
         |options| options.inner,
         VelocitySolveOptions::default,
     );
-    let inner = velocity::solve(
-        &sp3.inner,
-        &observations,
-        receiver_ecef_m,
-        t_rx_j2000_s,
-        options,
-    )
+    let inner = with_source(source, |source| {
+        velocity::solve(
+            source.plain(),
+            &observations,
+            receiver_ecef_m,
+            t_rx_j2000_s,
+            options,
+        )
+    })?
     .map_err(|error| velocity_error(py, error))?;
     Ok(PyVelocitySolution { inner })
 }
 
 /// Solve receiver ECEF velocity and clock drift from a broadcast NAV source.
 ///
-/// Identical to [`solve_velocity`] but resolves satellite states from a parsed
-/// broadcast ephemeris store rather than an SP3 precise product.
+/// `solve_velocity` with a `BroadcastEphemeris`.
 #[pyfunction]
 #[pyo3(signature = (broadcast, observations, receiver_ecef_m, t_rx_j2000_s, options=None))]
 fn solve_velocity_broadcast(
     py: Python<'_>,
-    broadcast: &PyBroadcastEphemeris,
+    broadcast: &Bound<'_, PyBroadcastEphemeris>,
     observations: Vec<Py<PyVelocityObservation>>,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     t_rx_j2000_s: f64,
     options: Option<Py<PyVelocitySolveOptions>>,
 ) -> PyResult<PyVelocitySolution> {
-    let observations: Vec<_> = observations
-        .iter()
-        .map(|obs| obs.borrow(py).to_core())
-        .collect();
-    let receiver_ecef_m = fixed_array::<3>(
-        "receiver_ecef_m",
-        &receiver_ecef_m,
-        FinitePolicy::RequireFinite,
-    )?;
-    let options = option_py_or_default(
+    solve_velocity(
         py,
-        options.as_ref(),
-        |options| options.inner,
-        VelocitySolveOptions::default,
-    );
-    let inner = velocity::solve(
-        &*broadcast.inner,
-        &observations,
+        broadcast.as_any(),
+        observations,
         receiver_ecef_m,
         t_rx_j2000_s,
         options,
     )
-    .map_err(|error| velocity_error(py, error))?;
-    Ok(PyVelocitySolution { inner })
 }
 
 /// Earth-rotation term used for the Doppler range-rate residual.
@@ -2206,6 +2193,8 @@ impl PyDopplerVelocityOptions {
 
 /// Solve SPP position and attach Doppler velocity when the Doppler rows are usable.
 ///
+/// `source` is any ephemeris source, whose ionosphere the solve takes as `solve_spp` does.
+///
 /// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
 /// meet; those of `SolutionValidationOptions()` apply when it is left out.
 /// `coarse_search_seeds` starts the solve from that many points near the surface
@@ -2217,11 +2206,11 @@ impl PyDopplerVelocityOptions {
 /// `galileo_nequick` coefficients or by those of a navigation product in the source,
 /// or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, doppler_observations, *, options=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (source, config, doppler_observations, *, options=None, coarse_search_seeds=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_with_doppler_velocity(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     doppler_observations: Vec<Py<PyVelocityObservation>>,
     options: Option<&PyDopplerVelocityOptions>,
@@ -2232,21 +2221,19 @@ fn solve_spp_with_doppler_velocity(
     crate::spp::check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[config.ionosphere_switch()],
-        false,
+        has_navigation(source),
     )?;
     let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
-    let source = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
     if doppler_observations.is_empty() {
-        if let Some(inputs) = config.exact_inputs() {
-            let receiver = detached(|| {
-                solve_with_exact_epoch_and_policy(
-                    &source,
-                    &inputs,
-                    config.with_geodetic_flag(),
-                    policy,
-                )
-            })
-            .map_err(|error| spp_policy_error(py, error))?;
+        let epoch = config.epoch_over(source);
+        if epoch.receive_epoch.is_some() {
+            let receiver = with_source(source, |source| {
+                epoch.solve(&source.solve(nequick_g_arithmetic), policy)
+            })?
+            .map_err(|error| match error {
+                sidereon::Error::Spp(error) => spp_policy_error(py, error),
+                error => crate::spp_error_detail::facade_spp_error(py, error, "", None),
+            })?;
             return Ok(PySppDopplerSolution {
                 receiver,
                 velocity: None,
@@ -2262,16 +2249,18 @@ fn solve_spp_with_doppler_velocity(
     let options = options.map_or_else(DopplerVelocityOptions::default, |options| {
         DopplerVelocityOptions::default().with_earth_rotation(options.earth_rotation.into())
     });
-    let result = detached(|| {
+    let inputs = config.inputs_over(source);
+    let with_geodetic = config.with_geodetic_flag();
+    let result = with_source(source, |source| {
         core_solve_with_doppler_velocity(
-            &source,
-            &config.to_inputs(),
+            &source.solve(nequick_g_arithmetic),
+            &inputs,
             &observations,
-            config.with_geodetic_flag(),
+            with_geodetic,
             options,
             policy,
         )
-    })
+    })?
     .map_err(|error| spp_policy_error(py, error))?;
     Ok(PySppDopplerSolution {
         receiver: result.receiver,

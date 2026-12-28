@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
-use std::sync::Arc;
 
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
@@ -16,6 +15,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
 use sidereon_core::atmosphere::troposphere::Met;
+use sidereon_core::estimation::{EstimateError, EstimateInput, EstimateOutput};
 use sidereon_core::ppp_corrections::CivilDateTime;
 use sidereon_core::precise_positioning::defaults::{
     AMBIGUITY_TOLERANCE_M, CLOCK_TOLERANCE_M, MAX_ITERATIONS, POSITION_TOLERANCE_M,
@@ -39,7 +39,10 @@ use sidereon_core::ssr::{
     SignalCode, SsrCodeBiasQueryResult, SsrPhaseBiasQueryResult, SsrSolution,
 };
 
-use crate::gil::{detached, park_if_ended};
+use crate::any_source::with_source;
+use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique};
+use crate::gil::park_if_ended;
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{
     check_applies, check_switch_stated, debug_variant_snake, mat3_to_array, option_py_or_default,
 };
@@ -3541,48 +3544,74 @@ fn build_ppp_lookup_with_validity(
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, initial_state, config))]
+#[pyo3(signature = (source, epochs, initial_state, config, *, strategy=None))]
+/// Solve a static float PPP arc from a stated initial state.
+///
+/// `source` is any ephemeris source. `strategy`, an `EstimationStrategy` for `PPP`, solves in
+/// another operation order.
 fn solve_ppp_float(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     initial_state: &PyPppFloatState,
     config: &PyPppFloatConfig,
+    strategy: Option<PyEstimationStrategy>,
 ) -> PyResult<PyPppFloatSolution> {
+    if let Some(strategy) = strategy {
+        strategy.check_technique(PyEstimationTechnique::PPP)?;
+    }
     let epochs: Vec<FloatEpoch> = epochs
         .iter()
         .map(|epoch| epoch.borrow(py).to_core())
         .collect();
-    let inner = detached(|| {
-        sidereon_core::precise_positioning::solve_float_epochs(
-            &sp3.inner,
-            &epochs,
-            initial_state.inner.clone(),
-            config.inner.clone(),
-        )
-    })
+    let initial_state = initial_state.inner.clone();
+    let config = config.inner.clone();
+    let inner = with_source(source, |source| {
+        let source = source.plain();
+        let Some(strategy) = strategy else {
+            return sidereon_core::precise_positioning::solve_float_epochs(
+                source,
+                &epochs,
+                initial_state,
+                config,
+            );
+        };
+        match strategy.estimate(EstimateInput::PppFloat {
+            source,
+            epochs: &epochs,
+            initial_state,
+            config,
+        }) {
+            Ok(EstimateOutput::PppFloat(solution)) => Ok(*solution),
+            Err(EstimateError::PppFloat(error)) => Err(error),
+            _ => unreachable!("the strategy is one for precise point positions"),
+        }
+    })?
     .map_err(|error| crate::solve_error_detail::ppp_float_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
 }
 
-/// The satellites of each epoch whose state a PPP solve of `sp3` and `epochs`
+/// The satellites of each epoch whose state a PPP solve of `source` and `epochs`
 /// extrapolates: the receive and the transmission epoch both lie outside the
 /// records of the satellite. The PPP solves take a product up to 900 seconds past
 /// its end, where the orbit error can reach decimetres.
 #[pyfunction]
 fn ppp_extrapolated_sats(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
-) -> Vec<Vec<String>> {
+) -> PyResult<Vec<Vec<String>>> {
     let epochs: Vec<FloatEpoch> = epochs
         .iter()
         .map(|epoch| epoch.borrow(py).to_core())
         .collect();
-    sidereon_core::precise_positioning::extrapolated_sats(&sp3.inner, &epochs)
+    let satellites = with_source(source, |source| {
+        sidereon_core::precise_positioning::extrapolated_sats(source.plain(), &epochs)
+    })?;
+    Ok(satellites
         .into_iter()
         .map(|epoch| epoch.iter().map(ToString::to_string).collect())
-        .collect()
+        .collect())
 }
 
 /// Solve one float PPP epoch with the core single-epoch state shape.
@@ -3591,46 +3620,74 @@ fn ppp_extrapolated_sats(
 /// `config` with `residual_screen` or another `ambiguity_tolerance_m` than the
 /// default raises `ValueError`.
 #[pyfunction]
-#[pyo3(signature = (sp3, epoch, initial_state, config))]
+#[pyo3(signature = (source, epoch, initial_state, config))]
 fn solve_float_epoch(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     epoch: &PyPppEpoch,
     initial_state: &PyPppFloatState,
     config: &PyPppFloatConfig,
 ) -> PyResult<PyPppFloatSolution> {
     config.check_single_epoch()?;
-    let inner = sidereon_core::precise_positioning::solve_float_epoch(
-        &sp3.inner,
-        epoch.to_core(),
-        initial_state.inner.clone(),
-        config.inner.clone(),
-    )
+    let epoch = epoch.to_core();
+    let initial_state = initial_state.inner.clone();
+    let config = config.inner.clone();
+    let inner = with_source(source, |source| {
+        sidereon_core::precise_positioning::solve_float_epoch(
+            source.plain(),
+            epoch,
+            initial_state,
+            config,
+        )
+    })?
     .map_err(|error| crate::solve_error_detail::ppp_float_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
 }
 
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, float_solution, config))]
+#[pyo3(signature = (source, epochs, float_solution, config, *, strategy=None))]
+/// Fix the integers of a float PPP solution and solve the arc again.
+///
+/// `source` is any ephemeris source. `strategy`, an `EstimationStrategy` for `PPP`, solves in
+/// another operation order.
 fn solve_ppp_fixed(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     float_solution: &PyPppFloatSolution,
     config: &PyPppFixedConfig,
+    strategy: Option<PyEstimationStrategy>,
 ) -> PyResult<PyPppFixedSolution> {
+    if let Some(strategy) = strategy {
+        strategy.check_technique(PyEstimationTechnique::PPP)?;
+    }
     let epochs: Vec<FloatEpoch> = epochs
         .iter()
         .map(|epoch| epoch.borrow(py).to_core())
         .collect();
-    let inner = detached(|| {
-        sidereon_core::precise_positioning::solve_fixed_from_float(
-            &sp3.inner,
-            &epochs,
-            float_solution.inner.clone(),
-            config.inner.clone(),
-        )
-    })
+    let float_solution = float_solution.inner.clone();
+    let config = config.inner.clone();
+    let inner = with_source(source, |source| {
+        let source = source.plain();
+        let Some(strategy) = strategy else {
+            return sidereon_core::precise_positioning::solve_fixed_from_float(
+                source,
+                &epochs,
+                float_solution,
+                config,
+            );
+        };
+        match strategy.estimate(EstimateInput::PppFixed {
+            source,
+            epochs: &epochs,
+            float_solution,
+            config,
+        }) {
+            Ok(EstimateOutput::PppFixed(solution)) => Ok(*solution),
+            Err(EstimateError::PppFixed(error)) => Err(error),
+            _ => unreachable!("the strategy is one for precise point positions"),
+        }
+    })?
     .map_err(|error| crate::solve_error_detail::ppp_fixed_error(py, error))?;
     Ok(PyPppFixedSolution { inner })
 }
@@ -3640,64 +3697,14 @@ fn solve_ppp_fixed(
 ///
 /// Unlike [`solve_ppp_float`], no explicit initial `FloatState` is supplied: the
 /// driver seeds it (per-epoch SPP position/clock, phase-minus-code ambiguities,
-/// zero ZTD) and then runs the same static float solve. The SP3 product is both
-macro_rules! dispatch_ppp_auto_init_source {
-    ($py:expr, $source:expr, |$src:ident| $body:expr) => {{
-        if let Ok(sp3) = $source.extract::<PyRef<'_, PySp3>>() {
-            let $src = &sp3.inner;
-            Ok(detached(|| $body))
-        } else if let Ok(interpolant) =
-            $source.extract::<PyRef<'_, crate::ephemeris::PyPreciseEphemerisInterpolant>>()
-        {
-            let $src = &interpolant.inner;
-            Ok($body)
-        } else if let Ok(artifact) =
-            $source.extract::<PyRef<'_, crate::ephemeris::PyPreciseInterpolantArtifact>>()
-        {
-            let $src = &artifact.inner;
-            Ok($body)
-        } else if let Ok(broadcast) =
-            $source.extract::<PyRef<'_, crate::rinex::PyBroadcastEphemeris>>()
-        {
-            let store = Arc::clone(&broadcast.inner);
-            drop(broadcast);
-            let $src = &*store;
-            Ok(detached(|| $body))
-        } else if let Ok(sbas) =
-            $source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
-        {
-            let broadcast = Arc::clone(&sbas.broadcast.borrow($py).inner);
-            let store = Arc::clone(&sbas.store.borrow($py).inner);
-            let sbas = &*sbas;
-            Ok(detached(|| {
-                let $src = &sbas.source_from(&broadcast, &store);
-                $body
-            }))
-        } else if let Ok(ssr) =
-            $source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
-        {
-            let broadcast = Arc::clone(&ssr.broadcast.borrow($py).inner);
-            let store = Arc::clone(&ssr.store.borrow($py).inner);
-            let ssr = &*ssr;
-            Ok(detached(|| {
-                let $src = &ssr.source_from(&broadcast, &store);
-                $body
-            }))
-        } else {
-            Err(pyo3::exceptions::PyTypeError::new_err(
-                "sp3 must be Sp3, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
-            ))
-        }
-    }};
-}
-
-/// the SPP seed ephemeris and the PPP observable ephemeris. Raises `SolveError`
+/// zero ZTD) and then runs the same static float solve. `source`, any ephemeris source, is
+/// both the SPP seed ephemeris and the PPP observable ephemeris. Raises `SolveError`
 /// on a seed or float-solve failure.
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, config, options=None))]
+#[pyo3(signature = (source, epochs, config, options=None))]
 fn solve_ppp_auto_init_float(
     py: Python<'_>,
-    sp3: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     config: &PyPppFloatConfig,
     options: Option<Py<PyPppAutoInitOptions>>,
@@ -3712,8 +3719,14 @@ fn solve_ppp_auto_init_float(
         |value| value.inner,
         || PyPppAutoInitOptions::default().inner,
     );
-    let inner = dispatch_ppp_auto_init_source!(py, sp3, |src| {
-        core_solve_ppp_auto_init_float(src, &epochs, options, config.inner.clone())
+    let config = config.inner.clone();
+    let inner = with_source(source, |source| {
+        core_solve_ppp_auto_init_float(
+            &source.solve(PyNequickGArithmetic::default()),
+            &epochs,
+            options,
+            config,
+        )
     })?
     .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
     Ok(PyPppFloatSolution { inner })
@@ -3727,10 +3740,10 @@ fn solve_ppp_auto_init_float(
 /// float solution is supplied), then the integer search and fixed re-solve run.
 /// Raises `SolveError` on a seed, float-solve, or fixed-solve failure.
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, float_config, fixed_config, options=None))]
+#[pyo3(signature = (source, epochs, float_config, fixed_config, options=None))]
 fn solve_ppp_auto_init_fixed(
     py: Python<'_>,
-    sp3: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     float_config: &PyPppFloatConfig,
     fixed_config: &PyPppFixedConfig,
@@ -3746,13 +3759,15 @@ fn solve_ppp_auto_init_fixed(
         |value| value.inner,
         || PyPppAutoInitOptions::default().inner,
     );
-    let inner = dispatch_ppp_auto_init_source!(py, sp3, |src| {
+    let float_config = float_config.inner.clone();
+    let fixed_config = fixed_config.inner.clone();
+    let inner = with_source(source, |source| {
         core_solve_ppp_auto_init_fixed(
-            src,
+            &source.solve(PyNequickGArithmetic::default()),
             &epochs,
             options,
-            float_config.inner.clone(),
-            fixed_config.inner.clone(),
+            float_config,
+            fixed_config,
         )
     })?
     .map_err(|error| crate::solve_error_detail::ppp_auto_init_error(py, error))?;
@@ -3761,10 +3776,10 @@ fn solve_ppp_auto_init_fixed(
 
 /// Solve auto-initialized float PPP with an explicit engine strategy.
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, config, strategy, options=None))]
+#[pyo3(signature = (source, epochs, config, strategy, options=None))]
 fn solve_ppp_auto_init_float_with_strategy(
     py: Python<'_>,
-    sp3: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     config: &PyPppFloatConfig,
     strategy: PyPppAutoInitStrategy,
@@ -3780,12 +3795,13 @@ fn solve_ppp_auto_init_float_with_strategy(
         |value| value.inner,
         PppAutoInitOptions::default,
     );
-    let inner = dispatch_ppp_auto_init_source!(py, sp3, |src| {
+    let config = config.inner.clone();
+    let inner = with_source(source, |source| {
         sidereon_core::precise_positioning::solve_ppp_auto_init_float_with_strategy(
-            src,
+            &source.solve(PyNequickGArithmetic::default()),
             &epochs,
             options,
-            config.inner.clone(),
+            config,
             strategy.into(),
         )
     })?
@@ -3795,10 +3811,10 @@ fn solve_ppp_auto_init_float_with_strategy(
 
 /// Solve auto-initialized fixed PPP with an explicit engine strategy.
 #[pyfunction]
-#[pyo3(signature = (sp3, epochs, float_config, fixed_config, strategy, options=None))]
+#[pyo3(signature = (source, epochs, float_config, fixed_config, strategy, options=None))]
 fn solve_ppp_auto_init_fixed_with_strategy(
     py: Python<'_>,
-    sp3: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     epochs: Vec<Py<PyPppEpoch>>,
     float_config: &PyPppFloatConfig,
     fixed_config: &PyPppFixedConfig,
@@ -3815,13 +3831,15 @@ fn solve_ppp_auto_init_fixed_with_strategy(
         |value| value.inner,
         PppAutoInitOptions::default,
     );
-    let inner = dispatch_ppp_auto_init_source!(py, sp3, |src| {
+    let float_config = float_config.inner.clone();
+    let fixed_config = fixed_config.inner.clone();
+    let inner = with_source(source, |source| {
         sidereon_core::precise_positioning::solve_ppp_auto_init_fixed_with_strategy(
-            src,
+            &source.solve(PyNequickGArithmetic::default()),
             &epochs,
             options,
-            float_config.inner.clone(),
-            fixed_config.inner.clone(),
+            float_config,
+            fixed_config,
             strategy.into(),
         )
     })?

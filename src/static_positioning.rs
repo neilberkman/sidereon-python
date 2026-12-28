@@ -4,35 +4,32 @@
 //! then forwarded to [`sidereon_core::positioning::solve_static`]. The binding
 //! does no measurement modeling of its own.
 
-use std::sync::Arc;
-
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::math::least_squares::Status;
 use sidereon_core::positioning::{
-    solve_static as core_solve_static, EphemerisSource, NequickGArithmeticSource, QzssClock,
-    RejectedSat, RobustConfig, StaticCovariance, StaticEpoch, StaticInfluenceStatus,
-    StaticSolution, StaticSolveOptions, TroposphereModel,
+    solve_static as core_solve_static, QzssClock, RejectedSat, RobustConfig, SolveInputs,
+    StaticCovariance, StaticEpoch, StaticInfluenceStatus, StaticSolution, StaticSolveOptions,
+    TroposphereModel,
 };
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
+use crate::any_source::{has_navigation, with_source};
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
-use crate::gil::detached;
 use crate::ionex::PyNequickGArithmetic;
 use crate::least_squares::PyTrustRegionSubproblem;
 use crate::marshal::{mat3_to_array, PyGnssSystem};
+use crate::np_array;
 use crate::qc::PySolutionValidationOptions;
-use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
-    check_met_is_read, check_nequick_g_arithmetic, given, has_navigation, rejected_rows,
+    check_met_is_read, check_nequick_g_arithmetic, given, rejected_rows,
     rejected_rows_with_details, solve_policy, GalileoDelay, IonosphereSwitch, PyQzssClock,
     PySppConfig, PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
-use crate::{np_array, PySp3};
 
 type PyStaticEpochInfluence = (
     usize,
@@ -113,25 +110,6 @@ fn vec_matrix_to_array<'py>(py: Python<'py>, rows: &[Vec<f64>]) -> Bound<'py, Py
     PyArray2::from_owned_array(py, array)
 }
 
-/// Run `f` on the source with the GIL released.
-fn with_static_ephemeris_source<R: Send>(
-    source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&dyn EphemerisSource) -> R + Send,
-) -> PyResult<R> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        let sp3 = &sp3.inner;
-        Ok(detached(|| f(sp3)))
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        let store = Arc::clone(&broadcast.inner);
-        drop(broadcast);
-        Ok(detached(|| f(&*store)))
-    } else {
-        Err(PyTypeError::new_err(
-            "source must be Sp3 or BroadcastEphemeris",
-        ))
-    }
-}
-
 /// One receive epoch for a multi-epoch static positioning solve.
 #[pyclass(module = "sidereon._sidereon", name = "StaticEpoch")]
 #[derive(Clone)]
@@ -142,6 +120,8 @@ pub struct PyStaticEpoch {
     /// The initial position of the config.
     start_m: [f64; 3],
     stated: StatedModels,
+    /// The inputs of a config without a model of the ionosphere, for a source with a grid.
+    without_model: Option<Box<SolveInputs>>,
 }
 
 impl PyStaticEpoch {
@@ -171,8 +151,19 @@ impl PyStaticEpoch {
             .then_some(self.config.troposphere_model)
     }
 
-    fn to_core(&self) -> StaticEpoch {
-        self.inner.clone()
+    /// The epoch for a solve over `source`, with the ionosphere grid of an
+    /// `SbasCorrectedEphemeris` where the config states no model.
+    fn over(&self, source: &Bound<'_, PyAny>) -> StaticEpoch {
+        let Some(inputs) = &self.without_model else {
+            return self.inner.clone();
+        };
+        let mut epoch = StaticEpoch::from_solve_inputs(crate::spp::with_sbas_grid(
+            (**inputs).clone(),
+            self.stated.ionosphere,
+            source,
+        ));
+        epoch.weights.clone_from(&self.inner.weights);
+        epoch
     }
 }
 
@@ -223,6 +214,7 @@ impl PyStaticEpoch {
         }
         let stated = config.stated_models();
         let inputs = config.to_inputs();
+        let without_model = (!config.states_ionosphere_model()).then(|| Box::new(inputs.clone()));
         let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
         let start_m = config.initial_position_m;
         let mut inner = StaticEpoch::from_solve_inputs(inputs);
@@ -232,6 +224,7 @@ impl PyStaticEpoch {
             config,
             start_m,
             stated,
+            without_model,
         })
     }
 
@@ -792,6 +785,9 @@ impl PyStaticSolution {
 
 /// Solve one static receiver position from multiple pseudorange epochs.
 ///
+/// `source` is any ephemeris source. With an `SbasCorrectedEphemeris`, an epoch whose config
+/// has no ionosphere coefficients or grid takes the grid of the GEO, as in `solve_spp`.
+///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated. `FAST` raises `ValueError` unless
 /// the config of an epoch corrects the ionosphere of Galileo satellites with NeQuick-G, by its
@@ -828,10 +824,10 @@ fn solve_static(
     check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     let epochs = epochs
         .iter()
-        .map(PyStaticEpoch::to_core)
+        .map(|epoch| epoch.over(source))
         .collect::<Vec<_>>();
-    let (inner, extrapolated_sats) = with_static_ephemeris_source(source, |source| {
-        let source = NequickGArithmeticSource::new(source, nequick_g_arithmetic.into());
+    let (inner, extrapolated_sats) = with_source(source, |source| {
+        let source = source.solve(nequick_g_arithmetic);
         core_solve_static(&source, &epochs, options).map(|solution| {
             let extrapolated_sats = solution.extrapolated_sats(&source, &epochs);
             (solution, extrapolated_sats)

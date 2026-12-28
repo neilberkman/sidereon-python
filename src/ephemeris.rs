@@ -13,7 +13,6 @@
 //! call.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyOSError, PyTypeError, PyValueError};
@@ -59,7 +58,7 @@ use crate::core_error_detail::{
 };
 use crate::exact_time::{PyExactEpochQuery, PyRtklibEpoch};
 use crate::frames::PyTimeScale;
-use crate::gil::{detached, detached_if, PyErrExt, LONG_TEXT};
+use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::marshal::{rows3_to_array, PyGnssSystem};
 use crate::products::{continuity_cell_role, PySp3Coverage, PySp3OrbitResidualTolerance};
 use crate::rinex::PyBroadcastEphemeris;
@@ -4820,38 +4819,6 @@ pub(crate) fn with_ephemeris_source<R>(
         Err(PyTypeError::new_err(
             "source must be Sp3, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, Sp3Selection, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
         ))
-    }
-}
-
-/// As [`with_ephemeris_source`], with the GIL released for SP3, broadcast and
-/// corrected broadcast sources.
-pub(crate) fn with_detached_ephemeris_source<R: Send>(
-    py: Python<'_>,
-    source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&dyn EphemerisSource) -> R + Send,
-) -> PyResult<R> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        let sp3 = &sp3.inner;
-        Ok(detached(|| f(sp3)))
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        let store = Arc::clone(&broadcast.inner);
-        drop(broadcast);
-        Ok(detached(|| f(&*store)))
-    } else if let Ok(sbas) =
-        source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
-    {
-        let broadcast = Arc::clone(&sbas.broadcast.borrow(py).inner);
-        let store = Arc::clone(&sbas.store.borrow(py).inner);
-        let sbas = &*sbas;
-        Ok(detached(|| f(&sbas.source_from(&broadcast, &store))))
-    } else if let Ok(ssr) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
-    {
-        let broadcast = Arc::clone(&ssr.broadcast.borrow(py).inner);
-        let store = Arc::clone(&ssr.store.borrow(py).inner);
-        let ssr = &*ssr;
-        Ok(detached(|| f(&ssr.source_from(&broadcast, &store))))
-    } else {
-        with_ephemeris_source(py, source, |source| Ok(f(source)))
     }
 }
 

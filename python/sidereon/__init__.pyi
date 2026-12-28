@@ -5972,6 +5972,10 @@ class SppSolution:
     @property
     def residuals_m(self) -> list[float]: ...
     @property
+    def residual_rms_m(self) -> float:
+        """Root mean square of `residuals_m`, without weights."""
+
+    @property
     def pseudorange_variances_m2(self) -> list[float]:
         """The RTKLIB `rescode` pseudorange variance (square metres) the solve
         weighted each used satellite by, index-aligned to `used_sats`; residual
@@ -6009,6 +6013,14 @@ class SppSolution:
     def dop(self) -> Dop | None: ...
     @property
     def geometry_quality(self) -> GeometryQuality: ...
+    @property
+    def outer_iterations(self) -> int:
+        """Reweighted solves beyond the first one; 0 without `robust`."""
+
+    @property
+    def final_robust_scale_m(self) -> float | None:
+        """Robust scale of the last reweighting in metres; `None` without `robust`."""
+
     @property
     def redundancy(self) -> int: ...
     @property
@@ -6288,6 +6300,382 @@ class RinexSppOptions:
     def troposphere_model(self) -> TroposphereModel: ...
     def __repr__(self) -> str: ...
 
+class EstimationTechnique:
+    """What a strategy estimates."""
+
+    # A single-point position from pseudoranges.
+    SPP: EstimationTechnique
+    # A baseline from double differences of code and phase.
+    RTK: EstimationTechnique
+    # A precise point position from ionosphere-free code and phase.
+    PPP: EstimationTechnique
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ReferenceTarget:
+    """The reference that a strategy follows."""
+
+    # The position solve of `solve_spp`.
+    SKYFIELD: ReferenceTarget
+    # The baseline solves, in the arithmetic of RTKLIB.
+    RTKLIB: ReferenceTarget
+    # SciPy's least squares. No strategy has it; `SolverRecipe` names its solver.
+    SCIPY: ReferenceTarget
+    # The precise point positions.
+    PPP_ORACLE: ReferenceTarget
+    # A position solve with the trust region of `SolverRecipe.OWNED_DETERMINISTIC_TRF`.
+    OWNED_DETERMINISTIC: ReferenceTarget
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class SolverRecipe:
+    """The linear solve and factorization of an estimation.
+
+    As the `solver` of `solve_spp` it selects the trust region that solves each new
+    selection: `NALGEBRA_TRF_LEGACY` with an LU factorization, `OWNED_DETERMINISTIC_TRF`
+    with scalar operations in a fixed order, which give the same bits on every platform,
+    and `SCIPY_HOST_LAPACK_REFERENCE` with the step of Sci
+    """
+
+    NALGEBRA_TRF_LEGACY: SolverRecipe
+    FLAT_GAUSSIAN_FIRST_TIE: SolverRecipe
+    DENSE_GAUSSIAN_LAST_TIE: SolverRecipe
+    SCIPY_HOST_LAPACK_REFERENCE: SolverRecipe
+    OWNED_DETERMINISTIC_CHOLESKY: SolverRecipe
+    OWNED_DETERMINISTIC_TRF: SolverRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class RangeRecipe:
+    """How a strategy places the transmission time and forms the range."""
+
+    # The transmission time from the measured pseudorange, as RTKLIB `satposs` places
+    # it.
+    RTKLIB_SATPOSS_PSEUDORANGE: RangeRecipe
+    # The geometric light time from the receiver's time tag in a fixed number of steps.
+    SPP_MEASURED_PSEUDORANGE_FIXED_ITER: RangeRecipe
+    # As before, with the transmission time rounded to microseconds.
+    OBSERVABLE_ROUNDED_MICROSECOND_FIXED_ITER: RangeRecipe
+    # Satellite positions at transmission that the caller states, with the first-order
+    # Sagnac term.
+    RTK_PROVIDED_TX_FIRST_ORDER_SAGNAC: RangeRecipe
+    # The geometric light time iterated until it converges, with the rotation in closed
+    # form.
+    CANONICAL_LIGHT_TIME_CLOSED_FORM_SAGNAC: RangeRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class SagnacRecipe:
+    """How a strategy corrects the rotation of the earth during the flight of the
+    signal."""
+
+    # The satellite position rotated about the z axis.
+    CLOSED_FORM_Z_ROTATION: SagnacRecipe
+    # The first-order term of RTKLIB `geodist` added to the range.
+    RTKLIB_FIRST_ORDER_SCALAR: SagnacRecipe
+    # No correction.
+    OFF: SagnacRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class FrameRecipe:
+    """The local frame of a strategy."""
+
+    # The geodetic position in three steps, scaled by the astronomical unit.
+    SPP_SKYFIELD_AU_THREE_ITER: FrameRecipe
+    # The east-north-up rotation of the dilution of precision.
+    DOP_ENU_ROTATION: FrameRecipe
+    # The geodetic position on WGS 84 in closed form.
+    CANONICAL_WGS84: FrameRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class NormalRecipe:
+    """How a strategy forms and reduces the normal equations."""
+
+    SPP_WEIGHTED_RESIDUAL_FINITE_DIFFERENCE: NormalRecipe
+    RTK_DOUBLE_DIFFERENCE_BLOCK_FIRST_TIE: NormalRecipe
+    PPP_DENSE_LAST_TIE: NormalRecipe
+    # The square root of the information matrix.
+    CANONICAL_SQUARE_ROOT: NormalRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ScreenKind:
+    """The test of the residuals that belongs to a technique."""
+
+    # The chi-square test of the weighted sum, with the exclusion of `qc_fde`.
+    RAIM_CHI_SQUARE: ScreenKind
+    # The worst normalized residual of a fixed baseline against a limit.
+    RTK_FIXED_RESIDUAL_VALIDATION: ScreenKind
+    # The worst residual of a float precise point position against a limit, left out
+    # while the fit improves.
+    PPP_FLOAT_LEAVE_ONE_OUT: ScreenKind
+    @property
+    def residual_norm(self) -> ResidualNormRecipe | None:
+        """How the test normalizes single residuals, `None` for a test of their sum."""
+
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class ResidualNormRecipe:
+    """How a test of single residuals normalizes them."""
+
+    # The residual times the inverse sigma of its row.
+    RTK_INVERSE_SIGMA_RESIDUAL: ResidualNormRecipe
+    # The magnitude of the residual times the square root of the inverse sigma.
+    PPP_INVERSE_SIGMA_MAGNITUDE: ResidualNormRecipe
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class DifferencingMode:
+    """What the ambiguities of a strategy are differences of."""
+
+    # Double differences against one reference satellite per system.
+    DOUBLE_DIFFERENCE_PER_SYSTEM_REFERENCE: DifferencingMode
+    # One ambiguity per satellite.
+    UNDIFFERENCED: DifferencingMode
+    def __hash__(self) -> int: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class EstimationRecipe:
+    """The operation order of a strategy, one choice for each stage."""
+
+    @property
+    def range(self) -> RangeRecipe: ...
+    @property
+    def sagnac(self) -> SagnacRecipe: ...
+    @property
+    def frame(self) -> FrameRecipe: ...
+    @property
+    def normal(self) -> NormalRecipe: ...
+    @property
+    def solver(self) -> SolverRecipe:
+        """The solver of the RTK, PPP and trust-region solves. The reference position
+        solve takes the least-squares steps of RTKLIB and does not read it."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class AmbiguityIdPolicy:
+    """How the integers of a solve are formed and accepted.
+
+    A `ratio_threshold` that is not positive and finite raises `ValueError`.
+    """
+
+    @staticmethod
+    def rtk_static(
+        ratio_threshold: float, partial_min_ambiguities: int
+    ) -> AmbiguityIdPolicy:
+        """The policy of a fixed static baseline: double differences, with subsets of at
+        least `partial_min_ambiguities` where the whole set fails the ratio test."""
+
+    @staticmethod
+    def rtk_sequential(ratio_threshold: float) -> AmbiguityIdPolicy:
+        """The policy of the sequential baseline filter: the whole set or none."""
+
+    @staticmethod
+    def ppp(ratio_threshold: float) -> AmbiguityIdPolicy:
+        """The policy of a fixed precise point position: one ambiguity per satellite."""
+
+    @property
+    def differencing(self) -> DifferencingMode: ...
+    @property
+    def float_only_gating(self) -> bool:
+        """Whether the search leaves out systems whose ambiguities stay float."""
+
+    @property
+    def partial_min_ambiguities(self) -> int | None:
+        """The least size of a subset, `None` where only the whole set counts."""
+
+    @property
+    def ratio_threshold(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class EstimationStrategy:
+    """A named way to solve, for the `strategy` of `solve_spp`, `solve_rtk_float`,
+    `solve_rtk_fixed`, `solve_ppp_float` and `solve_ppp_fixed`.
+
+    `reference(technique, target)` names the solve that follows `target`: `SKYFIELD` or
+    `OWNED_DETERMINISTIC` for `SPP`, `RTKLIB` for `RTK`, `PPP_ORACLE` for `PPP`. Another
+    pair raises `ValueError`. The first one of each technique is what its functions do
+    without a `strategy`. `canonical(technique)` names the solve with the converged
+    light time, the geodetic frame in closed form and square-root factorizations.
+    """
+
+    @staticmethod
+    def reference(
+        technique: EstimationTechnique, target: ReferenceTarget
+    ) -> EstimationStrategy: ...
+    @staticmethod
+    def canonical(technique: EstimationTechnique) -> EstimationStrategy: ...
+    @property
+    def technique(self) -> EstimationTechnique: ...
+    @property
+    def target(self) -> ReferenceTarget | None:
+        """The reference it follows, `None` for a canonical strategy."""
+
+    @property
+    def recipe(self) -> EstimationRecipe: ...
+    @property
+    def screens(self) -> list[ScreenKind]:
+        """The tests of the residuals that belong to the technique."""
+
+    def ambiguity_id_policy(
+        self, ratio_threshold: float, partial_min_ambiguities: int
+    ) -> AmbiguityIdPolicy | None:
+        """How the strategy forms and accepts integers, `None` for `SPP`. Only `RTK`
+        reads `partial_min_ambiguities`."""
+
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class EphemerisFunctionState:
+    """What the function of an `EphemerisFunctionSource` returns for one satellite.
+
+    `position_ecef_m` is earth-fixed, in metres, and `clock_s` the offset of the
+    satellite clock in seconds, positive when it is ahead. A position solve leaves out a
+    satellite without a clock.
+
+    `velocity_ecef_m_s` is taken from the positions half a second before and after when
+    it is left out. `group_delay_s` is the delay that a single-frequency pseudorange
+    takes. `clock_relativity_s` is the term that a position solve adds to `clock_s`: `-2
+    r.v / c^2` for a clock that leaves it out, as the clocks of SP3 products do. Leave
+    it out for a clock that contains it. `variance_m2` is the variance of the range
+    error from position and clock.
+
+    A value that is not finite and a negative variance raise `ValueError`.
+    """
+
+    def __init__(
+        self,
+        position_ecef_m: Sequence[float],
+        clock_s: float | None = ...,
+        *,
+        velocity_ecef_m_s: Sequence[float] | None = ...,
+        group_delay_s: float | None = ...,
+        clock_relativity_s: float | None = ...,
+        variance_m2: float = ...,
+    ) -> None: ...
+    @property
+    def position_ecef_m(self) -> list[float]: ...
+    @property
+    def clock_s(self) -> float | None: ...
+    @property
+    def velocity_ecef_m_s(self) -> list[float] | None: ...
+    @property
+    def group_delay_s(self) -> float | None: ...
+    @property
+    def clock_relativity_s(self) -> float | None: ...
+    @property
+    def variance_m2(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class EphemerisFunctionSource:
+    """A function of the caller as an ephemeris source.
+
+    `state(satellite, t_j2000_s, remainder_s)` gets the satellite, such as `"G05"`, and
+    the time in seconds since J2000 in the time scale `time_scale`; `remainder_s` is the
+    part of the time that `t_j2000_s` cannot hold, below a microsecond. It returns an
+    `EphemerisFunctionState`, or `None` for a satellite without a state at that time,
+    which a solve treats as one without ephemeris. An exception it raises ends the call
+    and is raised by it.
+
+    `clock_includes_relativity` says whether the clocks contain the relativistic
+    correction; a precise point position adds the correction when they do not.
+    `time_scale` is required by the solves over observation files, which convert their
+    epochs to it.
+
+    The function runs on the thread of the call and holds the GIL, so a batch of solves
+    over it takes one thread.
+    """
+
+    def __init__(
+        self,
+        state: Callable[[str, float, float], EphemerisFunctionState | None],
+        *,
+        clock_includes_relativity: bool = ...,
+        time_scale: TimeScale | None = ...,
+    ) -> None: ...
+    @property
+    def state(self) -> Callable[[str, float, float], EphemerisFunctionState | None]: ...
+    @property
+    def clock_includes_relativity(self) -> bool: ...
+    @property
+    def time_scale(self) -> TimeScale | None: ...
+    def __repr__(self) -> str: ...
+
+class BroadcastIonosphere:
+    """Broadcast ionosphere coefficients for one epoch, per system.
+
+    The delay of the BeiDou set is that on B1I and the delay of the NavIC sets that on
+    L5; the others give the delay on L1. The QZSS set for the wide area holds from 60
+    deg S to 60 deg N and from 90 deg E to 180 deg E, the one for the area around Japan
+    from 22 deg N to 50 deg N and from 110 deg E to 160 deg E, and `navic` from the
+    equator to 40 deg N and from 60 deg E to 105 deg E. Inside its area `navic_l1` is
+    taken before `navic`. A satellite without a set of its own takes the GPS set. A
+    Klobuchar set of eight zeros counts as not stated.
+    """
+
+    def __init__(
+        self,
+        *,
+        gps: SppKlobucharCoeffs | None = ...,
+        beidou: SppKlobucharCoeffs | None = ...,
+        galileo: GalileoNequickCoeffs | None = ...,
+        qzss_wide_area: SppKlobucharCoeffs | None = ...,
+        qzss_japan_area: SppKlobucharCoeffs | None = ...,
+        navic: SppKlobucharCoeffs | None = ...,
+    ) -> None: ...
+    @property
+    def gps(self) -> SppKlobucharCoeffs | None: ...
+    @property
+    def beidou(self) -> SppKlobucharCoeffs | None: ...
+    @property
+    def galileo(self) -> GalileoNequickCoeffs | None: ...
+    @property
+    def qzss_wide_area(self) -> SppKlobucharCoeffs | None: ...
+    @property
+    def qzss_japan_area(self) -> SppKlobucharCoeffs | None: ...
+    @property
+    def navic(self) -> SppKlobucharCoeffs | None: ...
+    def or_else(self, other: BroadcastIonosphere) -> BroadcastIonosphere:
+        """These sets, and those of `other` where these state none."""
+
+    def __repr__(self) -> str: ...
+
+class IonosphereSetSource:
+    """An ephemeris source with ionosphere coefficients of the caller.
+
+    A solve over it takes the coefficients of `ionosphere` instead of those of `source`,
+    at every epoch, where its config states none. The assembly of observation files puts
+    them in the inputs. These are the coefficients of a product the source does not
+    hold, or the QZSS and NavIC sets, which `SppConfig` has no argument for. To keep the
+    sets of a navigation product beside others, state them too. `source` is any
+    ephemeris source. Raises `ValueError` when `ionosphere` states no set.
+    """
+
+    def __init__(
+        self, source: _EphemerisSource, ionosphere: BroadcastIonosphere
+    ) -> None: ...
+    @property
+    def source(self) -> _EphemerisSource: ...
+    @property
+    def ionosphere(self) -> BroadcastIonosphere: ...
+    def __repr__(self) -> str: ...
+
 class RtcmSppEpochInputs:
     @property
     def epoch_index(self) -> int: ...
@@ -6295,6 +6683,12 @@ class RtcmSppEpochInputs:
     def epoch(self) -> ObsEpochTime: ...
     @property
     def inputs(self) -> SppConfig: ...
+    def epoch_states_receive_time(self, time_scale: TimeScale | None) -> bool:
+        """Whether `epoch` is the instant of the receive time of `inputs`.
+
+        `time_scale` is that of the ephemeris queries; `None` accepts every scale of the
+        observation files.
+        """
 
 class RinexSppEpochInputs:
     """One assembled RINEX OBS epoch and its SPP input bundle."""
@@ -6325,6 +6719,12 @@ class RinexSppEpochInputs:
     def troposphere_model(self) -> TroposphereModel: ...
     @property
     def initial_guess(self) -> list[float]: ...
+    def epoch_states_receive_time(self, time_scale: TimeScale | None) -> bool:
+        """Whether `epoch` is the instant of the receive time of `inputs`.
+
+        `time_scale` is that of the ephemeris queries; `None` accepts every scale of the
+        observation files.
+        """
     def __repr__(self) -> str: ...
 
 class RinexSppEpochSolution:
@@ -7753,7 +8153,7 @@ class StaticReferenceStationSolution:
     def ut1_degraded(self) -> str | None: ...
 
 def solve_static_reference_station_rinex(
-    sp3: Sp3,
+    source: _EphemerisSource,
     reference_obs: RinexObs,
     rover_obs: RinexObs,
     reference_position_m: Sequence[float],
@@ -10378,7 +10778,7 @@ def propagate_state(
     additional_forces: Sequence[_ForceModelObject] = ...,
 ) -> Ephemeris: ...
 def solve_spp(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     *,
     max_pdop: float | None = ...,
@@ -10389,8 +10789,19 @@ def solve_spp(
     max_converged_residual_rms_m: float | None = ...,
     validation: SolutionValidationOptions | None = ...,
     nequick_g_arithmetic: NequickGArithmetic = ...,
+    strategy: EstimationStrategy | None = ...,
+    solver: SolverRecipe | None = ...,
 ) -> SppSolution:
     """Run single-point positioning.
+
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
+
+    `strategy`, an `EstimationStrategy` for `SPP`, or `solver`, a `SolverRecipe`,
+    solves in another way; both together raise `ValueError`. These solves take the
+    epoch of `config` in seconds; the exact epoch of an assembled RINEX config, less
+    than a microsecond away, is not used.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -10400,7 +10811,7 @@ def solve_spp(
     """
 
 def solve_spp_exact(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     receive_epoch: ExactEpoch,
     *,
@@ -10415,6 +10826,10 @@ def solve_spp_exact(
 ) -> SppSolution:
     """Run single-point positioning at an exact receive epoch.
 
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
+
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
     `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
@@ -10424,7 +10839,7 @@ def solve_spp_exact(
 
 def spp_residual_rms_m(residuals_m: Sequence[float]) -> float: ...
 def solve_spp_batch(
-    sp3: Sp3,
+    source: _EphemerisSource,
     configs: Sequence[SppConfig],
     *,
     parallel: bool = ...,
@@ -10439,6 +10854,10 @@ def solve_spp_batch(
 ) -> list[SppSolution]:
     """Solve a batch of independent epochs.
 
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
+
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
     a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
@@ -10447,10 +10866,11 @@ def solve_spp_batch(
     """
 
 def solve_spp_batch_exact(
-    sp3: Sp3,
+    source: _EphemerisSource,
     configs: Sequence[SppConfig],
     receive_epochs: Sequence[ExactEpoch],
     *,
+    parallel: bool = ...,
     max_pdop: float | None = ...,
     coarse_search_seeds: int | None = ...,
     max_gdop: float | None = ...,
@@ -10462,6 +10882,10 @@ def solve_spp_batch_exact(
 ) -> list[SppSolution]:
     """Solve a batch of independent epochs, each at its exact receive epoch.
 
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
+
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
     a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
@@ -10470,19 +10894,19 @@ def solve_spp_batch_exact(
     """
 
 def rinex_spp_receive_time_scale(
-    source: Sp3 | BroadcastEphemeris,
+    source: _EphemerisSource,
     *,
     broadcast_context: BroadcastEphemeris | None = ...,
 ) -> TimeScale | None: ...
 def spp_inputs_from_rinex_obs(
-    source: Sp3 | BroadcastEphemeris,
+    source: _EphemerisSource,
     obs: RinexObs,
     options: RinexSppOptions | None = ...,
     *,
     broadcast_context: BroadcastEphemeris | None = ...,
 ) -> list[RinexSppEpochInputs]: ...
 def spp_inputs_from_rtcm_msm(
-    source: Sp3 | BroadcastEphemeris,
+    source: _EphemerisSource,
     messages: Sequence[RtcmMsmMessage],
     options: RinexSppOptions,
     map_epoch: Callable[[GnssSystem, int], tuple[float, ObsEpochTime] | None],
@@ -10490,7 +10914,7 @@ def spp_inputs_from_rtcm_msm(
     broadcast_context: BroadcastEphemeris | None = ...,
 ) -> list[RtcmSppEpochInputs]: ...
 def solve_spp_from_rinex_obs(
-    source: Sp3 | BroadcastEphemeris,
+    source: _EphemerisSource,
     obs: RinexObs,
     options: RinexSppOptions | None = ...,
     *,
@@ -10507,6 +10931,10 @@ def solve_spp_from_rinex_obs(
 ) -> list[RinexSppEpochSolution]:
     """Assemble RINEX observation epochs and solve each of them.
 
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` the ionosphere is
+    corrected with the broadcast coefficients; to use the grid of the GEO, solve the
+    epochs of `spp_inputs_from_rinex_obs` with `solve_spp`.
+
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `options` select
     `GalileoIonosphereModel.NEQUICK_G`, or `BROADCAST` with a navigation product, or
@@ -10514,13 +10942,17 @@ def solve_spp_from_rinex_obs(
     """
 
 def solve_static(
-    source: Sp3 | BroadcastEphemeris,
+    source: _EphemerisSource,
     epochs: Sequence[StaticEpoch],
     options: StaticSolveOptions | None = ...,
     *,
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> StaticSolution:
     """Solve one static receiver position from several pseudorange epochs.
+
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -10537,10 +10969,23 @@ def solve_static(
 
 def solve_rtk_float(
     config: RtkFloatConfig,
-) -> RtkFloatSolution: ...
+    *,
+    strategy: EstimationStrategy | None = ...,
+) -> RtkFloatSolution:
+    """Solve a float RTK baseline over static epochs.
+
+    `strategy`, an `EstimationStrategy` for `RTK`, solves in another operation order.
+    """
+
 def solve_rtk_fixed(
     config: RtkFixedConfig,
-) -> RtkFixedSolution: ...
+    *,
+    strategy: EstimationStrategy | None = ...,
+) -> RtkFixedSolution:
+    """Solve a fixed RTK baseline over static epochs, with the test of its residuals.
+
+    `strategy`, an `EstimationStrategy` for `RTK`, solves in another operation order.
+    """
 
 class PppFilterError(SolveError):
     detail: dict[str, Any]
@@ -10552,13 +10997,22 @@ def ppp_filter_update(
     innovation: npt.NDArray[np.float64],
     noise: npt.NDArray[np.float64],
 ) -> None: ...
-def ppp_extrapolated_sats(sp3: Sp3, epochs: Sequence[PppEpoch]) -> list[list[str]]: ...
+def ppp_extrapolated_sats(
+    source: _EphemerisSource, epochs: Sequence[PppEpoch]
+) -> list[list[str]]: ...
 def solve_ppp_float(
-    sp3: Sp3,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     initial_state: PppFloatState,
     config: PppFloatConfig,
-) -> PppFloatSolution: ...
+    *,
+    strategy: EstimationStrategy | None = ...,
+) -> PppFloatSolution:
+    """Solve a static float PPP arc from a stated initial state.
+
+    `source` is any ephemeris source. `strategy`, an `EstimationStrategy` for `PPP`,
+    solves in another operation order.
+    """
 
 class LinkBudget:
     """Inputs to the RF link-margin calculation."""
@@ -10752,13 +11206,21 @@ def gnss_dop_series(
     light_time: bool = ...,
 ) -> DopSeries: ...
 def solve_ppp_fixed(
-    sp3: Sp3,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     float_solution: PppFloatSolution,
     config: PppFixedConfig,
-) -> PppFixedSolution: ...
+    *,
+    strategy: EstimationStrategy | None = ...,
+) -> PppFixedSolution:
+    """Fix the integers of a float PPP solution and solve the arc again.
+
+    `source` is any ephemeris source. `strategy`, an `EstimationStrategy` for `PPP`,
+    solves in another operation order.
+    """
+
 def solve_float_epoch(
-    sp3: Sp3,
+    source: _EphemerisSource,
     epoch: PppEpoch,
     initial_state: PppFloatState,
     config: PppFloatConfig,
@@ -10837,47 +11299,27 @@ class PppAutoInitStrategy:
     def __eq__(self, other: object) -> bool: ...
 
 def solve_ppp_auto_init_float(
-    sp3: Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     config: PppFloatConfig,
     options: PppAutoInitOptions | None = ...,
 ) -> PppFloatSolution: ...
 def solve_ppp_auto_init_fixed(
-    sp3: Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     float_config: PppFloatConfig,
     fixed_config: PppFixedConfig,
     options: PppAutoInitOptions | None = ...,
 ) -> PppFixedSolution: ...
 def solve_ppp_auto_init_float_with_strategy(
-    sp3: Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     config: PppFloatConfig,
     strategy: PppAutoInitStrategy,
     options: PppAutoInitOptions | None = ...,
 ) -> PppFloatSolution: ...
 def solve_ppp_auto_init_fixed_with_strategy(
-    sp3: Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     float_config: PppFloatConfig,
     fixed_config: PppFixedConfig,
@@ -13266,14 +13708,14 @@ def smooth_iono_free_code(
 def doppler_to_range_rate(doppler_hz: float, carrier_hz: float) -> float: ...
 def range_rate_to_doppler(range_rate_m_s: float, carrier_hz: float) -> float: ...
 def solve_velocity(
-    sp3: Sp3,
+    source: _EphemerisSource,
     observations: Sequence[VelocityObservation],
     receiver_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: float,
     options: VelocitySolveOptions | None = ...,
 ) -> VelocitySolution: ...
 def solve_spp_with_doppler_velocity(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     doppler_observations: Sequence[VelocityObservation],
     *,
@@ -13283,6 +13725,10 @@ def solve_spp_with_doppler_velocity(
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SppDopplerSolution:
     """Solve the position and attach the Doppler velocity when its rows are usable.
+
+    `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
+    without ionosphere coefficients or grid, the ionosphere is corrected with the grid
+    of the GEO, unless the config states that the correction is off.
 
     `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
     meet; those of `SolutionValidationOptions()` apply when it is left out.
@@ -13370,6 +13816,10 @@ class DgnssSolution:
     """DGNSS rover solve result with base/rover baseline."""
 
     @property
+    def solution(self) -> SppSolution:
+        """The whole solution of the corrected rover pseudoranges."""
+
+    @property
     def position(self) -> npt.NDArray[np.float64]: ...
     @property
     def rx_clock_s(self) -> float: ...
@@ -13392,7 +13842,7 @@ class DgnssSolution:
     def __repr__(self) -> str: ...
 
 def dgnss_pseudorange_corrections(
-    sp3: Sp3,
+    source: _EphemerisSource,
     base_position_m: Sequence[float],
     base_observations: Sequence[tuple[str, float]],
     t_rx_j2000_s: float,
@@ -13402,7 +13852,7 @@ def dgnss_apply_corrections(
     corrections: Mapping[str, float],
 ) -> tuple[list[tuple[str, float]], list[str]]: ...
 def dgnss_solve(
-    sp3: Sp3,
+    source: _EphemerisSource,
     base_position_m: Sequence[float],
     base_observations: Sequence[tuple[str, float]],
     rover_observations: Sequence[tuple[str, float]],
@@ -13811,6 +14261,60 @@ def raim_for_solution(
     `pseudorange_variances_m2` and clock count."""
     ...
 
+class ResidualDiagnostics:
+    """Statistics of post-fit residuals."""
+
+    @property
+    def n_residuals(self) -> int: ...
+    @property
+    def n_parameters(self) -> int: ...
+    @property
+    def degrees_of_freedom(self) -> int:
+        """`n_residuals - n_parameters`."""
+
+    @property
+    def weighted_sum_squares(self) -> float: ...
+    @property
+    def rms_m(self) -> float:
+        """Root mean square of the residuals in metres, without weights."""
+
+    @property
+    def normalized_residuals(self) -> npt.NDArray[np.float64]:
+        """Each residual times the square root of its weight."""
+
+    @property
+    def worst_index(self) -> int | None:
+        """Index of the largest normalized residual by magnitude."""
+
+    @property
+    def reduced_chi_square(self) -> float | None:
+        """`weighted_sum_squares / degrees_of_freedom`, `None` without redundancy."""
+
+    @property
+    def chi_square_threshold(self) -> float | None:
+        """Limit of `weighted_sum_squares`, `None` without `p_fa` or redundancy."""
+
+    @property
+    def chi_square_consistent(self) -> bool | None:
+        """Whether `weighted_sum_squares` is within the limit, `None` without one."""
+
+    def __repr__(self) -> str: ...
+
+def residual_diagnostics(
+    residuals_m: Sequence[float],
+    n_parameters: int,
+    *,
+    weights: Sequence[float] | None = ...,
+    p_fa: float | None = ...,
+) -> ResidualDiagnostics:
+    """Statistics of the residuals of a fit with `n_parameters` estimated parameters.
+
+    `weights` are inverse variances, one per residual, or 1 for each when left out.
+    `p_fa` is the probability of a false alarm of the chi-square test, which is left out
+    without it. Raises `ValueError` for no residuals, for `weights` of another length
+    and for values that are not finite or not in range.
+    """
+
 def validate_solution(
     solution: SppSolution, validation: SolutionValidationOptions | None = ...
 ) -> None:
@@ -13867,7 +14371,7 @@ class SolutionValidationOptions:
     def __repr__(self) -> str: ...
 
 def qc_fde(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     p_fa: float = ...,
     max_exclusions: int | None = ...,
@@ -14706,7 +15210,7 @@ def solve_broadcast(
 
 def solve_with_fallback(
     precise: Sequence[Sp3],
-    broadcast: BroadcastEphemeris,
+    broadcast: _EphemerisSource,
     config: SppConfig,
     policy: StalenessPolicy | None = ...,
     *,
@@ -14716,6 +15220,8 @@ def solve_with_fallback(
     nequick_g_arithmetic: NequickGArithmetic = ...,
 ) -> SourcedSolution:
     """Solve with precise products, or with broadcast ephemeris when none is usable.
+
+    `broadcast` is any ephemeris source, most often a `BroadcastEphemeris`.
 
     The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
     RINEX config, less than a microsecond away, is not used.
@@ -20999,7 +21505,7 @@ class PppCodeBiasOptions:
     def default_system_count(self) -> int: ...
 
 def solve_spp_robust_fde(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     robust: SppRobustConfig,
     p_fa: float = ...,
@@ -21030,7 +21536,7 @@ def solve_spp_robust_fde(
     """
 
 def spp_robust_fde_driver(
-    sp3: Sp3,
+    source: _EphemerisSource,
     config: SppConfig,
     robust: SppRobustConfig,
     p_fa: float = ...,
@@ -28616,6 +29122,19 @@ class BroadcastFit:
     def float(self) -> BroadcastFitSolution: ...
     def __eq__(self, other: object) -> bool: ...
     def __repr__(self) -> str: ...
+
+_EphemerisSource = (
+    Sp3
+    | Sp3Selection
+    | PreciseEphemerisSamples
+    | PreciseEphemerisInterpolant
+    | PreciseInterpolantArtifact
+    | BroadcastEphemeris
+    | SbasCorrectedEphemeris
+    | SsrCorrectedEphemeris
+    | EphemerisFunctionSource
+    | IonosphereSetSource
+)
 
 _EphemerisSourceLike = (
     Sp3
