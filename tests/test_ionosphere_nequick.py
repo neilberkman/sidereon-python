@@ -122,11 +122,9 @@ def test_ionosphere_delay_needs_the_scale_of_its_civil_time(delay, coefficients)
     scale = sidereon.TimeScale
     utc = at(9, 0, 0.0, time_scale=scale.UTC)
     for own in (scale.GPST, scale.GST):
-        # Klobuchar reads the time of day as stated, NeQuick-G in Galileo time.
-        galileo = delay is sidereon.ionosphere_delay_nequick
-        same, other = (18.0, 0.0) if galileo else (0.0, 18.0)
-        assert at(9, 0, same, time_scale=own) == pytest.approx(utc, rel=1e-12)
-        assert at(9, 0, other, time_scale=own) != pytest.approx(utc, rel=1e-9)
+        # Klobuchar reads the time of day in GPS time, NeQuick-G in Galileo time.
+        assert at(9, 0, 18.0, time_scale=own) == pytest.approx(utc, rel=1e-12)
+        assert at(9, 0, 0.0, time_scale=own) != pytest.approx(utc, rel=1e-9)
 
 
 def test_ionosphere_delay_rejects_bad_epoch():

@@ -1056,7 +1056,7 @@ def test_inertial_filter_config_takes_the_imu_error_model():
 
 # --- SP3 continuity explicit speed bound ---------------------------------------
 
-SP3_DAILY = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+SP3_DAILY = os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
 
 
 def test_sp3_continuity_takes_an_explicit_speed_bound():

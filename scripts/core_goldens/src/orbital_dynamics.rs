@@ -478,7 +478,7 @@ fn attitude_trajectories(core: &Path, fixtures: &Path) -> Value {
 
 fn broadcast_scores(core: &Path, fixtures: &Path) -> Value {
     let reference = Sp3::parse(
-        &std::fs::read(core.join("sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3")).unwrap(),
+        &std::fs::read(core.join("sp3/made_up_day_20201770000_01D_05M.sp3")).unwrap(),
     )
     .unwrap();
     let nav = BroadcastEphemeris::from_nav(

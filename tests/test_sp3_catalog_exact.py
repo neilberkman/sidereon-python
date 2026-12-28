@@ -17,7 +17,7 @@ SP3_DATE = dt.date(2026, 6, 25)
 
 
 def _base_sp3() -> bytes:
-    path = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+    path = os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
     with open(path, "rb") as handle:
         return sp3_bytes_for_date(handle.read(), SP3_DATE)
 
@@ -649,7 +649,7 @@ def test_integrity_failure_is_terminal_even_when_later_source_is_valid(
 
 def test_digest_failure_is_terminal_even_when_later_source_matches(tmp_path):
     original = _base_sp3()
-    changed = original.replace(b"/* CODE MGEX", b"/* C0DE MGEX", 1)
+    changed = original.replace(b"/* MADE-UP DAY", b"/* MADE-UP DAZ", 1)
     calls = []
     request = _exact_request(
         distribution.Distribution.direct(), distribution.Distribution.nasa_cddis()

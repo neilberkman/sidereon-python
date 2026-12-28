@@ -406,7 +406,7 @@ def test_selection_unsettled_error_is_a_solve_error():
 
 
 def test_a_static_solve_takes_the_qzss_clock_its_epochs_state():
-    name = "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+    name = "made_up_day_20201770000_01D_05M.sp3"
     sp3 = sidereon.load_sp3(os.path.join(CORE_FIXTURES, "sp3", name))
     # A receiver in Japan with pseudoranges from the geometry.
     receiver = np.array([-3_839_000.0, 3_457_000.0, 3_729_000.0])

@@ -161,7 +161,7 @@ def test_a_correction_switch_that_is_left_out_is_on():
 def test_a_left_out_switch_solves_like_a_stated_one(left_out):
     nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
     sp3 = s.load_sp3(
-        _core_fixture("sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+        _core_fixture("sp3", "made_up_day_20201770000_01D_05M.sp3"),
     )
     obs = s.load_rinex_obs(
         _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
@@ -312,7 +312,7 @@ SWITCHES = [(i, t) for i in (None, False, True) for t in (None, False, True)]
 def test_every_solve_takes_the_assembled_epochs_unchanged(switches):
     nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
     sp3 = s.load_sp3(
-        _core_fixture("sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+        _core_fixture("sp3", "made_up_day_20201770000_01D_05M.sp3"),
     )
     obs = s.load_rinex_obs(
         _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
@@ -378,7 +378,7 @@ def _solve_with_every_function(nav, sp3, config, codes):
 def test_every_solve_takes_the_epochs_of_rtcm_messages_unchanged(switches):
     nav = s.load_rinex_nav(_core_fixture("nav", "ESBC00DNK_R_20201770000_01D_MN.rnx"))
     sp3 = s.load_sp3(
-        _core_fixture("sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+        _core_fixture("sp3", "made_up_day_20201770000_01D_05M.sp3"),
     )
     obs = s.load_rinex_obs(
         _core_fixture("obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")

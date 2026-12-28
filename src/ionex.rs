@@ -3860,9 +3860,9 @@ fn iono_delay(
 /// civil epoch.
 ///
 /// Delegates to the core `ionosphere_delay` dispatcher with a Klobuchar model.
-/// `time_scale` is the scale of `year` to `second` and has no default. The model
-/// reads the second of the day in that scale, without a conversion; it is defined
-/// for GPS time, so state the epoch in GPST for an exact result. Receiver
+/// `time_scale` is the scale of `year` to `second` and has no default. The epoch
+/// is converted to GPS time, in which the model reads the second of the day:
+/// state the scale the epoch is in and do not convert it first. Receiver
 /// latitude/longitude and the satellite azimuth/elevation are in degrees;
 /// `height_m` is the receiver ellipsoidal height. `alpha` (a0..a3) and `beta`
 /// (b0..b3) are the eight transmitted Klobuchar coefficients. Raises

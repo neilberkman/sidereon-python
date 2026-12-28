@@ -17,7 +17,7 @@ import sidereon
 from _helpers import CORE_FIXTURES
 
 NAV = os.path.join(CORE_FIXTURES, "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
-SP3 = os.path.join(CORE_FIXTURES, "sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+SP3 = os.path.join(CORE_FIXTURES, "sp3/made_up_day_20201770000_01D_05M.sp3")
 # Ground receiver (ECEF, m) near the broadcast station's latitude band, so GPS
 # satellites are above the horizon at the chosen epoch.
 RECEIVER = np.asarray([3_513_000.0, 778_000.0, 5_248_000.0], dtype=np.float64)

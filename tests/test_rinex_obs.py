@@ -255,7 +255,7 @@ def test_rinex_spp_config_preserves_fractional_receive_epoch():
     )
     obs = sidereon.parse_rinex_obs(text)
     sp3 = sidereon.load_sp3(
-        os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+        os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
     )
     # An SP3 product states no ionosphere coefficients.
     options = sidereon.RinexSppOptions(

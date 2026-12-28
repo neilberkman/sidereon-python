@@ -16,7 +16,7 @@ from _helpers import CORE_FIXTURES, core_goldens, hex_to_f64
 NAV = Path(CORE_FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx"
 OBS = Path(CORE_FIXTURES) / "obs/ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
 OBS_SP3 = Path(CORE_FIXTURES) / "obs/ESBC00DNK_R_20201770000_01D_30S_MO_120epoch.rnx"
-SP3 = Path(CORE_FIXTURES) / "sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+SP3 = Path(CORE_FIXTURES) / "sp3/made_up_day_20201770000_01D_05M.sp3"
 SP3_EPOCH = 80
 EXACT, FAST = s.NequickGArithmetic.EXACT, s.NequickGArithmetic.FAST
 # The first GPS and Galileo satellites for the solves that repeat many times.

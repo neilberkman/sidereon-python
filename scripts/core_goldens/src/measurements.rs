@@ -237,7 +237,7 @@ pub fn section(core: &Path, fixtures: &Path) -> Value {
         .with_interpolation_options(Sp3InterpolationOptions::new(13.0).unwrap())
         .position_at_j2000_seconds("G01".parse().unwrap(), 646_260_300.)
         .unwrap();
-    let daily = load_sp3(core, "COD0MGXFIN_20201770000_01D_05M_ORB.SP3");
+    let daily = load_sp3(core, "made_up_day_20201770000_01D_05M.sp3");
     let stencil = StencilExtent::for_sp3(&daily).unwrap();
     json!({
         "clock":hex(clock.clock_s_at_gps_seconds("G24",1462665615.).unwrap().unwrap()),

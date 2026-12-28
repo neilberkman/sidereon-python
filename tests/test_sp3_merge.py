@@ -38,9 +38,27 @@ def _mini_sp3(label, records):
     return sidereon.load_sp3(("\n".join(lines) + "\n").encode("ascii"))
 
 
-def test_merge_sp3_real_gbm_products_spans_union_coverage_and_interpolates():
-    full = _load_sp3("GBM0MGXRAP_20201770000_01D_05M_ORB_120epoch.sp3")
-    trim = _load_sp3("GBM_BDS_C21_C08_trim.sp3")
+def _part_of_the_day(epochs=None, satellites=None):
+    """The made-up day up to a number of epochs, with the records of some satellites."""
+    lines, count = [], 0
+    with open(_sp3_path("made_up_day_20201770000_01D_05M.sp3"), encoding="ascii") as fh:
+        for line in fh:
+            count += line.startswith("*")
+            if epochs is not None and count > epochs and line[0] in "*PV":
+                continue
+            if (
+                satellites is not None
+                and line[0] == "P"
+                and line[1:4] not in satellites
+            ):
+                continue
+            lines.append(line)
+    return sidereon.load_sp3("".join(lines).encode("ascii"))
+
+
+def test_merge_sp3_spans_union_coverage_and_interpolates():
+    full = _part_of_the_day(epochs=120)
+    trim = _part_of_the_day(satellites=("C08", "C14"))
     options = sidereon.Sp3MergeOptions(
         position_tolerance_m=1.0e-6,
         clock_min_common=1,
@@ -54,19 +72,19 @@ def test_merge_sp3_real_gbm_products_spans_union_coverage_and_interpolates():
     product_axis = product.epochs_j2000_seconds
     assert product_axis[0] == min(full_axis[0], trim_axis[0])
     assert product_axis[-1] == max(full_axis[-1], trim_axis[-1])
-    assert {"C08", "C21"}.issubset(product.satellites)
+    assert {"C08", "C14"}.issubset(product.satellites)
     assert all(sat.startswith("C") for sat in product.satellites)
     assert report.quarantined_count == 0
     assert report.position_outlier_count == 0
     assert report.single_source_count > 0
 
     query = np.asarray([(product_axis[-3] + product_axis[-2]) / 2.0], dtype=np.float64)
-    expected = trim.interpolate("C21", query)
-    actual = product.interpolate("C21", query)
+    expected = trim.interpolate("C14", query)
+    actual = product.interpolate("C14", query)
     np.testing.assert_array_equal(actual.position_m, expected.position_m)
     assert np.isfinite(expected.clock_s[0])
     for index in (product.epoch_count - 3, product.epoch_count - 2):
-        assert product.state("C21", index).clock_s is None
+        assert product.state("C14", index).clock_s is None
     assert np.isnan(actual.clock_s[0])
 
 
@@ -99,10 +117,10 @@ def test_merge_sp3_rejects_empty_sources_and_mismatched_frames():
     with pytest.raises(ValueError, match="at least one"):
         sidereon.merge_sp3([])
 
-    cod = _load_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
-    gbm = _load_sp3("GBM0MGXRAP_20201770000_01D_05M_ORB_120epoch.sp3")
+    one = _mini_sp3("IGS14", [("G01", [15000.0, -20000.0, 5000.0], 100.0)])
+    other = _mini_sp3("ITRF2", [("G01", [15000.0, -20000.0, 5000.0], 100.0)])
     with pytest.raises(ValueError, match="mismatched coordinate systems"):
-        sidereon.merge_sp3([cod, gbm])
+        sidereon.merge_sp3([one, other])
 
 
 def test_merge_sp3_asserted_frame_equivalence_reports_no_math():

@@ -22,7 +22,7 @@ IONEX_DATE = dt.date(2024, 6, 24)
 
 
 def _sp3_bytes():
-    path = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+    path = os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
     with open(path, "rb") as handle:
         return sp3_bytes_for_date(handle.read(), SP3_DATE)
 

@@ -289,9 +289,10 @@ All notable changes to the Sidereon Python interface are documented here.
 - `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` require the keyword
   `time_scale`, the scale of the civil time. Before, they took the time as UTC. NeQuick
   converts the time to Galileo time, which changes the delay of a UTC time by at most about
-  0.06 %; `TimeScale.GST` with the same numbers gives the result of before. Klobuchar reads
-  the time of day as stated: `TimeScale.GPST` is right for it, and `TimeScale.UTC` with the
-  same numbers gives the result of before. A civil time that is not valid raises
+  0.06 %; `TimeScale.GST` with the same numbers gives the result of before. Klobuchar
+  converts the time to GPS time, which changes the delay of a UTC time by up to about 2 cm;
+  `TimeScale.GPST` with the same numbers gives the result of before. State the scale the
+  time is in and do not convert it first. A civil time that is not valid raises
   `TimeConversionError`, a `ValueError` as before.
 - `Sp3MergeOptions` raises `ValueError` when it is made for a target epoch interval,
   tolerance or continuity option that no merge takes, such as an interval of 0, -1 or NaN.
@@ -320,6 +321,12 @@ All notable changes to the Sidereon Python interface are documented here.
   ephemerides takes the BeiDou coefficients of the navigation product for BeiDou
   satellites. It took the GPS coefficients, as it still does when the product has none. To
   correct BeiDou with other coefficients, state them as `beidou_klobuchar`.
+- Every solve but `solve_rtklib` puts the BeiDou coefficients into the model of the BeiDou
+  interface document BDS-SIS-ICD-B1I-3.0, 5.2.4.7. It put them into the GPS form of the
+  Klobuchar model. Positions from BeiDou alone move by 0.6 m in Prague, 1 m in Beijing and
+  2 m in Singapore by day, on average. No option gives the old form. To correct BeiDou with
+  the GPS set, solve over an `IonosphereSetSource` whose `BroadcastIonosphere` states `gps`
+  and no `beidou`; a GPS set stated as `beidou_klobuchar` goes into the BeiDou model.
 - A Klobuchar set of eight zeros in a navigation file, in the header or in a RINEX 4
   `> ION` frame, counts as not transmitted. The latest earlier frame with coefficients
   gives the set, then the header, and otherwise it is `None`. Before,
@@ -405,6 +412,13 @@ All notable changes to the Sidereon Python interface are documented here.
   and the options for observation files in `repair_rinex_nav`.
 - `repair_rinex_obs` with `sort_records=False` keeps the order of the epochs. It sorted
   them, as `sort_records=True` does.
+- `repair_rinex_obs` puts the epochs in order and joins duplicates in files with event or
+  cycle slip records too, among the epochs between two such records, which keep their
+  place. It left such a file as it was. `sort_records=False` keeps the order; duplicates
+  between two events are joined then as well. To keep them, use the product as parsed.
+- `SyntheticObservationSet.to_rinex_string` writes the position, the epochs and the interval
+  in the digits of their fields, and leaves out `INTERVAL` for a cadence that the record
+  cannot state. The arrays of the set are not rounded.
 - `ratio_threshold` of the integer searches and of the fixed PPP and RTK solves is 0,
   which turns the test off, or at least 1. Values between them accepted every result, as 0
   does, and raise an error. RTK refused 0 and takes it now.

@@ -100,7 +100,7 @@ def test_broadcast_fde_spp_config_iono_and_solution_validation_options():
     assert sbas_grid is not None
 
     nav_path = Path(CORE_FIXTURES) / "nav" / "ESBC00DNK_R_20201770000_01D_MN.rnx"
-    sp3_path = Path(CORE_FIXTURES) / "sp3" / "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+    sp3_path = Path(CORE_FIXTURES) / "sp3" / "made_up_day_20201770000_01D_05M.sp3"
     obs_path = (
         Path(CORE_FIXTURES) / "obs" / "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
     )

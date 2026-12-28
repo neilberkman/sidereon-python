@@ -18,7 +18,7 @@ import sidereon
 from _helpers import CORE_FIXTURES, hex_to_f64
 
 NAV = "nav/ESBC00DNK_R_20201770000_01D_MN.rnx"
-SP3 = "sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+SP3 = "sp3/made_up_day_20201770000_01D_05M.sp3"
 GOLDEN = os.path.join(CORE_FIXTURES, "broadcast_comparison_golden.json")
 
 J2000_JD = 2451545.0

@@ -603,6 +603,32 @@ fn main() {
             .expect("unplaced-code fixed solve");
 
     let expected = fx["expected"].as_object_mut().expect("expected block");
+    // The core dump states these too. They are written here as well, so that a
+    // changed orbit product changes them together with the blocks below.
+    for (name, value) in [
+        ("position_m", json!(float.position_m)),
+        ("fixed_position_m", json!(fixed.position_m)),
+        (
+            "fixed_float_position_m",
+            json!(fixed.float_solution.position_m),
+        ),
+        (
+            "fixed_integer_status",
+            json!(format!("{:?}", fixed.integer.integer_status)),
+        ),
+        ("fixed_integer_ratio", json!(fixed.integer.integer_ratio)),
+        (
+            "fixed_integer_candidates",
+            json!(fixed.integer.integer_candidates),
+        ),
+        (
+            "fixed_ambiguities_cycles",
+            json!(fixed.fixed_ambiguities_cycles),
+        ),
+        ("fixed_ambiguities_m", json!(fixed.fixed_ambiguities_m)),
+    ] {
+        expected.insert(name.into(), value);
+    }
     let mut float_block = float_metadata(&float);
     float_block.extend(float_outcome(&float));
     expected.insert("float_solution".into(), Value::Object(float_block));
