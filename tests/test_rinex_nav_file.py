@@ -1,5 +1,6 @@
 """A navigation file as one object, and the selection of records in a store."""
 
+import math
 import pathlib
 
 import numpy as np
@@ -167,6 +168,7 @@ def test_a_built_header_reads_back():
         {"comments": ["two\nlines"]},
         {"program": ("x" * 21, "", "")},
         {"iono_rows": [s.RinexNavIonoRow("GPSAX", [1.0, 2.0, 3.0, 4.0])]},
+        {"iono_rows": [s.RinexNavIonoRow("GAL", [1.0, math.nan, 3.0, None])]},
         {"other_records": ["two\nlines"]},
         {"other_records": [f"{'text':<60}COMMENT"]},
         {"time_system_corrections": [s.RinexNavTimeSystemCorrection("LONGER", 0.0)]},
@@ -175,6 +177,20 @@ def test_a_built_header_reads_back():
 def test_a_header_value_without_room_is_refused(values):
     with pytest.raises(ValueError):
         header((3, 4), **values)
+
+
+def test_a_row_without_a_coefficient_is_refused():
+    rows = [
+        s.RinexNavIonoRow("GPSA", [1e-8, 2e-8, -6e-8, 0.0]),
+        s.RinexNavIonoRow("GPSB", [9e4, None, -2e5, 0.0]),
+    ]
+    with pytest.raises(ValueError, match=r"row 2 \(GPSB\) lacks a coefficient"):
+        header((3, 4), iono_rows=rows)
+    # A row of a label without a set is kept, and an empty list leaves no coefficients.
+    other = s.RinexNavIonoRow("XYZ", [1.0, None, None, None])
+    assert header((3, 4), iono_rows=[other]).iono_rows == [other]
+    head = s.RinexNavFile.parse(text_of(V3)).header.replace(iono_rows=[])
+    assert head.iono_rows == [] and head.iono.gps is None
 
 
 def test_a_header_value_with_an_unknown_name_is_refused():
@@ -262,6 +278,140 @@ def test_blocks_that_do_not_read_are_kept(v4):
     assert file.encode() == "".join(lines)
 
 
+def test_a_record_is_refused_where_a_field_has_no_place(v4):
+    record = next(
+        e.item
+        for e in v4.entries
+        if type(e.item) is s.GlonassRecord and e.item.status_flags is not None
+    )
+    fields = [
+        name
+        for name in (
+            "status_flags",
+            "l1_l2_group_delay_field_s",
+            "urai",
+            "health_flags",
+        )
+        if getattr(record, name) is not None
+    ]
+    entry = s.RinexNavEntry(record)
+    for version in ((3, 2), (3, 4)):
+        with pytest.raises(
+            s.RinexNavWriteError, match=r"entries\[0\].*status_flags"
+        ) as e:
+            s.RinexNavFile(header(version), [entry])
+        assert e.value.detail["entry"] == 0
+        assert "status_flags" in e.value.detail["reason"]
+        for count in range(1, len(fields)):
+            left = s.RinexNavEntry(record.without(*fields[:count]))
+            with pytest.raises(s.RinexNavWriteError, match=fields[count]):
+                s.RinexNavFile(header(version), [left])
+        cleared = s.RinexNavEntry(record.without(*fields))
+        (back,) = written([cleared], version=version).entries
+        assert back.item.status_flags is None
+        np.testing.assert_array_equal(back.item.position_m, record.position_m)
+    (back,) = written([entry], version=(3, 5)).entries
+    assert [getattr(back.item, name) for name in fields] == [
+        getattr(record, name) for name in fields
+    ]
+    assert record.status_flags is not None
+
+
+def test_fields_of_a_record_can_be_left_out(v4, store):
+    record = gps_record(store)
+    fewer = record.without("fit_interval_s", "group_delays.gps_tgd_s")
+    assert fewer.fit_interval_s is None and fewer.group_delays.gps_tgd_s is None
+    assert fewer.elements == record.elements
+    assert record.group_delays.gps_tgd_s is not None
+    stated = [name for name, value in record.stated_fields.items() if value is not None]
+    fewer = record.without(*(f"stated.{name}" for name in stated))
+    assert set(fewer.stated_fields.values()) == {None}
+    sbas = next(e.item for e in v4.entries if type(e.item) is s.SbasRecord)
+    assert sbas.without("iodn", "ura_m").ura_m is None
+    for item in (record, sbas):
+        with pytest.raises(ValueError, match="colour"):
+            item.without("colour")
+        with pytest.raises(ValueError, match="at least one"):
+            item.without()
+
+
+def test_frames_of_a_system_without_a_satellite():
+    epoch = s.NavEpoch(2025, 9, 1, 8, 0, 0)
+    glonass, qzss = s.GnssSystem.GLONASS, s.GnssSystem.QZSS
+    items = [
+        s.SystemTimeOffset(None, "FDMA", epoch, "GLUT", 0.0, 1e-9, system=glonass),
+        s.RinexNavEarthOrientation(
+            None,
+            "CNVX",
+            epoch,
+            transmission_time_sow=0.0,
+            xp=[0.5, 0.0, None],
+            yp=[0.125, 0.0, None],
+            dut1=[0.0, 0.0, None],
+            system=qzss,
+        ),
+        s.RinexNavIonosphereFrame(None, "LNAV", epoch, [1e-8] * 8, system=qzss),
+    ]
+    file = s.RinexNavFile(header(), [s.RinexNavEntry(item) for item in items])
+    text = file.encode()
+    for marker in ("> STO R   FDMA", "> EOP J   CNVX", "> ION J   LNAV"):
+        assert marker in text
+    back = s.RinexNavFile.parse(text)
+    assert [e.item.satellite_id for e in back.entries] == [None] * 3
+    assert [e.item.system for e in back.entries] == [glonass, qzss, qzss]
+    assert "satellite='J'" in repr(back.entries[2]).replace('"', "'")
+    with pytest.raises(ValueError, match="state its system"):
+        s.RinexNavIonosphereFrame(None, "LNAV", epoch, [1e-8] * 8)
+    with pytest.raises(ValueError, match="G01 is not of the stated system"):
+        s.RinexNavIonosphereFrame("G01", "LNAV", epoch, [1e-8] * 8, system=qzss)
+    stated = s.RinexNavIonosphereFrame(
+        "G01", "LNAV", epoch, [1e-8] * 8, system=s.GnssSystem.GPS
+    )
+    assert (stated.satellite_id, stated.system) == ("G01", s.GnssSystem.GPS)
+
+
+NAVIC_SET = [1e-8, 1e-8, -6e-8, -1e-7, 9e4, 1e5, -7e4, -5e5]
+
+
+def test_the_navic_l1_ionosphere_frames():
+    navic = s.GnssSystem.NAVIC
+    epoch = s.NavEpoch(2025, 9, 1, 8, 0, 0)
+    values = [2.0, None, None, *NAVIC_SET, 60.0, 100.0, 0.0, 40.0]
+    frame = s.RinexNavIonosphereFrame(None, "L1NV", epoch, values, system=navic)
+    assert frame.model == "klobuchar" and frame.issue_of_data == 2.0
+    assert frame.area == s.KlobucharArea([60.0, 100.0], [0.0, 40.0])
+    regions = [
+        s.NavicNequickRegion(
+            [12.0 + i, 0.5, 0.01], [30.0, 90.0], [-80.0, 40.0], disturbance_flag=flag
+        )
+        for i, flag in enumerate((1.0, 0.0, None))
+    ]
+    nequick = s.NavicNequick(epoch, regions, satellite_id="I10", issue_of_data=3.0)
+    entries = [s.RinexNavEntry(frame), s.RinexNavEntry(nequick)]
+    text = s.RinexNavFile(header(), entries).encode()
+    assert "> ION I   L1NV KLOB" in text and "> ION I10 L1NV NEQN" in text
+    back = [e.item for e in s.RinexNavFile.parse(text).entries]
+    assert back == [frame, nequick]
+    assert back[1].regions == regions and back[1].satellite_id == "I10"
+    assert back[1].issue_of_data == 3.0
+
+    # The set is in the ionosphere of a store with its area.
+    without_limit = s.RinexNavIonosphereFrame("I10", "L1NV", epoch, values[:-1])
+    assert without_limit.area is None
+    other = s.RinexNavIonosphereFrame("G01", "LNAV", epoch, [1e-8] * 8)
+    assert other.area is None and other.issue_of_data is None
+    with pytest.raises(ValueError, match="blank"):
+        s.RinexNavIonosphereFrame("I10", "L1NV", epoch, [2.0, 1.0, *values[2:]])
+    with pytest.raises(ValueError, match="at most 15"):
+        s.RinexNavIonosphereFrame("I10", "L1NV", epoch, [*values, 1.0])
+    with pytest.raises(ValueError, match="stated system"):
+        s.NavicNequick(epoch, regions, satellite_id="G01")
+    with pytest.raises(ValueError, match="longitude_deg must be the least"):
+        s.NavicNequickRegion([1.0, 0.0, 0.0], [90.0, 30.0], [-80.0, 40.0])
+    with pytest.raises(ValueError, match="coefficients must be finite"):
+        s.NavicNequickRegion([math.nan, 0.0, 0.0], [30.0, 90.0], [-80.0, 40.0])
+
+
 def test_what_a_file_cannot_hold_is_refused(v4):
     epoch = s.NavEpoch(2022, 6, 8, 10, 0, 0)
     frame = s.RinexNavEntry(
@@ -269,7 +419,13 @@ def test_what_a_file_cannot_hold_is_refused(v4):
     )
     with pytest.raises(s.RinexNavWriteError):
         s.RinexNavFile(header((3, 4)), [frame])
-    with pytest.raises(ValueError, match=r"entries\[1\]"):
+    # An entry that was read is checked where it is added too.
+    read = next(e for e in v4.entries if isinstance(e.item, type(frame.item)))
+    with pytest.raises(s.RinexNavWriteError, match=r"entries\[1\]"):
+        s.RinexNavFile(header((3, 4)), [v4.entries[0], read])
+    with pytest.raises(s.RinexNavWriteError, match=r"entries\["):
+        v4.replace(header=v4.header.replace(version=(3, 4)))
+    with pytest.raises(ValueError, match=r"entries\[1\].*offset_code"):
         long = s.SystemTimeOffset("G02", "LNAV", epoch, "x" * 30, 0.0, 0.0)
         s.RinexNavFile(header(), [frame, s.RinexNavEntry(long)])
     with pytest.raises(TypeError, match="item must be"):
@@ -280,6 +436,35 @@ def test_what_a_file_cannot_hold_is_refused(v4):
         s.RinexNavIonosphereFrame("E01", "IFNV", epoch, [1.0] * 5)
     with pytest.raises(ValueError, match="message_token"):
         s.RinexNavIonosphereFrame("R01", "LNAV", epoch, [1.0] * 8)
+
+
+def test_a_frame_takes_only_finite_values():
+    epoch = s.NavEpoch(2022, 6, 8, 10, 0, 0)
+
+    def ionosphere(value):
+        return s.RinexNavIonosphereFrame("E01", "IFNV", epoch, [28.25, value, 0.01])
+
+    def offset(name, value):
+        stated = {"transmission_time_sow": 0.0, "a0_s": 0.0, name: value}
+        return s.SystemTimeOffset("G02", "LNAV", epoch, "GPUT", **stated)
+
+    def earth(name, value):
+        stated = {"transmission_time_sow": 0.0}
+        stated.update(dict.fromkeys(("xp", "yp", "dut1"), [0.0, None, None]))
+        stated[name] = value
+        return s.RinexNavEarthOrientation("G02", "CNVX", epoch, **stated)
+
+    for value in (math.nan, math.inf, -math.inf):
+        with pytest.raises(ValueError, match="values must be finite"):
+            ionosphere(value)
+        for name in ("transmission_time_sow", "a0_s", "a1_s_s", "a2_s_s2"):
+            with pytest.raises(ValueError, match=f"{name} must be finite"):
+                offset(name, value)
+        with pytest.raises(ValueError, match="transmission_time_sow must be finite"):
+            earth("transmission_time_sow", value)
+        for name in ("xp", "yp", "dut1"):
+            with pytest.raises(ValueError, match=f"{name} must be finite"):
+                earth(name, [0.0, value, None])
 
 
 def test_text_without_a_header_is_refused():

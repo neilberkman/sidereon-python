@@ -1,5 +1,6 @@
 """Every solve takes every ephemeris source, one of the caller too."""
 
+import math
 from functools import lru_cache
 
 import numpy as np
@@ -479,6 +480,20 @@ def test_a_store_in_use_is_an_error_and_no_panic():
     assert [str(error) for error in raised] == ["Already mutably borrowed"] * 2
 
 
+def test_the_area_of_a_klobuchar_set():
+    area = s.KlobucharArea([60.0, 100.0], [0.0, 40.0])
+    assert (area.longitude_deg, area.latitude_deg) == ([60.0, 100.0], [0.0, 40.0])
+    inside = s.Wgs84Geodetic(math.radians(20.0), math.radians(80.0), 0.0)
+    outside = s.Wgs84Geodetic(math.radians(20.0), math.radians(110.0), 0.0)
+    assert area.contains(inside) and not area.contains(outside)
+    for longitude, latitude in (
+        ([100.0, 60.0], [0.0, 40.0]),
+        ([60.0, 100.0], [0.0, math.nan]),
+    ):
+        with pytest.raises(ValueError, match="itude_deg must be"):
+            s.KlobucharArea(longitude, latitude)
+
+
 def test_the_sets_of_a_broadcast_ionosphere():
     first = s.BroadcastIonosphere(gps=GPS_SET, navic=OTHER_SET)
     assert repr(first) == "BroadcastIonosphere(gps, navic)"
@@ -496,6 +511,15 @@ def test_the_sets_of_a_broadcast_ionosphere():
     assert both.beidou.alpha == both.qzss_wide_area.alpha == OTHER_SET.alpha
     assert both.navic.alpha == OTHER_SET.alpha
     assert both.galileo.ai0 == GALILEO_SET.ai0
+
+    area = s.KlobucharArea([60.0, 100.0], [0.0, 40.0])
+    l1 = s.BroadcastIonosphere(navic_l1=s.NavicL1Klobuchar(OTHER_SET, area))
+    assert repr(l1) == "BroadcastIonosphere(navic_l1)"
+    assert first.navic_l1 is None
+    assert first.or_else(l1).navic_l1.area == area == l1.navic_l1.area
+    assert l1.navic_l1.coefficients.alpha == OTHER_SET.alpha
+    zeros = s.NavicL1Klobuchar(s.SppKlobucharCoeffs(), area)
+    assert s.BroadcastIonosphere(navic_l1=zeros).navic_l1 is None
 
     unstated = s.BroadcastIonosphere(gps=s.SppKlobucharCoeffs())
     assert unstated.gps is None

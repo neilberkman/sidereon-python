@@ -3531,6 +3531,48 @@ impl From<BroadcastRecord> for PyBroadcastRecord {
 
 #[pymethods]
 impl PyBroadcastRecord {
+    /// A copy without the values of `fields`, which are then absent.
+    ///
+    /// A navigation file of a version without a place for a field refuses the record. This
+    /// makes the one to write without it. The names are those of the `RinexNavWriteError`:
+    /// `fit_interval_s`, `sv_accuracy_m`, `group_delays.` and a name of
+    /// `BroadcastGroupDelays`, and `stated.` and a key of `stated_fields`.
+    #[pyo3(signature = (*fields))]
+    fn without(&self, fields: Vec<String>) -> PyResult<Self> {
+        let mut record = self.inner;
+        without_fields(&fields, |name| {
+            match name {
+                "fit_interval_s" => record.fit_interval_s = None,
+                "sv_accuracy_m" => record.sv_accuracy_m = None,
+                "group_delays.gps_tgd_s" => record.group_delays.gps_tgd_s = None,
+                "group_delays.galileo_bgd_e5a_e1_s" => {
+                    record.group_delays.galileo_bgd_e5a_e1_s = None
+                }
+                "group_delays.galileo_bgd_e5b_e1_s" => {
+                    record.group_delays.galileo_bgd_e5b_e1_s = None
+                }
+                "group_delays.beidou_tgd1_s" => record.group_delays.beidou_tgd1_s = None,
+                "group_delays.beidou_tgd2_s" => record.group_delays.beidou_tgd2_s = None,
+                "group_delays.cnav_isc_l1ca_s" => record.group_delays.cnav_isc_l1ca_s = None,
+                "group_delays.cnav_isc_l2c_s" => record.group_delays.cnav_isc_l2c_s = None,
+                "group_delays.cnav_isc_l5i5_s" => record.group_delays.cnav_isc_l5i5_s = None,
+                "group_delays.cnav_isc_l5q5_s" => record.group_delays.cnav_isc_l5q5_s = None,
+                "group_delays.cnav_isc_l1cd_s" => record.group_delays.cnav_isc_l1cd_s = None,
+                "group_delays.cnav_isc_l1cp_s" => record.group_delays.cnav_isc_l1cp_s = None,
+                "stated.orbit5_field2" => record.stated.orbit5_field2 = None,
+                "stated.orbit5_field4" => record.stated.orbit5_field4 = None,
+                "stated.orbit6_field4" => record.stated.orbit6_field4 = None,
+                "stated.transmission_time_sow" => record.stated.transmission_time_sow = None,
+                "stated.orbit7_field2" => record.stated.orbit7_field2 = None,
+                "stated.orbit7_field3" => record.stated.orbit7_field3 = None,
+                "stated.orbit7_field4" => record.stated.orbit7_field4 = None,
+                _ => return false,
+            }
+            true
+        })?;
+        Ok(Self::from(record))
+    }
+
     /// RINEX satellite token such as `"G01"`.
     #[getter]
     fn satellite(&self) -> String {
@@ -3778,6 +3820,30 @@ impl From<GlonassRecord> for PyGlonassRecord {
 
 #[pymethods]
 impl PyGlonassRecord {
+    /// A copy without the values of `fields`, which are then absent.
+    ///
+    /// A navigation file of a version without a place for a field refuses the record. This
+    /// makes the one to write without it. The names are those of the `RinexNavWriteError`:
+    /// `message_frame_time_s`, `age_days`, `status_flags`,
+    /// `l1_l2_group_delay_field_s`, `urai` and `health_flags`.
+    #[pyo3(signature = (*fields))]
+    fn without(&self, fields: Vec<String>) -> PyResult<Self> {
+        let mut record = self.inner;
+        without_fields(&fields, |name| {
+            match name {
+                "message_frame_time_s" => record.message_frame_time_s = None,
+                "age_days" => record.age_days = None,
+                "status_flags" => record.status_flags = None,
+                "l1_l2_group_delay_field_s" => record.l1_l2_group_delay_field_s = None,
+                "urai" => record.urai = None,
+                "health_flags" => record.health_flags = None,
+                _ => return false,
+            }
+            true
+        })?;
+        Ok(Self::from(record))
+    }
+
     /// RINEX satellite token such as `"R10"`.
     #[getter]
     fn satellite(&self) -> String {
@@ -5172,6 +5238,10 @@ impl PyRinexLintReport {
 }
 
 /// RINEX mechanical repair options.
+///
+/// `sort_records` puts the epochs of an observation file in order, among those between two
+/// event or cycle slip records, which keep their place. An epoch that is there twice becomes
+/// one in either case.
 #[pyclass(module = "sidereon._sidereon", name = "RinexRepairOptions")]
 #[derive(Clone)]
 pub struct PyRinexRepairOptions {
@@ -5933,7 +6003,7 @@ impl PyNavEpoch {
         self.inner.second
     }
 
-    fn __repr__(&self) -> String {
+    pub(crate) fn __repr__(&self) -> String {
         format!(
             "NavEpoch(year={}, month={}, day={}, hour={}, minute={}, second={})",
             self.inner.year,
@@ -6831,6 +6901,26 @@ pub(crate) struct PySbasRecord(pub(crate) sidereon_core::rinex::nav::SbasRecord)
 
 #[pymethods]
 impl PySbasRecord {
+    /// A copy without the values of `fields`, which are then absent.
+    ///
+    /// A navigation file of a version without a place for a field refuses the record. This
+    /// makes the one to write without it. The names are those of the `RinexNavWriteError`:
+    /// `message_frame_time_s`, `ura_m` and `iodn`.
+    #[pyo3(signature = (*fields))]
+    fn without(&self, fields: Vec<String>) -> PyResult<Self> {
+        let mut record = self.0;
+        without_fields(&fields, |name| {
+            match name {
+                "message_frame_time_s" => record.message_frame_time_s = None,
+                "ura_m" => record.ura_m = None,
+                "iodn" => record.iodn = None,
+                _ => return false,
+            }
+            true
+        })?;
+        Ok(Self(record))
+    }
+
     #[getter]
     fn satellite_id(&self) -> String {
         self.0.satellite_id.to_string()
@@ -6892,21 +6982,85 @@ impl PySbasRecord {
     }
 }
 
+/// Clear each of the named fields of a record. `clear` says whether it knows the name.
+fn without_fields(fields: &[String], mut clear: impl FnMut(&str) -> bool) -> PyResult<()> {
+    if fields.is_empty() {
+        return Err(PyValueError::new_err("state at least one field"));
+    }
+    for name in fields {
+        if !clear(name) {
+            return Err(PyValueError::new_err(format!(
+                "the record has no field {name:?} that can be absent"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a value of a navigation frame that is not finite.
+pub(crate) fn finite_values(
+    name: &str,
+    values: impl IntoIterator<Item = Option<f64>>,
+) -> PyResult<()> {
+    for value in values.into_iter().flatten() {
+        if !value.is_finite() {
+            return Err(PyValueError::new_err(format!(
+                "{name} must be finite, got {value}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The satellite of a frame marker, with the number 0 where it states `system` alone.
+pub(crate) fn marker_satellite(
+    satellite: Option<&str>,
+    system: Option<PyGnssSystem>,
+) -> PyResult<GnssSatelliteId> {
+    let system = system.map(GnssSystem::from);
+    match (satellite, system) {
+        (Some(satellite), system) => {
+            let satellite = crate::ephemeris::parse_sat(satellite)?;
+            if system.is_some_and(|system| system != satellite.system) {
+                return Err(PyValueError::new_err(format!(
+                    "satellite_id {satellite} is not of the stated system"
+                )));
+            }
+            Ok(satellite)
+        }
+        (None, Some(system)) => Ok(GnssSatelliteId { system, prn: 0 }),
+        (None, None) => Err(PyValueError::new_err(
+            "a frame without satellite_id has to state its system",
+        )),
+    }
+}
+
+/// A satellite of a frame marker as text: its token, or the letter of its system.
+pub(crate) fn stated(satellite: GnssSatelliteId) -> String {
+    if satellite.prn == 0 {
+        satellite.system.letter().to_string()
+    } else {
+        satellite.to_string()
+    }
+}
+
 #[pyclass(module = "sidereon._sidereon", name = "SystemTimeOffset", frozen)]
 pub(crate) struct PySystemTimeOffset(pub(crate) sidereon_core::rinex::nav::SystemTimeOffset);
 
 #[pymethods]
 impl PySystemTimeOffset {
     /// Build a frame for a RINEX 4 file. `reference_epoch` is in the time scale of the
-    /// system and `transmission_time_sow` in seconds of its week.
+    /// system and `transmission_time_sow` in seconds of its week. A frame without a satellite
+    /// takes `None` for `satellite_id` and its `system`. A value that is not finite raises
+    /// `ValueError`.
     #[new]
     #[pyo3(signature = (
         satellite_id, message_token, reference_epoch, offset_code, transmission_time_sow, a0_s,
-        a1_s_s=None, a2_s_s2=None, *, sbas_id=None, utc_id=None,
+        a1_s_s=None, a2_s_s2=None, *, sbas_id=None, utc_id=None, system=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
-        satellite_id: &str,
+        satellite_id: Option<&str>,
         message_token: String,
         reference_epoch: &PyNavEpoch,
         offset_code: String,
@@ -6916,9 +7070,18 @@ impl PySystemTimeOffset {
         a2_s_s2: Option<f64>,
         sbas_id: Option<String>,
         utc_id: Option<String>,
+        system: Option<PyGnssSystem>,
     ) -> PyResult<Self> {
+        for (name, value) in [
+            ("transmission_time_sow", Some(transmission_time_sow)),
+            ("a0_s", Some(a0_s)),
+            ("a1_s_s", a1_s_s),
+            ("a2_s_s2", a2_s_s2),
+        ] {
+            finite_values(name, [value])?;
+        }
         Ok(Self(sidereon_core::rinex::nav::SystemTimeOffset {
-            satellite_id: crate::ephemeris::parse_sat(satellite_id)?,
+            satellite_id: marker_satellite(satellite_id, system)?,
             message_token,
             reference_epoch: reference_epoch.inner,
             offset_code,
@@ -6937,9 +7100,15 @@ impl PySystemTimeOffset {
         self.0.reference_epoch.into()
     }
 
+    /// The satellite that sent the values, `None` where the frame states only its system.
     #[getter]
-    fn satellite_id(&self) -> String {
-        self.0.satellite_id.to_string()
+    fn satellite_id(&self) -> Option<String> {
+        self.0.satellite().map(|satellite| satellite.to_string())
+    }
+
+    #[getter]
+    fn system(&self) -> PyGnssSystem {
+        self.0.satellite_id.system.into()
     }
 
     #[getter]
@@ -7005,22 +7174,31 @@ pub(crate) struct PyRinexNavEarthOrientation(
 #[pymethods]
 impl PyRinexNavEarthOrientation {
     /// Build a frame for a RINEX 4 file. `xp` and `yp` are a value in arcseconds, its rate
-    /// per day and its rate per day squared, and `dut1` the same in seconds.
+    /// per day and its rate per day squared, and `dut1` the same in seconds. A frame without a
+    /// satellite takes `None` for `satellite_id` and its `system`. A value that is not finite
+    /// raises `ValueError`.
     #[new]
     #[pyo3(signature = (
         satellite_id, message_token, reference_epoch, *, transmission_time_sow, xp, yp, dut1,
+        system=None,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
-        satellite_id: &str,
+        satellite_id: Option<&str>,
         message_token: String,
         reference_epoch: &PyNavEpoch,
         transmission_time_sow: f64,
         xp: [Option<f64>; 3],
         yp: [Option<f64>; 3],
         dut1: [Option<f64>; 3],
+        system: Option<PyGnssSystem>,
     ) -> PyResult<Self> {
+        finite_values("transmission_time_sow", [Some(transmission_time_sow)])?;
+        for (name, values) in [("xp", xp), ("yp", yp), ("dut1", dut1)] {
+            finite_values(name, values)?;
+        }
         Ok(Self(sidereon_core::rinex::nav::EarthOrientation {
-            satellite_id: crate::ephemeris::parse_sat(satellite_id)?,
+            satellite_id: marker_satellite(satellite_id, system)?,
             message_token,
             reference_epoch: reference_epoch.inner,
             xp,
@@ -7036,9 +7214,15 @@ impl PyRinexNavEarthOrientation {
         self.0.reference_epoch.into()
     }
 
+    /// The satellite that sent the values, `None` where the frame states only its system.
     #[getter]
-    fn satellite_id(&self) -> String {
-        self.0.satellite_id.to_string()
+    fn satellite_id(&self) -> Option<String> {
+        self.0.satellite().map(|satellite| satellite.to_string())
+    }
+
+    #[getter]
+    fn system(&self) -> PyGnssSystem {
+        self.0.satellite_id.system.into()
     }
 
     #[getter]
