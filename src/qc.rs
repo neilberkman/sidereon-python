@@ -30,11 +30,11 @@ use sidereon_core::qc_obs::{
     SystemCycleSlipQc, SystemMultipathQc, SystemSignalQc,
 };
 use sidereon_core::quality::{
-    self, fde_spp, raim_fde_design as core_raim_fde_design, FdeError, FdeOptions, FdeResult,
-    FdeSppError, FdeSppOptions, FdeUnresolved, FdeUnresolvedReason, RaimInput, RaimOptions,
-    RaimWeights, RangeChiSquareTest, RangeFdeOptions, RangeFdeResult, RangeFdeRow,
-    RangeMeasurementDiagnostic, SolutionValidationOptions, DEFAULT_FDE_MAX_EXCLUSION_RMS_M,
-    DEFAULT_P_FA,
+    self, fde_spp, raim_fde_design as core_raim_fde_design, validate_solution_values, FdeError,
+    FdeOptions, FdeResult, FdeSppError, FdeSppOptions, FdeUnresolved, FdeUnresolvedReason,
+    RaimInput, RaimOptions, RaimWeights, RangeChiSquareTest, RangeFdeOptions, RangeFdeResult,
+    RangeFdeRow, RangeMeasurementDiagnostic, SolutionValidationOptions, SolutionValues,
+    DEFAULT_FDE_MAX_EXCLUSION_RMS_M, DEFAULT_P_FA,
 };
 
 use crate::gil::{detached, detached_if, PyErrExt};
@@ -52,7 +52,7 @@ use crate::{np_array, quality_err, PySp3, SolveError};
 /// demo5 `valsol` forms `sum (v / sigma)^2`. A `RaimWeights` instance is used
 /// as it is; the labels `"solution"` and `"unit"` name those modes; a dict maps
 /// satellite tokens to inverse-variance weights (`RaimWeights.by_satellite`),
-/// with omitted satellites at unit weight.
+/// which needs an entry for every used satellite.
 fn raim_weights(weights: Option<&Bound<'_, PyAny>>) -> PyResult<RaimWeights> {
     let Some(weights) = weights.filter(|weights| !weights.is_none()) else {
         return Ok(RaimWeights::default());
@@ -244,7 +244,7 @@ fn py_raim_result_from(residuals_m: &[f64], inner: quality::RaimResult) -> PyRai
 /// demo5 `valsol`'s `sum (r / sigma)^2`, refusing residuals without variances
 /// with `ValueError`; `"unit"` treats every sigma as 1 m; a dict (or
 /// `RaimWeights.by_satellite`) gives per-satellite inverse-variance weights,
-/// with omitted satellites at unit weight. `n_systems` overrides the number of
+/// one for every used satellite. `n_systems` overrides the number of
 /// receiver clock parameters, otherwise the distinct system letters.
 #[pyfunction]
 #[pyo3(signature = (used_sats, residuals_m=None, p_fa=DEFAULT_P_FA, weights=None, n_systems=None, variances_m2=None), text_signature = "(used_sats, residuals_m=None, p_fa=1.0e-3, weights=None, n_systems=None, variances_m2=None)")]
@@ -516,6 +516,16 @@ fn exclusion_budget(max_exclusions: Option<usize>) -> usize {
     max_exclusions.unwrap_or_else(|| FdeOptions::default().max_exclusions)
 }
 
+/// The gates of a `SolutionValidationOptions` that its caller stated.
+#[derive(Clone, Copy, Default)]
+struct StatedGates {
+    max_gdop: bool,
+    max_pdop: bool,
+    min_plausible_radius_m: bool,
+    max_plausible_radius_m: bool,
+    max_converged_residual_rms_m: bool,
+}
+
 /// Validation policy for receiver solutions returned by SPP and FDE solves.
 #[pyclass(
     module = "sidereon._sidereon",
@@ -523,9 +533,32 @@ fn exclusion_budget(max_exclusions: Option<usize>) -> usize {
     eq,
     frozen
 )]
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct PySolutionValidationOptions {
     pub(crate) inner: SolutionValidationOptions,
+    stated: StatedGates,
+}
+
+impl PartialEq for PySolutionValidationOptions {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+}
+
+impl From<SolutionValidationOptions> for PySolutionValidationOptions {
+    /// Every gate counts as stated.
+    fn from(inner: SolutionValidationOptions) -> Self {
+        Self {
+            inner,
+            stated: StatedGates {
+                max_gdop: true,
+                max_pdop: true,
+                min_plausible_radius_m: true,
+                max_plausible_radius_m: true,
+                max_converged_residual_rms_m: true,
+            },
+        }
+    }
 }
 
 #[pymethods]
@@ -546,6 +579,13 @@ impl PySolutionValidationOptions {
         max_plausible_radius_m: Option<f64>,
         max_converged_residual_rms_m: Option<f64>,
     ) -> Self {
+        let stated = StatedGates {
+            max_gdop: max_gdop.is_some(),
+            max_pdop: max_pdop.is_some(),
+            min_plausible_radius_m: min_plausible_radius_m.is_some(),
+            max_plausible_radius_m: max_plausible_radius_m.is_some(),
+            max_converged_residual_rms_m: max_converged_residual_rms_m.is_some(),
+        };
         let mut inner = SolutionValidationOptions::default();
         inner.max_gdop = max_gdop;
         inner.max_pdop = max_pdop;
@@ -558,16 +598,14 @@ impl PySolutionValidationOptions {
         if let Some(value) = max_converged_residual_rms_m {
             inner.max_converged_residual_rms_m = value;
         }
-        Self { inner }
+        Self { inner, stated }
     }
 
     /// No limits: every solution with a finite position, finite residuals and
     /// geometry of full rank is accepted.
     #[staticmethod]
     fn none() -> Self {
-        Self {
-            inner: SolutionValidationOptions::none(),
-        }
+        SolutionValidationOptions::none().into()
     }
 
     #[getter]
@@ -607,8 +645,9 @@ impl PySolutionValidationOptions {
     }
 }
 
-/// The receiver-solution validation gates for one call: `validation` (or the
-/// core defaults) with each gate given on its own replacing that field.
+/// The receiver-solution validation gates for one call: `validation` (or the core
+/// defaults) with the gates given on their own. A gate given twice with different
+/// values raises `ValueError`.
 pub(crate) fn resolve_validation_options(
     max_pdop: Option<f64>,
     max_gdop: Option<f64>,
@@ -616,24 +655,51 @@ pub(crate) fn resolve_validation_options(
     max_plausible_radius_m: Option<f64>,
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
-) -> SolutionValidationOptions {
+) -> PyResult<SolutionValidationOptions> {
     let mut resolved = validation.map(|v| v.inner).unwrap_or_default();
+    let stated = validation.map(|v| v.stated).unwrap_or_default();
+    let agree = |name: &str, twice: bool, equal: bool| {
+        if twice && !equal {
+            return Err(PyValueError::new_err(format!(
+                "{name} is stated twice, with another value in validation"
+            )));
+        }
+        Ok(())
+    };
     if max_pdop.is_some() {
+        agree("max_pdop", stated.max_pdop, max_pdop == resolved.max_pdop)?;
         resolved.max_pdop = max_pdop;
     }
     if max_gdop.is_some() {
+        agree("max_gdop", stated.max_gdop, max_gdop == resolved.max_gdop)?;
         resolved.max_gdop = max_gdop;
     }
-    if let Some(value) = min_plausible_radius_m {
-        resolved.min_plausible_radius_m = value;
+    for (name, twice, gate, field) in [
+        (
+            "min_plausible_radius_m",
+            stated.min_plausible_radius_m,
+            min_plausible_radius_m,
+            &mut resolved.min_plausible_radius_m,
+        ),
+        (
+            "max_plausible_radius_m",
+            stated.max_plausible_radius_m,
+            max_plausible_radius_m,
+            &mut resolved.max_plausible_radius_m,
+        ),
+        (
+            "max_converged_residual_rms_m",
+            stated.max_converged_residual_rms_m,
+            max_converged_residual_rms_m,
+            &mut resolved.max_converged_residual_rms_m,
+        ),
+    ] {
+        if let Some(gate) = gate {
+            agree(name, twice, gate == *field)?;
+            *field = gate;
+        }
     }
-    if let Some(value) = max_plausible_radius_m {
-        resolved.max_plausible_radius_m = value;
-    }
-    if let Some(value) = max_converged_residual_rms_m {
-        resolved.max_converged_residual_rms_m = value;
-    }
-    resolved
+    Ok(resolved)
 }
 
 /// The core FDE options for one binding call.
@@ -660,7 +726,7 @@ fn fde_spp_options(
         max_plausible_radius_m,
         max_converged_residual_rms_m,
         validation,
-    );
+    )?;
     let mut fde = FdeOptions::new(
         raim_options(p_fa, weights, n_systems)?,
         exclusion_budget(max_exclusions),
@@ -689,9 +755,10 @@ fn fde_spp_options(
 /// `max_pdop` optionally caps the accepted geometry. `coarse_search_seeds` starts
 /// the solve of the full set from that many points near the surface too.
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is evaluated in every solve of the
-/// search. `FAST` raises `ValueError` unless `config` corrects the ionosphere of
-/// Galileo satellites with `galileo_nequick` coefficients and has no `sbas_iono`
-/// grid, or states that the correction is off.
+/// search. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 ///
 /// Returns an `FdeResult`. Raises `FdeFaultUnresolvedError` (a `SolveError`)
 /// when a fault is still detected when the loop stops, carrying the last
@@ -736,7 +803,11 @@ fn qc_fde(
     coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        false,
+    )?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -768,9 +839,10 @@ fn qc_fde(
 /// the arguments, result and errors are those of `qc_fde`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -809,7 +881,11 @@ fn qc_fde_broadcast(
     coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        true,
+    )?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -842,9 +918,10 @@ fn qc_fde_broadcast(
 /// Alias for `qc_fde_broadcast`.
 ///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -904,9 +981,10 @@ fn fde_broadcast(
 }
 
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -978,9 +1056,10 @@ fn solve_spp_robust_fde(
 }
 
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-/// evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-/// of Galileo satellites with `galileo_nequick` coefficients and has no
-/// `sbas_iono` grid, or states that the correction is off.
+/// evaluated. `FAST` raises `ValueError` unless
+/// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+/// `galileo_nequick` coefficients or by those of a navigation product in the source,
+/// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -1060,7 +1139,11 @@ fn solve_spp_robust_fde_impl(
     options: FdeSppOptions,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()])?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        false,
+    )?;
     let inputs = config.to_inputs();
     if inputs.robust.is_some_and(|stated| stated != robust.inner()) {
         return Err(PyValueError::new_err(
@@ -2099,6 +2182,53 @@ fn observation_qc(
     Ok(report.into())
 }
 
+/// The values of one solution, checked against `validation` or the core limits.
+fn check_solution_values(
+    py: Python<'_>,
+    values: &SolutionValues<'_>,
+    validation: Option<&PySolutionValidationOptions>,
+) -> PyResult<()> {
+    let options = resolve_validation_options(None, None, None, None, None, validation)?;
+    validate_solution_values(values, options)
+        .map_err(|error| crate::spp_error_detail::validation_error(py, error))
+}
+
+/// Check a finished solution against the limits of `validation`, or those of
+/// `SolutionValidationOptions()`.
+///
+/// Raises `SolveError` when the solution is outside them, with the limit in
+/// `detail`, and `ValueError` for limits that are malformed.
+#[pyfunction]
+#[pyo3(signature = (solution, validation=None))]
+fn validate_solution(
+    py: Python<'_>,
+    solution: &PySppSolution,
+    validation: Option<&PySolutionValidationOptions>,
+) -> PyResult<()> {
+    check_solution_values(py, &SolutionValues::from(solution.inner()), validation)
+}
+
+/// `validate_solution` for the values of a solution: its Earth-fixed position and
+/// the post-fit residuals of the used satellites, in metres.
+///
+/// Without `pdop` the solution counts as one without a dilution of precision, whose
+/// geometry does not have full rank, and is refused. `single_clock_gdop` is read
+/// when `validation` states `max_gdop`, which refuses a solution without it.
+#[pyfunction]
+#[pyo3(name = "validate_solution_values", signature = (position_m, residuals_m, *, pdop=None, single_clock_gdop=None, validation=None))]
+fn validate_solution_values_py(
+    py: Python<'_>,
+    position_m: [f64; 3],
+    residuals_m: Vec<f64>,
+    pdop: Option<f64>,
+    single_clock_gdop: Option<f64>,
+    validation: Option<&PySolutionValidationOptions>,
+) -> PyResult<()> {
+    let values = SolutionValues::new(position_m, &residuals_m, pdop)
+        .with_single_clock_gdop(single_clock_gdop);
+    check_solution_values(py, &values, validation)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRaimInput>()?;
     m.add_class::<PyRaimResult>()?;
@@ -2128,6 +2258,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(qc_raim, m)?)?;
     m.add_function(wrap_pyfunction!(raim, m)?)?;
     m.add_function(wrap_pyfunction!(raim_for_solution, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_solution, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_solution_values_py, m)?)?;
     m.add_function(wrap_pyfunction!(qc_fde, m)?)?;
     m.add_function(wrap_pyfunction!(qc_fde_broadcast, m)?)?;
     m.add_function(wrap_pyfunction!(fde_broadcast, m)?)?;

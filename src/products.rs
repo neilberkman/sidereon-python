@@ -234,7 +234,8 @@ fn extract_precedence_scope(obj: &Bound<'_, PyAny>) -> PyResult<PySp3MergePreced
     PySp3MergePrecedenceScope::from_label(&obj.extract::<String>()?)
 }
 
-/// Optional tolerances that guard contested precedence cells against outliers.
+/// Tolerances that guard contested precedence cells against outliers: 0.5 m and
+/// 5e-9 s, or both stated. One without the other raises `ValueError`.
 #[pyclass(module = "sidereon._sidereon", name = "Sp3OutlierRejectOptions")]
 #[derive(Clone)]
 pub struct PySp3OutlierRejectOptions {
@@ -245,8 +246,28 @@ pub struct PySp3OutlierRejectOptions {
 #[pymethods]
 impl PySp3OutlierRejectOptions {
     #[new]
-    #[pyo3(signature = (position_tolerance_m=0.5, clock_tolerance_s=5.0e-9))]
-    fn new(py: Python<'_>, position_tolerance_m: f64, clock_tolerance_s: f64) -> PyResult<Self> {
+    #[pyo3(signature = (position_tolerance_m=None, clock_tolerance_s=None))]
+    fn new(
+        py: Python<'_>,
+        position_tolerance_m: Option<f64>,
+        clock_tolerance_s: Option<f64>,
+    ) -> PyResult<Self> {
+        let default = OutlierRejectOptions::default();
+        let (position_tolerance_m, clock_tolerance_s) =
+            match (position_tolerance_m, clock_tolerance_s) {
+                (Some(position_m), Some(clock_s)) => (position_m, clock_s),
+                (None, None) => (default.position_tolerance_m, default.clock_tolerance_s),
+                (Some(_), None) => {
+                    return Err(PyValueError::new_err(
+                        "clock_tolerance_s is missing: state both tolerances or none",
+                    ))
+                }
+                (None, Some(_)) => {
+                    return Err(PyValueError::new_err(
+                        "position_tolerance_m is missing: state both tolerances or none",
+                    ))
+                }
+            };
         require_nonnegative_finite(py, "OutlierPosition", position_tolerance_m)?;
         require_nonnegative_finite(py, "OutlierClock", clock_tolerance_s)?;
         Ok(Self {
@@ -3097,6 +3118,30 @@ fn check_merge_policy(py: Python<'_>, options: &MergeOptions) -> PyResult<()> {
     }
 }
 
+/// Refuse the options that the merge refuses whatever the products are.
+fn check_merge_options(py: Python<'_>, options: &MergeOptions) -> PyResult<()> {
+    if options.combine != MergeCombine::Precedence {
+        check_applies(
+            "combine=Sp3MergeCombine.PRECEDENCE",
+            &[
+                (
+                    "precedence_scope",
+                    options.precedence_scope != MergeOptions::default().precedence_scope,
+                ),
+                ("outlier_reject", options.outlier_reject.is_some()),
+            ],
+        )?;
+    }
+    options.validate().map_err(|err| core_sp3_error(py, err))
+}
+
+/// Refuse the options that `merge_sp3` refuses whatever the products are, for a
+/// caller that has to fetch the products first.
+#[pyfunction]
+fn _check_sp3_merge_options(py: Python<'_>, options: &PySp3MergeOptions) -> PyResult<()> {
+    check_merge_options(py, &options.to_core())
+}
+
 /// Merge SP3 products with the core consensus merge path.
 ///
 /// `sources` is ordered by source precedence. Returns `(sp3, report)`, where
@@ -3125,19 +3170,7 @@ fn merge_sp3(
         PySp3MergeOptions::to_core,
         MergeOptions::default,
     );
-    let default = MergeOptions::default();
-    if opts.combine != MergeCombine::Precedence {
-        check_applies(
-            "combine=Sp3MergeCombine.PRECEDENCE",
-            &[
-                (
-                    "precedence_scope",
-                    opts.precedence_scope != default.precedence_scope,
-                ),
-                ("outlier_reject", opts.outlier_reject.is_some()),
-            ],
-        )?;
-    }
+    check_merge_options(py, &opts)?;
     let (merged, report) =
         detached(|| merge(&core_sources, &opts)).map_err(|err| core_sp3_error(py, err))?;
 
@@ -3413,6 +3446,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySp3SatelliteCoverage>()?;
     m.add_class::<PySp3Coverage>()?;
     m.add_function(wrap_pyfunction!(merge_sp3, m)?)?;
+    m.add_function(wrap_pyfunction!(_check_sp3_merge_options, m)?)?;
     m.add_function(wrap_pyfunction!(sp3_merge_input_identity, m)?)?;
     m.add_function(wrap_pyfunction!(sp3_orbit_class_speed_bound_m_s, m)?)?;
     Ok(())

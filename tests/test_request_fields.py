@@ -352,12 +352,16 @@ def test_spp_radius_gates_accept_a_spaceborne_receiver():
     assert cause["kind"] == "implausible_position"
     _assert_bits(cause["radius_m"], g["spaceborne_floor_radius_m"])
 
-    # A gate given on its own replaces that field of `validation`.
+    # A gate given on its own joins those of `validation`. Stated in both places it
+    # has to have one value.
+    wide = {"max_plausible_radius_m": 10_000_000.0}
+    for stated in ({"max_pdop": 100.0}, wide):
+        limits = sidereon.SolutionValidationOptions(**stated)
+        solution = sidereon.solve_spp(sp3, config, validation=limits, **wide)
+        _assert_array_bits(solution.position, g["spaceborne_position_m"])
     narrow = sidereon.SolutionValidationOptions(max_plausible_radius_m=8_400_000.0)
-    solution = sidereon.solve_spp(
-        sp3, config, validation=narrow, max_plausible_radius_m=10_000_000.0
-    )
-    _assert_array_bits(solution.position, g["spaceborne_position_m"])
+    with pytest.raises(ValueError, match="^max_plausible_radius_m is stated twice"):
+        sidereon.solve_spp(sp3, config, validation=narrow, **wide)
 
 
 def test_spp_residual_and_option_gates_reach_the_engine():

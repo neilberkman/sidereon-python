@@ -124,7 +124,6 @@ NUMBER = re.compile(
     r"(?<!\w)(?<!(?<!\.)\.)(\d[\d_]*(?:\.(?![A-Za-z_.])[\d_]*)?(?:[eE][+-]?\d+)?)(?:_?[fiu]\d+)?(?![\w.])"
 )
 
-DAY_STEP = "default step of a search, a duration"
 STEP_LIMIT = "default limit on the number of integrator steps"
 INTEGRATOR = "default tolerance or step length of an integrator"
 EXPECTED = "expected value of a unit test, formed apart from the engine"
@@ -182,21 +181,6 @@ ALLOWED: list[tuple[str, str, str]] = [
         "src/exact_cache.rs",
         "timing.wait_timeout.as_secs_f64(),",
         WAIT,
-    ),
-    (
-        "src/almanac.rs",
-        "#[pyo3(signature = (start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]",
-        DAY_STEP,
-    ),
-    (
-        "src/almanac.rs",
-        "#[pyo3(signature = (spk, planet, kind, start_unix_us, end_unix_us, step_seconds=86_400.0, time_tolerance_seconds=60.0))]",
-        DAY_STEP,
-    ),
-    (
-        "src/almanac.rs",
-        "#[pyo3(signature = (start, end, *, scale=PyAlmanacTimeScale::TT, step_seconds=86_400.0, time_tolerance_seconds=60.0, spk=None))]",
-        DAY_STEP,
     ),
     (
         "src/ephemeris.rs",

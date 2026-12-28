@@ -138,7 +138,9 @@ def test_eclipse_and_turn_seasons_and_constellation_parallel():
     law_iii = sidereon.GnssAttitudeLaw.for_block(sidereon.GnssBlock.GPS_III)
     fast_opts = sidereon.SeasonOptions().with_shadow_passes(False)
 
-    turns = sidereon.gnss_turn_seasons(law_iif, traj0, start_s, end_s, fast_opts)
+    turns = sidereon.gnss_turn_seasons(law_iif, traj0, start_s, end_s)
+    with pytest.raises(sidereon.SeasonError, match="shadow_passes"):
+        sidereon.gnss_turn_seasons(law_iif, traj0, start_s, end_s, fast_opts)
     assert len(turns.noon) == fx["turns_noon_count"]
     assert len(turns.midnight) == fx["turns_midnight_count"]
     assert (

@@ -3379,3 +3379,25 @@ def test_data_catalog_errors_preserve_exact_core_detail():
         "value": "unknown_sw",
         "message": 'unknown product type "unknown_sw"',
     }
+
+
+def test_a_merge_with_an_unused_option_is_refused_before_a_download(tmp_path):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(404, request=request)
+
+    options = sidereon.Sp3MergeOptions(
+        combine="mean", outlier_reject=sidereon.Sp3OutlierRejectOptions()
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ValueError, match="outlier_reject"):
+            data.fetch_merged_sp3(
+                SP3_DATE,
+                ["cod", "esa"],
+                cache_dir=str(tmp_path),
+                http_client=client,
+                merge_options=options,
+            )
+    assert requests == []

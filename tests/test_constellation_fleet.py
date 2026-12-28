@@ -147,9 +147,19 @@ def test_detailed_fleet_outcomes_preserve_station_and_ut1_causes():
         latitude_deg=91.0, longitude_deg=-75.0, altitude_m=0.0
     )
 
-    legacy = const.look_angle_arcs(invalid_station, epochs)
-    assert len(legacy) == len(tles)
-    assert [row.epoch_count for row in legacy] == [0] * len(tles)
+    instants = [
+        sidereon.ClockInstant.from_split_julian_date(
+            sidereon.TimeScale.UTC, 2_461_160.5, 0.0
+        )
+    ]
+    for arcs in (
+        lambda: const.look_angle_arcs(invalid_station, epochs),
+        lambda: const.look_angle_arcs_at_instants(invalid_station, instants),
+    ):
+        with pytest.raises(sidereon.SolveError, match="^satellite 0: ") as refused:
+            arcs()
+        assert refused.value.detail["satellite_index"] == 0
+        assert refused.value.detail["kind"] == "invalid_input"
     detailed = const.look_angle_arcs_detailed(invalid_station, epochs)
     assert [row["satellite_index"] for row in detailed] == list(range(len(tles)))
     assert all(row["value"] is None for row in detailed)
@@ -161,7 +171,7 @@ def test_detailed_fleet_outcomes_preserve_station_and_ut1_causes():
     assert all(row["error"]["fields"]["reason"] == "out of range" for row in detailed)
 
     # A valid satellite and station with an empty epoch grid is a successful
-    # empty result, distinct from the legacy empty-arc error sentinel.
+    # empty result.
     empty_detailed = const.look_angle_arcs_detailed(
         _station(), np.asarray([], dtype=np.int64)
     )
@@ -174,9 +184,10 @@ def test_detailed_fleet_outcomes_preserve_station_and_ut1_causes():
     assert all(row["value"]["range_km"] == [] for row in empty_detailed)
 
     outside_ut1 = np.asarray([-2208988800000000], dtype=np.int64)  # 1900-01-01
-    legacy_tracks = const.ground_tracks(outside_ut1)
-    assert len(legacy_tracks) == len(tles)
-    assert [track.epoch_count for track in legacy_tracks] == [0] * len(tles)
+    with pytest.raises(sidereon.SolveError, match="^satellite 0: ") as refused:
+        const.ground_tracks(outside_ut1)
+    assert refused.value.detail["satellite_index"] == 0
+    assert refused.value.detail["kind"] == "frame_transform"
     track_outcomes = const.ground_tracks_detailed(outside_ut1)
     assert [row["satellite_index"] for row in track_outcomes] == list(range(len(tles)))
     assert all(row["value"] is None for row in track_outcomes)

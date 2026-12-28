@@ -246,6 +246,8 @@ def test_an_sbas_source_brings_its_ionosphere_grid():
         {},
         {"corrections": s.SppCorrections(troposphere=True)},
         {"corrections": s.SppCorrections(ionosphere=True)},
+        # Eight zeros state no set.
+        {"klobuchar": s.SppKlobucharCoeffs()},
     ):
         with pytest.raises(s.SolveError, match="usable satellites"):
             solve(**options)
@@ -254,11 +256,6 @@ def test_an_sbas_source_brings_its_ionosphere_grid():
         {
             "corrections": s.SppCorrections(ionosphere=True),
             "klobuchar": coefficients,
-        },
-        # Coefficients of zero are stated too.
-        {
-            "corrections": s.SppCorrections(ionosphere=True),
-            "klobuchar": s.SppKlobucharCoeffs(),
         },
     ):
         assert len(solve(**options).used_sats) >= 5

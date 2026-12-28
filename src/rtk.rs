@@ -1368,6 +1368,20 @@ impl PyRtkArcObservation {
     }
 }
 
+/// The satellite positions of one receiver. Left out, the shared ones apply, which
+/// an empty map means to the engine.
+fn receiver_positions(
+    name: &str,
+    positions_m: Option<BTreeMap<String, [f64; 3]>>,
+) -> PyResult<BTreeMap<String, [f64; 3]>> {
+    match positions_m {
+        Some(positions_m) if positions_m.is_empty() => Err(PyValueError::new_err(format!(
+            "{name} is empty; leave it out to use satellite_positions_m"
+        ))),
+        stated => Ok(stated.unwrap_or_default()),
+    }
+}
+
 /// One raw RTK arc epoch: paired base/rover observations and the satellite
 /// positions needed to form double differences.
 #[pyclass(module = "sidereon._sidereon", name = "RtkArcEpoch")]
@@ -1383,15 +1397,16 @@ impl PyRtkArcEpoch {
     /// `satellite_positions_m` are the shared receive-time satellite ECEF
     /// positions (used for the variance model and reference geometry). The
     /// per-receiver `base_satellite_positions_m` / `rover_satellite_positions_m`
-    /// default to the shared map when left empty. `prediction_time_s` is the
+    /// default to the shared map when left out; an empty one raises `ValueError`.
+    /// `prediction_time_s` is the
     /// optional epoch time coordinate (seconds) used to form prediction deltas.
     #[new]
     #[pyo3(signature = (
         base,
         rover,
         satellite_positions_m,
-        base_satellite_positions_m=BTreeMap::new(),
-        rover_satellite_positions_m=BTreeMap::new(),
+        base_satellite_positions_m=None,
+        rover_satellite_positions_m=None,
         velocity_mps=None,
         prediction_time_s=None,
         prediction_epoch=None,
@@ -1402,15 +1417,19 @@ impl PyRtkArcEpoch {
         base: Vec<Py<PyRtkArcObservation>>,
         rover: Vec<Py<PyRtkArcObservation>>,
         satellite_positions_m: BTreeMap<String, [f64; 3]>,
-        base_satellite_positions_m: BTreeMap<String, [f64; 3]>,
-        rover_satellite_positions_m: BTreeMap<String, [f64; 3]>,
+        base_satellite_positions_m: Option<BTreeMap<String, [f64; 3]>>,
+        rover_satellite_positions_m: Option<BTreeMap<String, [f64; 3]>>,
         velocity_mps: Option<[f64; 3]>,
         prediction_time_s: Option<f64>,
         prediction_epoch: Option<&PyExactEpoch>,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        let base_satellite_positions_m =
+            receiver_positions("base_satellite_positions_m", base_satellite_positions_m)?;
+        let rover_satellite_positions_m =
+            receiver_positions("rover_satellite_positions_m", rover_satellite_positions_m)?;
         let base = base.iter().map(|o| o.borrow(py).inner.clone()).collect();
         let rover = rover.iter().map(|o| o.borrow(py).inner.clone()).collect();
-        Self {
+        Ok(Self {
             inner: RtkArcEpoch {
                 base,
                 rover,
@@ -1421,7 +1440,7 @@ impl PyRtkArcEpoch {
                 prediction_time_s,
                 prediction_epoch: prediction_epoch.map(|epoch| epoch.inner),
             },
-        }
+        })
     }
 
     #[getter]
@@ -4571,6 +4590,9 @@ pub struct PyRtkDualFrequencyArcEpoch {
 #[pymethods]
 impl PyRtkDualFrequencyArcEpoch {
     /// Create one dual-frequency RTK arc epoch.
+    ///
+    /// `base_satellite_positions_m` and `rover_satellite_positions_m` default to
+    /// `satellite_positions_m`; an empty one raises `ValueError`.
     #[new]
     #[pyo3(signature = (
         jd_whole,
@@ -4579,8 +4601,8 @@ impl PyRtkDualFrequencyArcEpoch {
         satellite_positions_m,
         epoch_sort_key=None,
         gap_time_s=None,
-        base_satellite_positions_m=BTreeMap::new(),
-        rover_satellite_positions_m=BTreeMap::new(),
+        base_satellite_positions_m=None,
+        rover_satellite_positions_m=None,
         velocity_mps=None,
         prediction_time_s=None,
         gap_epoch=None,
@@ -4595,18 +4617,22 @@ impl PyRtkDualFrequencyArcEpoch {
         satellite_positions_m: BTreeMap<String, [f64; 3]>,
         epoch_sort_key: Option<String>,
         gap_time_s: Option<f64>,
-        base_satellite_positions_m: BTreeMap<String, [f64; 3]>,
-        rover_satellite_positions_m: BTreeMap<String, [f64; 3]>,
+        base_satellite_positions_m: Option<BTreeMap<String, [f64; 3]>>,
+        rover_satellite_positions_m: Option<BTreeMap<String, [f64; 3]>>,
         velocity_mps: Option<[f64; 3]>,
         prediction_time_s: Option<f64>,
         gap_epoch: Option<&PyExactEpoch>,
         prediction_epoch: Option<&PyExactEpoch>,
-    ) -> Self {
+    ) -> PyResult<Self> {
+        let base_satellite_positions_m =
+            receiver_positions("base_satellite_positions_m", base_satellite_positions_m)?;
+        let rover_satellite_positions_m =
+            receiver_positions("rover_satellite_positions_m", rover_satellite_positions_m)?;
         let observations = observations
             .iter()
             .map(|observation| observation.borrow(py).inner.clone())
             .collect();
-        Self {
+        Ok(Self {
             inner: RtkDualFrequencyArcEpoch {
                 jd_whole,
                 jd_fraction,
@@ -4621,7 +4647,7 @@ impl PyRtkDualFrequencyArcEpoch {
                 prediction_time_s,
                 prediction_epoch: prediction_epoch.map(|epoch| epoch.inner),
             },
-        }
+        })
     }
 
     #[getter]

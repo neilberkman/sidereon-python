@@ -689,7 +689,14 @@ pub(crate) fn quality_error_type(py: Python<'_>) -> PyResult<Bound<'_, PyType>> 
 /// Preserve the core quality variant and message while keeping compatibility
 /// with callers that catch `ValueError`.
 pub(crate) fn quality_err(err: sidereon_core::quality::QualityError) -> PyErr {
-    let message = err.to_string();
+    let message = match err {
+        sidereon_core::quality::QualityError::InvalidWeight => {
+            "invalid RAIM weights: every used satellite has to have a weight that is finite \
+             and positive"
+                .to_string()
+        }
+        _ => err.to_string(),
+    };
     let kind = match err {
         sidereon_core::quality::QualityError::InvalidElevation => "invalid_elevation",
         sidereon_core::quality::QualityError::MissingCn0 => "missing_cn0",

@@ -339,3 +339,12 @@ def test_opt_in_rounding_writer_preserves_grid_in_mean_merge_and_reports_zero_de
     assert reread.state("G01", 0).position_m[0] == expected_x_m
     assert report.position_x_m == 0.0
     assert report.position_y_m == 0.0
+
+
+def test_the_outlier_tolerances_are_stated_together():
+    limits = sidereon.Sp3OutlierRejectOptions
+    default = limits()
+    assert (default.position_tolerance_m, default.clock_tolerance_s) == (0.5, 5.0e-9)
+    for stated in ({"position_tolerance_m": 0.5}, {"clock_tolerance_s": 5.0e-9}):
+        with pytest.raises(ValueError, match="tolerance"):
+            limits(**stated)

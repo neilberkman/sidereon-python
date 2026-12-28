@@ -96,6 +96,29 @@ def test_an_exact_download_ends_with_its_time(dripping, monkeypatch, kept):
     assert len(connections) == 1
 
 
+@pytest.mark.parametrize("total", [0.5, 2.0**-20])
+def test_no_attempt_starts_after_a_wait_to_the_end_of_the_time(monkeypatch, total):
+    asked, waits = [], []
+    monkeypatch.setattr(time, "sleep", waits.append)
+
+    def once(*_arguments):
+        asked.append(1)
+        raise data.NetworkError("no answer")
+
+    def exact():
+        asked.append(1)
+        raise distribution.TransportFailure("connection", "http://127.0.0.1/a")
+
+    options = {"total_timeout_s": total, "retries": 5, "backoff_s": 60.0}
+    with pytest.raises(data.NetworkError, match="did not end within"):
+        data._attempts(once, "http://127.0.0.1/a", options)
+    with DownloadDeadline(total) as deadline:
+        with pytest.raises(distribution.TransportFailure) as end:
+            distribution._attempts(exact, "http://127.0.0.1/a", 5, 60.0, deadline)
+    assert end.value.kind == "timeout"
+    assert (len(asked), waits) == (2, [])
+
+
 @pytest.mark.parametrize("seconds", [0, -1.0, float("nan")])
 def test_a_limit_that_is_no_time_is_refused(seconds):
     with pytest.raises(ValueError, match="total_timeout_s"):

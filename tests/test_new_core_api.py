@@ -557,9 +557,7 @@ def test_dted_terrain_uses_core_tile_reader():
 
 
 def test_bias_sinex_and_code_dcb_parsers_expose_bias_sets():
-    bias_path = (
-        pathlib.Path(CORE_FIXTURES) / "bias" / "COD0OPSFIN_20261330000_01D_01D_OSB.BIA"
-    )
+    bias_path = pathlib.Path(CORE_FIXTURES) / "bias" / "GPS_20261330000_01D_OSB.BIA"
     with open(bias_path, "rb") as fh:
         bias = sidereon.parse_bias_sinex(fh.read())
     assert bias.record_count > 0
@@ -575,7 +573,7 @@ def test_bias_sinex_and_code_dcb_parsers_expose_bias_sets():
     )
     assert opts is not None
 
-    dcb_path = pathlib.Path(CORE_FIXTURES) / "bias" / "P1C1_RINEX.DCB"
+    dcb_path = pathlib.Path(CORE_FIXTURES) / "bias" / "made_up_p1c1_202606.dcb"
     with open(dcb_path, "rb") as fh:
         dcb = sidereon.parse_code_dcb(fh.read(), None)
     assert dcb.record_count > 0

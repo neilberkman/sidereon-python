@@ -80,8 +80,8 @@ def _state(fx):
 
 def _weights(raw):
     return sidereon.PppMeasurementWeights(
-        code=raw["code"],
-        phase=raw["phase"],
+        code_weight=raw["code"],
+        phase_weight=raw["phase"],
         elevation_weighting=raw["elevation_weighting"],
     )
 
@@ -680,3 +680,17 @@ def test_exactly_determined_epoch_is_untested():
     assert result.raim.redundancy == 0
     assert result.solution.posterior_variance_factor_estimated is False
     assert result.solution.posterior_variance_factor == 1.0
+
+
+def test_the_noise_of_ppp_is_a_sigma_or_a_weight():
+    weights = sidereon.PppMeasurementWeights
+    default = weights()
+    assert (default.code_weight, default.phase_weight) == (1.0, 100.0)
+    assert weights(code_sigma_m=0.5).code_weight == 2.0
+    assert weights(code_sigma_m=0.5).phase_weight == default.phase_weight
+    assert weights(phase_sigma_m=0.02) == weights(phase_weight=50.0)
+    for kind in ("code", "phase"):
+        with pytest.raises(ValueError, match=f"{kind}_sigma_m"):
+            weights(**{f"{kind}_sigma_m": 1.0, f"{kind}_weight": 1.0})
+    with pytest.raises(TypeError):
+        weights(1.0, 100.0)

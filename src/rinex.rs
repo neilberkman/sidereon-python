@@ -162,12 +162,14 @@ pub(crate) fn text_from_source(
 
 fn parse_store_text(text: &str) -> PyResult<PyBroadcastEphemeris> {
     let (inner, leap_seconds) = detached_if(text.len() >= LONG_TEXT, || {
-        CoreBroadcastEphemeris::from_nav(text).map(|inner| (inner, parse_leap_seconds(text)))
+        // A malformed row states no count; it is listed in the departures.
+        CoreBroadcastEphemeris::from_nav(text)
+            .map(|inner| (inner, parse_leap_seconds(text).ok().flatten()))
     })
     .map_err(to_nav_err)?;
     Ok(PyBroadcastEphemeris {
         inner: Arc::new(inner),
-        leap_seconds: leap_seconds.map_err(to_nav_err)?,
+        leap_seconds,
     })
 }
 
@@ -224,8 +226,8 @@ fn policy_from_optional(
     obs: &CoreRinexObs,
     policy: Option<Py<PySignalPolicy>>,
 ) -> PyResult<CoreSignalPolicy> {
-    match policy.and_then(|policy| policy.borrow(py).stated()) {
-        Some(policy) => Ok(policy),
+    match policy {
+        Some(policy) => policy.borrow(py).resolve(Some(obs.header().version)),
         None => CoreSignalPolicy::default_for(obs.header().version).map_err(to_obs_err),
     }
 }
@@ -1793,13 +1795,31 @@ impl PyObservationFilter {
 #[pyclass(module = "sidereon._sidereon", name = "SignalPolicy")]
 #[derive(Clone)]
 pub struct PySignalPolicy {
-    /// `None` is the default policy, which depends on the RINEX version of a file.
-    inner: Option<CoreSignalPolicy>,
+    /// The policy the lists are put into. `None` is the default policy, which depends on
+    /// the RINEX version of a file.
+    base: Option<CoreSignalPolicy>,
+    codes: BTreeMap<GnssSystem, Vec<String>>,
 }
 
 impl PySignalPolicy {
-    pub(crate) fn stated(&self) -> Option<CoreSignalPolicy> {
-        self.inner.clone()
+    /// The policy for a file of `version`, or for RTCM without one.
+    pub(crate) fn resolve(&self, version: Option<f64>) -> PyResult<CoreSignalPolicy> {
+        let base = match (&self.base, version) {
+            (Some(base), _) => base.clone(),
+            (None, Some(version)) => CoreSignalPolicy::default_for(version).map_err(to_obs_err)?,
+            (None, None) => CoreSignalPolicy::rtcm_default(),
+        };
+        base.with_codes(self.codes.clone()).map_err(core_rinex_err)
+    }
+
+    /// This policy with more lists, which are checked.
+    fn with_lists(&self, codes: BTreeMap<GnssSystem, Vec<String>>) -> PyResult<Self> {
+        CoreSignalPolicy::rtcm_default()
+            .with_codes(codes.clone())
+            .map_err(core_rinex_err)?;
+        let mut policy = self.clone();
+        policy.codes.extend(codes);
+        Ok(policy)
     }
 }
 
@@ -1807,53 +1827,70 @@ impl PySignalPolicy {
 impl PySignalPolicy {
     /// Build a pseudorange policy from `(GnssSystem, [code, ...])` entries.
     ///
-    /// `None` is the default policy for the RINEX version of the file it is used
-    /// with. An empty list raises `ValueError`.
+    /// An entry replaces the list of its system in the default policy, which depends on
+    /// the RINEX version of the file the policy is used with. The other systems keep
+    /// theirs. To leave out a system, state the satellites to use. `None` is the default
+    /// policy. An empty list of entries or codes, a code that is no pseudorange code of its
+    /// system and a system or code that is there twice raise `ValueError`.
     #[new]
     #[pyo3(signature = (entries=None))]
     fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> PyResult<Self> {
-        let codes = entries.map(obs_entries_from_py).transpose()?;
-        Ok(Self {
-            inner: codes.map(|codes| CoreSignalPolicy { codes }),
-        })
+        let default = Self {
+            base: None,
+            codes: BTreeMap::new(),
+        };
+        let Some(entries) = entries else {
+            return Ok(default);
+        };
+        let count = entries.len();
+        let codes = obs_entries_from_py(entries)?;
+        if codes.len() != count {
+            return Err(PyValueError::new_err("entries name a system twice"));
+        }
+        default.with_lists(codes)
     }
 
     /// Core default policy for a RINEX version.
     #[staticmethod]
     fn default_for(version: f64) -> PyResult<Self> {
         Ok(Self {
-            inner: Some(CoreSignalPolicy::default_for(version).map_err(to_obs_err)?),
+            base: Some(CoreSignalPolicy::default_for(version).map_err(to_obs_err)?),
+            codes: BTreeMap::new(),
         })
     }
 
-    /// Return a copy with one constellation preference list replaced.
-    ///
-    /// Raises `ValueError` for `SignalPolicy()`, whose lists depend on the RINEX
-    /// version; take `SignalPolicy.default_for(version)`.
+    /// Core default policy for RTCM observations.
+    #[staticmethod]
+    fn rtcm_default() -> Self {
+        Self {
+            base: Some(CoreSignalPolicy::rtcm_default()),
+            codes: BTreeMap::new(),
+        }
+    }
+
+    /// Return a copy with one constellation preference list replaced. The codes are
+    /// checked as those of the constructor.
     fn with_override(&self, system: PyGnssSystem, codes: Vec<String>) -> PyResult<Self> {
-        let policy = self.stated().ok_or_else(|| {
-            PyValueError::new_err(
-                "the lists of the default policy depend on the RINEX version; \
-                 use SignalPolicy.default_for(version)",
-            )
-        })?;
-        Ok(Self {
-            inner: Some(policy.with_override(system.into(), codes)),
-        })
+        self.with_lists(BTreeMap::from([(system.into(), codes)]))
     }
 
-    /// Policy entries as `(GnssSystem, [code, ...])` pairs, `None` for the default
-    /// policy. `SignalPolicy(policy.entries)` is the same policy.
+    /// The lists as `(GnssSystem, [code, ...])` pairs: every list for a policy of
+    /// `default_for` or `rtcm_default`, otherwise those that were stated, and `None` for
+    /// the default policy. `SignalPolicy(policy.entries)` is the same policy.
     #[getter]
     fn entries(&self) -> Option<Vec<(PyGnssSystem, Vec<String>)>> {
-        self.inner
-            .as_ref()
-            .map(|policy| obs_entries_to_py(&policy.codes))
+        let mut codes = self.base.as_ref().map(|base| base.codes.clone());
+        if !self.codes.is_empty() {
+            codes
+                .get_or_insert_with(BTreeMap::new)
+                .extend(self.codes.clone());
+        }
+        codes.as_ref().map(obs_entries_to_py)
     }
 
     fn __repr__(&self) -> String {
-        match &self.inner {
-            Some(policy) => format!("SignalPolicy(entries={})", policy.codes.len()),
+        match self.entries() {
+            Some(entries) => format!("SignalPolicy(entries={})", entries.len()),
             None => "SignalPolicy(entries=None)".to_string(),
         }
     }
@@ -2936,8 +2973,8 @@ impl PyRinexObs {
     /// Single-frequency pseudoranges for one epoch under a `SignalPolicy`.
     ///
     /// For each satellite, the first code in its system's preference list whose
-    /// value is present at the epoch. Satellites whose system has no policy
-    /// entry or an empty list, or that lack every preferred code, are left out. An
+    /// value is present at the epoch. Satellites whose system has no list in the
+    /// policy, or that lack every preferred code, are left out. An
     /// event epoch and a cycle slip epoch give an empty series.
     #[pyo3(signature = (epoch_index, policy=None))]
     fn pseudoranges(

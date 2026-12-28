@@ -516,7 +516,9 @@ a validation-error exception, so none is implemented.
 `timeout_s` (30 seconds by default) limits the time without data, and
 `total_timeout_s` (15 minutes by default, `None` for no limit) the whole
 download of one address, over HTTP and FTP: all attempts with their redirects
-and waits. A download that takes longer fails as a timeout and is not repeated.
+and waits. A download that takes longer fails as a timeout and is not repeated,
+and no attempt starts when the wait before it would last to the end of that time.
+A slow archive can take more than two minutes for one file of a few megabytes.
 Two steps end by their own limits and can pass this one: the lookup of the host
 name, by that of the system, and the attempts to connect, by `timeout_s` for each
 address of the host. An `http_client` of the caller that already has a connection

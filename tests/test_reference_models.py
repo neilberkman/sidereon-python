@@ -267,11 +267,16 @@ def test_galileo_ionosphere_selection(goldens):
     corrections = s.SppCorrections(ionosphere=True, troposphere=True)
     default = s.RinexSppOptions(obs, corrections=corrections)
     model = s.GalileoIonosphereModel.NEQUICK_G
+    gps = s.GalileoIonosphereModel.GPS_KLOBUCHAR
     selected = default.with_galileo_ionosphere(model)
-    assert default.galileo_ionosphere == s.GalileoIonosphereModel.GPS_KLOBUCHAR
+    assert default.galileo_ionosphere == s.GalileoIonosphereModel.BROADCAST
     assert selected.galileo_ionosphere == model
     assert fx["gps_klobuchar"] != fx["nequick_g"]
-    for options, key in ((default, "gps_klobuchar"), (selected, "nequick_g")):
+    for options, key in (
+        (default.with_galileo_ionosphere(gps), "gps_klobuchar"),
+        (default, "nequick_g"),
+        (selected, "nequick_g"),
+    ):
         result = s.solve_spp_from_rinex_obs(nav, obs, options)[0]
         exact(result.solution.position, fx[key])
         config = s.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
@@ -282,7 +287,9 @@ def test_galileo_ionosphere_selection(goldens):
                 fx["galileo_msm"]["coefficients"],
             )
         else:
-            assert coefficients is None
+            assert coefficients == gps
+        models = dict(result.solution.ionosphere_models)
+        assert models[s.GnssSystem.GALILEO].label == key
     precise = s.load_sp3(
         Path(FIXTURES) / "sp3/IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
     )
@@ -359,7 +366,10 @@ def test_galileo_rtcm_epoch_inputs(goldens):
 
     assemble = s.spp_inputs_from_rtcm_msm
     assert assemble(nav, [message], selected, lambda *_: None) == []
-    assert assemble(nav, [message], default, epoch)[0].inputs.galileo_nequick is None
+    config = assemble(nav, [message], default, epoch)[0].inputs
+    exact(config.galileo_nequick.ai0, expected["coefficients"][0])
+    without = assemble(precise, [message], default, epoch)[0].inputs
+    assert without.galileo_nequick is None
     with pytest.raises(ValueError) as caught:
         assemble(precise, [message], selected, epoch)
     assert caught.value.detail["kind"] == "missing_galileo_nequick_coefficients"

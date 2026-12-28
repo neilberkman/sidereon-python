@@ -17,6 +17,7 @@ use sidereon_core::astro::observation::{
     satellite_visual_magnitude as core_satellite_visual_magnitude,
     sub_observer_point as core_sub_observer_point, sub_solar_point as core_sub_solar_point,
     terminator_latitude_deg as core_terminator_latitude_deg, SurfacePoint,
+    STANDARD_MAGNITUDE_RANGE_KM,
 };
 
 use crate::marshal::{fixed_array, FinitePolicy};
@@ -116,10 +117,10 @@ fn parallactic_angle_deg(
 ///
 /// `range_km` and `reference_range_km` must be positive; `phase_angle_deg` is
 /// the solar phase angle (clamped to `[0, 180]`); `standard_magnitude` is the
-/// body's brightness at the reference range and zero phase. Raises `ValueError`
-/// on invalid input.
+/// body's brightness at the reference range, 1000 km unless stated, and zero phase.
+/// Raises `ValueError` on invalid input.
 #[pyfunction]
-#[pyo3(signature = (range_km, phase_angle_deg, standard_magnitude, reference_range_km=1000.0))]
+#[pyo3(signature = (range_km, phase_angle_deg, standard_magnitude, reference_range_km=STANDARD_MAGNITUDE_RANGE_KM))]
 fn satellite_visual_magnitude(
     range_km: f64,
     phase_angle_deg: f64,

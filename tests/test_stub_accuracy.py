@@ -806,7 +806,7 @@ def test_fixed_vector_declarations_match_list_runtime_contract():
             "position_m": "list[float]",
         },
         "StaticSolveOptions": {
-            "initial_position_m": "list[float]",
+            "initial_position_m": "list[float] | None",
         },
         "StationDisplacement": {
             "ecef_m": "list[float]",

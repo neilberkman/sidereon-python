@@ -254,6 +254,10 @@ def test_dgnss_apply_corrections_round_trip_and_drop():
     assert absent in dropped
     assert absent not in corrected_map
 
+    # Another writing of the satellite finds its correction and keeps its name.
+    rows, dropped = sidereon.dgnss_apply_corrections([("G5", 2.1e7)], {"G05": 3.0})
+    assert (rows, dropped) == ([("G5", 2.1e7 - 3.0)], [])
+
 
 def test_dgnss_pseudorange_corrections_refuses_duplicate_base_observations():
     import pytest

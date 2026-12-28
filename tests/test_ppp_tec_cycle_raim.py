@@ -200,9 +200,9 @@ def test_raim_fde_entry_points_preserve_float_solve_error_details():
     )
     epoch = sidereon.PppEpoch(
         sidereon.PppCivilDateTime(2026, 4, 30, 9, 45, 0.0),
-        2_461_160.0,
-        -0.09375,
-        830_000_000.0,
+        2_461_160.5,
+        0.40625,
+        830_814_300.0,
         [],
     )
     state = sidereon.PppFloatState([0.0, 0.0, 0.0], [0.0], {})

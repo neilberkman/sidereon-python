@@ -3138,9 +3138,11 @@ class ObservationFilter:
 class SignalPolicy:
     """Per-constellation pseudorange code-selection policy.
 
-    ``None`` is the default policy for the RINEX version of the file it is used
-    with. An empty list raises ``ValueError``. The codes of a system are an order of
-    preference, so a system with an empty list of codes is left out."""
+    An entry replaces the list of its system in the default policy, which depends on
+    the RINEX version of the file the policy is used with; the other systems keep
+    theirs. ``None`` is the default policy. An empty list of entries or codes, a code
+    that is no pseudorange code of its system, and a system or code that is there
+    twice raise ``ValueError``."""
 
     def __init__(
         self,
@@ -3148,6 +3150,8 @@ class SignalPolicy:
     ) -> None: ...
     @staticmethod
     def default_for(version: float) -> SignalPolicy: ...
+    @staticmethod
+    def rtcm_default() -> SignalPolicy: ...
     def with_override(
         self, system: GnssSystem, codes: Sequence[str]
     ) -> SignalPolicy: ...
@@ -5925,6 +5929,21 @@ def network_field(
     frame: NetworkFrame,
 ) -> MotionField: ...
 
+class AppliedIonosphere:
+    """The ionosphere model that corrected the satellites of a system."""
+
+    GPS_KLOBUCHAR: AppliedIonosphere
+    BEIDOU_KLOBUCHAR: AppliedIonosphere
+    NEQUICK_G: AppliedIonosphere
+    QZSS_WIDE_AREA_KLOBUCHAR: AppliedIonosphere
+    QZSS_JAPAN_AREA_KLOBUCHAR: AppliedIonosphere
+    NAVIC_KLOBUCHAR: AppliedIonosphere
+    SBAS_GRID: AppliedIonosphere
+    @property
+    def label(self) -> str: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
 class SppSolution:
     """SPP receiver solution; ECEF `position` is numpy `(3,)` metres."""
 
@@ -5974,6 +5993,14 @@ class SppSolution:
     ) -> list[tuple[str, str, tuple[float, float] | None]]: ...
     @property
     def system_clocks_s(self) -> list[tuple[GnssSystem, float]]: ...
+    @property
+    def ionosphere_models(self) -> list[tuple[GnssSystem, AppliedIonosphere]]:
+        """The model that corrected each system of the solution; empty for a solve
+        without the ionosphere correction."""
+    @property
+    def ionosphere_applied(self) -> bool: ...
+    @property
+    def troposphere_applied(self) -> bool: ...
     @property
     def system_tdops(self) -> list[tuple[GnssSystem, float]]: ...
     @property
@@ -6027,7 +6054,14 @@ class SppCorrections:
     def __repr__(self) -> str: ...
 
 class SppKlobucharCoeffs:
-    """GPS Klobuchar ionosphere coefficients."""
+    """Klobuchar ionosphere coefficients.
+
+    Eight zeros, the default, state no set: a solve takes the one of the navigation
+    product then, as if the argument were left out. ``GPS_2004_01_01`` is the GPS set
+    of that day, which RTKLIB takes where it has none; it describes an average
+    ionosphere, not that of the day."""
+
+    GPS_2004_01_01: SppKlobucharCoeffs
 
     def __init__(
         self,
@@ -6127,11 +6161,15 @@ class SppConfig:
     ``sbas_iono``, and ``met`` beside a stated ``troposphere_model`` of ``RTKLIB``,
     raise ``ValueError``: nothing reads them. An ionosphere-free ``pseudorange_code``
     has no ionosphere delay left to correct, so it raises ``ValueError`` until
-    ``corrections`` states the ionosphere switch.
+    ``corrections`` states ``ionosphere=False``.
 
-    Without ``beidou_klobuchar`` a solve over broadcast ephemerides takes the BeiDou
-    coefficients of the navigation product, and ``klobuchar`` when it has none. Eight
-    zeros in the product count as none."""
+    Each set that is left out, or eight zeros, is the one the navigation product of
+    the source states for the reception time. Where neither states a set, BeiDou,
+    Galileo, QZSS and NavIC take the GPS set, and a solve without a GPS set raises
+    ``SolveError``. ``SppKlobucharCoeffs.GPS_2004_01_01`` is a set to state then. The
+    delay of the BeiDou set is that on B1I. ``galileo_nequick`` takes the coefficients
+    of NeQuick-G or ``GalileoIonosphereModel.GPS_KLOBUCHAR``, which corrects Galileo
+    with the GPS set."""
 
     def __init__(
         self,
@@ -6149,16 +6187,20 @@ class SppConfig:
         pseudorange_code: PseudorangeCode = ...,
         qzss_clock: QzssClock = ...,
         troposphere_model: TroposphereModel = ...,
-        galileo_nequick: GalileoNequickCoeffs | None = ...,
+        galileo_nequick: GalileoNequickCoeffs | GalileoIonosphereModel | None = ...,
         beidou_klobuchar: SppKlobucharCoeffs | None = ...,
         sbas_iono: SbasIonoGrid | None = ...,
     ) -> None: ...
+    @property
+    def klobuchar(self) -> SppKlobucharCoeffs | None: ...
     @property
     def beidou_klobuchar(self) -> SppKlobucharCoeffs | None: ...
     @property
     def sbas_iono(self) -> SbasIonoGrid | None: ...
     @property
-    def galileo_nequick(self) -> GalileoNequickCoeffs | None: ...
+    def galileo_nequick(
+        self,
+    ) -> GalileoNequickCoeffs | GalileoIonosphereModel | None: ...
     @property
     def observations(self) -> list[SppObservation]: ...
     @property
@@ -6204,8 +6246,15 @@ class NequickGArithmetic:
     def __hash__(self) -> int: ...
 
 class GalileoIonosphereModel:
+    """How the ionosphere of Galileo satellites is corrected.
+
+    ``BROADCAST``, the default, is NeQuick-G where the navigation product has
+    coefficients in effect and the GPS Klobuchar set otherwise. ``NEQUICK_G`` refuses
+    an epoch with a Galileo pseudorange and without coefficients."""
+
     GPS_KLOBUCHAR: GalileoIonosphereModel
     NEQUICK_G: GalileoIonosphereModel
+    BROADCAST: GalileoIonosphereModel
 
 class RinexSppOptions:
     """Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs.
@@ -6328,11 +6377,12 @@ class StaticSolveOptions:
 
     A ``robust``, ``with_geodetic``, ``qzss_clock`` or ``troposphere_model`` that is
     left out is the one the configs of the epochs state, and the default when none
-    does."""
+    does. Without ``initial_position_m`` the solve starts at the ``initial_guess`` of
+    the config of the first epoch."""
 
     def __init__(
         self,
-        initial_position_m: Sequence[float] = ...,
+        initial_position_m: Sequence[float] | None = ...,
         with_geodetic: bool = ...,
         robust: SppRobustConfig | None = ...,
         qzss_clock: QzssClock = ...,
@@ -6343,7 +6393,7 @@ class StaticSolveOptions:
         subproblem: TrustRegionSubproblem = ...,
     ) -> None: ...
     @property
-    def initial_position_m(self) -> list[float]: ...
+    def initial_position_m(self) -> list[float] | None: ...
     @property
     def with_geodetic(self) -> bool: ...
     @property
@@ -6826,8 +6876,8 @@ class RtkArcEpoch:
         base: Sequence[RtkArcObservation],
         rover: Sequence[RtkArcObservation],
         satellite_positions_m: Mapping[str, Sequence[float]],
-        base_satellite_positions_m: Mapping[str, Sequence[float]] = ...,
-        rover_satellite_positions_m: Mapping[str, Sequence[float]] = ...,
+        base_satellite_positions_m: Mapping[str, Sequence[float]] | None = ...,
+        rover_satellite_positions_m: Mapping[str, Sequence[float]] | None = ...,
         velocity_mps: Sequence[float] | None = ...,
         prediction_time_s: float | None = ...,
         prediction_epoch: ExactEpoch | None = ...,
@@ -7901,8 +7951,8 @@ class RtkDualFrequencyArcEpoch:
         satellite_positions_m: Mapping[str, Sequence[float]],
         epoch_sort_key: str | None = ...,
         gap_time_s: float | None = ...,
-        base_satellite_positions_m: Mapping[str, Sequence[float]] = ...,
-        rover_satellite_positions_m: Mapping[str, Sequence[float]] = ...,
+        base_satellite_positions_m: Mapping[str, Sequence[float]] | None = ...,
+        rover_satellite_positions_m: Mapping[str, Sequence[float]] | None = ...,
         velocity_mps: Sequence[float] | None = ...,
         prediction_time_s: float | None = ...,
         gap_epoch: ExactEpoch | None = ...,
@@ -8430,15 +8480,26 @@ class PppFloatState:
     def __eq__(self, other: object) -> bool: ...
 
 class PppMeasurementWeights:
-    """PPP measurement weights."""
+    """The noise of the code and phase observations of a PPP solve.
+
+    A standard deviation in metres is stated as ``code_sigma_m`` or
+    ``phase_sigma_m``, its inverse as ``code_weight`` or ``phase_weight``; both for
+    one kind raise ``ValueError``. One that is not stated has the weight 1 for code
+    (1 m) and 100 for phase (1 cm)."""
 
     def __init__(
-        self, code: float = ..., phase: float = ..., elevation_weighting: bool = ...
+        self,
+        *,
+        code_sigma_m: float | None = ...,
+        phase_sigma_m: float | None = ...,
+        code_weight: float | None = ...,
+        phase_weight: float | None = ...,
+        elevation_weighting: bool = ...,
     ) -> None: ...
     @property
-    def code(self) -> float: ...
+    def code_weight(self) -> float: ...
     @property
-    def phase(self) -> float: ...
+    def phase_weight(self) -> float: ...
     @property
     def elevation_weighting(self) -> bool: ...
     def __repr__(self) -> str: ...
@@ -9106,7 +9167,7 @@ class GroundStation:
         self,
         latitude_deg: float,
         longitude_deg: float,
-        altitude_m: float = ...,
+        altitude_m: float,
     ) -> None: ...
     @property
     def latitude_deg(self) -> float: ...
@@ -9114,6 +9175,21 @@ class GroundStation:
     def longitude_deg(self) -> float: ...
     @property
     def altitude_m(self) -> float: ...
+    def __repr__(self) -> str: ...
+
+class DecayLatchPropagation:
+    """One result per epoch of a propagation with a `DecayLatch`; the arrays are
+    `(n_epochs, 3)` in km and km/s, with NaN where `errors` has a text."""
+
+    @property
+    def position_km(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def velocity_km_s(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def errors(self) -> list[str | None]: ...
+    @property
+    def epoch_count(self) -> int: ...
+    def __len__(self) -> int: ...
     def __repr__(self) -> str: ...
 
 class TlePropagation:
@@ -9647,7 +9723,9 @@ class Tle:
     def propagate(self, epochs_unix_us: npt.NDArray[np.int64]) -> TlePropagation: ...
     def propagate_with_decay_latch(
         self, epochs_unix_us: npt.NDArray[np.int64], latch: DecayLatch
-    ) -> TlePropagation: ...
+    ) -> DecayLatchPropagation:
+        """Propagate with one result per epoch. Once SGP4 fails as for a decayed
+        orbit, the latch rejects the epochs past that one, also in later calls."""
     def look_angles(
         self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
     ) -> LookAngles: ...
@@ -10315,9 +10393,10 @@ def solve_spp(
     """Run single-point positioning.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 def solve_spp_exact(
@@ -10337,9 +10416,10 @@ def solve_spp_exact(
     """Run single-point positioning at an exact receive epoch.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 def spp_residual_rms_m(residuals_m: Sequence[float]) -> float: ...
@@ -10360,9 +10440,10 @@ def solve_spp_batch(
     """Solve a batch of independent epochs.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless a config corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or every config states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or every config states that the correction is off.
     """
 
 def solve_spp_batch_exact(
@@ -10382,9 +10463,10 @@ def solve_spp_batch_exact(
     """Solve a batch of independent epochs, each at its exact receive epoch.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless a config corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or every config states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    a config corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or every config states that the correction is off.
     """
 
 def rinex_spp_receive_time_scale(
@@ -10427,8 +10509,8 @@ def solve_spp_from_rinex_obs(
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `options` select
-    `GalileoIonosphereModel.NEQUICK_G` or state that the ionosphere correction is
-    off.
+    `GalileoIonosphereModel.NEQUICK_G`, or `BROADCAST` with a navigation product, or
+    state that the ionosphere correction is off.
     """
 
 def solve_static(
@@ -10441,9 +10523,10 @@ def solve_static(
     """Solve one static receiver position from several pseudorange epochs.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless the config of an epoch corrects
-    the ionosphere of Galileo satellites with `galileo_nequick` coefficients and
-    has no `sbas_iono` grid, or every config states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    the config of an epoch corrects the ionosphere of Galileo satellites with
+    NeQuick-G, by its `galileo_nequick` coefficients or by those of a navigation
+    product in the source, or every config states that the correction is off.
 
     A `robust`, `with_geodetic`, `qzss_clock` or `troposphere_model` that `options`
     does not state is the one the configs of the epochs state. Raises `ValueError`
@@ -13207,9 +13290,10 @@ def solve_spp_with_doppler_velocity(
     surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 def ca_code(prn: int) -> npt.NDArray[np.int8]: ...
@@ -13713,7 +13797,7 @@ def raim(
     demo5 `valsol` forms `sum (v / sigma)^2`; residuals without variances are
     refused with `ValueError`. `weights="unit"` treats every sigma as 1 m; a
     dict (or `RaimWeights.by_satellite`) gives per-satellite inverse-variance
-    weights, with omitted satellites at unit weight.
+    weights, one for every used satellite.
     """
     ...
 
@@ -13725,6 +13809,26 @@ def raim_for_solution(
 ) -> RaimResult:
     """RAIM over a solution's residuals, by default against its own
     `pseudorange_variances_m2` and clock count."""
+    ...
+
+def validate_solution(
+    solution: SppSolution, validation: SolutionValidationOptions | None = ...
+) -> None:
+    """Check a finished solution against the limits of `validation`, or those of
+    `SolutionValidationOptions()`. Raises `SolveError` when it is outside them."""
+    ...
+
+def validate_solution_values(
+    position_m: Sequence[float],
+    residuals_m: Sequence[float],
+    *,
+    pdop: float | None = ...,
+    single_clock_gdop: float | None = ...,
+    validation: SolutionValidationOptions | None = ...,
+) -> None:
+    """`validate_solution` for the values of a solution. Without `pdop` it counts as
+    one without a dilution of precision and is refused; `single_clock_gdop` is read
+    when `validation` states `max_gdop`."""
     ...
 
 def qc_raim(
@@ -13791,9 +13895,10 @@ def qc_fde(
     when a fault remains when the loop stops.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
     ...
 
@@ -13818,9 +13923,10 @@ def qc_fde_broadcast(
     """Fault detection and exclusion over a solve using broadcast ephemeris.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 def fde_broadcast(
@@ -13844,9 +13950,10 @@ def fde_broadcast(
     """Alias for `qc_fde_broadcast`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 class RangeFdeRow:
@@ -14591,9 +14698,10 @@ def solve_broadcast(
     surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 def solve_with_fallback(
@@ -14622,9 +14730,10 @@ def solve_with_fallback(
     surface, for a config without a usable `initial_guess`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 # --- Integer-ambiguity resolution (LAMBDA) --------------------------------
@@ -16203,8 +16312,8 @@ def ionosphere_delay_nequick(
 ) -> float:
     """Ionosphere delay in metres at a civil epoch in ``time_scale``.
 
-    The model reads the time of day in that scale, without a conversion. It is
-    defined for Galileo time: state it in ``GST`` for an exact result."""
+    The epoch is converted to Galileo time, in which the model reads the time of
+    day."""
 
 # --- Moving-baseline RTK (sidereon_core::rtk_filter::moving_baseline) ---------
 class MovingBaselineEpoch:
@@ -20911,9 +21020,10 @@ def solve_spp_robust_fde(
     """Run robust SPP with RAIM fault detection and exclusion.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
 
     Raises `ValueError` when `config` states a `robust` other than the `robust`
     argument, which the solve uses.
@@ -20941,9 +21051,10 @@ def spp_robust_fde_driver(
     """Deprecated alias for `solve_spp_robust_fde`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 class SbasPlError:
@@ -27000,9 +27111,14 @@ def solve_rtklib(
     """Solve a single-frequency broadcast epoch with RTKLIB's estimator.
 
     From ``config`` it reads ``observations``, ``initial_guess[:3]``,
-    ``pseudorange_code`` (``SINGLE_FREQUENCY``), ``corrections`` and ``klobuchar``.
-    Any other setting that the caller stated raises ``ValueError``. The time fields
-    are not used: ``receive_epoch`` is the time of the solve."""
+    ``pseudorange_code`` (``SINGLE_FREQUENCY``), ``corrections`` and ``klobuchar``,
+    or the GPS set of ``source`` where that is left out. Like RTKLIB it corrects every
+    system with the GPS set. A stated ``troposphere_model``, ``qzss_clock`` or
+    ``with_geodetic`` raises ``ValueError``. A stated ``met``, ``robust`` or, with the
+    ionosphere corrected, ``sbas_iono`` raises ``RtklibSppError``, and so do
+    ``beidou_klobuchar``, ``galileo_nequick`` and ``glonass_channels`` that differ
+    from what ``source`` states. The time fields are not used: ``receive_epoch`` is
+    the time of the solve."""
 
 class DopError(SolveError):
     detail: dict[str, Any]
@@ -29503,8 +29619,8 @@ def seasons_jd(
     end: JulianDate,
     *,
     scale: AlmanacTimeScale = ...,
-    step_seconds: float = 86_400.0,
-    time_tolerance_seconds: float = 60.0,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
     spk: Spk | None = None,
 ) -> list[SeasonEventJd]: ...
 def moon_phases_jd(
@@ -29512,8 +29628,8 @@ def moon_phases_jd(
     end: JulianDate,
     *,
     scale: AlmanacTimeScale = ...,
-    step_seconds: float = 86_400.0,
-    time_tolerance_seconds: float = 60.0,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
     spk: Spk | None = None,
 ) -> list[MoonPhaseEventJd]: ...
 def lunar_solar_eclipses_jd(
@@ -29521,8 +29637,8 @@ def lunar_solar_eclipses_jd(
     end: JulianDate,
     *,
     scale: AlmanacTimeScale = ...,
-    step_seconds: float = 86_400.0,
-    time_tolerance_seconds: float = 60.0,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
     spk: Spk | None = None,
 ) -> list[EclipseEventJd]: ...
 
@@ -31110,9 +31226,10 @@ def solve_with_placement_pseudoranges(
     or that the correction is off.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
-    evaluated. `FAST` raises `ValueError` unless `config` corrects the ionosphere
-    of Galileo satellites with `galileo_nequick` coefficients and has no
-    `sbas_iono` grid, or states that the correction is off.
+    evaluated. `FAST` raises `ValueError` unless
+    `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
+    `galileo_nequick` coefficients or by those of a navigation product in the source,
+    or states that the correction is off.
     """
 
 class TrustRegionSubproblem:

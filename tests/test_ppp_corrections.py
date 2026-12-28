@@ -164,7 +164,7 @@ def test_ppp_corrections_tide_constants_and_ut1_validity_metadata():
         0,
         0,
         0.0,
-        T_RX_J2000_S,
+        15_778_497_600.0,
         [],
     )
     with pytest.raises(sidereon.PppCorrectionsError) as refusal:
@@ -190,7 +190,7 @@ def test_ppp_bias_refusal_retains_nested_core_error_fields():
     bias_path = os.path.join(
         CORE_FIXTURES,
         "bias",
-        "COD0OPSFIN_20261330000_01D_01D_OSB.BIA",
+        "GPS_20261330000_01D_OSB.BIA",
     )
     bias_set = sidereon.load_bias_sinex(bias_path)
     code_bias = sidereon.PppCodeBiasOptions(

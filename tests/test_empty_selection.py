@@ -248,10 +248,28 @@ def test_a_signal_policy_without_entries_is_the_default_for_the_file():
     assert omitted
     assert rows(default) == omitted
     assert rows(s.SignalPolicy.default_for(obs.header.version)) == omitted
-    with pytest.raises(ValueError, match="default_for"):
-        default.with_override(s.GnssSystem.GPS, ["C1W"])
-    with pytest.raises(ValueError, match="signal_policy with entries"):
-        s.RinexSppOptions(signal_policy=default)
+    changed = default.with_override(s.GnssSystem.GPS, ["C1W"])
+    assert changed.entries == [(s.GnssSystem.GPS, ["C1W"])]
+    kept = [row for row in omitted if row[0][0] != "G"]
+    assert [row for row in rows(changed) if row[0][0] != "G"] == kept
+    assert s.SignalPolicy.rtcm_default().entries
+    s.RinexSppOptions(signal_policy=default)
+    s.RinexSppOptions()
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ([(s.GnssSystem.GPS, [])], "Gps"),
+        ([(s.GnssSystem.GPS, ["L1C"])], "L1C"),
+        ([(s.GnssSystem.GPS, ["C1C", "C1C"])], "twice"),
+        ([(s.GnssSystem.GPS, ["C1C"]), (s.GnssSystem.GPS, ["C1W"])], "twice"),
+    ],
+    ids=["empty", "no_pseudorange", "code_twice", "system_twice"],
+)
+def test_a_signal_policy_refuses_lists_that_state_nothing_clear(entries, message):
+    with pytest.raises(ValueError, match=message):
+        s.SignalPolicy(entries)
 
 
 def test_an_empty_list_of_available_issues_has_no_issue():

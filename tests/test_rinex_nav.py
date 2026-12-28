@@ -417,8 +417,12 @@ def test_a_solve_takes_a_set_of_zeros_only_when_it_is_stated():
     transmitted = solve(_with_beidou_set(text, *BEIDOU_SET))
     assert transmitted[0] != none[0]
     assert transmitted[1] != none[1]
-    stated = solve(text, beidou_klobuchar=sidereon.SppKlobucharCoeffs())
-    assert stated[1] != none[1]
+    # Eight zeros state no set, as in the file.
+    zeros = sidereon.SppKlobucharCoeffs()
+    assert solve(text, beidou_klobuchar=zeros) == none
+    assert solve(_with_beidou_set(text, *BEIDOU_SET), beidou_klobuchar=zeros) == (
+        transmitted
+    )
 
 
 def test_encode_rinex_nav_round_trips_records():
@@ -436,3 +440,18 @@ def test_encode_rinex_nav_round_trips_records():
             original.elements.sqrt_a
         )
         assert _float_bits(again.clock.af0) == _float_bits(original.clock.af0)
+
+
+def test_a_malformed_leap_seconds_row_leaves_the_records_readable():
+    text = _read_nav("ESBC00DNK_R_20201770000_01D_MN.rnx")
+    lines = text.split("\n")
+    row = next(i for i, line in enumerate(lines) if "LEAP SECONDS" in line)
+    whole = sidereon.parse_rinex_nav(text)
+    assert whole.leap_seconds == 18.0
+    lines[row] = "bad".ljust(60) + "LEAP SECONDS"
+    changed = "\n".join(lines)
+    parsed = sidereon.parse_rinex_nav(changed)
+    assert parsed.leap_seconds is None
+    assert parsed.record_count == whole.record_count
+    with pytest.raises(sidereon.RinexNavParseError):
+        sidereon.parse_rinex_leap_seconds(changed)

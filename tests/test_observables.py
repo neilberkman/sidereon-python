@@ -738,3 +738,18 @@ def test_signal_loss_helpers_match_rust_oracle_bits():
             sidereon.coherent_loss_db(freq_error_hz, integration_time_s)
         ) == _bits(loss_db)
     assert _bits(sidereon.snr_post_db(40.0, 1.0e-3)) == _bits(10.0)
+
+
+def test_raim_weights_hold_every_used_satellite_once():
+    with pytest.raises(ValueError, match="G01"):
+        sidereon.RaimWeights.by_satellite(["G01", "G02", "G01"], np.ones(3))
+    used = ["G01", "G02", "G03", "G04", "G05", "G06"]
+    residuals = [0.5, -0.4, 0.3, -0.2, 0.1, -0.3]
+    complete = dict.fromkeys(used, 1.0)
+    result = sidereon.raim(used, residuals, weights=complete)
+    unit = sidereon.raim(used, residuals, weights="unit")
+    assert result.test_statistic == unit.test_statistic
+    del complete["G04"]
+    with pytest.raises(sidereon.QualityError, match="every used satellite") as refused:
+        sidereon.raim(used, residuals, weights=complete)
+    assert refused.value.kind == "invalid_weight"

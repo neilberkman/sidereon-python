@@ -15,6 +15,7 @@ use sidereon_core::astro::ndm::TextIssue;
 use sidereon_core::astro::oem::{
     encode_kvn, encode_xml, parse_kvn, parse_xml, Oem, OemComment, OemCovariance, OemError,
     OemInputErrorKind, OemMetadata, OemSegment, OemSkippedState, OemState, OemStateLineError,
+    DEFAULT_OEM_VERSION,
 };
 
 use crate::gil::PyErrExt;
@@ -832,7 +833,7 @@ impl PyOem {
     ) -> Self {
         Self {
             inner: Oem {
-                ccsds_oem_vers: ccsds_oem_vers.unwrap_or_else(|| "2.0".to_string()),
+                ccsds_oem_vers: ccsds_oem_vers.unwrap_or_else(|| DEFAULT_OEM_VERSION.to_string()),
                 comments,
                 classification,
                 creation_date,

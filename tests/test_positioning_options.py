@@ -248,8 +248,8 @@ def test_ppp_auto_init_accepts_all_six_ephemeris_sources():
     cfg_raw = fx["config"]
     float_cfg = sidereon.PppFloatConfig(
         weights=sidereon.PppMeasurementWeights(
-            code=cfg_raw["weights"]["code"],
-            phase=cfg_raw["weights"]["phase"],
+            code_weight=cfg_raw["weights"]["code"],
+            phase_weight=cfg_raw["weights"]["phase"],
             elevation_weighting=cfg_raw["weights"]["elevation_weighting"],
         ),
         tropo=sidereon.PppTroposphereOptions(
@@ -282,8 +282,8 @@ def test_ppp_auto_init_accepts_all_six_ephemeris_sources():
             ratio_threshold=amb_raw["ratio_threshold"],
         ),
         weights=sidereon.PppMeasurementWeights(
-            code=fcfg_raw["weights"]["code"],
-            phase=fcfg_raw["weights"]["phase"],
+            code_weight=fcfg_raw["weights"]["code"],
+            phase_weight=fcfg_raw["weights"]["phase"],
             elevation_weighting=fcfg_raw["weights"]["elevation_weighting"],
         ),
         tropo=sidereon.PppTroposphereOptions(

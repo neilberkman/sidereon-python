@@ -222,7 +222,9 @@ def test_higher_mask_keeps_fewer_passes():
 def test_bad_window_raises():
     fx = _load_fixture()
     tle = sidereon.Tle(fx["tle"]["line1"], fx["tle"]["line2"])
-    station = sidereon.GroundStation(latitude_deg=51.5, longitude_deg=-0.1)
+    station = sidereon.GroundStation(
+        latitude_deg=51.5, longitude_deg=-0.1, altitude_m=0.0
+    )
     start = fx["window"]["start_unix_us"]
     with pytest.raises(ValueError, match="end_unix_us"):
         tle.find_passes(station, start, start - 1)
@@ -232,7 +234,9 @@ def test_bad_window_raises():
 def test_non_positive_step_raises():
     fx = _load_fixture()
     tle = sidereon.Tle(fx["tle"]["line1"], fx["tle"]["line2"])
-    station = sidereon.GroundStation(latitude_deg=51.5, longitude_deg=-0.1)
+    station = sidereon.GroundStation(
+        latitude_deg=51.5, longitude_deg=-0.1, altitude_m=0.0
+    )
     with pytest.raises(ValueError):
         tle.find_passes(station, 0, 1_000_000, step_seconds=0.0)
 
@@ -401,3 +405,9 @@ def test_find_passes_rejects_out_of_range_instants():
         tle.visibility_series(
             station, np.asarray([-(1 << 63), valid_end], dtype=np.int64)
         )
+
+
+def test_a_station_states_its_height():
+    with pytest.raises(TypeError, match="altitude_m"):
+        sidereon.GroundStation(51.5, 0.0)
+    assert sidereon.GroundStation(51.5, 0.0, 0.0).altitude_m == 0.0
