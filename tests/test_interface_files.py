@@ -6,6 +6,7 @@ import struct
 
 import interface_files
 import pytest
+from _interface_calls import _bias_time
 from _interface_cases import CaseError, load_cases, run_all
 from interface_files import InterfaceFileError
 
@@ -160,6 +161,13 @@ def test_cases_that_agree_have_no_problem():
         (_case(call="product"), "no adapter"),
         (_case(options={"limit": 0}), "failed with invalid_input"),
         (_case(options={"mode": 1}), "does not use options.mode"),
+        (
+            _case(
+                expect=_error("invalid_input", field="limit"),
+                options={"limit": 0, "mode": 1},
+            ),
+            "does not use options.mode",
+        ),
         (_case(expect=_error("parse"), options={"limit": 0}), "expected parse"),
         (
             _case(expect=_error("invalid_input", field="mode"), options={"limit": 0}),
@@ -168,9 +176,47 @@ def test_cases_that_agree_have_no_problem():
     ],
 )
 def test_a_case_that_differs_is_a_problem(case, problem):
-    _ran, problems = _run(case)
+    _ran, problems = _run(_case("a.right"), case)
     assert len(problems) == 1
     assert problem in problems[0]
+
+
+def test_an_input_of_a_refused_call_is_one_that_another_case_uses():
+    def refused(**inputs):
+        expect = _error("invalid_input", field="limit")
+        return _case("a.limit", expect, input=inputs, options={"limit": 0})
+
+    assert _run(_case(), refused(left=0.1, right=0.2)) == (2, [])
+    problem = "a.limit: the adapter does not use input."
+    assert _run(_case(), refused(left=0.1, rest=1))[1] == [problem + "rest"]
+    assert _run(refused(left=0.1))[1] == [problem + "left"]
+
+
+def test_a_result_in_place_of_an_error_does_not_hide_an_unread_input():
+    case = _case(expect=_error("parse"), options={"mode": 1})
+    _ran, problems = _run(_case("a.right"), case)
+    assert len(problems) == 2
+    assert "got a result" in problems[0]
+    assert "does not use options.mode" in problems[1]
+
+
+def test_a_bias_time_has_whole_seconds():
+    def bias_time(second):
+        time = {"civil": [2020, 6, 25, 1, 2], "second": second}
+        return _bias_time({"time": time}, {})
+
+    assert bias_time(3.0)[0] == (2020, 177, 3723)
+    with pytest.raises(CaseError, match="whole seconds"):
+        bias_time(3.5)
+
+
+def test_nan_agrees_only_with_the_same_bits():
+    quiet, negative = "f64:7ff8000000000000", "f64:fff8000000000000"
+    for stated, count in ((quiet, 0), (negative, 1)):
+        case = _case(
+            expect={"values": {"sum": stated}}, input={"left": quiet, "right": 0.0}
+        )
+        assert len(_run(case)[1]) == count
 
 
 def test_an_exception_covers_only_what_it_names():
