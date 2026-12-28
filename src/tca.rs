@@ -12,6 +12,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 use pyo3::Bound;
 
+use sidereon_core::astro::conjunction::ConjunctionError;
 use sidereon_core::astro::propagator::api::IntegratorOptions;
 use sidereon_core::astro::propagator::{IntegratorKind as CoreIntegratorKind, ProcessNoise};
 use sidereon_core::astro::sgp4::JulianDate;
@@ -112,6 +113,74 @@ fn tca_solve_error(py: Python<'_>, error: TcaError) -> PyErr {
         Ok(()) => py_err,
         Err(err) => err,
     }
+}
+
+/// Whether one secondary of a screening is the cause of an error, not an option or the
+/// primary.
+fn is_secondary_error(error: &TcaError) -> bool {
+    matches!(
+        error,
+        TcaError::Init {
+            object: TcaObject::Secondary,
+            ..
+        } | TcaError::Propagate {
+            object: TcaObject::Secondary,
+            ..
+        } | TcaError::CovariancePropagation {
+            object: TcaObject::Secondary,
+            ..
+        } | TcaError::Conjunction(ConjunctionError::UndefinedFrame)
+    )
+}
+
+/// The first secondary whose screening fails, and its error. The core screens a list
+/// and does not say which entry failed, so the failing list is halved down to one.
+fn failed_secondary<S, H>(
+    mut secondaries: &[S],
+    mut error: TcaError,
+    screen: impl Fn(&[S]) -> Result<Vec<H>, TcaError>,
+) -> (Option<usize>, TcaError) {
+    if secondaries.is_empty() || !is_secondary_error(&error) {
+        return (None, error);
+    }
+    let mut index = 0;
+    while secondaries.len() > 1 {
+        let (first, second) = secondaries.split_at(secondaries.len() / 2);
+        if let Err(cause) = screen(first) {
+            (secondaries, error) = (first, cause);
+        } else {
+            index += first.len();
+            secondaries = second;
+        }
+    }
+    (Some(index), screen(secondaries).err().unwrap_or(error))
+}
+
+/// Screen a list of secondaries; the error of one names its index in the list.
+fn screen_secondaries<S: Sync, H: Send>(
+    py: Python<'_>,
+    secondaries: &[S],
+    screen: impl Fn(&[S]) -> Result<Vec<H>, TcaError> + Send + Sync,
+) -> PyResult<Vec<H>> {
+    let screened = detached(|| {
+        screen(secondaries).map_err(|error| failed_secondary(secondaries, error, &screen))
+    });
+    screened.map_err(|(index, error)| {
+        let Some(index) = index else {
+            return tca_solve_error(py, error);
+        };
+        let message = format!("secondary {index}: {error}");
+        let detail = tca_solve_error(py, error);
+        let py_err = SolveError::new_err(message);
+        let named = detail.exception(py).getattr("detail").and_then(|detail| {
+            detail.set_item("secondary_index", index)?;
+            py_err.exception(py).setattr("detail", detail)
+        });
+        match named {
+            Ok(()) => py_err,
+            Err(err) => err,
+        }
+    })
 }
 
 fn finder_options(coarse_step_seconds: f64, time_tolerance_seconds: f64) -> TcaFinderOptions {
@@ -574,7 +643,8 @@ fn find_tca_conjunctions_with_propagated_covariance(
 ///
 /// `secondaries` is a list of `(line1, line2)` tuples; each returned hit carries
 /// the secondary's index in that list. Raises `SolveError` on TLE/SGP4 or finder
-/// failure.
+/// failure; `detail["secondary_index"]` is the secondary that failed.
+/// [`screen_tca_catalog_serial`] keeps the other satellites.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -588,6 +658,7 @@ fn find_tca_conjunctions_with_propagated_covariance(
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_candidates(
+    py: Python<'_>,
     primary_line1: &str,
     primary_line2: &str,
     secondaries: Vec<(String, String)>,
@@ -601,16 +672,15 @@ fn screen_tca_candidates(
         .iter()
         .map(|(line1, line2)| TcaTle::new(line1, line2))
         .collect();
-    let hits = detached(|| {
+    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
         core_screen_candidates(
             TcaTle::new(primary_line1, primary_line2),
-            &secondary_tles,
+            secondaries,
             TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
             miss_distance_threshold_km,
             finder_options(coarse_step_seconds, time_tolerance_seconds),
         )
-    })
-    .map_err(to_solve_err)?;
+    })?;
     Ok(hits
         .into_iter()
         .map(|inner| PyTcaScreeningHit { inner })
@@ -626,7 +696,8 @@ fn screen_tca_candidates(
 /// km^2 (not TEME; each defaults to the 1 km^2 identity). Rotate TEME position
 /// covariances into GCRS at the TCA epoch with
 /// [`teme_to_gcrs_position_covariance`] (or [`teme_to_gcrs_matrix`]). Raises
-/// `SolveError` on TLE/SGP4, finder, or Pc failure.
+/// `SolveError` on TLE/SGP4, finder, or Pc failure; `detail["secondary_index"]` is
+/// the secondary that failed.
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -644,6 +715,7 @@ fn screen_tca_candidates(
 ))]
 #[allow(clippy::too_many_arguments)]
 fn screen_tca_conjunctions(
+    py: Python<'_>,
     primary_line1: &str,
     primary_line2: &str,
     secondaries: Vec<(String, String)>,
@@ -668,17 +740,16 @@ fn screen_tca_conjunctions(
         .iter()
         .map(|(line1, line2)| TcaTle::new(line1, line2))
         .collect();
-    let hits = detached(|| {
+    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
         core_screen_conjunctions(
             TcaTle::new(primary_line1, primary_line2),
-            &secondary_tles,
+            secondaries,
             TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
             miss_distance_threshold_km,
             finder_options(coarse_step_seconds, time_tolerance_seconds),
             pc,
         )
-    })
-    .map_err(to_solve_err)?;
+    })?;
     Ok(hits
         .into_iter()
         .map(|inner| PyTcaScreeningConjunctionHit { inner })
@@ -695,7 +766,7 @@ fn screen_tca_conjunctions(
 /// covariance (adaptive Dormand-Prince 8(5,3)); an explicit `integrator` runs
 /// that integrator, so `Integrator.DP54` honours `rel_tol` and
 /// `initial_step_s`. `integration_method` selects an `IntegrationMethod`
-/// directly.
+/// directly. Raises as [`screen_tca_conjunctions`].
 #[pyfunction]
 #[pyo3(signature = (
     primary_line1,
@@ -779,17 +850,16 @@ fn screen_tca_conjunctions_with_propagated_covariance(
             integrator_options,
         )
         .with_process_noise(process_noise);
-    let hits = detached(|| {
+    let hits = screen_secondaries(py, &secondary_tles, |secondaries| {
         core_screen_conjunctions_with_propagated_covariance(
             TcaTleWithCovariance::new(primary_line1, primary_line2, primary_covariance0),
-            &secondary_tles,
+            secondaries,
             TcaWindow::new(julian_date(window_start_jd), julian_date(window_end_jd)),
             miss_distance_threshold_km,
             finder_options(coarse_step_seconds, time_tolerance_seconds),
             pc_options,
         )
-    })
-    .map_err(to_solve_err)?;
+    })?;
     Ok(hits
         .into_iter()
         .map(|inner| PyTcaScreeningConjunctionHit { inner })
