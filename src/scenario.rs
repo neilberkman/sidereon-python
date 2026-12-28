@@ -758,7 +758,8 @@ impl PySyntheticObservationSet {
         self.inner.observation_count()
     }
 
-    /// Deterministic FNV-1a fingerprint over output bits.
+    /// Deterministic FNV-1a fingerprint over the output bits and the `engine_version`,
+    /// which contains the version of the engine.
     fn determinism_fingerprint(&self) -> u64 {
         self.inner.determinism_fingerprint()
     }
@@ -809,7 +810,8 @@ fn scenario_schema_version() -> u32 {
     SCENARIO_SCHEMA_VERSION
 }
 
-/// Scenario engine version string used in determinism fingerprints.
+/// Version string of the scenario engine. It contains the version of the engine and
+/// is part of every scenario result and of its determinism fingerprint.
 #[pyfunction]
 fn scenario_engine_version() -> &'static str {
     SCENARIO_ENGINE_VERSION
