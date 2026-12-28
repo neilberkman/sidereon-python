@@ -128,6 +128,21 @@ def test_none_has_no_limit():
     assert NONE.max_plausible_radius_m > 1e300
     assert NONE.max_converged_residual_rms_m > 1e300
     assert "e308" in repr(NONE)
+    # A limit beside it is the only one, and one that is set still has to agree.
+    epoch = config()
+    limits = {
+        "max_pdop": 0.01,
+        "max_gdop": 0.01,
+        "min_plausible_radius_m": 7e6,
+        "max_plausible_radius_m": 1e6,
+        "max_converged_residual_rms_m": 1e-6,
+    }
+    for name, value in limits.items():
+        with pytest.raises(s.SolveError):
+            s.solve_spp(sp3(), epoch, validation=NONE, **{name: value})
+        stated = s.SolutionValidationOptions(**{name: 2.0 * value})
+        with pytest.raises(ValueError, match=f"{name} is stated twice"):
+            s.solve_spp(sp3(), epoch, validation=stated, **{name: value})
 
 
 def test_every_solve_has_the_limits_of_the_engine():
@@ -259,6 +274,27 @@ def test_an_sbas_source_brings_its_ionosphere_grid():
         },
     ):
         assert len(solve(**options).used_sats) >= 5
+
+
+def test_a_fallback_takes_the_grid_of_an_sbas_source():
+    epoch = config()
+    source = _sbas_source(epoch)
+    stated = s.SppConfig(
+        observations=epoch.observations,
+        t_rx_j2000_s=epoch.t_rx_j2000_s,
+        t_rx_second_of_day_s=epoch.t_rx_second_of_day_s,
+        day_of_year=epoch.day_of_year,
+        initial_guess=epoch.initial_guess,
+    )
+    # The same refusal as that of solve_spp: the grid does not cover the receiver.
+    for options in ({}, {"broadcast_config": stated}):
+        with pytest.raises(s.FallbackError, match="usable satellites"):
+            s.solve_with_fallback([], source, stated, **options)
+    with pytest.raises(s.SolveError, match="usable satellites"):
+        s.solve_spp(source, stated)
+    # A precise product comes first and corrects with the set of the config.
+    fixed = s.solve_with_fallback([sp3()], source, epoch)
+    assert fixed.is_precise
 
 
 def test_the_start_of_a_ppp_solve_follows_its_troposphere():

@@ -14,6 +14,7 @@ import json
 import math
 import os
 
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, hex_to_f64
 
@@ -77,6 +78,13 @@ def test_window_driver_matches_explicit_epoch_axis():
     explicit = sidereon.broadcast_comparison(
         broadcast, precise, satellites, epochs_j2000_s, step_s
     )
+
+    window = (broadcast, precise, satellites, t0, t1, jd_whole, fraction, step_s)
+    count = len(epochs_j2000_s)
+    limited = sidereon.broadcast_comparison_window(*window, max_epochs=count)
+    assert limited.overall.count == windowed.overall.count
+    with pytest.raises(ValueError):
+        sidereon.broadcast_comparison_window(*window, max_epochs=count - 1)
 
     # The window builds the same regular sample grid, so the compared-epoch count
     # matches the explicit-axis path exactly.

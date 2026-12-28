@@ -148,6 +148,32 @@ def test_sp3_source_fit_and_drift_match_manual_sampling():
         assert refused.value.detail["field"] == "source"
 
 
+def test_an_orbit_in_another_time_scale_than_the_source_is_refused():
+    sp3 = _load_sp3()
+    sat = next(s for s in sp3.satellites if s.startswith("G"))
+    span = (_epoch_for_node(FIRST), _epoch_for_node(FIRST + COUNT - 1))
+    utc = sidereon.TimeScale.UTC
+    model = sidereon.ReducedOrbitModel.CIRCULAR_SECULAR
+    orbit = sidereon.reduced_orbit_fit(_samples(), utc, model)
+    pieces = sidereon.reduced_orbit_fit_piecewise(_samples(), utc, model, *span, 9000)
+    source = sidereon.reduced_orbit_drift_source
+    piecewise = sidereon.reduced_orbit_drift_piecewise_source
+    for drift, given in ((source, orbit), (piecewise, pieces)):
+        with pytest.raises(ValueError, match="time scale UTC and the source in GPST"):
+            drift(given, sp3, *span, 900.0, 1.0e9, satellite=sat)
+    with pytest.warns(DeprecationWarning), pytest.raises(ValueError, match="UTC"):
+        sidereon.reduced_orbit_drift_sp3_source(orbit, sp3, sat, *span, 900.0, 1.0e9)
+    # An element set is in UTC.
+    satellite = sidereon.Tle(
+        "1 25544U 98067A   20176.50000000  .00000000  00000-0  00000-0 0  9991",
+        "2 25544  51.6400 200.0000 0001000  90.0000 270.0000 15.49000000    19",
+    )
+    gps = sidereon.reduced_orbit_fit(_samples(), sidereon.TimeScale.GPST, model)
+    with pytest.raises(ValueError, match="time scale GPST and the source in UTC"):
+        source(gps, satellite, *span, 900.0, 1.0e9)
+    assert source(orbit, satellite, *span, 900.0, 1.0e9).requested_samples == COUNT
+
+
 def test_the_deprecated_sp3_calls_give_what_the_source_calls_give():
     sp3 = _load_sp3()
     sat = next(s for s in sp3.satellites if s.startswith("G"))

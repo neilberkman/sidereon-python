@@ -5,24 +5,23 @@
 //! observable arrays and the ground-truth term ledger without local modeling.
 
 use numpy::{PyArray1, PyArray2};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyModule};
 
-use sidereon_core::ephemeris::EphemerisSource;
-use sidereon_core::observables::ObservableEphemerisSource;
 use sidereon_core::scenario::{
     ionex_content_fingerprint as core_ionex_content_fingerprint,
-    scenario_source_transcript_fingerprint as core_scenario_source_transcript_fingerprint,
-    simulate_scenario as core_simulate_scenario,
-    simulate_scenario_with_media as core_simulate_scenario_with_media,
-    simulate_scenario_with_source_and_media as core_simulate_scenario_with_source_and_media,
-    DeclaredIonexSource, DeclaredScenarioSource, Scenario, ScenarioExternalProduct,
-    ScenarioExternalProductKind, ScenarioMediaSources, SyntheticObservableArrays,
-    SyntheticObservationSet, SyntheticTermArrays, SCENARIO_ENGINE_VERSION, SCENARIO_SCHEMA_VERSION,
+    scenario_source_transcript_fingerprint_with_limit, simulate_scenario_with_media_and_limit,
+    simulate_scenario_with_source_media_and_limit, DeclaredIonexSource, DeclaredScenarioSource,
+    Scenario, ScenarioExternalProduct, ScenarioExternalProductKind, ScenarioMediaSources,
+    SyntheticObservableArrays, SyntheticObservationSet, SyntheticTermArrays,
+    DEFAULT_MAX_SCENARIO_EPOCHS, SCENARIO_ENGINE_VERSION, SCENARIO_SCHEMA_VERSION,
 };
 
+use crate::any_source::{with_source, AnySource, SolveSource};
+
 use crate::gil::{park_if_ended, PyErrExt};
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::rows3_to_array;
 use crate::np_array;
 
@@ -287,91 +286,21 @@ fn scenario_media<'a>(
     }
 }
 
-enum ExternalScenarioOperation {
-    Fingerprint,
-    Simulate,
-    SimulateWithMedia,
-}
-
-enum ExternalScenarioResult {
-    Fingerprint(String),
-    Simulation(Box<PySyntheticObservationSet>),
-}
-
-fn run_with_external_source<E>(
-    py: Python<'_>,
-    scenario: &Scenario,
-    source: &E,
-    identity: &PyScenarioExternalProduct,
-    media: &ScenarioMediaSources<'_>,
-    operation: ExternalScenarioOperation,
-) -> PyResult<ExternalScenarioResult>
-where
-    E: EphemerisSource + ObservableEphemerisSource,
-{
-    let declared = DeclaredScenarioSource::new(source, identity.inner.clone());
-    match operation {
-        ExternalScenarioOperation::Fingerprint => {
-            core_scenario_source_transcript_fingerprint(scenario, &declared, media)
-                .map(ExternalScenarioResult::Fingerprint)
-                .map_err(|err| scenario_core_err(py, err))
-        }
-        ExternalScenarioOperation::Simulate => {
-            sidereon_core::scenario::simulate_scenario_with_source(scenario, &declared)
-                .map(PySyntheticObservationSet::from)
-                .map(Box::new)
-                .map(ExternalScenarioResult::Simulation)
-                .map_err(|err| scenario_core_err(py, err))
-        }
-        ExternalScenarioOperation::SimulateWithMedia => {
-            core_simulate_scenario_with_source_and_media(scenario, &declared, media)
-                .map(PySyntheticObservationSet::from)
-                .map(Box::new)
-                .map(ExternalScenarioResult::Simulation)
-                .map_err(|err| scenario_core_err(py, err))
-        }
-    }
-}
-
-fn dispatch_external_source(
-    scenario: &Scenario,
+/// Call `run` with `source` declared as `identity`.
+fn with_declared_source<R: Send>(
     source: &Bound<'_, PyAny>,
     identity: &PyScenarioExternalProduct,
-    media: &ScenarioMediaSources<'_>,
-    operation: ExternalScenarioOperation,
-) -> PyResult<ExternalScenarioResult> {
-    let py = source.py();
-    if let Ok(source) = source.extract::<PyRef<'_, crate::ephemeris::PySp3>>() {
-        return run_with_external_source(py, scenario, &source.inner, identity, media, operation);
-    }
-    if let Ok(source) = source.extract::<PyRef<'_, crate::rinex::PyBroadcastEphemeris>>() {
-        return run_with_external_source(py, scenario, &*source.inner, identity, media, operation);
-    }
-    if let Ok(source) =
-        source.extract::<PyRef<'_, crate::ephemeris::PyPreciseEphemerisInterpolant>>()
-    {
-        return run_with_external_source(py, scenario, &source.inner, identity, media, operation);
-    }
-    if let Ok(source) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>() {
-        let broadcast = source.broadcast.try_borrow(py)?;
-        let store = source.store.try_borrow(py)?;
-        let inner = source.source(&broadcast, &store);
-        return run_with_external_source(py, scenario, &inner, identity, media, operation);
-    }
-    if let Ok(source) = source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>() {
-        let broadcast = source.broadcast.try_borrow(py)?;
-        let store = source.store.try_borrow(py)?;
-        let inner = sidereon_core::sbas::SbasCorrectedEphemeris::new(
-            &*broadcast.inner,
-            &store.inner,
-            source.geo,
-        )
-        .with_mode(source.mode);
-        return run_with_external_source(py, scenario, &inner, identity, media, operation);
-    }
-    Err(PyTypeError::new_err(
-        "source must be Sp3, BroadcastEphemeris, PreciseEphemerisInterpolant, SsrCorrectedEphemeris, or SbasCorrectedEphemeris",
-    ))
+    run: impl FnOnce(
+            &DeclaredScenarioSource<'_, SolveSource<'_, dyn AnySource + '_>>,
+        ) -> Result<R, sidereon_core::scenario::ScenarioError>
+        + Send,
+) -> PyResult<R> {
+    let identity = identity.inner.clone();
+    with_source(source, |source| {
+        let source = source.solve(PyNequickGArithmetic::default());
+        run(&DeclaredScenarioSource::new(&source, identity))
+    })?
+    .map_err(|err| scenario_core_err(source.py(), err))
 }
 
 /// Contiguous synthetic observable arrays.
@@ -828,104 +757,95 @@ fn scenario_to_json(scenario: &Bound<'_, PyAny>) -> PyResult<String> {
     serde_json::to_string(&scenario).map_err(scenario_parse_err)
 }
 
-/// Simulate a deterministic synthetic-Keplerian scenario.
+/// Simulate a deterministic synthetic-Keplerian scenario. More than `max_epochs` epochs raise
+/// `ScenarioError`.
 #[pyfunction]
-fn simulate_scenario(scenario: &Bound<'_, PyAny>) -> PyResult<PySyntheticObservationSet> {
-    let py = scenario.py();
-    let scenario = scenario_from_py(scenario)?;
-    core_simulate_scenario(&scenario)
-        .map(Into::into)
-        .map_err(|err| scenario_core_err(py, err))
+#[pyo3(signature = (scenario, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, *, max_epochs=...)")]
+fn simulate_scenario(
+    scenario: &Bound<'_, PyAny>,
+    max_epochs: u64,
+) -> PyResult<PySyntheticObservationSet> {
+    simulate_scenario_with_media(scenario, None, None, max_epochs)
 }
 
-/// Simulate a synthetic scenario with explicitly declared external IONEX media.
+/// Simulate a synthetic scenario with explicitly declared external IONEX media. More than
+/// `max_epochs` epochs raise `ScenarioError`.
 #[pyfunction]
-#[pyo3(signature = (scenario, ionex=None, ionex_identity=None))]
+#[pyo3(signature = (scenario, ionex=None, ionex_identity=None, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, ionex=None, ionex_identity=None, *, max_epochs=...)")]
 fn simulate_scenario_with_media(
     scenario: &Bound<'_, PyAny>,
     ionex: Option<&crate::ionex::PyIonex>,
     ionex_identity: Option<&PyScenarioExternalProduct>,
+    max_epochs: u64,
 ) -> PyResult<PySyntheticObservationSet> {
     let py = scenario.py();
     let scenario = scenario_from_py(scenario)?;
     let media = scenario_media(ionex, ionex_identity)?;
-    core_simulate_scenario_with_media(&scenario, &media)
+    simulate_scenario_with_media_and_limit(&scenario, &media, max_epochs)
         .map(Into::into)
         .map_err(|err| scenario_core_err(py, err))
 }
 
 /// Return the source-transcript fingerprint for an external-product scenario.
-/// Pass the same declared product ID and kind as the scenario; the digest may be
-/// a placeholder while computing the transcript fingerprint.
+///
+/// `source` is any ephemeris source. Pass the same declared product ID and kind as the
+/// scenario; the digest may be a placeholder while computing the transcript fingerprint. More
+/// than `max_epochs` epochs raise `ScenarioError`.
 #[pyfunction]
-#[pyo3(signature = (scenario, source, source_identity, ionex=None, ionex_identity=None))]
+#[pyo3(signature = (scenario, source, source_identity, ionex=None, ionex_identity=None, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, source, source_identity, ionex=None, ionex_identity=None, *, max_epochs=...)")]
 fn scenario_source_transcript_fingerprint(
     scenario: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     source_identity: &PyScenarioExternalProduct,
     ionex: Option<&crate::ionex::PyIonex>,
     ionex_identity: Option<&PyScenarioExternalProduct>,
+    max_epochs: u64,
 ) -> PyResult<String> {
     let scenario = scenario_from_py(scenario)?;
     let media = scenario_media(ionex, ionex_identity)?;
-    match dispatch_external_source(
-        &scenario,
-        source,
-        source_identity,
-        &media,
-        ExternalScenarioOperation::Fingerprint,
-    )? {
-        ExternalScenarioResult::Fingerprint(value) => Ok(value),
-        ExternalScenarioResult::Simulation(_) => unreachable!("fingerprint operation result"),
-    }
+    with_declared_source(source, source_identity, |source| {
+        scenario_source_transcript_fingerprint_with_limit(&scenario, source, &media, max_epochs)
+    })
 }
 
-/// Simulate an external-product scenario against a declared loaded source.
-/// Supported sources are `Sp3`, `PreciseEphemerisInterpolant`,
-/// `SsrCorrectedEphemeris`, and `SbasCorrectedEphemeris`.
+/// Simulate an external-product scenario against a declared loaded source, any ephemeris
+/// source. More than `max_epochs` epochs raise `ScenarioError`.
 #[pyfunction]
-#[pyo3(signature = (scenario, source, source_identity, ionex=None, ionex_identity=None))]
+#[pyo3(signature = (scenario, source, source_identity, ionex=None, ionex_identity=None, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, source, source_identity, ionex=None, ionex_identity=None, *, max_epochs=...)")]
 fn simulate_scenario_with_source_and_media(
     scenario: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     source_identity: &PyScenarioExternalProduct,
     ionex: Option<&crate::ionex::PyIonex>,
     ionex_identity: Option<&PyScenarioExternalProduct>,
+    max_epochs: u64,
 ) -> PyResult<PySyntheticObservationSet> {
     let scenario = scenario_from_py(scenario)?;
     let media = scenario_media(ionex, ionex_identity)?;
-    match dispatch_external_source(
-        &scenario,
-        source,
-        source_identity,
-        &media,
-        ExternalScenarioOperation::SimulateWithMedia,
-    )? {
-        ExternalScenarioResult::Simulation(value) => Ok(*value),
-        ExternalScenarioResult::Fingerprint(_) => unreachable!("simulation operation result"),
-    }
+    with_declared_source(source, source_identity, |source| {
+        simulate_scenario_with_source_media_and_limit(&scenario, source, &media, max_epochs)
+    })
+    .map(Into::into)
 }
 
-/// Simulate an external-product scenario with a declared ephemeris source and
-/// no external media products.
+/// Simulate an external-product scenario with a declared ephemeris source, any one, and no
+/// external media products. More than `max_epochs` epochs raise `ScenarioError`.
 #[pyfunction]
+#[pyo3(signature = (scenario, source, source_identity, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, source, source_identity, *, max_epochs=...)")]
 fn simulate_scenario_with_source(
     scenario: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     source_identity: &PyScenarioExternalProduct,
+    max_epochs: u64,
 ) -> PyResult<PySyntheticObservationSet> {
-    let scenario = scenario_from_py(scenario)?;
-    let media = ScenarioMediaSources::default();
-    match dispatch_external_source(
-        &scenario,
+    simulate_scenario_with_source_and_media(
+        scenario,
         source,
         source_identity,
-        &media,
-        ExternalScenarioOperation::Simulate,
-    )? {
-        ExternalScenarioResult::Simulation(value) => Ok(*value),
-        ExternalScenarioResult::Fingerprint(_) => unreachable!("simulation operation result"),
-    }
+        None,
+        None,
+        max_epochs,
+    )
 }
 
 /// Return the core content fingerprint of an IONEX product's serialized bytes.
@@ -934,13 +854,16 @@ fn ionex_content_fingerprint(py: Python<'_>, ionex: &crate::ionex::PyIonex) -> P
     core_ionex_content_fingerprint(&ionex.inner).map_err(|err| scenario_core_err(py, err))
 }
 
-/// Simulate a scenario and return deterministic JSON bytes for its output.
+/// Simulate a scenario and return deterministic JSON bytes for its output. More than
+/// `max_epochs` epochs raise `ScenarioError`.
 #[pyfunction]
+#[pyo3(signature = (scenario, *, max_epochs=DEFAULT_MAX_SCENARIO_EPOCHS), text_signature = "(scenario, *, max_epochs=...)")]
 fn simulate_scenario_bytes<'py>(
     py: Python<'py>,
     scenario: &Bound<'_, PyAny>,
+    max_epochs: u64,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let set = simulate_scenario(scenario)?;
+    let set = simulate_scenario(scenario, max_epochs)?;
     set.as_json_bytes(py)
 }
 

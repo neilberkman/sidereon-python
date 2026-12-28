@@ -71,8 +71,12 @@ impl PyTdbEarthOrientationProvider {
     name = "EarthOrientationFunctionProvider",
     frozen
 )]
-pub struct PyEarthOrientationFunctionProvider(Arc<FunctionProvider>);
+pub struct PyEarthOrientationFunctionProvider {
+    orientation: Py<PyAny>,
+    validity: ValidityMode,
+}
 
+/// The provider of one call, which keeps the exception to raise by that call.
 struct FunctionProvider {
     orientation: Py<PyAny>,
     validity: ValidityMode,
@@ -80,6 +84,14 @@ struct FunctionProvider {
 }
 
 impl FunctionProvider {
+    fn new(orientation: Py<PyAny>, validity: ValidityMode) -> Arc<Self> {
+        Arc::new(Self {
+            orientation,
+            validity,
+            failure: Mutex::new(None),
+        })
+    }
+
     fn stated(&self, py: Python<'_>, epoch_tdb_seconds: f64) -> PyResult<EarthOrientation> {
         let given = self.orientation.bind(py).call1((epoch_tdb_seconds,))?;
         match given.downcast::<PyEarthOrientation>() {
@@ -136,27 +148,30 @@ impl PyEarthOrientationFunctionProvider {
         if !orientation.is_callable() {
             return Err(PyTypeError::new_err("orientation must be callable"));
         }
-        Ok(Self(Arc::new(FunctionProvider {
+        Ok(Self {
             orientation: orientation.unbind(),
             validity: validity.into(),
-            failure: Mutex::new(None),
-        })))
+        })
     }
 
     /// The function of the caller.
     #[getter]
     fn orientation(&self, py: Python<'_>) -> Py<PyAny> {
-        self.0.orientation.clone_ref(py)
+        self.orientation.clone_ref(py)
     }
 
     /// Evaluate at TDB seconds from J2000.
-    fn orientation_at_tdb_seconds(&self, epoch_tdb_seconds: f64) -> PyResult<PyEarthOrientation> {
-        let given = self
-            .0
+    fn orientation_at_tdb_seconds(
+        &self,
+        py: Python<'_>,
+        epoch_tdb_seconds: f64,
+    ) -> PyResult<PyEarthOrientation> {
+        let provider = FunctionProvider::new(self.orientation.clone_ref(py), self.validity);
+        let given = provider
             .orientation_at_tdb_seconds(epoch_tdb_seconds)
             .map(PyEarthOrientation)
             .map_err(frame_error);
-        raised(Some(&self.0), given)
+        raised(Some(&provider), given)
     }
 }
 
@@ -178,6 +193,30 @@ impl ProviderArgument {
         Ok(self)
     }
 
+    /// The provider for another call. The exception of a function of the caller belongs to
+    /// the call it was raised in, which can run at the same time as others.
+    pub(crate) fn for_call(&self) -> Self {
+        match &self.function {
+            None => self.clone(),
+            Some(function) => Self::of_function(
+                Python::with_gil(|py| function.orientation.clone_ref(py)),
+                function.validity,
+            ),
+        }
+    }
+
+    pub(crate) fn has_function(&self) -> bool {
+        self.function.is_some()
+    }
+
+    fn of_function(orientation: Py<PyAny>, validity: ValidityMode) -> Self {
+        let function = FunctionProvider::new(orientation, validity);
+        Self {
+            provider: function.clone(),
+            function: Some(function),
+        }
+    }
+
     /// `result`, or the exception of the function of the caller that made it fail.
     pub(crate) fn raised<T>(&self, result: PyResult<T>) -> PyResult<T> {
         raised(self.function.as_ref(), result)
@@ -191,7 +230,6 @@ fn raised<T>(function: Option<&Arc<FunctionProvider>>, result: PyResult<T>) -> P
 
 impl<'py> FromPyObject<'py> for ProviderArgument {
     fn extract_bound(object: &Bound<'py, PyAny>) -> PyResult<Self> {
-        let mut function = None;
         let provider: Arc<dyn EarthOrientationProvider> =
             if let Ok(iers) = object.downcast::<PyIers2010EarthOrientationProvider>() {
                 iers.get().0.clone()
@@ -200,8 +238,11 @@ impl<'py> FromPyObject<'py> for ProviderArgument {
             } else if let Ok(constant) = object.downcast::<PyTdbEarthOrientationProvider>() {
                 Arc::new(constant.get().0)
             } else if let Ok(stated) = object.downcast::<PyEarthOrientationFunctionProvider>() {
-                function = Some(stated.get().0.clone());
-                stated.get().0.clone()
+                let stated = stated.get();
+                return Ok(Self::of_function(
+                    stated.orientation.clone_ref(object.py()),
+                    stated.validity,
+                ));
             } else {
                 return Err(PyTypeError::new_err(format!(
                     "the orientation provider must be Iers2010EarthOrientationProvider, \
@@ -210,7 +251,10 @@ impl<'py> FromPyObject<'py> for ProviderArgument {
                     type_name(object)
                 )));
             };
-        Ok(Self { provider, function })
+        Ok(Self {
+            provider,
+            function: None,
+        })
     }
 }
 

@@ -238,16 +238,21 @@ impl PyEstimationRecipe {
 }
 
 /// How the integers of a solve are formed and accepted.
+///
+/// A `ratio_threshold` of 0 switches the ratio test off, as in the solves. One between 0 and
+/// 1, below 0 or not finite raises `ValueError`.
 #[pyclass(module = "sidereon._sidereon", name = "AmbiguityIdPolicy", frozen, eq)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct PyAmbiguityIdPolicy(AmbiguityIdPolicy);
 
+/// The thresholds that the solves accept.
 fn check_ratio(ratio_threshold: f64) -> PyResult<f64> {
-    if ratio_threshold.is_finite() && ratio_threshold > 0.0 {
+    if ratio_threshold.is_finite() && (ratio_threshold == 0.0 || ratio_threshold >= 1.0) {
         return Ok(ratio_threshold);
     }
     Err(PyValueError::new_err(format!(
-        "ratio_threshold must be a positive finite number, got {ratio_threshold}"
+        "ratio_threshold must be 0 for no ratio test, or finite and at least 1, \
+         got {ratio_threshold}"
     )))
 }
 

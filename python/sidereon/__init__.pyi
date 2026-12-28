@@ -6808,7 +6808,8 @@ class EstimationRecipe:
 class AmbiguityIdPolicy:
     """How the integers of a solve are formed and accepted.
 
-    A `ratio_threshold` that is not positive and finite raises `ValueError`.
+    A `ratio_threshold` of 0 switches the ratio test off, as in the solves. One between
+    0 and 1, below 0 or not finite raises `ValueError`.
     """
 
     @staticmethod
@@ -7002,14 +7003,18 @@ class IonosphereSetSource:
     them in the inputs. These are the coefficients of a product the source does not
     hold, or the QZSS and NavIC sets, which `SppConfig` has no argument for. To keep the
     sets of a navigation product beside others, state them too. `source` is any
-    ephemeris source. Raises `ValueError` when `ionosphere` states no set.
+    ephemeris source. Of another `IonosphereSetSource` it is the source inside, whose
+    sets those of `ionosphere` replace. Raises `ValueError` when `ionosphere` states no
+    set.
     """
 
     def __init__(
         self, source: _EphemerisSource, ionosphere: BroadcastIonosphere
     ) -> None: ...
     @property
-    def source(self) -> _EphemerisSource: ...
+    def source(self) -> _EphemerisSource:
+        """The source inside, never an `IonosphereSetSource`."""
+
     @property
     def ionosphere(self) -> BroadcastIonosphere: ...
     def __repr__(self) -> str: ...
@@ -14552,7 +14557,9 @@ def correlate_against(
     sample_rate_hz: float,
     doppler_hz: float,
 ) -> CorrelationResult: ...
-def replica(prn: int, options: ReplicaOptions | None = ...) -> npt.NDArray[np.int8]: ...
+def replica(
+    prn: int, options: ReplicaOptions | None = ..., *, max_samples: int = ...
+) -> npt.NDArray[np.int8]: ...
 def correlate(
     iq: npt.NDArray[np.float64],
     prn: int,
@@ -14729,6 +14736,7 @@ def broadcast_comparison_window(
     step_s: float,
     *,
     velocity_half_s: float | None = ...,
+    max_epochs: int = ...,
 ) -> BroadcastCompareReport: ...
 
 # --- Standalone PPP corrections (sidereon_core::ppp_corrections) --------------
@@ -15148,7 +15156,9 @@ class SolutionValidationOptions:
         max_converged_residual_rms_m: float | None = ...,
     ) -> None: ...
     @staticmethod
-    def none() -> SolutionValidationOptions: ...
+    def none() -> SolutionValidationOptions:
+        """No limits. One stated beside it, such as `max_pdop`, is the only one."""
+
     @property
     def max_gdop(self) -> float | None: ...
     @property
@@ -16187,6 +16197,7 @@ def visibility_series(
     systems: Sequence[str] | None = ...,
     *,
     satellites: Sequence[str] | None = ...,
+    max_samples: int = ...,
 ) -> list[VisibilitySeriesPoint]:
     """Count the satellites above the mask on a uniform time grid.
 
@@ -16205,6 +16216,7 @@ def passes(
     systems: Sequence[str] | None = ...,
     *,
     satellites: Sequence[str] | None = ...,
+    max_samples: int = ...,
 ) -> list[VisibilityPass]:
     """Find the passes above the mask on a uniform time grid.
 
@@ -16843,6 +16855,7 @@ def gnss_dop_series_uniform(
     systems: Sequence[str] | None = ...,
     weighting: DopWeighting | str = ...,
     light_time: bool = ...,
+    max_samples: int = ...,
 ) -> list[DopSeriesPoint]:
     """Give the dilution of precision on a uniform time grid, from any ephemeris source.
 
@@ -22552,6 +22565,8 @@ def ephemeris_sample(
     start_j2000_s: float,
     stop_j2000_s: float,
     step_s: float,
+    *,
+    max_rows: int = ...,
 ) -> list[EphemerisSampleRow]: ...
 
 class DtedInterpolation:
@@ -27111,60 +27126,56 @@ class ScenarioExternalProduct:
 
 def simulate_scenario(
     scenario: str | bytes | bytearray | Mapping[str, Any],
+    *,
+    max_epochs: int = ...,
 ) -> SyntheticObservationSet:
-    """Simulate a deterministic synthetic-Keplerian scenario."""
+    """Simulate a deterministic synthetic-Keplerian scenario.
+
+    More than `max_epochs` epochs raise `ScenarioError`, here and in the functions with
+    a source or media.
+    """
     ...
 
 def simulate_scenario_with_media(
     scenario: str | bytes | bytearray | Mapping[str, Any],
     ionex: Ionex | None = None,
     ionex_identity: ScenarioExternalProduct | None = None,
+    *,
+    max_epochs: int = ...,
 ) -> SyntheticObservationSet:
     """Simulate a synthetic scenario with its declared IONEX media product."""
     ...
 
 def scenario_source_transcript_fingerprint(
     scenario: str | bytes | bytearray | Mapping[str, Any],
-    source: (
-        Sp3
-        | BroadcastEphemeris
-        | PreciseEphemerisInterpolant
-        | SsrCorrectedEphemeris
-        | SbasCorrectedEphemeris
-    ),
+    source: _EphemerisSource,
     source_identity: ScenarioExternalProduct,
     ionex: Ionex | None = None,
     ionex_identity: ScenarioExternalProduct | None = None,
+    *,
+    max_epochs: int = ...,
 ) -> str:
     """Compute the core-verified source transcript fingerprint."""
     ...
 
 def simulate_scenario_with_source_and_media(
     scenario: str | bytes | bytearray | Mapping[str, Any],
-    source: (
-        Sp3
-        | BroadcastEphemeris
-        | PreciseEphemerisInterpolant
-        | SsrCorrectedEphemeris
-        | SbasCorrectedEphemeris
-    ),
+    source: _EphemerisSource,
     source_identity: ScenarioExternalProduct,
     ionex: Ionex | None = None,
     ionex_identity: ScenarioExternalProduct | None = None,
+    *,
+    max_epochs: int = ...,
 ) -> SyntheticObservationSet:
     """Simulate an external-product scenario with declared source and media."""
     ...
 
 def simulate_scenario_with_source(
     scenario: str | bytes | bytearray | Mapping[str, Any],
-    source: (
-        Sp3
-        | BroadcastEphemeris
-        | PreciseEphemerisInterpolant
-        | SsrCorrectedEphemeris
-        | SbasCorrectedEphemeris
-    ),
+    source: _EphemerisSource,
     source_identity: ScenarioExternalProduct,
+    *,
+    max_epochs: int = ...,
 ) -> SyntheticObservationSet:
     """Simulate an external-product scenario without external media."""
     ...
@@ -27175,6 +27186,8 @@ def ionex_content_fingerprint(ionex: Ionex) -> str:
 
 def simulate_scenario_bytes(
     scenario: str | bytes | bytearray | Mapping[str, Any],
+    *,
+    max_epochs: int = ...,
 ) -> bytes:
     """Simulate a scenario and return deterministic JSON bytes."""
     ...
@@ -34745,13 +34758,7 @@ class SppPlacementOptions:
     def beidou_if_bias_corrected(self) -> bool: ...
 
 def solve_with_placement_pseudoranges(
-    source: Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | Sp3Selection
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     config: SppConfig,
     placement: SppPlacementOptions,
     *,

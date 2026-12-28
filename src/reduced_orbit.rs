@@ -841,6 +841,22 @@ impl<'py> SampledSource<'py> {
             Self::Sgp4(_) => TimeScale::Utc,
         }
     }
+
+    /// Refuse an orbit in another time scale: the engine reads its epochs in that of the
+    /// source.
+    fn check_scale(&self, orbit: TimeScale) -> PyResult<()> {
+        let source = self.scale();
+        if orbit == source {
+            return Ok(());
+        }
+        Err(PyValueError::new_err(format!(
+            "orbit is in the time scale {} and the source in {}; fit the orbit to samples with \
+             times in {}",
+            orbit.abbrev(),
+            source.abbrev(),
+            source.abbrev()
+        )))
+    }
 }
 
 /// Fit a reduced-orbit model to the positions of a source at equal steps.
@@ -880,7 +896,7 @@ fn reduced_orbit_fit_source(
 
 /// Compare a reduced orbit with the positions of a source at equal steps. The source and
 /// the options are those of [`reduced_orbit_fit_source`]; the times are in the time scale of
-/// the source.
+/// the source. An orbit in another time scale raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS), text_signature = "(orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=...)")]
 #[allow(clippy::too_many_arguments)]
@@ -895,6 +911,7 @@ fn reduced_orbit_drift_source(
     max_steps: u64,
 ) -> PyResult<PyReducedOrbitSourceDrift> {
     let source = SampledSource::new(source, satellite)?;
+    source.check_scale(orbit.scale)?;
     let options =
         ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
             .with_max_steps(max_steps);
@@ -952,6 +969,7 @@ fn reduced_orbit_drift_piecewise_source(
     max_steps: u64,
 ) -> PyResult<PyReducedOrbitSourceDrift> {
     let source = SampledSource::new(source, satellite)?;
+    source.check_scale(orbit.scale)?;
     let options =
         ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
             .with_max_steps(max_steps);

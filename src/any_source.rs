@@ -117,6 +117,14 @@ impl<'a> Source<'a> {
             .map(|source| with_sets(source, arithmetic, self.ionosphere))
     }
 
+    /// Whether a solve of a receive time finds NeQuick-G coefficients in the source.
+    pub(crate) fn has_galileo_set_at(&self, t_rx_j2000_s: f64) -> bool {
+        self.solve(PyNequickGArithmetic::default())
+            .broadcast_ionosphere_at_gpst_j2000_s(t_rx_j2000_s)
+            .galileo
+            .is_some()
+    }
+
     /// The source without coefficients of the caller, for calls that correct no
     /// ionosphere.
     pub(crate) fn plain(&self) -> &'a (dyn AnySource + 'a) {
@@ -167,33 +175,24 @@ fn with_sets<S: ?Sized>(
     }
 }
 
-/// Whether the solves of `source` find ionosphere coefficients of Galileo in it: it
-/// holds a navigation product or states a set.
-pub(crate) fn has_navigation(source: &Bound<'_, PyAny>) -> bool {
-    if let Ok(stated) = source.downcast::<PyIonosphereSetSource>() {
-        return stated.get().sets.galileo.is_some();
-    }
-    source.is_instance_of::<PyBroadcastEphemeris>()
-        || source.is_instance_of::<PySbasCorrectedEphemeris>()
-        || source.is_instance_of::<PySsrCorrectedEphemeris>()
-}
-
 /// Whether `source` is a navigation product itself, which leaves nothing for a
 /// `broadcast_context` to add. A product with SBAS or SSR corrections takes one: the
 /// assembly of observation files gets the GLONASS channels and the ionosphere
 /// coefficients of its epochs from the context only.
 pub(crate) fn is_navigation(source: &Bound<'_, PyAny>) -> bool {
-    match source.downcast::<PyIonosphereSetSource>() {
-        Ok(stated) => is_navigation(stated.get().source.bind(source.py())),
-        Err(_) => source.is_instance_of::<PyBroadcastEphemeris>(),
-    }
+    inside(source).is_instance_of::<PyBroadcastEphemeris>()
 }
 
 /// Whether a call over `source` runs a function of the caller, which can raise.
 pub(crate) fn calls_python(source: &Bound<'_, PyAny>) -> bool {
+    inside(source).is_instance_of::<PyEphemerisFunctionSource>()
+}
+
+/// The source in an `IonosphereSetSource`, which is never one itself, or `source`.
+fn inside<'a, 'py>(source: &'a Bound<'py, PyAny>) -> &'a Bound<'py, PyAny> {
     match source.downcast::<PyIonosphereSetSource>() {
-        Ok(stated) => calls_python(stated.get().source.bind(source.py())),
-        Err(_) => source.is_instance_of::<PyEphemerisFunctionSource>(),
+        Ok(stated) => stated.get().source.bind(source.py()),
+        Err(_) => source,
     }
 }
 
@@ -266,9 +265,7 @@ pub(crate) fn satellites_of(
         return parse_satellites(&stated);
     }
     let py = source.py();
-    if let Ok(stated) = source.downcast::<PyIonosphereSetSource>() {
-        return satellites_of(stated.get().source.bind(py), None);
-    }
+    let source = inside(source);
     let of_broadcast = |broadcast: &BroadcastEphemeris| {
         let mut found: BTreeSet<GnssSatelliteId> = BTreeSet::new();
         found.extend(broadcast.records().iter().map(|r| r.satellite_id));
@@ -290,9 +287,9 @@ pub(crate) fn satellites_of(
     } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
         Ok(of_broadcast(&broadcast.inner))
     } else if let Ok(sbas) = source.extract::<PyRef<'_, PySbasCorrectedEphemeris>>() {
-        Ok(of_broadcast(&sbas.broadcast.borrow(py).inner))
+        Ok(of_broadcast(&sbas.broadcast.try_borrow(py)?.inner))
     } else if let Ok(ssr) = source.extract::<PyRef<'_, PySsrCorrectedEphemeris>>() {
-        Ok(of_broadcast(&ssr.broadcast.borrow(py).inner))
+        Ok(of_broadcast(&ssr.broadcast.try_borrow(py)?.inner))
     } else if source.is_instance_of::<PyEphemerisFunctionSource>() {
         Err(PyValueError::new_err(
             "satellites is required for an EphemerisFunctionSource, which lists none",
@@ -311,19 +308,24 @@ fn resolve<R>(
 ) -> PyResult<R> {
     let py = source.py();
     if let Ok(stated) = source.downcast::<PyIonosphereSetSource>() {
-        // The outermost sets replace those of every source inside.
         let ionosphere = Some(stated.get().sets);
-        return resolve_boxed(
-            stated.get().source.bind(py),
-            borrow,
-            Box::new(|source| {
-                f(Source {
-                    ionosphere,
-                    ..source
-                })
-            }),
-        );
+        return resolve_product(stated.get().source.bind(py), borrow, |source| {
+            f(Source {
+                ionosphere,
+                ..source
+            })
+        });
     }
+    resolve_product(source, borrow, f)
+}
+
+/// [`resolve`] for a source that is no `IonosphereSetSource`.
+fn resolve_product<R>(
+    source: &Bound<'_, PyAny>,
+    borrow: bool,
+    f: impl FnOnce(Source<'_>) -> R,
+) -> PyResult<R> {
+    let py = source.py();
     if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
         Ok(f(Source::shared(&sp3.inner)))
     } else if let Ok(selection) = source.extract::<PyRef<'_, PySp3Selection>>() {
@@ -344,14 +346,14 @@ fn resolve<R>(
         let _borrow = borrow.then_some(broadcast);
         Ok(f(Source::broadcast(&store)))
     } else if let Ok(sbas) = source.extract::<PyRef<'_, PySbasCorrectedEphemeris>>() {
-        let (broadcast, store) = (sbas.broadcast.borrow(py), sbas.store.borrow(py));
+        let (broadcast, store) = (sbas.broadcast.try_borrow(py)?, sbas.store.try_borrow(py)?);
         let products = (Arc::clone(&broadcast.inner), Arc::clone(&store.inner));
         let corrected =
             SbasCorrectedEphemerisOwned::new(products.0, products.1, sbas.geo).with_mode(sbas.mode);
         let _borrows = borrow.then_some((broadcast, store));
         Ok(f(Source::shared(&corrected)))
     } else if let Ok(ssr) = source.extract::<PyRef<'_, PySsrCorrectedEphemeris>>() {
-        let (broadcast, store) = (ssr.broadcast.borrow(py), ssr.store.borrow(py));
+        let (broadcast, store) = (ssr.broadcast.try_borrow(py)?, ssr.store.try_borrow(py)?);
         let products = (Arc::clone(&broadcast.inner), Arc::clone(&store.inner));
         let _borrows = borrow.then_some((broadcast, store));
         Ok(f(Source::shared(
@@ -373,16 +375,6 @@ fn resolve<R>(
     } else {
         Err(not_a_source(source))
     }
-}
-
-/// [`resolve`] for the source inside another one, which would be a type of its own at
-/// every depth otherwise.
-fn resolve_boxed<'f, R>(
-    source: &Bound<'_, PyAny>,
-    borrow: bool,
-    f: Box<dyn FnOnce(Source<'_>) -> R + 'f>,
-) -> PyResult<R> {
-    resolve(source, borrow, f)
 }
 
 fn is_source(source: &Bound<'_, PyAny>) -> bool {
@@ -902,10 +894,13 @@ impl PyBroadcastIonosphere {
 /// those of `source`, at every epoch, where its config states none. The assembly of observation
 /// files puts them in the inputs. These are the coefficients of a product the source does not
 /// hold, or the QZSS and NavIC sets, which `SppConfig` has no argument for. To keep the sets of
-/// a navigation product beside others, state them too. `source` is any ephemeris source. Raises
-/// `ValueError` when `ionosphere` states no set.
+/// a navigation product beside others, state them too. `source` is any ephemeris source. Of
+/// another `IonosphereSetSource` it is the source inside, whose sets those of `ionosphere`
+/// replace; the attribute `source` gives that inner one. Raises `ValueError` when
+/// `ionosphere` states no set.
 #[pyclass(module = "sidereon._sidereon", name = "IonosphereSetSource", frozen)]
 pub struct PyIonosphereSetSource {
+    /// The ephemeris source, never an `IonosphereSetSource`.
     #[pyo3(get)]
     source: Py<PyAny>,
     sets: BroadcastIonosphere,
@@ -922,7 +917,7 @@ impl PyIonosphereSetSource {
             return Err(not_a_source(source));
         }
         Ok(Self {
-            source: source.clone().unbind(),
+            source: inside(source).clone().unbind(),
             sets: ionosphere.0,
         })
     }

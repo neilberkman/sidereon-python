@@ -11,6 +11,7 @@ wrapper that drops or mis-marshals rows is caught).
 import os
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES
 
@@ -100,3 +101,44 @@ def test_passes_segments_are_well_formed():
     # Passes are ordered by rise index (core ordering).
     rises = [p.rise_step_index for p in passes]
     assert rises == sorted(rises)
+
+
+def test_the_length_of_a_series_has_a_limit():
+    sp3 = _load_sp3()
+    axis = sp3.epochs_j2000_seconds
+    start, step = float(axis[2]), int(round(float(axis[1] - axis[0])))
+    window = (start, start + 4 * step)
+    calls = {
+        "visibility": lambda **limit: sidereon.visibility_series(
+            sp3, RECEIVER, *window, step, MASK_DEG, **limit
+        ),
+        "passes": lambda **limit: sidereon.passes(
+            sp3, RECEIVER, *window, step, MASK_DEG, **limit
+        ),
+        "dop": lambda **limit: sidereon.gnss_dop_series_uniform(
+            sp3, RECEIVER, *window, step, **limit
+        ),
+    }
+    for name, call in calls.items():
+        assert repr(call(max_samples=5)) == repr(call()), name
+        with pytest.raises(sidereon.SolveError):
+            call(max_samples=4)
+
+
+def test_the_length_of_a_sample_and_a_replica_has_a_limit():
+    sp3 = _load_sp3()
+    start = float(sp3.epochs_j2000_seconds[2])
+    satellites = sp3.satellites[:2]
+
+    def sample(**limit):
+        return sidereon.ephemeris_sample(
+            sp3, satellites, start, start + 600.0, 300.0, **limit
+        )
+
+    assert len(sample()) == len(sample(max_rows=6)) == 6
+    with pytest.raises(sidereon.SolveError):
+        sample(max_rows=5)
+    whole = sidereon.replica(1)
+    assert (sidereon.replica(1, max_samples=len(whole)) == whole).all()
+    with pytest.raises(ValueError, match="num_samples"):
+        sidereon.replica(1, max_samples=len(whole) - 1)

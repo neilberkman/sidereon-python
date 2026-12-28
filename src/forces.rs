@@ -886,13 +886,13 @@ fn estimate_decay_with_context(
         dense_output,
     ));
 
-    let engine_context = &context.inner;
-    let estimate = crate::gil::release(py, move || {
-        core_estimate_decay_with_context(initial, &config, engine_context)
+    context.call(|context| {
+        crate::gil::release(py, || {
+            core_estimate_decay_with_context(initial, &config, context)
+        })
+        .map(|inner| PyDecayEstimate { inner })
+        .map_err(decay_error)
     })
-    .map(|inner| PyDecayEstimate { inner })
-    .map_err(decay_error);
-    context.raised(estimate)
 }
 
 /// Estimate reentry time using an explicit propagation context and per-epoch space weather.
@@ -972,13 +972,13 @@ fn estimate_decay_with_source_and_context(
         dense_output,
     ));
     let weather = source.source();
-    let engine_context = &context.inner;
-    let estimate = crate::gil::release(py, move || {
-        core_estimate_decay_with_source_and_context(initial, &config, &weather, engine_context)
+    context.call(|context| {
+        crate::gil::release(py, || {
+            core_estimate_decay_with_source_and_context(initial, &config, &weather, context)
+        })
+        .map(|inner| PyDecayEstimate { inner })
+        .map_err(decay_error)
     })
-    .map(|inner| PyDecayEstimate { inner })
-    .map_err(decay_error);
-    context.raised(estimate)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

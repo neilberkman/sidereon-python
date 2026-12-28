@@ -57,7 +57,7 @@ use sidereon_core::velocity::{
 };
 use sidereon_core::GnssSatelliteId;
 
-use crate::any_source::{has_navigation, with_observables, with_source};
+use crate::any_source::{with_observables, with_source};
 use crate::core_error_detail::attach_observables_error_detail;
 use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
@@ -2256,14 +2256,11 @@ fn solve_spp_with_doppler_velocity(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
-    crate::spp::check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
+    let inputs = config.inputs_over(source)?;
+    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
     let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
     if doppler_observations.is_empty() {
-        let epoch = config.epoch_over(source);
+        let epoch = config.epoch_over(source)?;
         if epoch.receive_epoch.is_some() {
             let receiver = with_source(source, |source| {
                 epoch.solve(&source.solve(nequick_g_arithmetic), policy)
@@ -2287,7 +2284,6 @@ fn solve_spp_with_doppler_velocity(
     let options = options.map_or_else(DopplerVelocityOptions::default, |options| {
         DopplerVelocityOptions::default().with_earth_rotation(options.earth_rotation.into())
     });
-    let inputs = config.inputs_over(source);
     let with_geodetic = config.with_geodetic_flag();
     let result = with_source(source, |source| {
         core_solve_with_doppler_velocity(
@@ -3564,13 +3560,15 @@ fn correlate_against(
     .into())
 }
 
-/// Build a sampled GPS C/A code replica as numpy `int8` `(n,)`.
+/// Build a sampled GPS C/A code replica as numpy `int8` `(n,)`. More than `max_samples`
+/// samples raise `ValueError`.
 #[pyfunction(name = "replica")]
-#[pyo3(signature = (prn, options=None))]
+#[pyo3(signature = (prn, options=None, *, max_samples=signal::DEFAULT_MAX_REPLICA_SAMPLES), text_signature = "(prn, options=None, *, max_samples=...)")]
 fn replica_py<'py>(
     py: Python<'py>,
     prn: i64,
     options: Option<Py<PyReplicaOptions>>,
+    max_samples: u64,
 ) -> PyResult<Bound<'py, PyArray1<i8>>> {
     let options = option_py_or_default(
         py,
@@ -3578,7 +3576,7 @@ fn replica_py<'py>(
         |options| options.inner,
         ReplicaOptions::one_code_period,
     );
-    let samples = signal::replica(prn, options).map_err(signal_error)?;
+    let samples = signal::replica_with_limit(prn, options, max_samples).map_err(signal_error)?;
     Ok(PyArray1::from_vec(py, samples))
 }
 

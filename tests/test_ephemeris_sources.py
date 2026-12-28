@@ -5,7 +5,7 @@ from functools import lru_cache
 import numpy as np
 import pytest
 import sidereon as s
-from test_broadcast_fallback import OBS
+from test_broadcast_fallback import NAV, OBS
 from test_ppp import _epochs, _fixed_config, _float_config, _load_fixture, _state
 from test_ppp import _load_sp3 as _load_ppp_sp3
 from test_solve_limits import _codes, config, nav, sp3
@@ -414,7 +414,9 @@ def test_stated_sets_replace_those_of_the_source(source):
         s.solve_spp(outer, with_ionosphere()).position,
         s.solve_spp(source(), with_ionosphere(klobuchar=OTHER_SET)).position,
     )
-    assert outer.source is stated
+    # A source of a source has its inner one and the outer sets.
+    assert outer.source is stated.source
+    assert repr(outer).count("IonosphereSetSource") == 1
     assert stated.ionosphere.gps.alpha == GPS_SET.alpha
 
 
@@ -425,6 +427,56 @@ def test_the_galileo_set_of_a_source_takes_an_arithmetic():
     gps = s.IonosphereSetSource(nav(), s.BroadcastIonosphere(gps=GPS_SET))
     with pytest.raises(ValueError, match="nequick_g_arithmetic is not used"):
         s.solve_spp(gps, with_ionosphere(), **fast)
+    # A navigation product without coefficients of Galileo is no source of them.
+    with open(NAV, encoding="utf-8") as file:
+        lines = file.readlines()
+    without = [line for line in lines if not line.startswith("GAL ")]
+    assert len(without) < len(lines)
+    bare = s.parse_rinex_nav("".join(without))
+    stated = with_ionosphere(klobuchar=GPS_SET)
+    s.solve_spp(nav(), stated, **fast)
+    for solve in (
+        lambda: s.solve_spp(bare, stated, **fast),
+        lambda: s.solve_broadcast(bare, stated, **fast),
+        lambda: s.solve_with_fallback([], bare, stated, **fast),
+        lambda: s.solve_static(bare, [s.StaticEpoch(stated)], **fast),
+        lambda: s.solve_spp_from_rinex_obs(bare, s.load_rinex_obs(OBS), **fast),
+    ):
+        with pytest.raises(ValueError, match="nequick_g_arithmetic is not used"):
+            solve()
+
+
+def test_a_source_of_a_source_is_one_level_deep():
+    sets = s.BroadcastIonosphere(gps=GPS_SET)
+    source = inner = s.EphemerisFunctionSource(lambda *_: None)
+    for _ in range(100_000):
+        source = s.IonosphereSetSource(source, sets)
+    assert source.source is inner
+    assert s.rinex_spp_receive_time_scale(source) is None
+    del source
+
+
+def test_a_store_in_use_is_an_error_and_no_panic():
+    store = s.SbasCorrectionStore()
+    source = s.SbasCorrectedEphemeris(nav(), store, "S20")
+    receiver = np.array(config().initial_guess[:3])
+    raised = []
+
+    class Tow:
+        def __float__(self):
+            for call in (
+                lambda: s.solve_spp(source, config()),
+                lambda: s.visible(source, receiver, 0.0, 5.0),
+            ):
+                try:
+                    call()
+                except RuntimeError as error:
+                    raised.append(error)
+            return 0.0
+
+    block = s.decode_sbas_block(b"\x53" + bytes(28), s.SbasWireForm.BODY226)
+    store.ingest(block, "S20", 2100, Tow())
+    assert [str(error) for error in raised] == ["Already mutably borrowed"] * 2
 
 
 def test_the_sets_of_a_broadcast_ionosphere():
