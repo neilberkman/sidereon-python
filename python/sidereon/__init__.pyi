@@ -3684,13 +3684,15 @@ class Sp3MergeOptions:
     """Controls for merging SP3 products.
 
     Position tolerance is metres, clock tolerance is seconds, target epoch
-    interval is seconds (a whole number of 10-nanosecond ticks; the core merge
-    refuses one that is not), and systems are RINEX letters (`G`, `R`, `E`,
+    interval is seconds (a positive whole number of 10-nanosecond ticks, below
+    100000 s), and systems are RINEX letters (`G`, `R`, `E`,
     `C`, `J`, `I`, `S`) or common names. `provenance` records per-epoch
     provenance on the report and `verify_continuity` runs the continuity
-    post-condition; neither changes the merged product. `merge_sp3` raises
-    `ValueError` for a `precedence_scope` of `SATELLITE_ARC` without `combine` of
-    `PRECEDENCE`.
+    post-condition; neither changes the merged product. Values that no merge
+    takes raise `ValueError` here, before a product is read or downloaded.
+    `merge_sp3` raises it for a `precedence_scope` of `SATELLITE_ARC` and for
+    `outlier_reject` without `combine` of `PRECEDENCE`. The mean and the median leave
+    out outliers by `position_tolerance_m` and `clock_tolerance_s`.
     """
 
     def __init__(

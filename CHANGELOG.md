@@ -26,6 +26,13 @@ All notable changes to the Sidereon Python interface are documented here.
   scale of the model is right: `TimeScale.GST` for NeQuick and `TimeScale.GPST` for
   Klobuchar. `TimeScale.UTC` with the same numbers gives the result of before. A civil
   time that is not valid raises `TimeConversionError`, a `ValueError` as before.
+- `Sp3MergeOptions` raises `ValueError` when it is made for a target epoch interval,
+  tolerance or continuity option that no merge takes, such as an interval of 0, -1 or NaN.
+  Before, `merge_sp3` refused them, and `fetch_merged_sp3` only after the downloads.
+- `merge_sp3` and `fetch_merged_sp3` raise `ValueError` for `outlier_reject` with
+  `combine` of `MEAN` or `MEDIAN`, where it had no effect. Leave it out, or combine by
+  `PRECEDENCE`; the mean and the median leave out outliers by `position_tolerance_m` and
+  `clock_tolerance_s`. Reports of merges made before with both are still verified.
 - `dgnss_solve` raises `ValueError` for a config whose observations differ from
   `rover_observations`. It ignored them. Pass an empty list or the same observations.
 - `solve_float_epoch`, `fde_float_epoch` and `solve_float_epoch_with_raim` raise

@@ -523,7 +523,7 @@ def test_rtk_options_need_the_mode_that_reads_them():
     assert options.partial_min_ambiguities == 20
 
 
-def test_satellite_arc_precedence_belongs_to_the_precedence_combination():
+def test_precedence_settings_belong_to_the_precedence_combination():
     sp3 = s.load_sp3(_core_fixture("sp3", WTZR_WTZZ_SP3))
 
     def fetch(sources, options):
@@ -531,12 +531,17 @@ def test_satellite_arc_precedence_belongs_to_the_precedence_combination():
 
     for merge in (s.merge_sp3, fetch):
         for combine in ("mean", "median"):
-            options = s.Sp3MergeOptions(
-                combine=combine, precedence_scope="satellite_arc"
-            )
-            _refused("precedence_scope", lambda o=options, m=merge: m([sp3], o))
+            for name, value in {
+                "precedence_scope": "satellite_arc",
+                "outlier_reject": s.Sp3OutlierRejectOptions(0.5, 5.0e-9),
+            }.items():
+                options = s.Sp3MergeOptions(combine=combine, **{name: value})
+                _refused(name, lambda o=options, m=merge: m([sp3], o))
     accepted = s.Sp3MergeOptions(
-        combine="precedence", precedence_scope="satellite_arc", min_agree=1
+        combine="precedence",
+        precedence_scope="satellite_arc",
+        outlier_reject=s.Sp3OutlierRejectOptions(0.5, 5.0e-9),
+        min_agree=1,
     )
     assert s.merge_sp3([sp3], accepted)
     assert s.merge_sp3([sp3], s.Sp3MergeOptions(precedence_scope="cell", min_agree=1))

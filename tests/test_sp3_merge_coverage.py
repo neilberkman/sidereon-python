@@ -13,6 +13,8 @@ Python counterpart: nothing in the binding rebuilds a product's epochs in
 another representation.
 """
 
+import datetime
+
 import pytest
 import sidereon
 from _sp3_merge import (
@@ -30,6 +32,7 @@ from _sp3_merge import (
     merged,
     node_selection,
 )
+from sidereon import data
 
 
 def _a():
@@ -474,20 +477,27 @@ def test_a_fractional_target_on_the_tick_axis_is_merged_not_refused():
 
 
 def test_invalid_target_interval_reports_typed_json_safe_core_evidence():
-    product = coverage_product("a_0_12", list(range(0, 12)))
-    options = sidereon.Sp3MergeOptions(
-        combine="precedence",
-        precedence_scope="cell",
-        min_agree=1,
-        target_epoch_interval_s=1.0e-9,
-    )
-
     with pytest.raises(ValueError) as caught:
-        sidereon.merge_sp3([product], options)
+        sidereon.Sp3MergeOptions(
+            combine="precedence",
+            precedence_scope="cell",
+            min_agree=1,
+            target_epoch_interval_s=1.0e-9,
+        )
 
     assert caught.value.kind == "sp3_epoch_interval"
     assert caught.value.field == "target_epoch_interval_s"
     assert caught.value.value == "1e-09" or caught.value.value == "1e-9"
+
+    for interval in (-1.0, 0.0, float("nan"), float("inf"), 100_000.0):
+        with pytest.raises(ValueError) as caught:
+            sidereon.Sp3MergeOptions(target_epoch_interval_s=interval)
+        assert caught.value.kind == "sp3_epoch_interval"
+        assert caught.value.field == "target_epoch_interval_s"
+        with pytest.raises(ValueError, match="target_epoch_interval_s"):
+            data.fetch_merged_sp3(
+                datetime.date(2020, 6, 25), ["cod"], epoch_interval_s=interval
+            )
 
     with pytest.raises(ValueError) as tolerance_error:
         sidereon.Sp3MergeOptions(position_tolerance_m=-1.0)

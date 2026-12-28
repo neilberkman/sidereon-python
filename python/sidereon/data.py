@@ -7236,8 +7236,10 @@ def fetch_merged_sp3(
     - Otherwise, if no candidate gives a product, the result is the first failure. The
       product is absent only if no source failed.
 
-    A ``precedence_scope`` of satellite arcs in ``merge_options`` that do not
-    combine by precedence raises ``ValueError``.
+    A ``precedence_scope`` of satellite arcs or an ``outlier_reject`` in
+    ``merge_options`` that do not combine by precedence raises ``ValueError``. An
+    ``epoch_interval_s`` that no merge takes raises it before the first download, and
+    :class:`Sp3MergeOptions` refuses its values when it is made.
     """
     from sidereon import distribution
 
@@ -7245,12 +7247,13 @@ def fetch_merged_sp3(
     if (
         merge_options is not None
         and merge_options.combine != sidereon.Sp3MergeCombine.PRECEDENCE
-        and merge_options.precedence_scope
-        != sidereon.Sp3MergeOptions().precedence_scope
     ):
-        raise ValueError(
-            "precedence_scope applies only with combine=Sp3MergeCombine.PRECEDENCE"
-        )
+        default = sidereon.Sp3MergeOptions()
+        for name in ("precedence_scope", "outlier_reject"):
+            if getattr(merge_options, name) != getattr(default, name):
+                raise ValueError(
+                    f"{name} applies only with combine=Sp3MergeCombine.PRECEDENCE"
+                )
     if merge_options is not None and (
         systems is not None or epoch_interval_s is not None
     ):

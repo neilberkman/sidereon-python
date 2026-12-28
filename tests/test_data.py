@@ -899,9 +899,8 @@ def test_sp3_merge_input_identity_matches_all_surface_golden_contract():
     assert fractional.target_epoch_interval_s == fractional_interval
     assert data.sp3_merge_input_identity([esa, cod], fractional).stable_id
     off_tick_interval = mutations["refused_off_tick_target_epoch_interval_s"]
-    off_tick = sidereon.Sp3MergeOptions(target_epoch_interval_s=off_tick_interval)
     with pytest.raises(ValueError, match="10-nanosecond ticks") as caught:
-        data.sp3_merge_input_identity([esa, cod], off_tick)
+        sidereon.Sp3MergeOptions(target_epoch_interval_s=off_tick_interval)
     assert caught.value.kind == "sp3_epoch_interval"
     assert caught.value.field == "target_epoch_interval_s"
     assert caught.value.reason == "NotWholeTicks"
