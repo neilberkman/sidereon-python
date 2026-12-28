@@ -156,6 +156,11 @@ All notable changes to the Sidereon Python interface are documented here.
 - `reduced_orbit_fit_source`, `reduced_orbit_drift_source` and the same two for piecewise
   orbits sample an SP3 product or a satellite. `reduced_orbit_sample_source` gives the
   positions, with the reason for each step without one.
+- `validity`, the rule for instants outside the UT1 table, for the reduced orbits:
+  `reduced_orbit_fit_with_validity`, `reduced_orbit_fit_source_with_validity`,
+  `reduced_orbit_drift_source_with_validity`, the same three for piecewise orbits, and
+  `position_with_validity`, `position_velocity_with_validity` and `drift_with_validity` of
+  `ReducedOrbit` and `PiecewiseOrbit`. They return the reason beside the result.
 - The scenario functions with a declared source take every ephemeris source.
 - `max_epochs` of the scenario functions and of `broadcast_comparison_window`, `max_samples`
   of `visibility_series`, `passes`, `gnss_dop_series_uniform` and `replica`, and `max_rows` of

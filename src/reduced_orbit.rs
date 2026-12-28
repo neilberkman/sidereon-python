@@ -2,10 +2,7 @@
 //!
 //! Thin INTERFACE over the `sidereon_core::orbit` public API. It decodes
 //! calendar epochs, ECEF samples, the time scale, and the model/frame selectors,
-//! calls [`fit_with_model`](sidereon_core::orbit::fit_with_model),
-//! [`position`](sidereon_core::orbit::position),
-//! [`position_velocity`](sidereon_core::orbit::position_velocity), and
-//! [`drift`](sidereon_core::orbit::drift), and encodes the results back. No
+//! calls the functions of `sidereon_core::orbit`, and encodes the results back. No
 //! fitting, element, or frame math lives here.
 
 use numpy::PyArray1;
@@ -18,24 +15,25 @@ use pyo3::Bound;
 use sidereon_core::astro::math::least_squares::{
     NetlibNumerics, SolveError as LeastSquaresSolveError, SolveOptions,
 };
-use sidereon_core::astro::time::TimeScale;
+use sidereon_core::astro::time::{TimeScale, Validated};
 use sidereon_core::orbit::{
-    drift as core_drift,
-    drift_piecewise_reduced_orbit_source as core_drift_piecewise_reduced_orbit_source,
-    drift_reduced_orbit_source as core_drift_reduced_orbit_source,
-    fit_gcrs_trust_region as core_fit_gcrs_trust_region, fit_piecewise as core_fit_piecewise,
-    fit_piecewise_reduced_orbit_source as core_fit_piecewise_reduced_orbit_source,
-    fit_reduced_orbit_source as core_fit_reduced_orbit_source, fit_with_model,
-    piecewise_drift as core_piecewise_drift, piecewise_position as core_piecewise_position,
-    piecewise_position_velocity as core_piecewise_position_velocity, position as core_position,
-    position_velocity as core_position_velocity,
+    drift_piecewise_reduced_orbit_source_with_validity as core_drift_piecewise_reduced_orbit_source,
+    drift_reduced_orbit_source_with_validity as core_drift_reduced_orbit_source,
+    drift_with_validity as core_drift, fit_gcrs_trust_region as core_fit_gcrs_trust_region,
+    fit_piecewise_reduced_orbit_source_with_validity as core_fit_piecewise_reduced_orbit_source,
+    fit_piecewise_with_validity as core_fit_piecewise,
+    fit_reduced_orbit_source_with_validity as core_fit_reduced_orbit_source,
+    fit_with_validity as core_fit, piecewise_drift_with_validity as core_piecewise_drift,
+    piecewise_position_velocity_with_validity as core_piecewise_position_velocity,
+    piecewise_position_with_validity as core_piecewise_position,
     position_velocity_gcrs_at_offset as core_position_velocity_gcrs_at_offset,
-    sample_reduced_orbit_source_steps, select_piecewise_segment as core_select_segment,
-    CalendarEpoch, EcefSample, Elements, Frame, Model, PiecewiseOrbit, PiecewiseOrbitError,
-    PiecewiseOrbitSourceFitOptions, PiecewiseSegment, ReducedOrbit, ReducedOrbitError,
-    ReducedOrbitSource, ReducedOrbitSourceDriftOptions, ReducedOrbitSourceError,
-    ReducedOrbitSourceFitOptions, ReducedOrbitSourceSampling, ReducedOrbitSourceStepError,
-    DEFAULT_MAX_SOURCE_STEPS,
+    position_velocity_with_validity as core_position_velocity,
+    position_with_validity as core_position, sample_reduced_orbit_source_steps,
+    select_piecewise_segment as core_select_segment, CalendarEpoch, EcefSample, Elements, Frame,
+    Model, PiecewiseOrbit, PiecewiseOrbitError, PiecewiseOrbitSourceFitOptions, PiecewiseSegment,
+    ReducedOrbit, ReducedOrbitError, ReducedOrbitSource, ReducedOrbitSourceDriftOptions,
+    ReducedOrbitSourceError, ReducedOrbitSourceFitOptions, ReducedOrbitSourceSampling,
+    ReducedOrbitSourceStepError, DEFAULT_MAX_SOURCE_STEPS,
 };
 use sidereon_core::GnssSatelliteId;
 
@@ -529,15 +527,37 @@ impl PyReducedOrbit {
     }
 
     /// Evaluate the model position at `epoch` in `frame`, meters.
+    ///
+    /// `epoch` is in the time scale of the orbit. An instant outside the UT1 table raises
+    /// `SolveError`; `position_with_validity` takes another rule.
     fn position<'py>(
         &self,
         py: Python<'py>,
         epoch: &PyCalendarEpoch,
         frame: PyReducedOrbitFrame,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let r = core_position(&self.inner.elements, epoch.inner, self.scale, frame.into())
-            .map_err(reduced_orbit_err)?;
-        Ok(PyArray1::from_slice(py, &r))
+        strict(|validity| self.position_with_validity(py, epoch, frame, validity))
+    }
+
+    /// `position` with the rule for an instant outside the UT1 table. Returns the position and
+    /// the reason, `"before_coverage"` or `"after_coverage"`, or `None`.
+    #[pyo3(signature = (epoch, frame, *, validity=PyValidityMode::default()), text_signature = "($self, epoch, frame, *, validity=...)")]
+    fn position_with_validity<'py>(
+        &self,
+        py: Python<'py>,
+        epoch: &PyCalendarEpoch,
+        frame: PyReducedOrbitFrame,
+        validity: PyValidityMode,
+    ) -> PyResult<WithReason<Bound<'py, PyArray1<f64>>>> {
+        let found = core_position(
+            &self.inner.elements,
+            epoch.inner,
+            self.scale,
+            frame.into(),
+            validity.into(),
+        )
+        .map_err(reduced_orbit_err)?;
+        Ok(with_reason(found, |r| PyArray1::from_slice(py, &r)))
     }
 
     /// Evaluate the model position and velocity at `epoch` in `frame`.
@@ -549,33 +569,65 @@ impl PyReducedOrbit {
         epoch: &PyCalendarEpoch,
         frame: PyReducedOrbitFrame,
     ) -> PyResult<PyVec3Pair<'py>> {
-        let (r, v) =
-            core_position_velocity(&self.inner.elements, epoch.inner, self.scale, frame.into())
-                .map_err(reduced_orbit_err)?;
-        Ok((PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v)))
+        strict(|validity| self.position_velocity_with_validity(py, epoch, frame, validity))
+    }
+
+    /// `position_velocity` with the rule for an instant outside the UT1 table. Returns the pair
+    /// and the reason, or `None`.
+    #[pyo3(signature = (epoch, frame, *, validity=PyValidityMode::default()), text_signature = "($self, epoch, frame, *, validity=...)")]
+    fn position_velocity_with_validity<'py>(
+        &self,
+        py: Python<'py>,
+        epoch: &PyCalendarEpoch,
+        frame: PyReducedOrbitFrame,
+        validity: PyValidityMode,
+    ) -> PyResult<WithReason<PyVec3Pair<'py>>> {
+        let found = core_position_velocity(
+            &self.inner.elements,
+            epoch.inner,
+            self.scale,
+            frame.into(),
+            validity.into(),
+        )
+        .map_err(reduced_orbit_err)?;
+        Ok(with_reason(found, |(r, v)| {
+            (PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v))
+        }))
     }
 
     /// Evaluate the model against truth ECEF samples.
     ///
-    /// `truth` is a list of `(CalendarEpoch, x_m, y_m, z_m)`. Returns a
-    /// [`DriftReport`].
+    /// `truth` is a list of `(CalendarEpoch, x_m, y_m, z_m)` with times in the time scale of
+    /// the orbit. Returns a [`DriftReport`].
     fn drift(
         &self,
         truth: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
         threshold_m: f64,
         py: Python<'_>,
     ) -> PyResult<PyDriftReport> {
+        strict(|validity| self.drift_with_validity(truth, threshold_m, validity, py))
+    }
+
+    /// `drift` with the rule for instants outside the UT1 table. Returns the report and the
+    /// reason for the first such instant, or `None`.
+    #[pyo3(signature = (truth, threshold_m, *, validity=PyValidityMode::default()), text_signature = "($self, truth, threshold_m, *, validity=...)")]
+    fn drift_with_validity(
+        &self,
+        truth: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
+        threshold_m: f64,
+        validity: PyValidityMode,
+        py: Python<'_>,
+    ) -> PyResult<WithReason<PyDriftReport>> {
         let samples = decode_samples(py, &truth)?;
-        let report = core_drift(&self.inner.elements, &samples, self.scale, threshold_m)
-            .map_err(reduced_orbit_err)?;
-        Ok(PyDriftReport {
-            errors_m: report.per_epoch.iter().map(|entry| entry.error_m).collect(),
-            max_m: report.max_m,
-            rms_m: report.rms_m,
-            threshold_horizon: report
-                .threshold_horizon
-                .map(|epoch| PyCalendarEpoch { inner: epoch }),
-        })
+        let found = core_drift(
+            &self.inner.elements,
+            &samples,
+            self.scale,
+            threshold_m,
+            validity.into(),
+        )
+        .map_err(reduced_orbit_err)?;
+        Ok(with_reason(found, py_drift_report))
     }
 
     fn __repr__(&self) -> String {
@@ -731,6 +783,18 @@ impl PyReducedOrbitSourceDrift {
     }
 }
 
+/// A value, and the reason for an instant outside the UT1 table where the rule allows one.
+type WithReason<T> = (T, Option<&'static str>);
+
+fn with_reason<T, U>(found: Validated<T>, value: impl FnOnce(T) -> U) -> WithReason<U> {
+    (value(found.value), found.degraded.map(degrade_reason_label))
+}
+
+/// The value of a call under the strict rule, which has no reason to give.
+fn strict<T>(call: impl FnOnce(PyValidityMode) -> PyResult<WithReason<T>>) -> PyResult<T> {
+    call(PyValidityMode::STRICT).map(|(value, _)| value)
+}
+
 fn decode_samples(
     py: Python<'_>,
     samples: &[(Py<PyCalendarEpoch>, f64, f64, f64)],
@@ -760,10 +824,25 @@ fn reduced_orbit_fit(
     scale: PyTimeScale,
     model: PyReducedOrbitModel,
 ) -> PyResult<PyReducedOrbit> {
+    strict(|validity| reduced_orbit_fit_with_validity(py, samples, scale, model, validity))
+}
+
+/// [`reduced_orbit_fit`] with the rule for instants outside the UT1 table. Returns the orbit and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (samples, scale, model, *, validity=PyValidityMode::default()), text_signature = "(samples, scale, model, *, validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_with_validity(
+    py: Python<'_>,
+    samples: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
+    scale: PyTimeScale,
+    model: PyReducedOrbitModel,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyReducedOrbit>> {
     let ecef = decode_samples(py, &samples)?;
     let scale: TimeScale = scale.into();
-    let inner = fit_with_model(&ecef, scale, model.into()).map_err(reduced_orbit_err)?;
-    Ok(PyReducedOrbit { inner, scale })
+    let found = core_fit(&ecef, scale, model.into(), validity.into()).map_err(reduced_orbit_err)?;
+    Ok(with_reason(found, |inner| PyReducedOrbit { inner, scale }))
 }
 
 fn parse_satellite(token: &str) -> PyResult<GnssSatelliteId> {
@@ -879,19 +958,41 @@ fn reduced_orbit_fit_source(
     satellite: Option<&str>,
     max_steps: u64,
 ) -> PyResult<PyReducedOrbitSourceFit> {
+    strict(|validity| {
+        reduced_orbit_fit_source_with_validity(
+            source, t0, t1, cadence_s, model, satellite, max_steps, validity,
+        )
+    })
+}
+
+/// [`reduced_orbit_fit_source`] with the rule for instants outside the UT1 table. Returns the fit and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (source, t0, t1, cadence_s, model, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS, validity=PyValidityMode::default()), text_signature = "(source, t0, t1, cadence_s, model, *, satellite=None, max_steps=..., validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_source_with_validity(
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    model: PyReducedOrbitModel,
+    satellite: Option<&str>,
+    max_steps: u64,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyReducedOrbitSourceFit>> {
     let source = SampledSource::new(source, satellite)?;
     let options =
         ReducedOrbitSourceFitOptions::new(source_sampling(t0, t1, cadence_s), model.into())
             .with_max_steps(max_steps);
-    let fit =
-        core_fit_reduced_orbit_source(source.core(), options).map_err(reduced_orbit_source_err)?;
-    Ok(PyReducedOrbitSourceFit {
+    let found = core_fit_reduced_orbit_source(source.core(), options, validity.into())
+        .map_err(reduced_orbit_source_err)?;
+    Ok(with_reason(found, |fit| PyReducedOrbitSourceFit {
         orbit: PyReducedOrbit {
             inner: fit.orbit,
             scale: source.scale(),
         },
         requested_samples: fit.requested_samples,
-    })
+    }))
 }
 
 /// Compare a reduced orbit with the positions of a source at equal steps. The source and
@@ -910,14 +1011,50 @@ fn reduced_orbit_drift_source(
     satellite: Option<&str>,
     max_steps: u64,
 ) -> PyResult<PyReducedOrbitSourceDrift> {
+    strict(|validity| {
+        reduced_orbit_drift_source_with_validity(
+            orbit,
+            source,
+            t0,
+            t1,
+            cadence_s,
+            threshold_m,
+            satellite,
+            max_steps,
+            validity,
+        )
+    })
+}
+
+/// [`reduced_orbit_drift_source`] with the rule for instants outside the UT1 table. Returns the drift and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS, validity=PyValidityMode::default()), text_signature = "(orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=..., validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_drift_source_with_validity(
+    orbit: &PyReducedOrbit,
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    threshold_m: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyReducedOrbitSourceDrift>> {
     let source = SampledSource::new(source, satellite)?;
     source.check_scale(orbit.scale)?;
     let options =
         ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
             .with_max_steps(max_steps);
-    core_drift_reduced_orbit_source(&orbit.inner.elements, source.core(), options)
-        .map(PyReducedOrbitSourceDrift::from_core)
-        .map_err(reduced_orbit_source_err)
+    core_drift_reduced_orbit_source(
+        &orbit.inner.elements,
+        source.core(),
+        options,
+        validity.into(),
+    )
+    .map(|found| with_reason(found, PyReducedOrbitSourceDrift::from_core))
+    .map_err(reduced_orbit_source_err)
 }
 
 /// Fit a sequence of reduced orbits of `segment_s` seconds each to the positions of a source.
@@ -935,6 +1072,29 @@ fn reduced_orbit_fit_piecewise_source(
     satellite: Option<&str>,
     max_steps: u64,
 ) -> PyResult<PyPiecewiseOrbitSourceFit> {
+    strict(|validity| {
+        reduced_orbit_fit_piecewise_source_with_validity(
+            source, t0, t1, cadence_s, model, segment_s, satellite, max_steps, validity,
+        )
+    })
+}
+
+/// [`reduced_orbit_fit_piecewise_source`] with the rule for instants outside the UT1 table. Returns the fit and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (source, t0, t1, cadence_s, model, segment_s, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS, validity=PyValidityMode::default()), text_signature = "(source, t0, t1, cadence_s, model, segment_s, *, satellite=None, max_steps=..., validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_piecewise_source_with_validity(
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    model: PyReducedOrbitModel,
+    segment_s: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyPiecewiseOrbitSourceFit>> {
     let source = SampledSource::new(source, satellite)?;
     let options = PiecewiseOrbitSourceFitOptions::new(
         source_sampling(t0, t1, cadence_s),
@@ -942,15 +1102,15 @@ fn reduced_orbit_fit_piecewise_source(
         segment_s,
     )
     .with_max_steps(max_steps);
-    let fit = core_fit_piecewise_reduced_orbit_source(source.core(), options)
+    let found = core_fit_piecewise_reduced_orbit_source(source.core(), options, validity.into())
         .map_err(reduced_orbit_source_err)?;
-    Ok(PyPiecewiseOrbitSourceFit {
+    Ok(with_reason(found, |fit| PyPiecewiseOrbitSourceFit {
         orbit: PyPiecewiseOrbit {
             inner: fit.orbit,
             scale: source.scale(),
         },
         requested_samples: fit.requested_samples,
-    })
+    }))
 }
 
 /// Compare a sequence of reduced orbits with the positions of a source at equal steps, as
@@ -968,13 +1128,44 @@ fn reduced_orbit_drift_piecewise_source(
     satellite: Option<&str>,
     max_steps: u64,
 ) -> PyResult<PyReducedOrbitSourceDrift> {
+    strict(|validity| {
+        reduced_orbit_drift_piecewise_source_with_validity(
+            orbit,
+            source,
+            t0,
+            t1,
+            cadence_s,
+            threshold_m,
+            satellite,
+            max_steps,
+            validity,
+        )
+    })
+}
+
+/// [`reduced_orbit_drift_piecewise_source`] with the rule for instants outside the UT1 table. Returns the drift and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS, validity=PyValidityMode::default()), text_signature = "(orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=..., validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_drift_piecewise_source_with_validity(
+    orbit: &PyPiecewiseOrbit,
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    threshold_m: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyReducedOrbitSourceDrift>> {
     let source = SampledSource::new(source, satellite)?;
     source.check_scale(orbit.scale)?;
     let options =
         ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
             .with_max_steps(max_steps);
-    core_drift_piecewise_reduced_orbit_source(&orbit.inner, source.core(), options)
-        .map(PyReducedOrbitSourceDrift::from_core)
+    core_drift_piecewise_reduced_orbit_source(&orbit.inner, source.core(), options, validity.into())
+        .map(|found| with_reason(found, PyReducedOrbitSourceDrift::from_core))
         .map_err(reduced_orbit_source_err)
 }
 
@@ -1279,15 +1470,37 @@ impl PyPiecewiseOrbit {
     }
 
     /// Evaluate the piecewise model position at `epoch` in `frame`, meters.
+    ///
+    /// `epoch` is in the time scale of the orbit. An instant outside the UT1 table raises
+    /// `SolveError`; `position_with_validity` takes another rule.
     fn position<'py>(
         &self,
         py: Python<'py>,
         epoch: &PyCalendarEpoch,
         frame: PyReducedOrbitFrame,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let r = core_piecewise_position(&self.inner, epoch.inner, self.scale, frame.into())
-            .map_err(piecewise_err)?;
-        Ok(PyArray1::from_slice(py, &r))
+        strict(|validity| self.position_with_validity(py, epoch, frame, validity))
+    }
+
+    /// `position` with the rule for an instant outside the UT1 table. Returns the position and
+    /// the reason, `"before_coverage"` or `"after_coverage"`, or `None`.
+    #[pyo3(signature = (epoch, frame, *, validity=PyValidityMode::default()), text_signature = "($self, epoch, frame, *, validity=...)")]
+    fn position_with_validity<'py>(
+        &self,
+        py: Python<'py>,
+        epoch: &PyCalendarEpoch,
+        frame: PyReducedOrbitFrame,
+        validity: PyValidityMode,
+    ) -> PyResult<WithReason<Bound<'py, PyArray1<f64>>>> {
+        let found = core_piecewise_position(
+            &self.inner,
+            epoch.inner,
+            self.scale,
+            frame.into(),
+            validity.into(),
+        )
+        .map_err(piecewise_err)?;
+        Ok(with_reason(found, |r| PyArray1::from_slice(py, &r)))
     }
 
     /// Evaluate piecewise position and velocity at `epoch` in `frame`.
@@ -1299,33 +1512,65 @@ impl PyPiecewiseOrbit {
         epoch: &PyCalendarEpoch,
         frame: PyReducedOrbitFrame,
     ) -> PyResult<PyVec3Pair<'py>> {
-        let (r, v) =
-            core_piecewise_position_velocity(&self.inner, epoch.inner, self.scale, frame.into())
-                .map_err(piecewise_err)?;
-        Ok((PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v)))
+        strict(|validity| self.position_velocity_with_validity(py, epoch, frame, validity))
+    }
+
+    /// `position_velocity` with the rule for an instant outside the UT1 table. Returns the pair
+    /// and the reason, or `None`.
+    #[pyo3(signature = (epoch, frame, *, validity=PyValidityMode::default()), text_signature = "($self, epoch, frame, *, validity=...)")]
+    fn position_velocity_with_validity<'py>(
+        &self,
+        py: Python<'py>,
+        epoch: &PyCalendarEpoch,
+        frame: PyReducedOrbitFrame,
+        validity: PyValidityMode,
+    ) -> PyResult<WithReason<PyVec3Pair<'py>>> {
+        let found = core_piecewise_position_velocity(
+            &self.inner,
+            epoch.inner,
+            self.scale,
+            frame.into(),
+            validity.into(),
+        )
+        .map_err(piecewise_err)?;
+        Ok(with_reason(found, |(r, v)| {
+            (PyArray1::from_slice(py, &r), PyArray1::from_slice(py, &v))
+        }))
     }
 
     /// Evaluate the piecewise model against truth ECEF samples.
     ///
-    /// `truth` is a list of `(CalendarEpoch, x_m, y_m, z_m)`; samples outside the
-    /// model span are skipped. Returns a [`DriftReport`].
+    /// `truth` is a list of `(CalendarEpoch, x_m, y_m, z_m)` with times in the time scale of
+    /// the orbit; samples outside the model span are skipped. Returns a [`DriftReport`].
     fn drift(
         &self,
         truth: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
         threshold_m: f64,
         py: Python<'_>,
     ) -> PyResult<PyDriftReport> {
+        strict(|validity| self.drift_with_validity(truth, threshold_m, validity, py))
+    }
+
+    /// `drift` with the rule for instants outside the UT1 table. Returns the report and the
+    /// reason for the first such instant, or `None`.
+    #[pyo3(signature = (truth, threshold_m, *, validity=PyValidityMode::default()), text_signature = "($self, truth, threshold_m, *, validity=...)")]
+    fn drift_with_validity(
+        &self,
+        truth: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
+        threshold_m: f64,
+        validity: PyValidityMode,
+        py: Python<'_>,
+    ) -> PyResult<WithReason<PyDriftReport>> {
         let samples = decode_samples(py, &truth)?;
-        let report = core_piecewise_drift(&self.inner, &samples, self.scale, threshold_m)
-            .map_err(piecewise_err)?;
-        Ok(PyDriftReport {
-            errors_m: report.per_epoch.iter().map(|entry| entry.error_m).collect(),
-            max_m: report.max_m,
-            rms_m: report.rms_m,
-            threshold_horizon: report
-                .threshold_horizon
-                .map(|epoch| PyCalendarEpoch { inner: epoch }),
-        })
+        let found = core_piecewise_drift(
+            &self.inner,
+            &samples,
+            self.scale,
+            threshold_m,
+            validity.into(),
+        )
+        .map_err(piecewise_err)?;
+        Ok(with_reason(found, py_drift_report))
     }
 
     fn __repr__(&self) -> String {
@@ -1355,11 +1600,44 @@ fn reduced_orbit_fit_piecewise(
     t1: &PyCalendarEpoch,
     segment_s: i64,
 ) -> PyResult<PyPiecewiseOrbit> {
+    strict(|validity| {
+        reduced_orbit_fit_piecewise_with_validity(
+            py, samples, scale, model, t0, t1, segment_s, validity,
+        )
+    })
+}
+
+/// [`reduced_orbit_fit_piecewise`] with the rule for instants outside the UT1 table. Returns the orbit and the
+/// reason for the first such instant, `"before_coverage"` or `"after_coverage"`, or `None`.
+#[pyfunction]
+#[pyo3(signature = (samples, scale, model, t0, t1, segment_s, *, validity=PyValidityMode::default()), text_signature = "(samples, scale, model, t0, t1, segment_s, *, validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_piecewise_with_validity(
+    py: Python<'_>,
+    samples: Vec<(Py<PyCalendarEpoch>, f64, f64, f64)>,
+    scale: PyTimeScale,
+    model: PyReducedOrbitModel,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    segment_s: i64,
+    validity: PyValidityMode,
+) -> PyResult<WithReason<PyPiecewiseOrbit>> {
     let ecef = decode_samples(py, &samples)?;
     let scale: TimeScale = scale.into();
-    let inner = core_fit_piecewise(&ecef, scale, model.into(), t0.inner, t1.inner, segment_s)
-        .map_err(piecewise_err)?;
-    Ok(PyPiecewiseOrbit { inner, scale })
+    let found = core_fit_piecewise(
+        &ecef,
+        scale,
+        model.into(),
+        t0.inner,
+        t1.inner,
+        segment_s,
+        validity.into(),
+    )
+    .map_err(piecewise_err)?;
+    Ok(with_reason(found, |inner| PyPiecewiseOrbit {
+        inner,
+        scale,
+    }))
 }
 
 /// Fit secular reduced-orbit elements to inertial GCRS positions `(elapsed_s, [x_m, y_m, z_m])`
@@ -1433,17 +1711,35 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPiecewiseSegment>()?;
     m.add_class::<PyPiecewiseOrbit>()?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_fit_with_validity, m)?)?;
     m.add_function(wrap_pyfunction!(fit_gcrs_trust_region, m)?)?;
     m.add_function(wrap_pyfunction!(position_velocity_gcrs_at_offset, m)?)?;
     m.add_class::<PyPiecewiseOrbitSourceFit>()?;
     m.add_class::<PyReducedOrbitSourceStep>()?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_source, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_fit_source_with_validity, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_drift_source, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        reduced_orbit_drift_source_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_piecewise_source, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        reduced_orbit_fit_piecewise_source_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_drift_piecewise_source, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        reduced_orbit_drift_piecewise_source_with_validity,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_sample_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_drift_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_piecewise, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        reduced_orbit_fit_piecewise_with_validity,
+        m
+    )?)?;
     Ok(())
 }

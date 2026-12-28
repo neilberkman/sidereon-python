@@ -16574,6 +16574,27 @@ class ReducedOrbit:
         truth: Sequence[tuple[CalendarEpoch, float, float, float]],
         threshold_m: float,
     ) -> DriftReport: ...
+    def position_with_validity(
+        self,
+        epoch: CalendarEpoch,
+        frame: ReducedOrbitFrame,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[npt.NDArray[np.float64], str | None]: ...
+    def position_velocity_with_validity(
+        self,
+        epoch: CalendarEpoch,
+        frame: ReducedOrbitFrame,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]], str | None]: ...
+    def drift_with_validity(
+        self,
+        truth: Sequence[tuple[CalendarEpoch, float, float, float]],
+        threshold_m: float,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[DriftReport, str | None]: ...
     def __repr__(self) -> str: ...
 
 class DriftReport:
@@ -16594,6 +16615,13 @@ def reduced_orbit_fit(
     scale: TimeScale,
     model: ReducedOrbitModel,
 ) -> ReducedOrbit: ...
+def reduced_orbit_fit_with_validity(
+    samples: Sequence[tuple[CalendarEpoch, float, float, float]],
+    scale: TimeScale,
+    model: ReducedOrbitModel,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[ReducedOrbit, str | None]: ...
 
 class ReducedOrbitSourceFit:
     """A source-backed reduced-orbit fit plus sampling metadata."""
@@ -16648,6 +16676,17 @@ def reduced_orbit_fit_source(
     satellite: str | None = ...,
     max_steps: int = ...,
 ) -> ReducedOrbitSourceFit: ...
+def reduced_orbit_fit_source_with_validity(
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    model: ReducedOrbitModel,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+    validity: ValidityMode = ...,
+) -> tuple[ReducedOrbitSourceFit, str | None]: ...
 def reduced_orbit_drift_source(
     orbit: ReducedOrbit,
     source: _SampledSource,
@@ -16659,6 +16698,18 @@ def reduced_orbit_drift_source(
     satellite: str | None = ...,
     max_steps: int = ...,
 ) -> ReducedOrbitSourceDrift: ...
+def reduced_orbit_drift_source_with_validity(
+    orbit: ReducedOrbit,
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    threshold_m: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+    validity: ValidityMode = ...,
+) -> tuple[ReducedOrbitSourceDrift, str | None]: ...
 def reduced_orbit_fit_piecewise_source(
     source: _SampledSource,
     t0: CalendarEpoch,
@@ -16670,6 +16721,18 @@ def reduced_orbit_fit_piecewise_source(
     satellite: str | None = ...,
     max_steps: int = ...,
 ) -> PiecewiseOrbitSourceFit: ...
+def reduced_orbit_fit_piecewise_source_with_validity(
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    model: ReducedOrbitModel,
+    segment_s: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+    validity: ValidityMode = ...,
+) -> tuple[PiecewiseOrbitSourceFit, str | None]: ...
 def reduced_orbit_drift_piecewise_source(
     orbit: PiecewiseOrbit,
     source: _SampledSource,
@@ -16681,6 +16744,18 @@ def reduced_orbit_drift_piecewise_source(
     satellite: str | None = ...,
     max_steps: int = ...,
 ) -> ReducedOrbitSourceDrift: ...
+def reduced_orbit_drift_piecewise_source_with_validity(
+    orbit: PiecewiseOrbit,
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    threshold_m: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+    validity: ValidityMode = ...,
+) -> tuple[ReducedOrbitSourceDrift, str | None]: ...
 def reduced_orbit_sample_source(
     source: _SampledSource,
     t0: CalendarEpoch,
@@ -16820,6 +16895,27 @@ class PiecewiseOrbit:
         truth: Sequence[tuple[CalendarEpoch, float, float, float]],
         threshold_m: float,
     ) -> DriftReport: ...
+    def position_with_validity(
+        self,
+        epoch: CalendarEpoch,
+        frame: ReducedOrbitFrame,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[npt.NDArray[np.float64], str | None]: ...
+    def position_velocity_with_validity(
+        self,
+        epoch: CalendarEpoch,
+        frame: ReducedOrbitFrame,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]], str | None]: ...
+    def drift_with_validity(
+        self,
+        truth: Sequence[tuple[CalendarEpoch, float, float, float]],
+        threshold_m: float,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[DriftReport, str | None]: ...
     def __repr__(self) -> str: ...
 
 def reduced_orbit_fit_piecewise(
@@ -16830,6 +16926,16 @@ def reduced_orbit_fit_piecewise(
     t1: CalendarEpoch,
     segment_s: int,
 ) -> PiecewiseOrbit: ...
+def reduced_orbit_fit_piecewise_with_validity(
+    samples: Sequence[tuple[CalendarEpoch, float, float, float]],
+    scale: TimeScale,
+    model: ReducedOrbitModel,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    segment_s: int,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[PiecewiseOrbit, str | None]: ...
 
 # --- Klobuchar broadcast ionosphere, native entry (sidereon_core::atmosphere) -
 def klobuchar_native(
