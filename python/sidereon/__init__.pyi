@@ -18478,6 +18478,11 @@ class GgaPosition:
     def __repr__(self) -> str: ...
 
 class NtripConfig:
+    """Settings of an NTRIP request.
+
+    ``user_agent_product`` is the text after ``NTRIP`` in the ``User-Agent`` header.
+    Left out, it is ``sidereon/`` and the version of the engine."""
+
     def __init__(
         self,
         host: str,
@@ -24038,7 +24043,12 @@ class SyntheticObservationSet:
     @property
     def receiver_clock_rate_m_s(self) -> npt.NDArray[np.float64]: ...
     def observation_count(self) -> int: ...
-    def determinism_fingerprint(self) -> int: ...
+    def determinism_fingerprint(self) -> int:
+        """A hash of the result and of ``engine_version``.
+
+        ``engine_version`` contains the version of the engine, so the fingerprint
+        changes with a new version even when every value is the same."""
+
     def as_json_bytes(self) -> bytes: ...
     def to_json(self) -> str: ...
     def to_rinex_string(self) -> str: ...
@@ -24176,7 +24186,10 @@ def scenario_schema_version() -> int:
     ...
 
 def scenario_engine_version() -> str:
-    """Return the deterministic scenario engine version string."""
+    """Return the version string of the scenario engine.
+
+    It contains the version of the engine and is part of every scenario result and
+    of its ``determinism_fingerprint``."""
     ...
 
 def scenario_to_json(scenario: str | bytes | bytearray | Mapping[str, Any]) -> str:

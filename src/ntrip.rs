@@ -149,6 +149,8 @@ impl PyGgaPosition {
     }
 }
 
+/// Settings of an NTRIP request. `user_agent_product` is the text after `NTRIP` in the
+/// `User-Agent` header. Left out, it is `sidereon/` and the version of the engine.
 #[pyclass(module = "sidereon._sidereon", name = "NtripConfig")]
 #[derive(Clone)]
 pub struct PyNtripConfig {

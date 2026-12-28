@@ -47,6 +47,11 @@ class GgaFeed:
     interval_s: float = ...
 
 class NtripClient:
+    """A connection to an NTRIP caster.
+
+    ``user_agent_product`` is the text after ``NTRIP`` in the ``User-Agent`` header.
+    Left out, it is ``sidereon/`` and the version of the engine."""
+
     host: str
     port: int
     mountpoint: str
