@@ -1933,6 +1933,7 @@ fn run_fde(
     raim_config: &PyRaimConfig,
     solve: bool,
 ) -> PyResult<PyRaimFdeResult> {
+    solve_config.check_single_epoch()?;
     let result = if solve {
         core::solve_float_epoch_with_raim(
             &source.inner,
@@ -1955,6 +1956,10 @@ fn run_fde(
         .map_err(|e| raim_fde_error(py, e))
 }
 
+/// Solve one float PPP epoch and exclude faulty satellites one by one.
+///
+/// Like `solve_float_epoch`, it raises `ValueError` for a `solve_config` with
+/// `residual_screen` or another `ambiguity_tolerance_m` than the default.
 #[pyfunction]
 fn fde_float_epoch(
     py: Python<'_>,
@@ -1975,6 +1980,7 @@ fn fde_float_epoch(
     )
 }
 
+/// The same solve and exclusion as `fde_float_epoch`.
 #[pyfunction]
 fn solve_float_epoch_with_raim(
     py: Python<'_>,

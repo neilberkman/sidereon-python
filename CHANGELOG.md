@@ -2,6 +2,33 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- `SppCorrections`: a switch that is left out is on, the default of the engine, in every
+  call that takes it. Before, stating one switch turned the other one off, so
+  `SppCorrections(ionosphere=True)` solved without the troposphere correction and
+  `SppCorrections()` without both, while a call without `corrections` applied both. State
+  `False` for each correction that is not wanted: `SppCorrections(ionosphere=True,
+  troposphere=False)`. Coefficients and models of a correction no longer need its switch.
+- `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
+  until `corrections` states the ionosphere switch. Without `corrections` it subtracted
+  the Klobuchar delay from a combination that has none left. State
+  `SppCorrections(ionosphere=False)`.
+- `solve_rtklib` raises `ValueError` for a stated `met`, `robust`, `troposphere_model`,
+  `galileo_nequick`, `beidou_klobuchar`, `sbas_iono`, `qzss_clock`, `glonass_channels` or
+  `with_geodetic` of its config. It does not read them and ignored them before. Leave them
+  out; `solve_spp` applies them.
+- `dgnss_solve` raises `ValueError` for a config whose observations differ from
+  `rover_observations`. It ignored them. Pass an empty list or the same observations.
+- `solve_float_epoch`, `fde_float_epoch` and `solve_float_epoch_with_raim` raise
+  `ValueError` for `residual_screen=True` and for an `ambiguity_tolerance_m` other than the
+  default. A solve of one epoch does not read them and ignored them. Leave them out.
+- `solve_static` takes a `with_geodetic` that the configs of its epochs state, and raises
+  `ValueError` when they state different ones or when the options state another one. It
+  ignored the value of the configs.
+
 ## [4.14.0] - 2026-12-27
 
 ### Added

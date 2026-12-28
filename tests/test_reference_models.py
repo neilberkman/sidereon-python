@@ -877,6 +877,7 @@ def test_rtklib_spp_and_refusals(goldens):
         t_rx_second_of_day_s=0.0,
         day_of_year=0.0,
         initial_guess=[3_546_000.0, 527_000.0, 5_231_000.0, 0.0],
+        corrections=s.SppCorrections(ionosphere=False),
         pseudorange_code=s.PseudorangeCode.IONOSPHERE_FREE,
     )
     with pytest.raises(s.RtklibSppError) as caught:

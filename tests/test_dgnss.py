@@ -12,6 +12,7 @@ the core's solve of the same inputs in `fixtures/core_goldens.json`.
 import os
 
 import numpy as np
+import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, core_goldens, hex_to_f64
 
@@ -126,6 +127,40 @@ def test_dgnss_solve_matches_core():
     assert _bits(sol.residuals_m) == _golden_bits(expected["residuals_m"])
     assert _bits(sol.baseline_vector_m) == _golden_bits(expected["baseline_vector_m"])
     assert _bits([sol.baseline_m]) == _golden_bits([expected["baseline_m"]])
+
+
+@pytest.mark.parametrize("prefix", ["", " ", "0"])
+def test_the_rover_observations_may_repeat_those_of_the_config(prefix):
+    """`G5`, `G 5` and `G05` are one satellite."""
+    sp3 = _sp3()
+    base = _geodetic_to_ecef(-BASE_LAT_DEG, BASE_LON_DEG - 180.0, BASE_HEIGHT_M)
+    base_obs, t_rx = _synth(sp3, base)
+    rover, _ = _synth(sp3, base + ROVER_OFFSET_M)
+    assert any(satellite[1] == "0" for satellite, _ in rover)
+
+    def spelled(rows):
+        return [(sat.replace(sat[0] + "0", sat[0] + prefix), m) for sat, m in rows]
+
+    written = spelled(rover)
+
+    def solve(rows, own):
+        config = sidereon.SppConfig(
+            observations=[sidereon.SppObservation(*row) for row in own],
+            t_rx_j2000_s=t_rx,
+            t_rx_second_of_day_s=0.0,
+            day_of_year=DOY,
+            initial_guess=[*base.tolist(), 0.0],
+        )
+        return sidereon.dgnss_solve(sp3, base.tolist(), spelled(base_obs), rows, config)
+
+    without = _bits(solve(written, []).position)
+    assert _bits(solve(written, rover).position) == without
+    assert _bits(solve(written, written).position) == without
+    other = [(rover[0][0], rover[0][1] + 1.0), *rover[1:]]
+    with pytest.raises(ValueError, match="its observations are not used"):
+        solve(written, other)
+    with pytest.raises(ValueError, match="invalid satellite token: G5x"):
+        solve([("G5x", rover[0][1]), *rover[1:]], rover)
 
 
 def test_dgnss_corrections_near_zero_for_clock_free_base():

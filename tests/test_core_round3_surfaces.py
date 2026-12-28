@@ -492,6 +492,7 @@ def test_spp_config_carries_the_pseudorange_code():
         0.0,
         1.0,
         [0.0, 0.0, 0.0, 0.0],
+        corrections=sidereon.SppCorrections(ionosphere=False),
         pseudorange_code=sidereon.PseudorangeCode.IONOSPHERE_FREE,
     )
     assert iflc.pseudorange_code == sidereon.PseudorangeCode.IONOSPHERE_FREE

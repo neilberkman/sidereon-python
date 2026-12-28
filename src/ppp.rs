@@ -2010,6 +2010,22 @@ pub struct PyPppFloatConfig {
     pub(crate) inner: FloatSolveConfig,
 }
 
+impl PyPppFloatConfig {
+    /// Refuse the settings that a solve of one epoch does not read.
+    pub(crate) fn check_single_epoch(&self) -> PyResult<()> {
+        check_applies(
+            "a solve of several epochs",
+            &[
+                ("residual_screen", self.inner.residual_screen),
+                (
+                    "ambiguity_tolerance_m",
+                    self.inner.opts.ambiguity_tolerance_m != AMBIGUITY_TOLERANCE_M,
+                ),
+            ],
+        )
+    }
+}
+
 #[pymethods]
 impl PyPppFloatConfig {
     /// Create a PPP float solve configuration.
@@ -3523,6 +3539,10 @@ fn ppp_extrapolated_sats(
 }
 
 /// Solve one float PPP epoch with the core single-epoch state shape.
+///
+/// The solve has no residual screen and an ambiguity tolerance of its own, so a
+/// `config` with `residual_screen` or another `ambiguity_tolerance_m` than the
+/// default raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (sp3, epoch, initial_state, config))]
 fn solve_float_epoch(
@@ -3532,6 +3552,7 @@ fn solve_float_epoch(
     initial_state: &PyPppFloatState,
     config: &PyPppFloatConfig,
 ) -> PyResult<PyPppFloatSolution> {
+    config.check_single_epoch()?;
     let inner = sidereon_core::precise_positioning::solve_float_epoch(
         &sp3.inner,
         epoch.to_core(),

@@ -6009,9 +6009,9 @@ class SppObservation:
 class SppCorrections:
     """Boolean correction switches for SPP.
 
-    A switch that is left out, or ``None``, is off. The data and the model of a
-    correction may stay in a config whose switch states ``False``; with a switch
-    left out they raise ``ValueError``."""
+    A switch that is left out, or ``None``, is on. The data and the model of a
+    correction may stay in a config whose switch states ``False``; they are not used
+    then."""
 
     def __init__(
         self, ionosphere: bool | None = ..., troposphere: bool | None = ...
@@ -6118,10 +6118,12 @@ class SppConfig:
 
     ``klobuchar``, ``beidou_klobuchar``, ``galileo_nequick`` and ``sbas_iono``
     belong to the ionosphere correction, ``met`` and ``troposphere_model`` to the
-    troposphere correction. When ``corrections`` does not state that switch, a
-    value other than the default raises ``ValueError``. So do, with the correction
-    on, the coefficients of another model beside ``sbas_iono``, and ``met`` beside a
-    stated ``troposphere_model`` of ``RTKLIB``: nothing reads them."""
+    troposphere correction. Both corrections are on unless ``corrections`` states
+    them as off. With the correction on, the coefficients of another model beside
+    ``sbas_iono``, and ``met`` beside a stated ``troposphere_model`` of ``RTKLIB``,
+    raise ``ValueError``: nothing reads them. An ionosphere-free ``pseudorange_code``
+    has no ionosphere delay left to correct, so it raises ``ValueError`` until
+    ``corrections`` states the ionosphere switch."""
 
     def __init__(
         self,
@@ -6200,9 +6202,9 @@ class GalileoIonosphereModel:
 class RinexSppOptions:
     """Options for assembling RINEX OBS or RTCM MSM epochs into SPP inputs.
 
-    Without ``corrections`` both corrections are applied. When it does not state a
-    switch, ``galileo_ionosphere`` (ionosphere), ``met`` and ``troposphere_model``
-    (troposphere) raise ``ValueError`` unless they are the default."""
+    A correction is applied unless ``corrections`` states its switch as ``False``.
+    ``galileo_ionosphere`` (ionosphere), ``met`` and ``troposphere_model``
+    (troposphere) are not used then."""
 
     def __init__(
         self,
@@ -6287,9 +6289,9 @@ class RinexSppEpochSolution:
 class StaticEpoch:
     """One receive epoch for a multi-epoch static positioning solve.
 
-    A ``robust``, ``qzss_clock`` or ``troposphere_model`` that the config states is
-    taken for the solve when the options do not state it. ``solve_static`` refuses
-    epochs that state different ones.
+    A ``robust``, ``with_geodetic``, ``qzss_clock`` or ``troposphere_model`` that the
+    config states is taken for the solve when the options do not state it.
+    ``solve_static`` refuses epochs that state different ones.
     """
 
     def __init__(
@@ -6314,8 +6316,9 @@ class StaticEpoch:
 class StaticSolveOptions:
     """Options for a multi-epoch static positioning solve.
 
-    A ``robust``, ``qzss_clock`` or ``troposphere_model`` that is left out is the
-    one the configs of the epochs state, and the default when none does."""
+    A ``robust``, ``with_geodetic``, ``qzss_clock`` or ``troposphere_model`` that is
+    left out is the one the configs of the epochs state, and the default when none
+    does."""
 
     def __init__(
         self,
@@ -10425,12 +10428,11 @@ def solve_static(
     the ionosphere of Galileo satellites with `galileo_nequick` coefficients and
     has no `sbas_iono` grid, or every config states that the correction is off.
 
-    A `robust`, `qzss_clock` or `troposphere_model` that `options` does not state
-    is the one the configs of the epochs state. Raises `ValueError` when configs
-    state different ones or another one than `options`. The model of an epoch
-    without the troposphere correction and the clock of an epoch without a QZSS
-    pseudorange do not count. A model in `options` other than the default raises it
-    when no epoch corrects the troposphere, unless each states that it does not.
+    A `robust`, `with_geodetic`, `qzss_clock` or `troposphere_model` that `options`
+    does not state is the one the configs of the epochs state. Raises `ValueError`
+    when configs state different ones or another one than `options`. The model of an
+    epoch without the troposphere correction and the clock of an epoch without a QZSS
+    pseudorange do not count.
     """
 
 def solve_rtk_float(
@@ -10660,7 +10662,10 @@ def solve_float_epoch(
     epoch: PppEpoch,
     initial_state: PppFloatState,
     config: PppFloatConfig,
-) -> PppFloatSolution: ...
+) -> PppFloatSolution:
+    """Solve one epoch. ``residual_screen`` and an ``ambiguity_tolerance_m`` other than
+    the default raise ``ValueError``: they belong to a solve of several epochs."""
+
 def build_ppp_lookup(
     sp3: Sp3,
     epochs: Sequence[PppEpoch],
@@ -13306,6 +13311,10 @@ def dgnss_solve(
     validation: SolutionValidationOptions | None = ...,
 ) -> DgnssSolution:
     """Solve a rover position with the code corrections of a base.
+
+    The solve takes `rover_observations`. A `config` with other observations, or one
+    that states a correction as on, raises `ValueError`; the `inputs` of an assembled
+    epoch are accepted.
 
     `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
     meet; those of `SolutionValidationOptions()` apply when it is left out.
@@ -26922,7 +26931,13 @@ def solve_rtklib(
     config: SppConfig,
     receive_epoch: RtklibEpoch,
     options: RtklibSppOptions | None = None,
-) -> RtklibSppSolution: ...
+) -> RtklibSppSolution:
+    """Solve a single-frequency broadcast epoch with RTKLIB's estimator.
+
+    From ``config`` it reads ``observations``, ``initial_guess[:3]``,
+    ``pseudorange_code`` (``SINGLE_FREQUENCY``), ``corrections`` and ``klobuchar``.
+    Any other setting that the caller stated raises ``ValueError``. The time fields
+    are not used: ``receive_epoch`` is the time of the solve."""
 
 class DopError(SolveError):
     detail: dict[str, Any]

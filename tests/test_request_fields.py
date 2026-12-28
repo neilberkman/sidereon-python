@@ -307,7 +307,6 @@ def _spp_config(rows=None):
             temperature_k=hex_to_f64(inputs["met"]["temperature_k"]),
             relative_humidity=hex_to_f64(inputs["met"]["relative_humidity"]),
         ),
-        with_geodetic=True,
     )
     return sp3, config
 
