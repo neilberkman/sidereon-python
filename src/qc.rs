@@ -35,7 +35,7 @@ use sidereon_core::quality::{
     DEFAULT_FDE_MAX_EXCLUSION_RMS_M, DEFAULT_P_FA,
 };
 
-use crate::any_source::{has_navigation, with_source};
+use crate::any_source::with_source;
 use crate::gil::{detached_if, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::PyGnssSystem;
@@ -545,16 +545,18 @@ impl PartialEq for PySolutionValidationOptions {
 }
 
 impl From<SolutionValidationOptions> for PySolutionValidationOptions {
-    /// Every gate counts as stated.
+    /// The gates that are set count as stated.
     fn from(inner: SolutionValidationOptions) -> Self {
+        let none = SolutionValidationOptions::none();
         Self {
             inner,
             stated: StatedGates {
-                max_gdop: true,
-                max_pdop: true,
-                min_plausible_radius_m: true,
-                max_plausible_radius_m: true,
-                max_converged_residual_rms_m: true,
+                max_gdop: inner.max_gdop.is_some(),
+                max_pdop: inner.max_pdop.is_some(),
+                min_plausible_radius_m: inner.min_plausible_radius_m != none.min_plausible_radius_m,
+                max_plausible_radius_m: inner.max_plausible_radius_m != none.max_plausible_radius_m,
+                max_converged_residual_rms_m: inner.max_converged_residual_rms_m
+                    != none.max_converged_residual_rms_m,
             },
         }
     }
@@ -601,7 +603,8 @@ impl PySolutionValidationOptions {
     }
 
     /// No limits: every solution with a finite position, finite residuals and
-    /// geometry of full rank is accepted.
+    /// geometry of full rank is accepted. A limit stated beside it on its own, such as
+    /// `max_pdop`, is the only one then.
     #[staticmethod]
     fn none() -> Self {
         SolutionValidationOptions::none().into()
@@ -803,11 +806,8 @@ fn qc_fde(
     coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
+    let inputs = config.inputs_over(source)?;
+    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -822,7 +822,6 @@ fn qc_fde(
         validation,
         coarse_search_seeds,
     )?;
-    let inputs = config.inputs_over(source);
     let with_geodetic = config.with_geodetic_flag();
     let outcome = with_source(source, |source| {
         fde_spp(
@@ -1125,12 +1124,8 @@ fn solve_spp_robust_fde_impl(
     options: FdeSppOptions,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
-    let inputs = config.inputs_over(source);
+    let inputs = config.inputs_over(source)?;
+    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
     if inputs.robust.is_some_and(|stated| stated != robust.inner()) {
         return Err(PyValueError::new_err(
             "the config states a robust other than the robust argument, which the solve uses",

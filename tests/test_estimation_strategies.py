@@ -108,9 +108,17 @@ def test_the_screens_and_the_integer_policy():
     assert ppp == s.AmbiguityIdPolicy.ppp(2.5)
     assert ppp.differencing == s.DifferencingMode.UNDIFFERENCED
     assert not ppp.float_only_gating and ppp.partial_min_ambiguities is None
-    for ratio in (0.0, -1.0, float("nan")):
-        with pytest.raises(ValueError, match="ratio_threshold must be a positive"):
-            s.AmbiguityIdPolicy.ppp(ratio)
+    # The thresholds of the solves: 0 is no ratio test.
+    for make in (
+        s.AmbiguityIdPolicy.ppp,
+        s.AmbiguityIdPolicy.rtk_sequential,
+        lambda ratio: s.AmbiguityIdPolicy.rtk_static(ratio, 4),
+        lambda ratio: PPP.ambiguity_id_policy(ratio, 4),
+    ):
+        assert [make(ratio).ratio_threshold for ratio in (0.0, 1.0)] == [0.0, 1.0]
+        for ratio in (0.5, 0.999, -1.0, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match="ratio_threshold must be 0"):
+                make(ratio)
 
 
 def test_a_position_solve_takes_a_strategy():

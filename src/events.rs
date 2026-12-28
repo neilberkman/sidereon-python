@@ -1356,7 +1356,8 @@ fn gnss_dop_at_epoch(
     systems=None,
     weighting=PyDopWeighting::default(),
     light_time=sidereon_core::geometry::DopOptions::default().light_time,
-), text_signature = "(source, station, start_j2000_s, end_j2000_s, step_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
+    max_samples=core_geometry::DEFAULT_MAX_SERIES_SAMPLES,
+), text_signature = "(source, station, start_j2000_s, end_j2000_s, step_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False, max_samples=...)")]
 fn gnss_dop_series_uniform(
     source: &Bound<'_, PyAny>,
     station: &Bound<'_, PyAny>,
@@ -1368,6 +1369,7 @@ fn gnss_dop_series_uniform(
     systems: Option<Vec<String>>,
     #[pyo3(from_py_with = extract_dop_weighting)] weighting: PyDopWeighting,
     light_time: bool,
+    max_samples: u64,
 ) -> PyResult<Vec<PyDopSeriesPoint>> {
     if !start_j2000_s.is_finite() || !end_j2000_s.is_finite() {
         return Err(PyValueError::new_err(
@@ -1382,7 +1384,7 @@ fn gnss_dop_series_uniform(
     };
     let options = build_dop_options(elevation_mask_deg, systems, weighting, light_time)?;
     let points = with_observables(source, true, |source| {
-        core_geometry::dop_series(
+        core_geometry::dop_series_with_limit(
             source.source,
             &all_satellites,
             explicit_satellites.as_deref(),
@@ -1390,6 +1392,7 @@ fn gnss_dop_series_uniform(
             (start_j2000_s, end_j2000_s),
             step_seconds,
             &options,
+            max_samples,
         )
     })?
     .map_err(to_solve_err)?;

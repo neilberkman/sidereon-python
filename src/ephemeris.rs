@@ -27,7 +27,7 @@ use sidereon_core::ephemeris::{
     clock_reference_offset as core_clock_reference_offset,
     observable_states_at_j2000_s as core_observable_states_at_j2000_s,
     observable_states_at_shared_j2000_s as core_observable_states_at_shared_j2000_s,
-    parse_exact_sp3 as core_parse_exact_sp3, sample as core_sample,
+    parse_exact_sp3 as core_parse_exact_sp3, sample_with_limit as core_sample,
     validate_exact_sp3 as core_validate_exact_sp3, ClockReferenceOffset, EphemerisSampleRow,
     EphemerisSampleStatus, ExactSp3Coverage, ExactSp3Request, ExactSp3ValidationError,
     MmapPreciseEphemerisInterpolant, ObservableEphemerisSource, ObservableStateBatch,
@@ -4953,13 +4953,17 @@ fn observable_states_at_shared_j2000_s(
     .map(Into::into)
 }
 
+/// Sample an ephemeris source, any one, on a regular time grid with both ends. More than
+/// `max_rows` rows, one per satellite and epoch, raise `SolveError`.
 #[pyfunction]
+#[pyo3(signature = (source, satellites, start_j2000_s, stop_j2000_s, step_s, *, max_rows=sidereon_core::ephemeris::DEFAULT_MAX_SAMPLE_ROWS), text_signature = "(source, satellites, start_j2000_s, stop_j2000_s, step_s, *, max_rows=...)")]
 fn ephemeris_sample(
     source: &Bound<'_, PyAny>,
     satellites: Vec<String>,
     start_j2000_s: f64,
     stop_j2000_s: f64,
     step_s: f64,
+    max_rows: u64,
 ) -> PyResult<Vec<PyEphemerisSampleRow>> {
     let satellites = satellites
         .iter()
@@ -4973,6 +4977,7 @@ fn ephemeris_sample(
             start_j2000_s,
             stop_j2000_s,
             step_s,
+            max_rows,
         )
     })?
     .map_err(|error| attach_observables_error_detail(to_solve_err(error.to_string()), &error))?;

@@ -148,6 +148,10 @@ All notable changes to the Sidereon Python interface are documented here.
 - `reduced_orbit_fit_source`, `reduced_orbit_drift_source` and the same two for piecewise
   orbits sample an SP3 product or a satellite. `reduced_orbit_sample_source` gives the
   positions, with the reason for each step without one.
+- The scenario functions with a declared source take every ephemeris source.
+- `max_epochs` of the scenario functions and of `broadcast_comparison_window`, `max_samples`
+  of `visibility_series`, `passes`, `gnss_dop_series_uniform` and `replica`, and `max_rows` of
+  `ephemeris_sample`, the size above which a call is refused. The limits were fixed.
 - `encode_tle`, `tle_line_checksum`, `encode_tle_catalog_number` and
   `decode_tle_catalog_number`. `ElementSet` can be made from its values.
 - `ClockInstant` converts to and from calendar fields (the new `CalendarDateTime`), the day
@@ -416,6 +420,10 @@ All notable changes to the Sidereon Python interface are documented here.
   cycle slip records too, among the epochs between two such records, which keep their
   place. It left such a file as it was. `sort_records=False` keeps the order; duplicates
   between two events are joined then as well. To keep them, use the product as parsed.
+- `reduced_orbit_drift_sp3_source` raises `ValueError` for an orbit in another time scale
+  than the product. It read the epochs of the orbit in the scale of the product, which moves
+  the orbit by the difference of the scales. Fit the orbit to samples with times in the scale
+  of the product.
 - `SyntheticObservationSet.to_rinex_string` writes the position, the epochs and the interval
   in the digits of their fields, and leaves out `INTERVAL` for a cadence that the record
   cannot state. The arrays of the set are not rounded.

@@ -432,17 +432,29 @@ impl PyIers2010EarthOrientationProvider {
 #[pyclass(module = "sidereon._sidereon", name = "PropagationContext")]
 #[derive(Clone, Default)]
 pub struct PyPropagationContext {
-    pub(crate) inner: PropagationContext,
+    inner: PropagationContext,
     de: Option<PyDeEphemeris>,
     provider: Option<ProviderArgument>,
 }
 
 impl PyPropagationContext {
-    /// `result`, or the exception of an orientation function that made it fail.
-    pub(crate) fn raised<T>(&self, result: PyResult<T>) -> PyResult<T> {
+    /// Make one call with the context. An exception of an orientation function that made it
+    /// fail is raised in place of its error.
+    pub(crate) fn call<T>(
+        &self,
+        call: impl FnOnce(&PropagationContext) -> PyResult<T>,
+    ) -> PyResult<T> {
         match &self.provider {
-            Some(provider) => provider.raised(result),
-            None => result,
+            Some(provider) if provider.has_function() => {
+                let provider = provider.for_call();
+                // The copy records departures from the UT1 table in the same place.
+                let context = self
+                    .inner
+                    .clone()
+                    .with_body_fixed_frame_provider(provider.provider.clone());
+                provider.raised(call(&context))
+            }
+            _ => call(&self.inner),
         }
     }
 

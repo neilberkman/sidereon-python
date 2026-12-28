@@ -23,8 +23,8 @@ use pyo3::types::PyModule;
 
 use sidereon_core::astro::time::{split_julian_date_from_binary_j2000_seconds, JulianDateSplit};
 use sidereon_core::broadcast_comparison::{
-    compare, compare_window as core_compare_window, CompareReport, CompareStats, CompareWindow,
-    EpochInputs,
+    compare, compare_window_with_limit as core_compare_window, CompareReport, CompareStats,
+    CompareWindow, EpochInputs, DEFAULT_MAX_WINDOW_EPOCHS,
 };
 use sidereon_core::GnssSatelliteId;
 
@@ -229,7 +229,8 @@ fn broadcast_comparison(
 /// time-scale offset stays fixed at the value baked into the two start anchors.
 /// `velocity_half_s` sizes the velocity finite-difference neighbours; when omitted
 /// it defaults to `round(step_s / 2)`, matching `broadcast_comparison`. Returns a
-/// `BroadcastCompareReport`. Raises `ValueError` on a malformed token or window.
+/// `BroadcastCompareReport`. Raises `ValueError` on a malformed token or window, and on more
+/// than `max_epochs` epochs.
 #[pyfunction]
 #[pyo3(signature = (
     broadcast,
@@ -242,7 +243,8 @@ fn broadcast_comparison(
     step_s,
     *,
     velocity_half_s=None,
-))]
+    max_epochs=DEFAULT_MAX_WINDOW_EPOCHS,
+), text_signature = "(broadcast, sp3, satellites, t0_j2000_s, t1_j2000_s, precise_start_jd_whole, precise_start_fraction, step_s, *, velocity_half_s=None, max_epochs=...)")]
 #[allow(clippy::too_many_arguments)]
 fn broadcast_comparison_window(
     broadcast: PyRef<'_, PyBroadcastEphemeris>,
@@ -254,6 +256,7 @@ fn broadcast_comparison_window(
     precise_start_fraction: f64,
     step_s: f64,
     velocity_half_s: Option<f64>,
+    max_epochs: u64,
 ) -> PyResult<PyCompareReport> {
     let sats: Vec<GnssSatelliteId> = satellites
         .iter()
@@ -275,8 +278,8 @@ fn broadcast_comparison_window(
 
     let store = Arc::clone(&broadcast.inner);
     drop(broadcast);
-    let report =
-        detached(|| core_compare_window(&store, &sp3.inner, &sats, &window)).map_err(invalid)?;
+    let report = detached(|| core_compare_window(&store, &sp3.inner, &sats, &window, max_epochs))
+        .map_err(invalid)?;
     Ok(PyCompareReport { inner: report })
 }
 

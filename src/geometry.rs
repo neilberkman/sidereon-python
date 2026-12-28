@@ -20,11 +20,10 @@ use numpy::{PyArray1, PyReadonlyArray1};
 
 use sidereon_core::constants::{C_M_S, OMEGA_E_DOT_RAD_S};
 use sidereon_core::geometry::{
-    azimuth_elevation_rtklib as core_azimuth_elevation_rtklib, passes as core_passes,
+    azimuth_elevation_rtklib as core_azimuth_elevation_rtklib,
     sagnac_range_first_order_m_with_rate, sagnac_rotate_ecef_m_with_rate,
-    try_azimuth_elevation_rtklib as core_try_azimuth_elevation_rtklib,
-    visibility_series as core_visibility_series, visible as core_visible, DopError,
-    VisibilityOptions,
+    try_azimuth_elevation_rtklib as core_try_azimuth_elevation_rtklib, visible as core_visible,
+    DopError, VisibilityOptions, DEFAULT_MAX_SERIES_SAMPLES,
 };
 use sidereon_core::GnssSystem;
 
@@ -241,7 +240,8 @@ fn visible(
 ///
 /// `source` is any ephemeris source. `systems` and `satellites` are `None` for all; an
 /// empty list raises `ValueError`. An `EphemerisFunctionSource` lists no satellites, so
-/// `satellites` is required for it.
+/// `satellites` is required for it. More than `max_samples` samples in the window raise
+/// `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (
     source,
@@ -253,7 +253,8 @@ fn visible(
     systems=None,
     *,
     satellites=None,
-))]
+    max_samples=DEFAULT_MAX_SERIES_SAMPLES,
+), text_signature = "(source, receiver_ecef_m, start_j2000_s, end_j2000_s, step_seconds, elevation_mask_deg, systems=None, *, satellites=None, max_samples=...)")]
 #[allow(clippy::too_many_arguments)]
 fn visibility_series(
     source: &Bound<'_, PyAny>,
@@ -264,6 +265,7 @@ fn visibility_series(
     elevation_mask_deg: f64,
     systems: Option<Vec<String>>,
     satellites: Option<Vec<String>>,
+    max_samples: u64,
 ) -> PyResult<Vec<PyVisibilitySeriesPoint>> {
     let receiver_ecef_m = fixed_array::<3>(
         "receiver_ecef_m",
@@ -273,13 +275,14 @@ fn visibility_series(
     let options = visibility_options(elevation_mask_deg, systems)?;
     let satellites = satellites_of(source, satellites)?;
     let points = with_observables(source, true, |source| {
-        core_visibility_series(
+        sidereon_core::geometry::visibility_series_with_limit(
             source.source,
             &satellites,
             receiver_ecef_m,
             (start_j2000_s, end_j2000_s),
             step_seconds,
             &options,
+            max_samples,
         )
     })?
     .map_err(to_solve_err)?;
@@ -296,7 +299,8 @@ fn visibility_series(
 ///
 /// `source` is any ephemeris source. `systems` and `satellites` are `None` for all; an
 /// empty list raises `ValueError`. An `EphemerisFunctionSource` lists no satellites, so
-/// `satellites` is required for it.
+/// `satellites` is required for it. More than `max_samples` samples in the window raise
+/// `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (
     source,
@@ -308,7 +312,8 @@ fn visibility_series(
     systems=None,
     *,
     satellites=None,
-))]
+    max_samples=DEFAULT_MAX_SERIES_SAMPLES,
+), text_signature = "(source, receiver_ecef_m, start_j2000_s, end_j2000_s, step_seconds, elevation_mask_deg, systems=None, *, satellites=None, max_samples=...)")]
 #[allow(clippy::too_many_arguments)]
 fn passes(
     source: &Bound<'_, PyAny>,
@@ -319,6 +324,7 @@ fn passes(
     elevation_mask_deg: f64,
     systems: Option<Vec<String>>,
     satellites: Option<Vec<String>>,
+    max_samples: u64,
 ) -> PyResult<Vec<PyVisibilityPass>> {
     let receiver_ecef_m = fixed_array::<3>(
         "receiver_ecef_m",
@@ -328,13 +334,14 @@ fn passes(
     let options = visibility_options(elevation_mask_deg, systems)?;
     let satellites = satellites_of(source, satellites)?;
     let found = with_observables(source, true, |source| {
-        core_passes(
+        sidereon_core::geometry::passes_with_limit(
             source.source,
             &satellites,
             receiver_ecef_m,
             (start_j2000_s, end_j2000_s),
             step_seconds,
             &options,
+            max_samples,
         )
     })?
     .map_err(to_solve_err)?;

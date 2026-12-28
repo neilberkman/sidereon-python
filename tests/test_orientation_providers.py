@@ -1,6 +1,8 @@
 """Earth orientation at stated time scales and from providers of the caller."""
 
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -140,3 +142,40 @@ def test_a_function_is_refused_where_its_exception_could_not_be_raised():
         s.TdbEarthOrientationProvider(POLE)
     )
     assert s.OrbitFitOptions(propagation_context=constant) is not None
+
+
+def test_each_call_raises_the_exception_of_its_own_thread():
+    def fail(epoch_tdb_seconds):
+        raise KeyError(threading.get_ident())
+
+    provider = s.EarthOrientationFunctionProvider(fail)
+    context = s.PropagationContext().with_body_fixed_frame_provider(provider)
+    drag = s.DragParameters.from_area_mass(2.2, 10.0, 500.0)
+    barrier = threading.Barrier(4)
+
+    def run(_):
+        barrier.wait()
+        found = []
+        for _ in range(100):
+            with pytest.raises(KeyError) as caught:
+                s.estimate_decay_with_context(
+                    TDB, [6678.0, 0.0, 0.0], [0.0, 7.7, 0.0], drag, context
+                )
+            found.append(caught.value.args[0] == threading.get_ident())
+        return all(found)
+
+    with ThreadPoolExecutor(4) as pool:
+        assert all(pool.map(run, range(4)))
+
+
+def test_the_context_records_a_departure_that_a_function_reports():
+    given = s.EarthOrientationFunctionProvider(
+        lambda _: s.EarthOrientation.from_time_scales(FAR, validity=PERMISSIVE),
+        validity=PERMISSIVE,
+    )
+    context = s.PropagationContext().with_body_fixed_frame_provider(given)
+    force = s.SolidEarthPoleTideGravity()
+    state = s.CartesianState(TDB, POSITION, VELOCITY)
+    assert context.ut1_departure() is None
+    force.acceleration(state, context)
+    assert context.ut1_departure() == "after_coverage"

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import sidereon
 from _helpers import CORE_FIXTURES
+from test_ephemeris_sources import function_of
 
 CORE_FIXTURE_ROOT = pathlib.Path(CORE_FIXTURES)
 
@@ -409,3 +410,77 @@ def test_external_sp3_scenario_accepts_declared_ionex_and_checks_its_digest():
         )
     assert caught.value.detail.kind == "external_source_mismatch"
     assert caught.value.detail.field == "error_budget.ionosphere.source"
+
+
+def _sources():
+    path = CORE_FIXTURE_ROOT / "sp3" / "IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
+    sp3 = sidereon.load_sp3(path)
+    epoch = float(sp3.epochs_j2000_seconds[1])
+    artifact = sidereon.build_precise_interpolant_artifact_bytes(sp3)
+    sets = sidereon.BroadcastIonosphere(gps=sidereon.SppKlobucharCoeffs.GPS_2004_01_01)
+    return sp3, {
+        "selection": sidereon.select_sp3([sp3], epoch),
+        "interpolant": sidereon.PreciseEphemerisInterpolant.from_sp3(sp3),
+        "samples": sidereon.PreciseEphemerisSamples.from_samples(
+            sp3.precise_ephemeris_samples()
+        ),
+        "artifact": sidereon.PreciseInterpolantArtifact.from_bytes(artifact),
+        "ionosphere": sidereon.IonosphereSetSource(sp3, sets),
+        "function": function_of(sp3),
+    }
+
+
+def _simulated(sp3, source, **limit):
+    identity = sidereon.ScenarioExternalProduct("sp3", "fixture/any", "pending")
+    scenario = _external_fixture_scenario(
+        sp3, identity, epoch=sp3.epochs_j2000_seconds[1]
+    )
+    scenario["epochs"]["count"] = 2
+    digest = sidereon.scenario_source_transcript_fingerprint(
+        scenario, source, identity, **limit
+    )
+    identity = sidereon.ScenarioExternalProduct("sp3", "fixture/any", digest)
+    scenario["constellation"]["source"]["content_digest"] = digest
+    result = sidereon.simulate_scenario_with_source(scenario, source, identity, **limit)
+    with_media = sidereon.simulate_scenario_with_source_and_media(
+        scenario, source, identity, **limit
+    )
+    assert with_media.to_json() == result.to_json()
+    return result.truth_terms.geometric_range_m
+
+
+def test_a_scenario_takes_every_ephemeris_source():
+    sp3, sources = _sources()
+    expected = _simulated(sp3, sp3)
+    for name, source in sources.items():
+        np.testing.assert_allclose(
+            _simulated(sp3, source), expected, rtol=0.0, atol=1e-3, err_msg=name
+        )
+
+    def fail(satellite, t_j2000_s, remainder_s):
+        raise KeyError(satellite)
+
+    with pytest.raises(KeyError):
+        _simulated(sp3, sidereon.EphemerisFunctionSource(fail))
+    with pytest.raises(TypeError, match="source must be"):
+        _simulated(sp3, object())
+
+
+def test_the_epochs_of_a_scenario_have_a_limit():
+    sp3, _ = _sources()
+    np.testing.assert_array_equal(
+        _simulated(sp3, sp3, max_epochs=2), _simulated(sp3, sp3)
+    )
+    with pytest.raises(sidereon.ScenarioError):
+        _simulated(sp3, sp3, max_epochs=1)
+    path = pathlib.Path(__file__).parent / "fixtures" / "scenario_base.json"
+    scenario = path.read_text(encoding="utf-8")
+    count = json.loads(scenario)["epochs"]["count"]
+    for simulate in (
+        sidereon.simulate_scenario,
+        sidereon.simulate_scenario_with_media,
+        sidereon.simulate_scenario_bytes,
+    ):
+        simulate(scenario, max_epochs=count)
+        with pytest.raises(sidereon.ScenarioError):
+            simulate(scenario, max_epochs=count - 1)

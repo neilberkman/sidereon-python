@@ -50,7 +50,7 @@ pub(crate) fn with_context<T>(
     action: impl FnOnce(&PropagationContext) -> Result<T, PropagationError>,
 ) -> PyResult<T> {
     match context {
-        Some(context) => context.raised(action(&context.inner).map_err(propagation_error)),
+        Some(context) => context.call(|context| action(context).map_err(propagation_error)),
         None => action(&PropagationContext::default()).map_err(propagation_error),
     }
 }

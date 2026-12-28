@@ -16,7 +16,7 @@ use pyo3::types::{PyAny, PyDict, PyModule};
 use rayon::prelude::*;
 
 use crate::any_source::{
-    has_navigation, is_navigation, with_borrowed_source, with_source, AnySource, AssemblyCall,
+    is_navigation, with_borrowed_source, with_source, AnySource, AssemblyCall,
 };
 use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique, PySolverRecipe};
 use crate::qc::{resolve_validation_options, PySolutionValidationOptions};
@@ -236,7 +236,7 @@ pub(crate) fn check_met_is_read(
 
 /// How a solve corrects the ionosphere of Galileo satellites.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GalileoDelay {
+enum GalileoDelay {
     NequickG,
     /// NeQuick-G where the navigation product of the source has coefficients.
     OfProduct,
@@ -245,10 +245,7 @@ pub(crate) enum GalileoDelay {
 }
 
 impl GalileoDelay {
-    pub(crate) fn of_inputs(
-        galileo_nequick: Option<GalileoNequickCoeffs>,
-        has_sbas_grid: bool,
-    ) -> Self {
+    fn of_inputs(galileo_nequick: Option<GalileoNequickCoeffs>, has_sbas_grid: bool) -> Self {
         match galileo_nequick {
             _ if has_sbas_grid => Self::Other,
             Some(GalileoNequickCoeffs::USE_GPS_KLOBUCHAR) => Self::Other,
@@ -258,25 +255,58 @@ impl GalileoDelay {
     }
 }
 
-/// What one config or epoch says about the ionosphere.
+/// How one solve corrects the ionosphere.
 #[derive(Clone, Copy)]
 pub(crate) struct IonosphereSwitch {
-    pub(crate) on: bool,
-    pub(crate) galileo: GalileoDelay,
+    on: bool,
+    galileo: GalileoDelay,
+    t_rx_j2000_s: f64,
+}
+
+impl IonosphereSwitch {
+    pub(crate) fn new(
+        on: bool,
+        galileo_nequick: Option<GalileoNequickCoeffs>,
+        has_sbas_grid: bool,
+        t_rx_j2000_s: f64,
+    ) -> Self {
+        Self {
+            on,
+            galileo: GalileoDelay::of_inputs(galileo_nequick, has_sbas_grid),
+            t_rx_j2000_s,
+        }
+    }
+
+    pub(crate) fn of(inputs: &SolveInputs) -> Self {
+        Self::new(
+            inputs.corrections.ionosphere,
+            inputs.galileo_nequick,
+            inputs.sbas_iono.is_some(),
+            inputs.t_rx_j2000_s,
+        )
+    }
+
+    /// The same for a solve over a product without coefficients.
+    pub(crate) fn over_precise_product(mut self) -> Self {
+        if self.galileo == GalileoDelay::OfProduct {
+            self.galileo = GalileoDelay::Other;
+        }
+        self
+    }
 }
 
 /// Refuse a NeQuick-G arithmetic for solves that do not evaluate NeQuick-G,
 /// unless each of them states that the ionosphere correction is off.
-/// `has_navigation` says whether the source holds a navigation product.
+/// `has_galileo_set_at` says whether the source has coefficients at a receive time.
 pub(crate) fn check_nequick_g_arithmetic(
     arithmetic: PyNequickGArithmetic,
     switches: &[IonosphereSwitch],
-    has_navigation: bool,
+    has_galileo_set_at: impl Fn(f64) -> bool,
 ) -> PyResult<()> {
     let corrected = || switches.iter().filter(|switch| switch.on);
     let evaluates = |switch: &IonosphereSwitch| match switch.galileo {
         GalileoDelay::NequickG => true,
-        GalileoDelay::OfProduct => has_navigation,
+        GalileoDelay::OfProduct => has_galileo_set_at(switch.t_rx_j2000_s),
         GalileoDelay::Other => false,
     };
     if arithmetic != PyNequickGArithmetic::default()
@@ -288,6 +318,23 @@ pub(crate) fn check_nequick_g_arithmetic(
         ));
     }
     Ok(())
+}
+
+/// [`check_nequick_g_arithmetic`] for solves with these inputs over `source`.
+pub(crate) fn check_nequick_g_arithmetic_over<'a>(
+    arithmetic: PyNequickGArithmetic,
+    source: &Bound<'_, PyAny>,
+    inputs: impl IntoIterator<Item = &'a SolveInputs>,
+) -> PyResult<()> {
+    if arithmetic == PyNequickGArithmetic::default() {
+        return Ok(());
+    }
+    let switches: Vec<_> = inputs.into_iter().map(IonosphereSwitch::of).collect();
+    with_borrowed_source(source, |source| {
+        check_nequick_g_arithmetic(arithmetic, &switches, |time| {
+            source.has_galileo_set_at(time)
+        })
+    })?
 }
 
 /// Klobuchar ionosphere coefficients.
@@ -1093,16 +1140,6 @@ impl PySppConfig {
         .collect()
     }
 
-    pub(crate) fn ionosphere_switch(&self) -> IonosphereSwitch {
-        IonosphereSwitch {
-            on: self.inputs.corrections.ionosphere,
-            galileo: GalileoDelay::of_inputs(
-                self.inputs.galileo_nequick,
-                self.inputs.sbas_iono.is_some(),
-            ),
-        }
-    }
-
     /// Whether the config has coefficients or a grid of its own.
     pub(crate) fn states_ionosphere_model(&self) -> bool {
         self.inputs.sbas_iono.is_some()
@@ -1121,21 +1158,21 @@ impl PySppConfig {
 
     /// The inputs of a solve over `source`: with the ionosphere grid of an
     /// `SbasCorrectedEphemeris` where the config states neither coefficients nor a grid.
-    pub(crate) fn inputs_over(&self, source: &Bound<'_, PyAny>) -> SolveInputs {
+    pub(crate) fn inputs_over(&self, source: &Bound<'_, PyAny>) -> PyResult<SolveInputs> {
         let inputs = self.to_inputs();
         if self.states_ionosphere_model() {
-            return inputs;
+            return Ok(inputs);
         }
         with_sbas_grid(inputs, self.stated.ionosphere, source)
     }
 
     /// As [`Self::inputs_over`], with the exact receive epoch where the config has one.
-    pub(crate) fn epoch_over(&self, source: &Bound<'_, PyAny>) -> SppEpoch {
-        SppEpoch {
-            inputs: self.inputs_over(source),
+    pub(crate) fn epoch_over(&self, source: &Bound<'_, PyAny>) -> PyResult<SppEpoch> {
+        Ok(SppEpoch {
+            inputs: self.inputs_over(source)?,
             receive_epoch: self.receive_epoch,
             with_geodetic: self.with_geodetic,
-        }
+        })
     }
 }
 
@@ -1146,14 +1183,16 @@ pub(crate) fn with_sbas_grid(
     mut inputs: SolveInputs,
     stated: bool,
     source: &Bound<'_, PyAny>,
-) -> SolveInputs {
+) -> PyResult<SolveInputs> {
     if let Ok(sbas) = source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>() {
         let py = source.py();
         let stated = stated.then_some(inputs.corrections.ionosphere);
-        sbas.source(&sbas.broadcast.borrow(py), &sbas.store.borrow(py))
+        let broadcast = sbas.broadcast.try_borrow(py)?;
+        let store = sbas.store.try_borrow(py)?;
+        sbas.source(&broadcast, &store)
             .apply_ionosphere(&mut inputs, stated);
     }
-    inputs
+    Ok(inputs)
 }
 
 pub(crate) fn check_coarse_search_seeds(coarse_search_seeds: Option<usize>) -> PyResult<()> {
@@ -2178,16 +2217,12 @@ fn solve_with_placement_pseudoranges(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
+    let inputs = config.inputs_over(source)?;
+    check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
     let policy = solve_policy(coarse_search_seeds, validation)?;
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
     options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
-    let inputs = config.inputs_over(source);
     let with_geodetic = config.with_geodetic;
     with_source(source, |source| {
         sidereon_core::positioning::solve_with_placement_pseudoranges_and_policy(
@@ -2261,11 +2296,8 @@ fn solve_spp(
     if let Some(strategy) = strategy {
         strategy.check_technique(PyEstimationTechnique::SPP)?;
     }
-    check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
+    let epoch = config.epoch_over(source)?;
+    check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&epoch.inputs])?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2275,7 +2307,6 @@ fn solve_spp(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let epoch = config.epoch_over(source);
     with_source(source, |source| {
         let source = source.solve(nequick_g_arithmetic);
         match (strategy, solver) {
@@ -2315,11 +2346,11 @@ fn solve_spp_exact(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        has_navigation(source),
-    )?;
+    let epoch = SppEpoch {
+        receive_epoch: Some(receive_epoch.inner),
+        ..config.epoch_over(source)?
+    };
+    check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&epoch.inputs])?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2329,10 +2360,6 @@ fn solve_spp_exact(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let epoch = SppEpoch {
-        receive_epoch: Some(receive_epoch.inner),
-        ..config.epoch_over(source)
-    };
     with_source(source, |source| {
         epoch.solve(&source.solve(nequick_g_arithmetic), policy)
     })?
@@ -2376,15 +2403,15 @@ fn solve_spp_batch(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PySppSolution>> {
-    let switches: Vec<_> = configs
-        .iter()
-        .map(|config| config.ionosphere_switch())
-        .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     let epochs: Vec<_> = configs
         .iter()
         .map(|config| config.epoch_over(source))
-        .collect();
+        .collect::<PyResult<_>>()?;
+    check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        epochs.iter().map(|epoch| &epoch.inputs),
+    )?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2425,11 +2452,6 @@ fn solve_spp_batch_exact(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PySppSolution>> {
-    let switches: Vec<_> = configs
-        .iter()
-        .map(|config| config.ionosphere_switch())
-        .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     if configs.len() != receive_epochs.len() {
         return Err(PyValueError::new_err(
             "configs and receive_epochs must have equal lengths",
@@ -2438,11 +2460,18 @@ fn solve_spp_batch_exact(
     let epochs: Vec<_> = configs
         .iter()
         .zip(receive_epochs.iter())
-        .map(|(config, epoch)| SppEpoch {
-            receive_epoch: Some(epoch.inner),
-            ..config.epoch_over(source)
+        .map(|(config, epoch)| {
+            Ok(SppEpoch {
+                receive_epoch: Some(epoch.inner),
+                ..config.epoch_over(source)?
+            })
         })
-        .collect();
+        .collect::<PyResult<_>>()?;
+    check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        epochs.iter().map(|epoch| &epoch.inputs),
+    )?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2746,18 +2775,6 @@ fn solve_spp_from_rinex_obs(
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PyRinexSppEpochSolution>> {
     let options = default_or_supplied_rinex_options(py, obs, options)?;
-    check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[IonosphereSwitch {
-            on: options.corrections.ionosphere,
-            galileo: match options.galileo_ionosphere {
-                GalileoIonosphereModel::Broadcast => GalileoDelay::OfProduct,
-                GalileoIonosphereModel::GpsKlobuchar => GalileoDelay::Other,
-                _ => GalileoDelay::NequickG,
-            },
-        }],
-        has_navigation(source) || broadcast_context.is_some(),
-    )?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2768,6 +2785,21 @@ fn solve_spp_from_rinex_obs(
         validation,
     )?;
     let context = assembly_context(source, broadcast_context.as_deref())?;
+    if nequick_g_arithmetic != PyNequickGArithmetic::default() {
+        let epochs = with_source(source, |source| {
+            source.assemble(
+                context.as_deref(),
+                nequick_g_arithmetic,
+                RinexInputs {
+                    obs: obs.inner(),
+                    options: &options,
+                },
+            )
+        })?
+        .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?;
+        let inputs = epochs.iter().map(|epoch| &epoch.inputs);
+        check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, inputs)?;
+    }
     let solved = with_source(source, |source| {
         source.assemble(
             context.as_deref(),
