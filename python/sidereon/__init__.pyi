@@ -5952,6 +5952,9 @@ class Geofence:
     def planar_fast_path_applies(self, position: Wgs84Geodetic) -> bool: ...
     def contains(self, position: Wgs84Geodetic) -> bool: ...
     def distance_to_boundary(self, position: Wgs84Geodetic) -> float: ...
+    def distance_to_boundary_planar_fast(
+        self, position: Wgs84Geodetic
+    ) -> float | None: ...
     def containment_probability(
         self,
         position: Wgs84Geodetic,
@@ -9921,6 +9924,17 @@ class SolarRadiationPressure:
     def __repr__(self) -> str: ...
 
 class ForceModelComponents:
+    def with_zonal(self, zonal: ZonalGravity) -> ForceModelComponents: ...
+    def with_third_body(self, third_body: ThirdBodyGravity) -> ForceModelComponents: ...
+    def with_solid_earth_tide(
+        self, tide: SolidEarthTideGravity
+    ) -> ForceModelComponents: ...
+    def with_solid_earth_pole_tide(
+        self, tide: SolidEarthPoleTideGravity
+    ) -> ForceModelComponents: ...
+    def with_relativity(
+        self, relativity: SchwarzschildRelativity
+    ) -> ForceModelComponents: ...
     def with_earth_radiation_pressure(
         self, pressure: EarthRadiationPressure
     ) -> ForceModelComponents: ...
@@ -11462,6 +11476,7 @@ def propagate_state(
     drag: DragParameters | None = ...,
     space_weather_table: SpaceWeatherTable | None = ...,
     additional_forces: Sequence[_ForceModelObject] = ...,
+    context: PropagationContext | None = None,
 ) -> Ephemeris: ...
 def solve_spp(
     source: _EphemerisSource,
@@ -16669,6 +16684,52 @@ def atmosphere_density(
     lst: float | None = ...,
     ap_array: Sequence[float] | npt.NDArray[np.float64] | ApHistorySample | None = ...,
 ) -> NeutralDensity: ...
+def local_solar_time(sec: float, g_long_deg: float) -> float: ...
+
+class AtmosphereComposition:
+    """All values of NRLMSISE-00 for a place and a time."""
+
+    @property
+    def helium(self) -> float: ...
+    @property
+    def oxygen(self) -> float: ...
+    @property
+    def nitrogen_molecules(self) -> float: ...
+    @property
+    def oxygen_molecules(self) -> float: ...
+    @property
+    def argon(self) -> float: ...
+    @property
+    def hydrogen(self) -> float: ...
+    @property
+    def nitrogen(self) -> float: ...
+    @property
+    def anomalous_oxygen(self) -> float: ...
+    @property
+    def mass_density(self) -> float: ...
+    @property
+    def exospheric_temperature_k(self) -> float: ...
+    @property
+    def temperature_k(self) -> float: ...
+    @property
+    def metric(self) -> bool: ...
+    def __repr__(self) -> str: ...
+
+def nrlmsise00(
+    g_lat_deg: float,
+    g_long_deg: float,
+    alt_km: float,
+    *,
+    doy: int,
+    sec: float,
+    f107: float,
+    f107a: float,
+    ap: float,
+    lst: float | None = None,
+    ap_array: Sequence[float] | npt.NDArray[np.float64] | ApHistorySample | None = None,
+    switches: Sequence[int] | None = None,
+    anomalous_oxygen_in_total: bool = True,
+) -> AtmosphereComposition: ...
 
 # --- Piecewise (multi-segment) reduced orbit (sidereon_core::orbit) -----------
 class PiecewiseSegment:
@@ -17761,6 +17822,9 @@ def galileo_nequick_g_native(
     t_gal_s: float,
     day_of_year: float,
     frequency_hz: float,
+) -> float: ...
+def galileo_effective_ionisation_level(
+    ai0: float, ai1: float, ai2: float, modified_dip_latitude_deg: float
 ) -> float: ...
 def nequick_g_stec_tecu(
     ai0: float,
@@ -20199,6 +20263,21 @@ class FormatDiagnostics:
 NmeaDiagnostics = FormatDiagnostics
 
 class NmeaGga:
+    def __init__(
+        self,
+        *,
+        time: tuple[int, int, int, int, int] | None = None,
+        lat_deg: float | None = None,
+        lon_deg: float | None = None,
+        quality: int | None = None,
+        satellites_used: int | None = None,
+        hdop: float | None = None,
+        altitude_msl_m: float | None = None,
+        geoid_separation_m: float | None = None,
+        differential_age_s: float | None = None,
+        differential_station_id: int | None = None,
+        minute_decimals: int = 7,
+    ) -> None: ...
     @property
     def time(self) -> tuple[int, int, int, int, int] | None: ...
     @property
@@ -20271,7 +20350,12 @@ class NmeaChunkOutput:
     def __repr__(self) -> str: ...
 
 class NmeaAccumulator:
-    def __init__(self, max_sentences_per_epoch: int | None = ...) -> None: ...
+    def __init__(
+        self,
+        max_sentences_per_epoch: int | None = ...,
+        *,
+        start_date: tuple[int, int, int] | None = None,
+    ) -> None: ...
     def push_bytes(self, chunk: bytes) -> NmeaChunkOutput: ...
     def finish(self) -> NmeaEpochSnapshot | None: ...
     def finish_with_output(self) -> NmeaChunkOutput: ...
@@ -20280,6 +20364,7 @@ class NmeaAccumulator:
 
 def parse_nmea_sentence(line: str) -> NmeaSentence: ...
 def parse_nmea(data: bytes) -> NmeaLog: ...
+def write_gga_fields(sentence: NmeaGga, *, talker: str = "GP") -> str: ...
 def write_gga(
     lat_deg: float,
     lon_deg: float,
@@ -22158,7 +22243,60 @@ class ApHistorySample:
     def bins_from_daily_ap(self) -> int: ...
     def __repr__(self) -> str: ...
 
+class SpaceWeatherDay:
+    """One row of a space-weather table."""
+
+    @property
+    def year(self) -> int: ...
+    @property
+    def month(self) -> int: ...
+    @property
+    def day(self) -> int: ...
+    @property
+    def class_kind(self) -> ObservationClass: ...
+    @property
+    def class_(self) -> str: ...
+    @property
+    def bsrn(self) -> int | None: ...
+    @property
+    def nd(self) -> int | None: ...
+    @property
+    def kp_10(self) -> list[int | None]: ...
+    @property
+    def ap(self) -> list[int | None]: ...
+    @property
+    def cp(self) -> float | None: ...
+    @property
+    def kp_sum_10(self) -> int | None: ...
+    @property
+    def ap_avg(self) -> int | None: ...
+    @property
+    def cp_10(self) -> int | None: ...
+    @property
+    def c9(self) -> int | None: ...
+    @property
+    def isn(self) -> int | None: ...
+    @property
+    def flux_qualifier(self) -> int | None: ...
+    @property
+    def f107_obs(self) -> float | None: ...
+    @property
+    def f107_adj(self) -> float | None: ...
+    @property
+    def f107_obs_center81(self) -> float | None: ...
+    @property
+    def f107_obs_last81(self) -> float | None: ...
+    @property
+    def f107_adj_center81(self) -> float | None: ...
+    @property
+    def f107_adj_last81(self) -> float | None: ...
+    def kp(self, bin: int) -> float | None: ...
+    def __repr__(self) -> str: ...
+
 class SpaceWeatherTable:
+    def days(self) -> list[SpaceWeatherDay]: ...
+    def monthly(self) -> list[SpaceWeatherDay]: ...
+    def day(self, year: int, month: int, day: int) -> SpaceWeatherDay | None: ...
     def space_weather_at(self, epoch_j2000_s: float) -> SpaceWeather: ...
     def sample_at(self, epoch_j2000_s: float) -> SpaceWeatherSample: ...
     def sample_at_with_policy(
@@ -25487,6 +25625,9 @@ def screen_tca_conjunctions_with_propagated_covariance(
 def covariance6_km_to_m(
     covariance: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]: ...
+def propagate_covariance6_with_stm(
+    covariance: npt.NDArray[np.float64], stm: npt.NDArray[np.float64]
+) -> npt.NDArray[np.float64]: ...
 def covariance6_m_to_km(
     covariance: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]: ...
@@ -26745,6 +26886,24 @@ class SyntheticObservationSet:
     ) -> list[tuple[str, float]]: ...
     def __len__(self) -> int: ...
 
+class CbocSign:
+    """The sign of the BOC(6,1) part of a CBOC(6,1,1/11) signal."""
+
+    PLUS: CbocSign
+    MINUS: CbocSign
+    @property
+    def label(self) -> str: ...
+    def __hash__(self) -> int: ...
+
+class WeightedComponent:
+    """A modulation and its share of the power."""
+
+    def __init__(self, weight: float, modulation: SignalModulation) -> None: ...
+    @property
+    def weight(self) -> float: ...
+    @property
+    def modulation(self) -> SignalModulation: ...
+
 class SignalModulation:
     """Navigation modulation model used by spectrum-domain metrics."""
 
@@ -26760,6 +26919,10 @@ class SignalModulation:
     def mboc_6_1_1_over_11() -> SignalModulation: ...
     @staticmethod
     def tmboc_6_1_4_over_33() -> SignalModulation: ...
+    @staticmethod
+    def cboc_6_1_1_over_11(sign: CbocSign) -> SignalModulation: ...
+    @staticmethod
+    def weighted(components: Sequence[WeightedComponent]) -> SignalModulation: ...
     def psd_hz(self, offset_hz: float) -> float: ...
     def code_rate_hz(self) -> float: ...
     @property
@@ -28776,6 +28939,9 @@ class EarthRadiationPressure:
     def earth_radius_km(self) -> float: ...
     @property
     def au_km(self) -> float: ...
+    def albedo_emissivity(
+        self, epoch_tdb_seconds: float, latitude_rad: float
+    ) -> tuple[float, float]: ...
     def with_moon_eclipse(self, enabled: bool) -> EarthRadiationPressure: ...
     def moon_eclipse_enabled(self) -> bool: ...
     def acceleration_with_sun_moon(
@@ -28833,6 +28999,347 @@ class CompositeForceModel:
         state: CartesianState,
         context: PropagationContext | None = None,
     ) -> list[list[float]]: ...
+
+class ZonalGravity:
+    """The zonal gravity of the Earth of degree 2 to 6."""
+
+    def __init__(
+        self,
+        degrees: Sequence[int] | None = None,
+        *,
+        mu_km3_s2: float | None = None,
+        re_km: float | None = None,
+        j2: float | None = None,
+        j3: float | None = None,
+        j4: float | None = None,
+        j5: float | None = None,
+        j6: float | None = None,
+        tide_system: TideSystem | None = None,
+    ) -> None: ...
+    @property
+    def degrees(self) -> list[int]: ...
+    @property
+    def mu_km3_s2(self) -> float: ...
+    @property
+    def re_km(self) -> float: ...
+    @property
+    def coefficients(self) -> list[float]: ...
+    @property
+    def tide_system(self) -> TideSystem: ...
+    def parameters(self) -> list[ForceParameter]: ...
+    def parameter_count(self) -> int: ...
+    def acceleration(
+        self, state: CartesianState, context: PropagationContext | None = None
+    ) -> list[float]: ...
+    def acceleration_with_parameters(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[float]: ...
+    def acceleration_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> AccelerationPartials: ...
+    def parameter_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[list[float]]: ...
+
+class ThirdBodyGravity:
+    """The gravity of the Sun and the Moon as point masses."""
+
+    def __init__(
+        self,
+        *,
+        sun: bool = True,
+        moon: bool = True,
+        gm_sun_km3_s2: float | None = None,
+        gm_moon_km3_s2: float | None = None,
+    ) -> None: ...
+    @property
+    def sun(self) -> bool: ...
+    @property
+    def moon(self) -> bool: ...
+    @property
+    def gm_sun_km3_s2(self) -> float: ...
+    @property
+    def gm_moon_km3_s2(self) -> float: ...
+    def parameters(self) -> list[ForceParameter]: ...
+    def parameter_count(self) -> int: ...
+    def acceleration(
+        self, state: CartesianState, context: PropagationContext | None = None
+    ) -> list[float]: ...
+    def acceleration_with_parameters(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[float]: ...
+    def acceleration_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> AccelerationPartials: ...
+    def parameter_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[list[float]]: ...
+
+class SchwarzschildRelativity:
+    """The relativistic correction of the gravity of the Earth."""
+
+    def __init__(
+        self, *, mu_km3_s2: float | None = None, c_km_s: float | None = None
+    ) -> None: ...
+    @property
+    def mu_km3_s2(self) -> float: ...
+    @property
+    def c_km_s(self) -> float: ...
+    def parameters(self) -> list[ForceParameter]: ...
+    def parameter_count(self) -> int: ...
+    def acceleration(
+        self, state: CartesianState, context: PropagationContext | None = None
+    ) -> list[float]: ...
+    def acceleration_with_parameters(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[float]: ...
+    def acceleration_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> AccelerationPartials: ...
+    def parameter_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[list[float]]: ...
+
+class SolidEarthTideGravity:
+    """The change of the gravity of the Earth by its solid tides."""
+
+    def __init__(
+        self,
+        *,
+        mu_earth_km3_s2: float | None = None,
+        reference_radius_km: float | None = None,
+        gm_sun_km3_s2: float | None = None,
+        gm_moon_km3_s2: float | None = None,
+        frequency_dependent: bool = True,
+        tide_system: TideSystem = ...,
+    ) -> None: ...
+    @staticmethod
+    def for_geopotential(
+        geopotential: SphericalHarmonicGravity,
+    ) -> SolidEarthTideGravity: ...
+    @property
+    def mu_earth_km3_s2(self) -> float: ...
+    @property
+    def reference_radius_km(self) -> float: ...
+    @property
+    def gm_sun_km3_s2(self) -> float: ...
+    @property
+    def gm_moon_km3_s2(self) -> float: ...
+    @property
+    def frequency_dependent(self) -> bool: ...
+    @property
+    def tide_system(self) -> TideSystem: ...
+    def coefficient_corrections_at_epoch(
+        self, epoch_tdb_seconds: float, context: PropagationContext
+    ) -> list[SphericalHarmonicCoefficient]: ...
+    def coefficient_corrections_for_body_fixed_bodies(
+        self, sun_itrf_km: Sequence[float], moon_itrf_km: Sequence[float]
+    ) -> list[SphericalHarmonicCoefficient]: ...
+    def parameters(self) -> list[ForceParameter]: ...
+    def parameter_count(self) -> int: ...
+    def acceleration(
+        self, state: CartesianState, context: PropagationContext | None = None
+    ) -> list[float]: ...
+    def acceleration_with_parameters(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[float]: ...
+    def acceleration_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> AccelerationPartials: ...
+    def parameter_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[list[float]]: ...
+
+class SolidEarthPoleTideGravity:
+    """The change of the gravity of the Earth by its pole tide."""
+
+    def __init__(
+        self,
+        *,
+        mu_earth_km3_s2: float | None = None,
+        reference_radius_km: float | None = None,
+    ) -> None: ...
+    @property
+    def mu_earth_km3_s2(self) -> float: ...
+    @property
+    def reference_radius_km(self) -> float: ...
+    def coefficient_correction(
+        self, time_scales: ResolvedTimeScales, polar_motion: PolarMotion
+    ) -> SphericalHarmonicCoefficient: ...
+    def parameters(self) -> list[ForceParameter]: ...
+    def parameter_count(self) -> int: ...
+    def acceleration(
+        self, state: CartesianState, context: PropagationContext | None = None
+    ) -> list[float]: ...
+    def acceleration_with_parameters(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[float]: ...
+    def acceleration_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> AccelerationPartials: ...
+    def parameter_partials(
+        self,
+        parameters: Sequence[float],
+        state: CartesianState,
+        context: PropagationContext | None = None,
+    ) -> list[list[float]]: ...
+
+class StateDerivative:
+    """The rates of a Cartesian state under a force."""
+
+    @property
+    def position_rate_km_s(self) -> list[float]: ...
+    @property
+    def velocity_rate_km_s2(self) -> list[float]: ...
+    def __repr__(self) -> str: ...
+
+def state_derivative(
+    force: _ForceModelObject | ForceModelKind,
+    state: CartesianState,
+    context: PropagationContext | None = None,
+) -> StateDerivative: ...
+def difference_quotient_partials(
+    force: _ForceModelObject
+    | ForceModelKind
+    | Callable[[CartesianState], Sequence[float]],
+    state: CartesianState,
+    *,
+    parameters: Sequence[float] | None = None,
+    context: PropagationContext | None = None,
+) -> AccelerationPartials: ...
+
+# --- Events of a function of the caller ---------------------------------------
+class CrossingDirection:
+    """The direction in which a function passes a threshold."""
+
+    RISING: CrossingDirection
+    FALLING: CrossingDirection
+    @property
+    def label(self) -> str: ...
+    def __hash__(self) -> int: ...
+
+class ExtremumKind:
+    """Whether an extremum is a maximum or a minimum."""
+
+    MAXIMUM: ExtremumKind
+    MINIMUM: ExtremumKind
+    @property
+    def label(self) -> str: ...
+    def __hash__(self) -> int: ...
+
+class CrossingEvent:
+    """A time at which a function passes a threshold."""
+
+    @property
+    def time_seconds(self) -> float: ...
+    @property
+    def value(self) -> float: ...
+    @property
+    def threshold(self) -> float: ...
+    @property
+    def direction(self) -> CrossingDirection: ...
+    def __repr__(self) -> str: ...
+
+class ExtremumEvent:
+    """A local maximum or minimum of a function."""
+
+    @property
+    def time_seconds(self) -> float: ...
+    @property
+    def value(self) -> float: ...
+    @property
+    def kind(self) -> ExtremumKind: ...
+    def __repr__(self) -> str: ...
+
+class StateChangeEvent:
+    """A time at which a yes-or-no function changes."""
+
+    @property
+    def time_seconds(self) -> float: ...
+    @property
+    def previous_state(self) -> bool: ...
+    @property
+    def next_state(self) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class EventFinder:
+    """A search for the events of a function of the caller in a window of time."""
+
+    def __init__(
+        self,
+        start_seconds: float,
+        end_seconds: float,
+        step_seconds: float,
+        time_tolerance_seconds: float,
+    ) -> None: ...
+    @property
+    def start_seconds(self) -> float: ...
+    @property
+    def end_seconds(self) -> float: ...
+    @property
+    def step_seconds(self) -> float: ...
+    @property
+    def time_tolerance_seconds(self) -> float: ...
+    def find_crossings(
+        self, function: Callable[[float], float], threshold: float
+    ) -> list[CrossingEvent]: ...
+    def find_extrema(
+        self, function: Callable[[float], float]
+    ) -> list[ExtremumEvent]: ...
+    def find_state_changes(
+        self, function: Callable[[float], bool]
+    ) -> list[StateChangeEvent]: ...
+    def __repr__(self) -> str: ...
+
+def sign_change_bracketed(low_value: float, high_value: float) -> bool: ...
+def bisect_crossing(
+    function: Callable[[float], float], low: float, high: float, tolerance: float
+) -> float: ...
+def bisect_crossing_by_iterations(
+    function: Callable[[float], float], low: float, high: float, iterations: int
+) -> float: ...
 
 class IcgemError(SolveError):
     detail: dict[str, Any]
@@ -29679,6 +30186,11 @@ _ForceModelObject = (
     | DragForce
     | SourcedDragForce
     | SphericalHarmonicGravity
+    | ZonalGravity
+    | ThirdBodyGravity
+    | SchwarzschildRelativity
+    | SolidEarthTideGravity
+    | SolidEarthPoleTideGravity
     | ForceModel
     | DragParameters
 )

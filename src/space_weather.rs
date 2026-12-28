@@ -6,14 +6,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyModule};
 
 use sidereon_core::astro::forces::SpaceWeatherSource;
 use sidereon_core::astro::space_weather::{
     encode_csv as core_encode_csv, encode_txt as core_encode_txt, parse as core_parse,
-    ApHistorySample, ObservationClass, SpaceWeatherCoverage,
+    ApHistorySample, ObservationClass, SpaceWeatherCoverage, SpaceWeatherDay,
     SpaceWeatherError as CoreSpaceWeatherError, SpaceWeatherPolicy, SpaceWeatherSample,
     SpaceWeatherTable,
 };
@@ -349,6 +349,171 @@ impl PyApHistorySample {
     }
 }
 
+/// One row of a space-weather table. A field that the file leaves empty is `None`.
+#[pyclass(module = "sidereon._sidereon", name = "SpaceWeatherDay", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PySpaceWeatherDay(SpaceWeatherDay);
+
+#[pymethods]
+impl PySpaceWeatherDay {
+    /// UTC year.
+    #[getter]
+    fn year(&self) -> i32 {
+        self.0.year
+    }
+
+    /// UTC month.
+    #[getter]
+    fn month(&self) -> u8 {
+        self.0.month
+    }
+
+    /// UTC day of the month.
+    #[getter]
+    fn day(&self) -> u8 {
+        self.0.day
+    }
+
+    /// Whether the row is observed, interpolated or predicted.
+    #[getter]
+    fn class_kind(&self) -> PyObservationClass {
+        self.0.class.into()
+    }
+
+    /// Label of `class_kind`.
+    #[getter]
+    fn class_(&self) -> &'static str {
+        class_label(self.0.class)
+    }
+
+    /// Bartels solar rotation number.
+    #[getter]
+    fn bsrn(&self) -> Option<u16> {
+        self.0.bsrn
+    }
+
+    /// Day within the 27-day Bartels rotation.
+    #[getter]
+    fn nd(&self) -> Option<u8> {
+        self.0.nd
+    }
+
+    /// Kp of the eight UT intervals of three hours, times 10 as in the file.
+    #[getter]
+    fn kp_10(&self) -> [Option<u16>; 8] {
+        self.0.kp_10
+    }
+
+    /// Kp of one of the eight UT intervals of three hours, counted from 0.
+    ///
+    /// The file has the thirds of Kp as tenths: 3.3 for 3+ and 3.7 for 4-. Raises
+    /// `IndexError` for an interval the day has not got.
+    fn kp(&self, bin: usize) -> PyResult<Option<f64>> {
+        if bin >= self.0.kp_10.len() {
+            return Err(PyIndexError::new_err("bin must be in 0..=7"));
+        }
+        Ok(self.0.kp(bin))
+    }
+
+    /// The eight values of ap.
+    #[getter]
+    fn ap(&self) -> [Option<u16>; 8] {
+        self.0.ap
+    }
+
+    /// Daily character figure Cp.
+    #[getter]
+    fn cp(&self) -> Option<f64> {
+        self.0.cp()
+    }
+
+    /// Sum of the eight Kp values, times 10.
+    #[getter]
+    fn kp_sum_10(&self) -> Option<u16> {
+        self.0.kp_sum_10
+    }
+
+    /// Daily Ap.
+    #[getter]
+    fn ap_avg(&self) -> Option<u16> {
+        self.0.ap_avg
+    }
+
+    /// Cp times 10 as in the file.
+    #[getter]
+    fn cp_10(&self) -> Option<u8> {
+        self.0.cp_10
+    }
+
+    /// C9 index.
+    #[getter]
+    fn c9(&self) -> Option<u8> {
+        self.0.c9
+    }
+
+    /// International sunspot number.
+    #[getter]
+    fn isn(&self) -> Option<u16> {
+        self.0.isn
+    }
+
+    /// Qualifier of the flux, in text files only.
+    #[getter]
+    fn flux_qualifier(&self) -> Option<u8> {
+        self.0.flux_qualifier
+    }
+
+    /// F10.7 as observed.
+    #[getter]
+    fn f107_obs(&self) -> Option<f64> {
+        self.0.f107_obs
+    }
+
+    /// F10.7 at a distance of 1 AU.
+    #[getter]
+    fn f107_adj(&self) -> Option<f64> {
+        self.0.f107_adj
+    }
+
+    /// Mean of the observed F10.7 over the 81 days around the day.
+    #[getter]
+    fn f107_obs_center81(&self) -> Option<f64> {
+        self.0.f107_obs_center81
+    }
+
+    /// Mean of the observed F10.7 over the last 81 days.
+    #[getter]
+    fn f107_obs_last81(&self) -> Option<f64> {
+        self.0.f107_obs_last81
+    }
+
+    /// Mean of F10.7 at 1 AU over the 81 days around the day.
+    #[getter]
+    fn f107_adj_center81(&self) -> Option<f64> {
+        self.0.f107_adj_center81
+    }
+
+    /// Mean of F10.7 at 1 AU over the last 81 days.
+    #[getter]
+    fn f107_adj_last81(&self) -> Option<f64> {
+        self.0.f107_adj_last81
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SpaceWeatherDay({:04}-{:02}-{:02}, class_={:?})",
+            self.0.year,
+            self.0.month,
+            self.0.day,
+            self.class_()
+        )
+    }
+}
+
+fn rows(days: &[SpaceWeatherDay]) -> Vec<PySpaceWeatherDay> {
+    days.iter().copied().map(PySpaceWeatherDay).collect()
+}
+
 /// A parsed CelesTrak space-weather table.
 ///
 /// Drag reads the table under `drag_policy`, the core default policy unless
@@ -524,6 +689,24 @@ impl PySpaceWeatherTable {
             .map_err(|err| to_space_weather_err(py, err))
     }
 
+    /// The daily rows, observed and predicted, in the order of time.
+    fn days(&self) -> Vec<PySpaceWeatherDay> {
+        rows(self.inner.days())
+    }
+
+    /// The rows of the monthly prediction.
+    fn monthly(&self) -> Vec<PySpaceWeatherDay> {
+        rows(self.inner.monthly())
+    }
+
+    /// The daily row of a UTC day, or `None` where the table has none.
+    fn day(&self, year: i32, month: u8, day: u8) -> Option<PySpaceWeatherDay> {
+        self.inner
+            .day(year, month, day)
+            .copied()
+            .map(PySpaceWeatherDay)
+    }
+
     fn coverage(&self) -> PySpaceWeatherCoverage {
         PySpaceWeatherCoverage {
             inner: self.inner.coverage(),
@@ -567,6 +750,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySpaceWeatherCoverage>()?;
     m.add_class::<PySpaceWeatherSample>()?;
     m.add_class::<PyApHistorySample>()?;
+    m.add_class::<PySpaceWeatherDay>()?;
     m.add_class::<PySpaceWeatherTable>()?;
     m.add_function(wrap_pyfunction!(load_space_weather, m)?)?;
     Ok(())

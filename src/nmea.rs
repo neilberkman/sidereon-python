@@ -15,6 +15,9 @@ use sidereon_core::nmea::{
 };
 use sidereon_core::Wgs84Geodetic;
 
+/// The engine raises a smaller limit to this one.
+const MIN_SENTENCES_PER_EPOCH: usize = 16;
+
 fn to_nmea_err<E: std::fmt::Display>(err: E) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
@@ -62,6 +65,85 @@ pub struct PyNmeaGga {
 
 #[pymethods]
 impl PyNmeaGga {
+    /// The fields of a GGA sentence, for `write_gga_fields`. A field that is not stated is
+    /// left empty.
+    ///
+    /// `time` is hour, minute, second, nanosecond and the number of decimals, which a
+    /// sentence has two of. `altitude_msl_m` is above mean sea level and
+    /// `geoid_separation_m` the height of that level above the ellipsoid.
+    /// `minute_decimals`, up to 9, is the number of decimals of the minutes of the
+    /// coordinates.
+    #[new]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (*, time=None, lat_deg=None, lon_deg=None, quality=None, satellites_used=None, hdop=None, altitude_msl_m=None, geoid_separation_m=None, differential_age_s=None, differential_station_id=None, minute_decimals=7))]
+    fn new(
+        time: Option<TimeFields>,
+        lat_deg: Option<f64>,
+        lon_deg: Option<f64>,
+        quality: Option<u8>,
+        satellites_used: Option<u8>,
+        hdop: Option<f64>,
+        altitude_msl_m: Option<f64>,
+        geoid_separation_m: Option<f64>,
+        differential_age_s: Option<f64>,
+        differential_station_id: Option<u16>,
+        minute_decimals: u8,
+    ) -> PyResult<Self> {
+        for (name, value) in [("hdop", hdop), ("differential_age_s", differential_age_s)] {
+            if value.is_some_and(|value| !(value.is_finite() && value >= 0.0)) {
+                return Err(PyValueError::new_err(format!(
+                    "{name} must be finite and not negative"
+                )));
+            }
+        }
+        for (name, value) in [
+            ("altitude_msl_m", altitude_msl_m),
+            ("geoid_separation_m", geoid_separation_m),
+        ] {
+            if value.is_some_and(|value| !value.is_finite()) {
+                return Err(PyValueError::new_err(format!("{name} must be finite")));
+            }
+        }
+        if satellites_used.is_some_and(|count| count > 99) {
+            return Err(PyValueError::new_err("satellites_used must be at most 99"));
+        }
+        if differential_station_id.is_some_and(|station| station > 9999) {
+            return Err(PyValueError::new_err(
+                "differential_station_id must be at most 9999",
+            ));
+        }
+        if time.is_some_and(|(hour, minute, second, nanos, _)| {
+            hour > 23 || minute > 59 || second > 60 || nanos > 999_999_999
+        }) {
+            return Err(PyValueError::new_err("time is not a time of day"));
+        }
+        let coordinate = |name: &str, degrees: Option<f64>, is_latitude| {
+            degrees
+                .map(|value| {
+                    core::NmeaCoordinate::from_degrees(value, is_latitude, minute_decimals)
+                })
+                .transpose()
+                .map_err(|error| PyValueError::new_err(format!("{name}: {error}")))
+        };
+        if minute_decimals > 9 {
+            return Err(PyValueError::new_err("minute_decimals must be at most 9"));
+        }
+        Ok(Self {
+            inner: Gga {
+                time: time.map(nmea_time),
+                latitude: coordinate("lat_deg", lat_deg, true)?,
+                longitude: coordinate("lon_deg", lon_deg, false)?,
+                quality: quality.map(self::quality),
+                satellites_used,
+                hdop,
+                altitude_msl_m,
+                geoid_separation_m,
+                differential_age_s,
+                differential_station_id,
+            },
+        })
+    }
+
     #[getter]
     fn time(&self) -> Option<(u8, u8, u8, u32, u8)> {
         self.inner
@@ -323,14 +405,30 @@ pub struct PyNmeaAccumulator {
 
 #[pymethods]
 impl PyNmeaAccumulator {
+    /// `start_date`, year, month and day, is the date of the epochs before the first
+    /// sentence with a date. `max_sentences_per_epoch`, at least 16, closes an epoch with a
+    /// warning.
     #[new]
-    #[pyo3(signature = (max_sentences_per_epoch=None))]
-    fn new(max_sentences_per_epoch: Option<usize>) -> Self {
-        let mut inner = NmeaAccumulator::new();
+    #[pyo3(signature = (max_sentences_per_epoch=None, *, start_date=None))]
+    fn new(
+        max_sentences_per_epoch: Option<usize>,
+        start_date: Option<(u16, u8, u8)>,
+    ) -> PyResult<Self> {
+        let mut inner = match start_date {
+            Some((year, month, day)) => NmeaAccumulator::with_date(
+                core::NmeaDate::new(year, month, day).map_err(to_nmea_err)?,
+            ),
+            None => NmeaAccumulator::new(),
+        };
         if let Some(max) = max_sentences_per_epoch {
+            if max < MIN_SENTENCES_PER_EPOCH {
+                return Err(PyValueError::new_err(format!(
+                    "max_sentences_per_epoch must be at least {MIN_SENTENCES_PER_EPOCH}"
+                )));
+            }
             inner = inner.with_max_sentences_per_epoch(max);
         }
-        Self { inner }
+        Ok(Self { inner })
     }
 
     fn push_bytes(&mut self, chunk: &[u8]) -> PyNmeaChunkOutput {
@@ -433,6 +531,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(parse_nmea_sentence, m)?)?;
     m.add_function(wrap_pyfunction!(parse_nmea, m)?)?;
     m.add_function(wrap_pyfunction!(write_gga, m)?)?;
+    m.add_function(wrap_pyfunction!(write_gga_fields, m)?)?;
     m.add_class::<PyNmeaGns>()?;
     m.add_class::<PyNmeaHdt>()?;
     m.add_class::<PyNmeaThs>()?;
@@ -889,6 +988,16 @@ impl PyNmeaGst {
     fn altitude_sigma_m(&self) -> Option<f64> {
         self.0.altitude_sigma_m
     }
+}
+
+/// Write a GGA sentence from its fields, with checksum, CR and LF.
+///
+/// `write_gga` writes one for a position; it puts the ellipsoidal height in the field of the
+/// altitude and 0 in that of the geoid separation.
+#[pyfunction]
+#[pyo3(signature = (sentence, *, talker="GP"))]
+fn write_gga_fields(sentence: &PyNmeaGga, talker: &str) -> PyResult<String> {
+    core_write_gga(NmeaTalker::parse(talker), &sentence.inner).map_err(to_nmea_err)
 }
 
 #[pyfunction]

@@ -1,5 +1,6 @@
 import datetime
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ContextManager, Literal
 
@@ -126,3 +127,33 @@ def open_single_flight(
 def read(
     path: Path, identity: ProductIdentity, source: DistributionSource
 ) -> CacheFiles | None: ...
+
+@dataclass(frozen=True)
+class CacheCommit:
+    entry_id: str
+    identity_sha256: str
+    source: str
+    product_sha256: str
+    product_byte_length: int
+    archive_sha256: str
+    archive_byte_length: int
+    provenance_sha256: str
+    provenance_byte_length: int
+
+def identity_sha256(identity: ProductIdentity) -> str: ...
+def build_commit_record(
+    identity: ProductIdentity,
+    source: DistributionSource,
+    entry_id: str,
+    product: bytes,
+    archive: bytes,
+    provenance: bytes,
+) -> bytes: ...
+def verify_commit_record(
+    identity: ProductIdentity,
+    source: DistributionSource,
+    record: bytes,
+    product: bytes,
+    archive: bytes,
+    provenance: bytes,
+) -> CacheCommit: ...

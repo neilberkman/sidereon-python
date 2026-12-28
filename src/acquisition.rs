@@ -11,7 +11,7 @@ use sidereon_core::acquisition::{
     CommonIssueRequirement, CommonIssueStep, ProductRequestRefusal, ProductRequestTarget,
     ProductSourceAction, ProductSourceOutcome, ProductSourceSummary, TransportFailureKind,
     DEFAULT_PRODUCT_REQUEST_ATTEMPTS, DEFAULT_PRODUCT_RETRY_WAIT, DEFAULT_PRODUCT_STALL_TIMEOUT,
-    DEFAULT_PRODUCT_TOTAL_TIMEOUT, MAX_PRODUCT_REQUEST_ATTEMPTS,
+    DEFAULT_PRODUCT_TOTAL_TIMEOUT, MAX_PRODUCT_REDIRECTS, MAX_PRODUCT_REQUEST_ATTEMPTS,
 };
 use sidereon_core::data::{
     validate_exact_product_set, AnalysisCenter, ExactProductSetError, ProductDate, ProductDateTime,
@@ -170,6 +170,29 @@ fn _catalog_failed_attempt(outcomes: Vec<String>) -> PyResult<Option<usize>> {
 #[pyfunction]
 fn _center_absence_is_failure(code: &str) -> bool {
     CenterAbsenceReason::from_code(code).is_some_and(CenterAbsenceReason::is_failure)
+}
+
+/// Name of the absence that a failure is, `None` for one of the caller's own host.
+#[pyfunction]
+fn _center_absence_from_failure(code: &str) -> PyResult<Option<&'static str>> {
+    Ok(CenterAbsenceReason::from_failure(failure_kind(code)?).map(CenterAbsenceReason::code))
+}
+
+/// Name of the failure that an absence is, `None` if no candidate was tried.
+#[pyfunction]
+fn _center_absence_failure(code: &str) -> PyResult<Option<&'static str>> {
+    let reason = CenterAbsenceReason::from_code(code)
+        .ok_or_else(|| value_error("unknown reason of an absent center"))?;
+    Ok(reason.failure().map(AcquisitionFailureKind::code))
+}
+
+/// Every name of a failure, of an outcome and of an absence.
+#[pyfunction]
+fn _acquisition_codes() -> [Vec<&'static str>; 3] {
+    let failures = AcquisitionFailureKind::ALL.iter().map(|kind| kind.code());
+    let outcomes = ProductSourceOutcome::ALL.iter().map(|kind| kind.code());
+    let absences = CenterAbsenceReason::ALL.iter().map(|kind| kind.code());
+    [failures.collect(), outcomes.collect(), absences.collect()]
 }
 
 type Date = (i32, u8, u8);
@@ -332,6 +355,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_candidate_walk_step, m)?)?;
     m.add_function(wrap_pyfunction!(_catalog_failed_attempt, m)?)?;
     m.add_function(wrap_pyfunction!(_center_absence_is_failure, m)?)?;
+    m.add_function(wrap_pyfunction!(_center_absence_from_failure, m)?)?;
+    m.add_function(wrap_pyfunction!(_center_absence_failure, m)?)?;
+    m.add_function(wrap_pyfunction!(_acquisition_codes, m)?)?;
+    m.add("_MAX_PRODUCT_REDIRECTS", MAX_PRODUCT_REDIRECTS)?;
     m.add_function(wrap_pyfunction!(_exact_product_set_mismatch, m)?)?;
     m.add_function(wrap_pyfunction!(_product_cache_relpath, m)?)?;
     m.add_function(wrap_pyfunction!(_product_cache_alternatives, m)?)?;

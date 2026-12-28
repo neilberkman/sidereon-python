@@ -33,6 +33,7 @@ use sidereon_core::astro::time::{
     LeapSecondHandling, TimeConversionError, TimeRounding, TimeScale,
 };
 use sidereon_core::atmosphere::ionosphere::{
+    galileo_effective_ionisation_level as core_galileo_effective_ionisation_level,
     galileo_nequick_g_native as core_galileo_nequick_g_native,
     ionosphere_delay as core_ionosphere_delay, klobuchar_native as core_klobuchar_native,
     nequick_g_delay_m_with_arithmetic, nequick_g_stec_tecu_with_arithmetic, GalileoNequickCoeffs,
@@ -3550,6 +3551,33 @@ fn galileo_nequick_g_native(
     })
 }
 
+/// The effective ionisation level Az that the Galileo model takes from its broadcast
+/// coefficients at a modified dip latitude, in solar flux units.
+///
+/// It is `ai0 + ai1 * mu + ai2 * mu**2` within 0 to 400, and 63.7 with three zero
+/// coefficients. Raises `ValueError` for a value that is not finite and for a latitude
+/// outside -90 to 90 degrees.
+#[pyfunction]
+fn galileo_effective_ionisation_level(
+    ai0: f64,
+    ai1: f64,
+    ai2: f64,
+    modified_dip_latitude_deg: f64,
+) -> PyResult<f64> {
+    if ![ai0, ai1, ai2].iter().all(|value| value.is_finite()) {
+        return Err(PyValueError::new_err("ai0, ai1 and ai2 must be finite"));
+    }
+    if !(-90.0..=90.0).contains(&modified_dip_latitude_deg) {
+        return Err(PyValueError::new_err(
+            "modified_dip_latitude_deg must be within -90 to 90",
+        ));
+    }
+    Ok(core_galileo_effective_ionisation_level(
+        &GalileoNequickCoeffs { ai0, ai1, ai2 },
+        modified_dip_latitude_deg,
+    ))
+}
+
 /// Assemble the [`NequickGRayEval`] receiver-to-satellite ray the full NeQuick-G
 /// model integrates over, from the boundary's degrees/metres/hours inputs. No
 /// conversion happens: the reference algorithm consumes these units directly.
@@ -3968,6 +3996,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ionex_slant_delay_results_at_instants, m)?)?;
     m.add_function(wrap_pyfunction!(klobuchar_native, m)?)?;
     m.add_function(wrap_pyfunction!(galileo_nequick_g_native, m)?)?;
+    m.add_function(wrap_pyfunction!(galileo_effective_ionisation_level, m)?)?;
     m.add_class::<PyNequickGArithmetic>()?;
     m.add_function(wrap_pyfunction!(nequick_g_stec_tecu, m)?)?;
     m.add_function(wrap_pyfunction!(nequick_g_delay_m, m)?)?;

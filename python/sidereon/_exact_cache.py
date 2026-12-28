@@ -362,3 +362,68 @@ def committed_files(path: Path, identity, source) -> Optional[CacheFiles]:
     except OSError as error:
         raise CacheFormatError(str(error)) from None
     return None if value is None else _files(value)
+
+
+@dataclass(frozen=True)
+class CacheCommit:
+    """What a verified commit record binds.
+
+    The entry, the digest of the product identity, the distribution source, and SHA-256
+    and length of product, archive and provenance.
+    """
+
+    entry_id: str
+    identity_sha256: str
+    source: str
+    product_sha256: str
+    product_byte_length: int
+    archive_sha256: str
+    archive_byte_length: int
+    provenance_sha256: str
+    provenance_byte_length: int
+
+
+def identity_sha256(identity) -> str:
+    """The SHA-256 that binds every field of a product identity."""
+    return _sidereon._exact_cache_identity_sha256(identity_json(identity))
+
+
+def build_commit_record(
+    identity, source, entry_id: str, product: bytes, archive: bytes, provenance: bytes
+) -> bytes:
+    """The commit record of an entry, for a store of the caller.
+
+    ``entry_id`` names an entry that was never used: 32 lower-case hexadecimal digits,
+    such as ``secrets.token_hex(16)``. Store the three contents under it first, and then
+    replace the commit marker by the record in one step. :class:`ExactProductCache` does
+    this in a directory.
+    """
+    return _sidereon._exact_cache_build_commit_record(
+        identity_json(identity), source.value, entry_id, product, archive, provenance
+    )
+
+
+def verify_commit_record(
+    identity, source, record: bytes, product: bytes, archive: bytes, provenance: bytes
+) -> CacheCommit:
+    """Check that a commit record binds these contents to ``identity`` and ``source``.
+
+    Raises :class:`CacheFormatError` if it does not. The provenance is then that of the
+    entry, but its content is not read: the caller compares the identities in it.
+    """
+    try:
+        entry_id, identity_digest, code, digests = (
+            _sidereon._exact_cache_verify_commit_record(
+                identity_json(identity),
+                source.value,
+                record,
+                product,
+                archive,
+                provenance,
+            )
+        )
+    except OSError as error:
+        raise CacheFormatError(str(error)) from None
+    return CacheCommit(
+        entry_id, identity_digest, code, *digests[0], *digests[1], *digests[2]
+    )

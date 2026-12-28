@@ -22,7 +22,14 @@ from interface_files import (
     read_table,
 )
 
-SUBMODULES = ("data", "distribution", "exact_cache", "exact_sp3", "ntrip")
+SUBMODULES = (
+    "acquisition",
+    "data",
+    "distribution",
+    "exact_cache",
+    "exact_sp3",
+    "ntrip",
+)
 STATUSES = ("full", "partial", "absent")
 
 

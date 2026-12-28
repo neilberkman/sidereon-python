@@ -496,6 +496,36 @@ Low-level consumers can use `sidereon.exact_cache.ExactProductCache`,
 `entry_lock`, and `read` directly. Those calls authenticate bytes and identity;
 the caller remains responsible for transport and product-format validation.
 
+A store that is not a directory takes the same record: `build_commit_record`
+makes the record of an entry from the product, archive and provenance bytes, and
+`verify_commit_record` checks that a record binds them to an identity and a
+source.
+
+## A client of the caller
+
+`sidereon.acquisition` has the decisions of a download without its connections,
+for a program that sends the requests itself:
+
+```python
+import sidereon.acquisition as steps
+from sidereon.distribution import DistributionSource
+
+source = DistributionSource.DIRECT
+target = steps.request_target(source, product.archive_url())
+# Send the request to target.url with the credentials that target.credentials
+# names, and check each redirect with steps.redirect_target.
+failed = steps.failure_from_status(status, credentials_stated=False)
+if failed is not None:
+    kind, detail = failed
+    outcome = steps.failure_outcome(kind, source, status=status, detail=detail)
+```
+
+`candidate_walk_step` takes the outcomes so far and names the next candidate and
+source, `catalog_source_continues` and `deciding_catalog_attempt` do this for one
+exact product, and `CommonIssuePlan` searches the newest issue that several
+centers have. `sidereon.data.ultra_issue_candidates`, `ultra_sp3_candidates` and
+`gim_date_candidates` list what to try.
+
 ## Typed failures
 
 Exact acquisition distinguishes authentication required, authentication

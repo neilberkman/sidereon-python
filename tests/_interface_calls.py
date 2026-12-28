@@ -21,7 +21,7 @@ FIELD_NAMES = {
     "fractional_digits": ("digits",),
     "initial_position_m": ("initial_guess",),
     "latitude_1_deg": ("lat1_deg",),
-    "latitude_deg": ("lat_rad",),
+    "latitude_deg": ("lat_rad", "lat_deg"),
     "lines_of_sight": ("los",),
     "normal": ("q_normal_km2_s3",),
     "observables": ("obs1", "obs2"),

@@ -463,6 +463,20 @@ impl PyGeofence {
         distance_to_boundary(py_position(&position)?, &self.inner).map_err(to_geofence_err)
     }
 
+    /// Signed distance to the boundary in the plane of a small fence, metres.
+    ///
+    /// It takes the edges as straight in a plane around the fence and is faster than
+    /// `distance_to_boundary`, which follows the geodesic edges. `None` where
+    /// `planar_fast_path_applies` is false.
+    fn distance_to_boundary_planar_fast(
+        &self,
+        position: PyRef<'_, PyWgs84Geodetic>,
+    ) -> PyResult<Option<f64>> {
+        self.inner
+            .distance_to_boundary_planar_fast(py_position(&position)?)
+            .map_err(to_geofence_err)
+    }
+
     /// Containment probability for one uncertain position.
     #[pyo3(signature = (position, uncertainty, options=None))]
     fn containment_probability(

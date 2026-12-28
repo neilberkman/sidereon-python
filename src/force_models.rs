@@ -1367,6 +1367,14 @@ impl PyEarthRadiationPressure {
         self.0.au_km()
     }
 
+    /// The albedo and the emissivity of the Earth's surface that the model assumes at TDB
+    /// seconds from J2000 and a geocentric latitude.
+    fn albedo_emissivity(&self, epoch_tdb_seconds: f64, latitude_rad: f64) -> PyResult<(f64, f64)> {
+        self.0
+            .albedo_emissivity(epoch_tdb_seconds, latitude_rad)
+            .map_err(propagation_error)
+    }
+
     /// Enable or disable lunar occultation.
     fn with_moon_eclipse(&self, enabled: bool) -> Self {
         Self(self.0.with_moon_eclipse(enabled))
@@ -1578,6 +1586,9 @@ pub(crate) fn force_object(value: &Bound<'_, PyAny>) -> PyResult<Arc<dyn ForceMo
     }
     if let Ok(model) = value.extract::<PyRef<'_, PySphericalHarmonicGravity>>() {
         return Ok(model.0.clone());
+    }
+    if let Some(model) = crate::perturbations::perturbation(value) {
+        return Ok(model);
     }
     Err(PyTypeError::new_err("expected a concrete force model"))
 }
