@@ -61,16 +61,16 @@ broadcast.evaluate_clock	2567f93c26e1	full	BroadcastRecord.evaluate ClockPolynom
 broadcast.evaluate_orbit	4f3ed309fccc	full	BroadcastRecord.evaluate KeplerianElements	
 broadcast.glonass	61ff5d24dca7	full	GlonassRecord BroadcastEphemeris.glonass_records parse_rinex_glonass_records	
 broadcast.group_delays	57aefbf5a69d	full	BroadcastGroupDelays BroadcastRecord.group_delays BroadcastRecord.group_delay_s BroadcastRecord.cnav_single_frequency_correction_s	
-broadcast.ionosphere	2e1fab3d90f7	partial	BroadcastEphemeris.iono_corrections IonoCorrections	Not available yet: the Galileo coefficients and the coefficients that hold at an instant.
-broadcast.is_beidou_geo	75eaeb4e00f8	absent		Not available yet: the test whether a BeiDou satellite is geostationary.
+broadcast.ionosphere	2e1fab3d90f7	full	BroadcastEphemeris.iono_corrections IonoCorrections BroadcastEphemeris.iono_corrections_at IonoCorrections.galileo IonoCorrections.qzss IonoCorrections.navic IonoCorrections.beidou_bdgim	
+broadcast.is_beidou_geo	75eaeb4e00f8	full	is_beidou_geo	
 broadcast.modern_records	48e0c9bb832a	full	BroadcastEphemeris.modern_records BroadcastEphemeris.extend_modern_records BeidouCnavFields parse_rinex_nav_modern	
-broadcast.position	fedf065d5d43	partial	BroadcastEphemeris.selected_state_at_epoch_query BroadcastEphemeris.transmit_epoch_clock_at_epoch_query observe_broadcast	Not available yet: the position from a record chosen by its issue.
-broadcast.read	a4eac85fdd1d	partial	load_rinex_nav parse_rinex_nav BroadcastEphemeris BroadcastEphemeris.records	Not available yet: the Galileo ionosphere coefficients of the header; the solves use them.
+broadcast.position	fedf065d5d43	full	BroadcastEphemeris.selected_state_at_epoch_query BroadcastEphemeris.transmit_epoch_clock_at_epoch_query observe_broadcast BroadcastEphemeris.state_by_iode_at	
+broadcast.read	a4eac85fdd1d	full	load_rinex_nav parse_rinex_nav BroadcastEphemeris BroadcastEphemeris.records BroadcastEphemeris.header IonoCorrections.galileo	
 broadcast.record	1261778370ef	full	BroadcastRecord BroadcastEphemeris.records parse_rinex_nav_records	
 broadcast.report	b953866550fd	full	BroadcastEphemeris.skipped BroadcastEphemeris.departures	
-broadcast.retain	607300b14911	partial	BroadcastEphemeris.from_records BroadcastEphemeris.records	Not available yet: selection inside a store; a new store can be built from the records that are to stay.
+broadcast.retain	607300b14911	full	BroadcastEphemeris.retain	
 broadcast.sbas	9471ec1938a8	full	SbasRecord BroadcastEphemeris.sbas_records	
-broadcast.select_record	1ceea614c0a6	partial	BroadcastEphemeris.select_modern_record_at BroadcastEphemeris.select_modern_by_issue_at	Not available yet: the selected GPS, Galileo, BeiDou or QZSS record of the older messages.
+broadcast.select_record	1ceea614c0a6	full	BroadcastEphemeris.select_record_at BroadcastEphemeris.select_by_issue_at BroadcastEphemeris.select_modern_record_at BroadcastEphemeris.select_modern_by_issue_at	
 broadcast.selection_policy	75bbab16e28a	full	BroadcastEphemeris.selection_policy BroadcastEphemeris.set_selection_policy BroadcastEphemeris.message_preference BroadcastEphemeris.set_message_preference BroadcastEphemeris.set_beidou_spp_signals	
 broadcast.single_frequency_group_delay	34aedc59747c	full	BroadcastEphemeris.single_frequency_group_delay_s	
 broadcast.ura	3d6c857d3bb1	full	cnav_ura_ned_m cnav_ura_nominal_m	
@@ -99,7 +99,7 @@ clock_stability.hadamard	eed3b330dcc0	full	hadamard_deviation
 clock_stability.modified_allan	db36531e191e	full	modified_adev	
 clock_stability.power_law_noise	ea87f120fcac	full	fit_power_law_noise PowerLawNoiseFit PowerLawNoiseRegion PowerLawOctave PowerLawOctaveDominance PowerLawOctaveFlag PowerLawNoiseOptions	
 clock_stability.power_law_slopes	58a1302b35e3	full	allan_deviation_power_law_slope allan_variance_power_law_tau_exponent modified_allan_deviation_power_law_slope PowerLawNoiseType	
-clock_stability.receiver_clock	c6d4e5caf5c8	partial	AllanSeries.phase_seconds_with_gaps ObsEpoch	Not available yet: the series in one call; the clock offsets of the epochs can be passed as phase values.
+clock_stability.receiver_clock	c6d4e5caf5c8	full	receiver_clock_phase_deviations AllanSeries.phase_seconds_with_gaps	
 clock_stability.time_deviation	7cf4db350a0f	full	time_deviation	
 combinations.carrier_frequency	fa794fbdc9c8	full	carrier_frequency_hz default_pair	
 combinations.ionosphere_free	056524a49f3e	full	gamma ionosphere_free ionosphere_free_phase_cycles ionosphere_free_phase_m	
@@ -425,12 +425,12 @@ rinex_clock.records	388b1245a549	full	ClockRecord ClockHeaderRecord ClockHeaderF
 rinex_clock.series	edd611d13f61	full	RinexClock.from_clock_points	
 rinex_clock.value	eb4830036ce5	full	RinexClock.clock_s RinexClock.clock_s_at_gps_seconds RinexClock.clock_s_at_instant	
 rinex_clock.write	3fe5ed005e7a	full	ClockWriteDeparture ClockWriteLeniency RinexClock.to_rinex_string RinexClock.to_rinex_string_with_policy ClockWritePolicy	
-rinex_nav.ionosphere	9d8ec0a0a6f6	partial	parse_rinex_iono_corrections IonoCorrections KlobucharAlphaBeta	Not available yet: the Galileo coefficients.
+rinex_nav.ionosphere	9d8ec0a0a6f6	full	parse_rinex_iono_corrections IonoCorrections KlobucharAlphaBeta IonoCorrections.galileo	
 rinex_nav.leap_seconds	2c07106e0157	full	parse_rinex_leap_seconds	
-rinex_nav.read_file	4f924b83d55f	partial	parse_rinex_nav_frames parse_rinex_nav parse_rinex_nav_modern	Not available yet: the file as one object with every header line and block.
+rinex_nav.read_file	4f924b83d55f	full	RinexNavFile RinexNavFile.parse RinexNavHeader RinexNavEntry RinexNavIonosphereFrame RinexNavUndecodedBlock parse_rinex_nav_frames parse_rinex_nav_modern	
 rinex_nav.read_records	c4a5e9efd64d	full	parse_rinex_nav_records parse_rinex_nav_lenient parse_rinex_glonass_records RinexNavParse SkippedNavBlock	
 rinex_nav.time_and_earth_orientation	2ca1dfff43ce	full	RinexNavEarthOrientation SystemTimeOffset SystemTimeOffset.known_transmission_time_sow	
-rinex_nav.write_file	c15c68c465d0	partial	encode_rinex_nav encode_rinex_nav_modern	Not available yet: writing a whole file that was read, with its header lines.
+rinex_nav.write_file	c15c68c465d0	full	RinexNavFile.encode RinexNavFile.replace RinexNavHeader.replace RinexNavEntry encode_rinex_nav encode_rinex_nav_modern	
 rinex_obs.carrier_phases	8833c299d5b0	full	RinexObs.carrier_phase_rows ObservationFilter	
 rinex_obs.pseudoranges	56eb82e2f31f	full	RinexObs.pseudoranges SignalPolicy	
 rinex_obs.read	f8baf1bc7e2e	full	load_rinex_obs parse_rinex_obs RinexObs ObsEpoch ObsHeader	
@@ -440,19 +440,19 @@ rinex_qc.edit_header	b889edf971df	absent		Not available yet: changing the header
 rinex_qc.lint	cfc52b9385f0	full	lint_rinex_obs lint_rinex_nav RinexLintFinding	
 rinex_qc.repair	4866c210c646	full	repair_rinex_obs repair_rinex_nav RinexObsRepair RinexNavRepair RinexRepairOptions	
 rtcm.antenna_descriptor	9c8d27e6523f	full	RtcmAntennaDescriptor RtcmMessage.antenna_descriptor RtcmMessage.from_antenna_descriptor	
-rtcm.beidou_ephemeris	a7bd460cd01b	partial	RtcmMessage.beidou_ephemeris RtcmMessage.from_beidou_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.beidou_ephemeris	a7bd460cd01b	full	RtcmMessage.beidou_ephemeris RtcmMessage.from_beidou_ephemeris RtcmBeidouEphemeris.to_broadcast_record	
 rtcm.decode_chunks	2c892dd5eb42	full	SsrStreamAssembler	
 rtcm.decode_message	f3e7da2110b2	full	decode_rtcm_message decode_rtcm_message_with_policy RtcmMessage RtcmMessage.encode RtcmPolicy	
 rtcm.decode_stream	a96892d5050d	full	decode_rtcm decode_rtcm_stream RtcmStream	
 rtcm.frame	2210ddc5b0fe	full	encode_rtcm_frame RtcmMessage.to_frame decode_rtcm_stream	
-rtcm.galileo_ephemeris	899bb8e3acfb	partial	RtcmMessage.galileo_fnav_ephemeris RtcmMessage.galileo_inav_ephemeris RtcmMessage.from_galileo_fnav_ephemeris RtcmMessage.from_galileo_inav_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.galileo_ephemeris	899bb8e3acfb	full	RtcmMessage.galileo_fnav_ephemeris RtcmMessage.galileo_inav_ephemeris RtcmMessage.from_galileo_fnav_ephemeris RtcmMessage.from_galileo_inav_ephemeris RtcmGalileoFnavEphemeris.to_broadcast_record RtcmGalileoInavEphemeris.to_broadcast_record	
 rtcm.glonass_code_phase_biases	a0cf44a63457	full	RtcmGlonassCodePhaseBiases RtcmMessage.glonass_code_phase_biases RtcmMessage.from_glonass_code_phase_biases	
 rtcm.glonass_ephemeris	dc9164dcd71a	full	RtcmGlonassEphemeris RtcmGlonassEphemeris.to_broadcast_record RtcmMessage.glonass_ephemeris RtcmMessage.from_glonass_ephemeris	
-rtcm.gps_ephemeris	f5d0cc90e0af	partial	RtcmGpsEphemeris RtcmMessage.gps_ephemeris RtcmMessage.qzss_ephemeris RtcmMessage.from_gps_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.gps_ephemeris	f5d0cc90e0af	full	RtcmGpsEphemeris RtcmMessage.gps_ephemeris RtcmMessage.qzss_ephemeris RtcmMessage.from_gps_ephemeris RtcmGpsEphemeris.to_broadcast_record RtcmQzssEphemeris.to_broadcast_record	
 rtcm.legacy_observations	e2eb5175a98a	full	RtcmLegacyObservations RtcmLegacySatellite RtcmMessage.legacy_observations RtcmMessage.from_legacy_observations	
 rtcm.lock_time	91886003b528	full	rtcm_derive_lli rtcm_minimum_lock_time_ms RtcmCellLli RtcmLockTimeTracker	
 rtcm.msm	96d61ba1c2be	full	RtcmMsmMessage RtcmMsmHeader RtcmMsmSatellite RtcmMsmSignal RtcmMessage.msm RtcmMessage.from_msm	
-rtcm.navic_ephemeris	f7d5fdaee8f3	partial	RtcmNavicEphemeris RtcmMessage.navic_ephemeris RtcmMessage.from_navic_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.navic_ephemeris	f7d5fdaee8f3	full	RtcmNavicEphemeris RtcmMessage.navic_ephemeris RtcmMessage.from_navic_ephemeris RtcmNavicEphemeris.to_broadcast_record	
 rtcm.network_rtk	82f6808ade4d	full	RtcmNetworkAuxiliaryStation RtcmNetworkCorrectionDifferences RtcmNetworkResiduals RtcmFkpGradients	
 rtcm.ssr	d2889b849175	full	decode_ssr decode_ssr_message SsrMessage RtcmMessage.ssr	
 rtcm.ssr_vtec	1fa92518ff48	full	RtcmSsrVtecMessage RtcmSsrVtecLayer RtcmSsrVtecEvaluation RtcmMessage.ssr_vtec	
@@ -524,13 +524,13 @@ signal.tracking_jitter	9313c8dac770	full	signal_dll_lower_bound signal_dll_therm
 sp3.accuracy	0f0c190f90cc	full	Sp3AccuracyCodeGroup Sp3AccuracyValue Sp3PositionClockAccuracy Sp3RawRecordAccuracy Sp3RecordAccuracy Sp3PositionClockAccuracy.clock_variance_m2 Sp3PositionClockAccuracy.position_variance_m2 Sp3VelocityAccuracy.velocity_variance_m2_s2	
 sp3.align_clocks	fa5b2188b861	full	align_sp3_clock_reference sp3_clock_reference_offset Sp3ClockReferenceOffset	
 sp3.clock_records	41eed525c0d4	full	Sp3.clock_record Sp3.clock_records_at Sp3ClockRecord	
-sp3.compare	bdb2f85aadd9	absent		Not available yet: the comparison with a reference series.
-sp3.continuity	bb4bfdda479f	partial	Sp3.check_continuity Sp3.continuity_verdict Sp3ContinuityDefect	Not available yet: a check of samples that are not in an SP3 product.
+sp3.compare	bdb2f85aadd9	full	compare_position_series ReferenceState InterpolationComparison InterpolationDivergence	
+sp3.continuity	bb4bfdda479f	full	Sp3.check_continuity Sp3.continuity_verdict Sp3ContinuityDefect check_sample_continuity	
 sp3.continuity_options	223fadc2c80b	full	Sp3ContinuityOptions Sp3OrbitLimits Sp3OrbitResidualTolerance	
 sp3.coverage	90e2172f8ab4	full	Sp3ChannelCoverage Sp3Coverage Sp3CoverageGap Sp3CoverageSpan Sp3SatelliteCoverage	
 sp3.exact	067005bbc883	full	parse_exact_sp3 validate_exact_sp3 ExactSp3Coverage ExactSp3Request	
 sp3.interpolant	f6b81787af84	full	PreciseEphemerisInterpolant PreciseEphemerisInterpolant.from_precise_ephemeris_samples	
-sp3.interpolant_store	82c0fb3efc06	partial	PreciseInterpolantArtifact PreciseInterpolantArtifact.from_path_attested build_precise_interpolant_artifact_bytes	Not available yet: the epochs and the records of the product in the store, and whether the file is mapped.
+sp3.interpolant_store	82c0fb3efc06	full	PreciseInterpolantArtifact PreciseInterpolantArtifact.from_path_attested build_precise_interpolant_artifact_bytes PreciseInterpolantArtifact.product_epochs PreciseInterpolantArtifact.product_records PreciseInterpolantArtifact.is_memory_mapped	
 sp3.merge	032942fb20a2	full	merge_sp3 Sp3MergeOptions Sp3MergeCombine Sp3MergePrecedenceScope Sp3OutlierRejectOptions	
 sp3.merge_continuity	581dec7bd39a	full	Sp3MergeReport.continuity Sp3MergeReport.continuity_verdict Sp3MergeContinuityReport Sp3InterpolationNodes	
 sp3.merge_identity	b3f71fa71718	full	data.Sp3MergeInputIdentity data.sp3_merge_input_identity data.verify_merge_report	

@@ -539,12 +539,16 @@ def broadcast_read(given, options, folder):
         raise refusal(error, "no_solution") from error
     leap_seconds = nav.leap_seconds
     channels = nav.glonass_frequency_channels
+    galileo = nav.iono_corrections.galileo
     return {
         "record_count": nav.record_count,
         "glonass_record_count": nav.glonass_record_count,
         "leap_seconds": None if leap_seconds is None else int(leap_seconds),
         "gps_klobuchar": _klobuchar(nav.iono_corrections.gps),
         "beidou_klobuchar": _klobuchar(nav.iono_corrections.beidou),
+        "galileo_nequick": None
+        if galileo is None
+        else [galileo.ai0, galileo.ai1, galileo.ai2],
         "glonass_channels": [
             {"slot": slot, "channel": channels[slot]} for slot in sorted(channels)
         ],

@@ -75,6 +75,25 @@ All notable changes to the Sidereon Python interface are documented here.
   `joseph_covariance_update` and `apply_error_state`, and `fusion_covariance_is_psd` and
   `reproject_covariance_psd` for a covariance of any size. `InsFilterState` gives its
   `accel_scale_factor` and `gyro_scale_factor`.
+- `RinexNavFile`, a navigation file as one object with its `RinexNavHeader`, its blocks as
+  `RinexNavEntry` and every line of its text. `encode` gives the text back as it was, and
+  `replace` makes a file with another header or other blocks. Frames of system time offsets,
+  Earth orientation and ionosphere coefficients (`RinexNavIonosphereFrame`) can be built and
+  written, and `ObsLeapSeconds` can be built.
+- `BroadcastEphemeris.header`, and `iono_corrections_at` for the coefficients in effect at a
+  time. `IonoCorrections` has `galileo`, `galileo_disturbance_flags`, `qzss`, `navic` and
+  `beidou_bdgim` beside the GPS and BeiDou sets.
+- `BroadcastEphemeris.select_record_at` and `select_by_issue_at`, the record for a time or
+  with a stated issue, `state_by_iode_at` for the state of a GPS satellite from it, and
+  `retain`, which keeps the records a function of the caller accepts.
+- `to_broadcast_record` of the GPS, QZSS, NavIC, Galileo and BeiDou ephemerides of RTCM.
+- `is_beidou_geo`, whether a BeiDou satellite is geostationary.
+- `compare_position_series`, the differences between any ephemeris source and a series of
+  `ReferenceState`, and `check_sample_continuity`, the check of `Sp3.check_continuity` for
+  samples that are not in a product.
+- `PreciseInterpolantArtifact.product_epochs`, `product_records` and `is_memory_mapped`.
+- `receiver_clock_phase_deviations`, the receiver clock offsets of an observation file as
+  phases for `AllanSeries.phase_seconds_with_gaps`.
 
 ### Changed
 

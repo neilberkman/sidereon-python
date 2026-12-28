@@ -43,7 +43,10 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use sidereon_core::GnssSystem;
 
 use crate::gil::PyErrExt;
-use crate::{rinex::PyGlonassRecord, RtcmParseError};
+use crate::{
+    rinex::{PyBroadcastRecord, PyGlonassRecord},
+    RtcmParseError,
+};
 
 type PyNetworkCorrectionSatellite = (u8, u8, u8, Option<i32>, Option<u8>, Option<i32>);
 type PyProjectionObliqueParameters = (bool, i64, i64, u64, i32, u32, u64, i64);
@@ -281,6 +284,15 @@ impl PyRtcmNavicEphemeris {
     #[getter]
     fn health(&self) -> u8 {
         self.inner.health()
+    }
+
+    /// Convert to the broadcast record of the ephemeris stores and solves. `full_week` is the
+    /// GPS week without rollover; its remainder by 1024 has to be `week_number`.
+    fn to_broadcast_record(&self, py: Python<'_>, full_week: u32) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record(full_week)
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
     }
 }
 
@@ -3870,6 +3882,15 @@ impl PyRtcmGpsEphemeris {
             self.inner.satellite_id, self.inner.week_number, self.inner.iode
         )
     }
+
+    /// Convert to the broadcast record of the ephemeris stores and solves. `full_week` is the
+    /// GPS week without rollover; its remainder by 1024 has to be `week_number`.
+    fn to_broadcast_record(&self, py: Python<'_>, full_week: u32) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record(full_week)
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
+    }
 }
 
 macro_rules! rtcm_keplerian_ephemeris_pyclass {
@@ -3878,6 +3899,7 @@ macro_rules! rtcm_keplerian_ephemeris_pyclass {
         $py:ident, $core:ident, $py_name:literal, $repr_name:literal {
             $($field:ident : $ty:ty),+ $(,)?
         }
+        $($conversion:tt)*
     ) => {
         $(#[$meta])*
         #[pyclass(module = "sidereon._sidereon", name = $py_name)]
@@ -3924,6 +3946,8 @@ macro_rules! rtcm_keplerian_ephemeris_pyclass {
                 self.inner.satellite().ok().map(|id| id.to_string())
             }
 
+            $($conversion)*
+
             fn __repr__(&self) -> String {
                 format!(
                     "{}(satellite_id={}, week_number={})",
@@ -3966,6 +3990,13 @@ rtcm_keplerian_ephemeris_pyclass!(
         e5a_data_validity: bool,
         reserved: u8,
     }
+    /// Convert to the broadcast record of the ephemeris stores and solves.
+    fn to_broadcast_record(&self, py: Python<'_>) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record()
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
+    }
 );
 
 rtcm_keplerian_ephemeris_pyclass!(
@@ -4003,6 +4034,13 @@ rtcm_keplerian_ephemeris_pyclass!(
         e1b_data_validity: bool,
         reserved: u8,
     }
+    /// Convert to the broadcast record of the ephemeris stores and solves.
+    fn to_broadcast_record(&self, py: Python<'_>) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record()
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
+    }
 );
 
 rtcm_keplerian_ephemeris_pyclass!(
@@ -4036,6 +4074,13 @@ rtcm_keplerian_ephemeris_pyclass!(
         t_gd1: i16,
         t_gd2: i16,
         sv_health: bool,
+    }
+    /// Convert to the broadcast record of the ephemeris stores and solves.
+    fn to_broadcast_record(&self, py: Python<'_>) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record()
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
     }
 );
 
@@ -4071,6 +4116,14 @@ rtcm_keplerian_ephemeris_pyclass!(
         t_gd: i16,
         iodc: u16,
         fit_interval: bool,
+    }
+    /// Convert to the broadcast record of the ephemeris stores and solves. `full_week` is the
+    /// GPS week without rollover; its remainder by 1024 has to be `week_number`.
+    fn to_broadcast_record(&self, py: Python<'_>, full_week: u32) -> PyResult<PyBroadcastRecord> {
+        self.inner
+            .to_broadcast_record(full_week)
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
     }
 );
 

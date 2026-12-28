@@ -3979,6 +3979,34 @@ impl PyPreciseEphemerisInterpolant {
     }
 }
 
+/// What a precise-interpolant artifact holds for one satellite at one epoch.
+///
+/// `epoch_index` is the place of the epoch in `PreciseInterpolantArtifact.product_epochs`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "PreciseStoreRecord",
+    eq,
+    frozen,
+    get_all
+)]
+#[derive(Clone, PartialEq, Debug)]
+pub struct PyPreciseStoreRecord {
+    epoch_index: usize,
+    position_ecef_m: Option<[f64; 3]>,
+    clock_s: Option<f64>,
+    clock_event: bool,
+}
+
+#[pymethods]
+impl PyPreciseStoreRecord {
+    fn __repr__(&self) -> String {
+        format!(
+            "PreciseStoreRecord(epoch_index={}, position_ecef_m={:?}, clock_s={:?})",
+            self.epoch_index, self.position_ecef_m, self.clock_s
+        )
+    }
+}
+
 /// Precise-interpolant artifact opened from canonical store bytes.
 #[pyclass(module = "sidereon._sidereon", name = "PreciseInterpolantArtifact")]
 pub struct PyPreciseInterpolantArtifact {
@@ -4102,6 +4130,41 @@ impl PyPreciseInterpolantArtifact {
             .iter()
             .map(ToString::to_string)
             .collect()
+    }
+
+    /// Whether the file is mapped into memory, as `from_path_attested` does, and not copied.
+    #[getter]
+    fn is_memory_mapped(&self) -> bool {
+        self.inner.is_memory_mapped()
+    }
+
+    /// The epochs of the product the artifact was built from, in its time scale. An artifact
+    /// of an older layout holds none and raises `ValueError`.
+    fn product_epochs(&self) -> PyResult<Vec<PyClockInstant>> {
+        self.inner
+            .product_epochs()
+            .map(|epochs| epochs.into_iter().map(PyClockInstant::from_core).collect())
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// The records of one satellite in the order of `product_epochs`. An epoch without a
+    /// position and without a clock is left out.
+    fn product_records(&self, satellite: &str) -> PyResult<Vec<PyPreciseStoreRecord>> {
+        let satellite = parse_sat(satellite)?;
+        self.inner
+            .product_records(satellite)
+            .map(|records| {
+                records
+                    .into_iter()
+                    .map(|record| PyPreciseStoreRecord {
+                        epoch_index: record.epoch_index,
+                        position_ecef_m: record.position_ecef_m,
+                        clock_s: record.clock_s,
+                        clock_event: record.clock_event,
+                    })
+                    .collect()
+            })
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     /// Copy the backing artifact bytes into a Python `bytes` object.
@@ -4787,6 +4850,60 @@ pub(crate) fn observable_state_batch_error(err: ObservablesError) -> PyErr {
     attach_observables_error_detail(python_error, &err)
 }
 
+/// Check the continuity of samples that are not in an SP3 product.
+///
+/// The arguments and the result are those of `Sp3.check_continuity`. The samples of a
+/// satellite are taken in the order of their epochs, which are in one time scale.
+#[pyfunction]
+#[pyo3(
+    signature = (
+        samples,
+        orbit_class = OrbitClassArgument::Omitted,
+        residual_tolerance_m = sidereon_core::ephemeris::ContinuityOptions::for_orbit_class(sidereon_core::ephemeris::OrbitClass::MeoGnss).residual_tolerance_m,
+        gap_threshold_factor = None,
+        *,
+        max_speed_m_s = None,
+        orbit_residual_tolerance = OrbitResidualArgument::Omitted,
+    ),
+    text_signature = "(samples, orbit_class=\"meo_gnss\", residual_tolerance_m=None, gap_threshold_factor=None, *, max_speed_m_s=None, orbit_residual_tolerance=...)"
+)]
+#[allow(clippy::too_many_arguments)]
+fn check_sample_continuity(
+    py: Python<'_>,
+    samples: Vec<PyRef<'_, PyPreciseEphemerisSample>>,
+    orbit_class: OrbitClassArgument,
+    residual_tolerance_m: Option<f64>,
+    gap_threshold_factor: Option<f64>,
+    max_speed_m_s: Option<f64>,
+    orbit_residual_tolerance: OrbitResidualArgument,
+) -> PyResult<PyObject> {
+    let samples: Vec<PreciseEphemerisSample> =
+        samples.iter().map(|sample| sample.to_core()).collect();
+    let Some(first) = samples.first() else {
+        return Err(PyValueError::new_err("samples must not be empty"));
+    };
+    if samples
+        .iter()
+        .any(|sample| sample.epoch.scale != first.epoch.scale)
+    {
+        return Err(PyValueError::new_err("samples must have one time scale"));
+    }
+    let options = continuity_options(
+        py,
+        &orbit_class,
+        max_speed_m_s,
+        residual_tolerance_m,
+        orbit_residual_tolerance,
+        gap_threshold_factor,
+    )?;
+    let assessment = detached_if(samples.len() >= 1000, || {
+        assess_continuity(&samples, &options)
+    })
+    .map_err(|error| continuity_options_error(py, error))?;
+    let report = continuity_report_to_dict(py, &assessment.report, &assessment.untested)?;
+    Ok(report.into())
+}
+
 /// Evaluate ECEF states for parallel satellite and epoch arrays.
 ///
 /// `source` is any ephemeris source. The input arrays are parallel:
@@ -4909,6 +5026,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPreciseEphemerisSamples>()?;
     m.add_class::<PyPreciseEphemerisInterpolant>()?;
     m.add_class::<PyPreciseInterpolantArtifact>()?;
+    m.add_class::<PyPreciseStoreRecord>()?;
+    m.add_function(wrap_pyfunction!(check_sample_continuity, m)?)?;
     m.add(
         "OBSERVABLE_STATE_MISSING_POSITION_ECEF_M",
         OBSERVABLE_STATE_MISSING_POSITION_ECEF_M,

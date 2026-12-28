@@ -6,6 +6,8 @@ bits, zero-padded to two bytes, and framed with CRC-24Q using the standard
 polynomial and zero initial register.
 """
 
+import math
+
 import pytest
 import sidereon
 
@@ -204,38 +206,7 @@ def test_typed_rtcms_construct_encode_and_decode():
             "projection",
         ),
         (
-            sidereon.RtcmNavicEphemeris(
-                satellite_id=1,
-                week_number=0,
-                a_f0=0,
-                a_f1=0,
-                a_f2=0,
-                ura=0,
-                t_oc=0,
-                t_gd=0,
-                delta_n=0,
-                iodec=0,
-                reserved=0,
-                l5_flag=False,
-                s_flag=False,
-                c_uc=0,
-                c_us=0,
-                c_ic=0,
-                c_is=0,
-                c_rc=0,
-                c_rs=0,
-                idot=0,
-                m0=0,
-                t_oe=0,
-                eccentricity=0,
-                sqrt_a=0,
-                omega0=0,
-                omega=0,
-                omega_dot=0,
-                i0=0,
-                spare_df544=0,
-                spare_df545=0,
-            ),
+            _navic_ephemeris(),
             sidereon.RtcmMessage.from_navic_ephemeris,
             1041,
             "navic_ephemeris",
@@ -345,6 +316,41 @@ def test_construct_antenna_descriptor_1033_round_trips():
     assert out.receiver_type == "SEPT POLARX5"
     assert out.receiver_firmware_version == "5.3.2"
     assert out.receiver_serial_number == "3001234"
+
+
+def _navic_ephemeris():
+    return sidereon.RtcmNavicEphemeris(
+        satellite_id=1,
+        week_number=0,
+        a_f0=0,
+        a_f1=0,
+        a_f2=0,
+        ura=0,
+        t_oc=0,
+        t_gd=0,
+        delta_n=0,
+        iodec=0,
+        reserved=0,
+        l5_flag=False,
+        s_flag=False,
+        c_uc=0,
+        c_us=0,
+        c_ic=0,
+        c_is=0,
+        c_rc=0,
+        c_rs=0,
+        idot=0,
+        m0=0,
+        t_oe=0,
+        eccentricity=0,
+        sqrt_a=0,
+        omega0=0,
+        omega=0,
+        omega_dot=0,
+        i0=0,
+        spare_df544=0,
+        spare_df545=0,
+    )
 
 
 def _zero_gps_ephemeris():
@@ -931,3 +937,70 @@ def test_msm_lists_the_masks_cannot_state_are_refused_by_name():
     # A well-formed message still encodes and frames.
     good = sidereon.RtcmMessage.from_msm(base)
     assert sidereon.decode_rtcm(good.to_frame())[0].encode() == good.encode()
+
+
+def _changed(ephemeris, **changes):
+    kind = type(ephemeris)
+    names = [
+        name
+        for name in dir(kind)
+        if not name.startswith("_") and not callable(getattr(ephemeris, name))
+    ]
+    fields = {name: getattr(ephemeris, name) for name in names if name != "health"}
+    return kind(**{**fields, **changes})
+
+
+COMMON = {"a_f0": -12345, "eccentricity": 2**26, "sqrt_a": 5153 * 2**19, "m0": 2**29}
+
+
+def _check_common(record, satellite, message, clock_exponent):
+    assert record.satellite == satellite
+    assert record.message == message
+    assert record.clock.af0 == pytest.approx(-12345 * 2.0**-clock_exponent, rel=1e-14)
+    assert record.elements.e == pytest.approx(2.0**-7, rel=1e-14)
+    assert record.elements.sqrt_a == pytest.approx(5153.0, rel=1e-14)
+    assert record.elements.m0 == pytest.approx(math.pi / 4, rel=1e-14)
+
+
+@pytest.mark.parametrize("kind", ["gps", "qzss", "navic"])
+def test_an_ephemeris_with_a_short_week_becomes_a_broadcast_record(kind):
+    messages = sidereon.NavMessage
+    ephemeris, satellite, message = {
+        "gps": (_zero_gps_ephemeris(), "G05", messages.GPS_LNAV),
+        "qzss": (_qzss_ephemeris(), "J02", messages.QZSS_LNAV),
+        "navic": (_navic_ephemeris(), "I01", messages.NAVIC_LNAV),
+    }[kind]
+    ephemeris = _changed(ephemeris, week_number=102, t_oe=450, t_oc=450, **COMMON)
+    record = ephemeris.to_broadcast_record(2150)
+    _check_common(record, satellite, message, 31)
+    assert (record.week, record.toe_week, record.toe_tow_s) == (2150, 2150, 7200.0)
+    store = sidereon.BroadcastEphemeris.from_records([record])
+    assert [one.satellite for one in store.records] == [satellite]
+    with pytest.raises(sidereon.RtcmConversionError):
+        ephemeris.to_broadcast_record(2151)
+
+
+def test_an_ephemeris_with_its_own_week_becomes_a_broadcast_record():
+    messages = sidereon.NavMessage
+    values = {**COMMON, "t_oe": 120, "t_oc": 120}
+    for ephemeris, message in (
+        (_galileo_fnav_ephemeris(), messages.GALILEO_FNAV),
+        (_galileo_inav_ephemeris(), messages.GALILEO_INAV),
+    ):
+        record = _changed(ephemeris, **values).to_broadcast_record()
+        _check_common(record, "E03", message, 34)
+        assert record.toe_tow_s == 7200.0
+        assert record.issue == 7
+    values = {**COMMON, "t_oe": 900, "t_oc": 900}
+    record = _changed(_beidou_ephemeris(), t_gd1=3, **values).to_broadcast_record()
+    _check_common(record, "C19", messages.BEIDOU_D1, 33)
+    assert (record.week, record.toe_tow_s) == (1100, 7200.0)
+    geostationary = _changed(_beidou_ephemeris(), satellite_id=3, **values)
+    assert geostationary.to_broadcast_record().message == messages.BEIDOU_D2
+
+
+def test_an_ephemeris_without_an_accuracy_is_not_converted():
+    with pytest.raises(sidereon.RtcmConversionError):
+        _changed(_beidou_ephemeris(), sv_urai=15).to_broadcast_record()
+    with pytest.raises(sidereon.RtcmConversionError):
+        _changed(_galileo_inav_ephemeris(), satellite_id=0).to_broadcast_record()
