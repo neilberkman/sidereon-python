@@ -16143,7 +16143,14 @@ def ionosphere_delay_klobuchar(
     second: float,
     frequency_hz: float,
     height_m: float = ...,
-) -> float: ...
+    *,
+    time_scale: TimeScale,
+) -> float:
+    """Ionosphere delay in metres at a civil epoch in ``time_scale``.
+
+    The model reads the time of day in that scale, without a conversion. It is
+    defined for GPS time: state it in ``GPST`` for an exact result."""
+
 def ionosphere_delay_nequick(
     ai0: float,
     ai1: float,
@@ -16160,7 +16167,13 @@ def ionosphere_delay_nequick(
     second: float,
     frequency_hz: float,
     height_m: float = ...,
-) -> float: ...
+    *,
+    time_scale: TimeScale,
+) -> float:
+    """Ionosphere delay in metres at a civil epoch in ``time_scale``.
+
+    The model reads the time of day in that scale, without a conversion. It is
+    defined for Galileo time: state it in ``GST`` for an exact result."""
 
 # --- Moving-baseline RTK (sidereon_core::rtk_filter::moving_baseline) ---------
 class MovingBaselineEpoch:

@@ -20,6 +20,12 @@ All notable changes to the Sidereon Python interface are documented here.
   `galileo_nequick`, `beidou_klobuchar`, `sbas_iono`, `qzss_clock`, `glonass_channels` or
   `with_geodetic` of its config. It does not read them and ignored them before. Leave them
   out; `solve_spp` applies them.
+- `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` require the keyword
+  `time_scale`, the scale of the civil time. Before, they took the time as UTC without a
+  word. The models read the time of day as stated, without a conversion, so a time in the
+  scale of the model is right: `TimeScale.GST` for NeQuick and `TimeScale.GPST` for
+  Klobuchar. `TimeScale.UTC` with the same numbers gives the result of before. A civil
+  time that is not valid raises `TimeConversionError`, a `ValueError` as before.
 - `dgnss_solve` raises `ValueError` for a config whose observations differ from
   `rover_observations`. It ignored them. Pass an empty list or the same observations.
 - `solve_float_epoch`, `fde_float_epoch` and `solve_float_epoch_with_raim` raise

@@ -73,6 +73,7 @@ def test_ionosphere_delay_nequick_civil_epoch_positive():
         minute=0,
         second=0.0,
         frequency_hz=F_E1,
+        time_scale=sidereon.TimeScale.GST,
     )
     assert delay > 0.0
 
@@ -94,8 +95,36 @@ def test_ionosphere_delay_klobuchar_civil_epoch_positive():
         minute=0,
         second=0.0,
         frequency_hz=F_L1,
+        time_scale=sidereon.TimeScale.GPST,
     )
     assert delay > 0.0
+
+
+_DELAYS = [
+    (sidereon.ionosphere_delay_nequick, (AI0, AI1, AI2)),
+    (
+        sidereon.ionosphere_delay_klobuchar,
+        ([1.0e-8, 0.0, -6.0e-8, 0.0], [9.0e4, 0.0, -2.0e5, 0.0]),
+    ),
+]
+
+
+@pytest.mark.parametrize(("delay", "coefficients"), _DELAYS)
+def test_ionosphere_delay_needs_the_scale_of_its_civil_time(delay, coefficients):
+    def at(hour, minute, second, **scale):
+        place = (40.0, -3.0, 120.0, 30.0)
+        return delay(
+            *coefficients, *place, 2020, 6, 24, hour, minute, second, F_E1, **scale
+        )
+
+    with pytest.raises(TypeError, match="time_scale"):
+        at(9, 0, 0.0)
+    scale = sidereon.TimeScale
+    utc = at(9, 0, 0.0, time_scale=scale.UTC)
+    # The model reads the time of day as it is stated, in every scale.
+    for own in (scale.GPST, scale.GST):
+        assert at(9, 0, 0.0, time_scale=own) == utc
+        assert at(9, 0, 18.0, time_scale=own) != utc
 
 
 def test_ionosphere_delay_rejects_bad_epoch():
@@ -115,6 +144,7 @@ def test_ionosphere_delay_rejects_bad_epoch():
             minute=0,
             second=0.0,
             frequency_hz=F_E1,
+            time_scale=sidereon.TimeScale.GST,
         )
 
 
