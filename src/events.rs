@@ -1167,8 +1167,11 @@ fn gnss_dop_series(
             .collect::<Vec<_>>()
     })?;
     for ((index, &epoch), result) in epochs.iter().enumerate().zip(of_epochs) {
-        let Ok(geometry) = result else {
-            continue;
+        let geometry = match result {
+            Ok(geometry) => geometry,
+            // The receiver, the options and the satellites are those of every epoch.
+            Err(error @ CoreDopError::InvalidInput { .. }) => return Err(dop_error(error)),
+            Err(_) => continue,
         };
         out.step_index.push(index as i64);
         out.j2000_seconds.push(epoch);
