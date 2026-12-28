@@ -28,9 +28,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyModule};
 
 use sidereon_core::astro::time::{
-    instant_from_whole_j2000_seconds, instant_to_rounded_whole_j2000_seconds,
-    instant_to_whole_j2000_seconds, Instant, InstantRepr, LeapSecondHandling, TimeRounding,
-    TimeScale,
+    instant_from_calendar, instant_from_whole_j2000_seconds,
+    instant_to_rounded_whole_j2000_seconds, instant_to_whole_j2000_seconds, Instant, InstantRepr,
+    LeapSecondHandling, TimeConversionError, TimeRounding, TimeScale,
 };
 use sidereon_core::atmosphere::ionosphere::{
     galileo_nequick_g_native as core_galileo_nequick_g_native,
@@ -3733,9 +3733,9 @@ fn nequick_g_delay_m(
         .map_err(nequick_g_error)
 }
 
-/// Build the core split-Julian-date UTC [`Instant`] the ionosphere dispatcher
-/// consumes, from civil-calendar fields, via `Instant::from_utc_civil`.
-fn instant_from_utc_civil(
+/// The instant of civil-calendar fields read in `scale`.
+fn instant_from_civil(
+    scale: PyTimeScale,
     year: i32,
     month: i32,
     day: i32,
@@ -3743,8 +3743,26 @@ fn instant_from_utc_civil(
     minute: i32,
     second: f64,
 ) -> PyResult<Instant> {
-    Instant::from_utc_civil(year, month, day, hour, minute, second)
-        .map_err(|err| crate::time_model_error::py_error(err, format!("invalid epoch: {err}")))
+    let field = |field: &'static str, value: i32| {
+        u8::try_from(value).map_err(|_| TimeConversionError::OutOfRange {
+            field,
+            reason: "is not a calendar field",
+        })
+    };
+    let instant = || {
+        instant_from_calendar(
+            scale.into(),
+            year,
+            field("month", month)?,
+            field("day", day)?,
+            field("hour", hour)?,
+            field("minute", minute)?,
+            second,
+        )
+    };
+    instant().map_err(|err| {
+        crate::time_convert::py_error_with_message(err, format!("invalid epoch: {err}"))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3777,10 +3795,12 @@ fn iono_delay(
 }
 
 /// GPS broadcast Klobuchar ionospheric group delay (positive metres) for a
-/// civil UTC epoch.
+/// civil epoch.
 ///
-/// Delegates to the core `ionosphere_delay` dispatcher with a Klobuchar model,
-/// building the epoch `Instant` via `Instant::from_utc_civil`. Receiver
+/// Delegates to the core `ionosphere_delay` dispatcher with a Klobuchar model.
+/// `time_scale` is the scale of `year` to `second` and has no default. The model
+/// reads the second of the day in that scale, without a conversion; it is defined
+/// for GPS time, so state the epoch in GPST for an exact result. Receiver
 /// latitude/longitude and the satellite azimuth/elevation are in degrees;
 /// `height_m` is the receiver ellipsoidal height. `alpha` (a0..a3) and `beta`
 /// (b0..b3) are the eight transmitted Klobuchar coefficients. Raises
@@ -3788,7 +3808,7 @@ fn iono_delay(
 #[pyfunction]
 #[pyo3(signature = (
     alpha, beta, lat_deg, lon_deg, azimuth_deg, elevation_deg,
-    year, month, day, hour, minute, second, frequency_hz, height_m=0.0
+    year, month, day, hour, minute, second, frequency_hz, height_m=0.0, *, time_scale
 ))]
 #[allow(clippy::too_many_arguments)]
 fn ionosphere_delay_klobuchar(
@@ -3806,8 +3826,9 @@ fn ionosphere_delay_klobuchar(
     second: f64,
     frequency_hz: f64,
     height_m: f64,
+    time_scale: PyTimeScale,
 ) -> PyResult<f64> {
-    let epoch = instant_from_utc_civil(year, month, day, hour, minute, second)?;
+    let epoch = instant_from_civil(time_scale, year, month, day, hour, minute, second)?;
     let model = IonoModel::Klobuchar(KlobucharParams { alpha, beta });
     iono_delay(
         lat_deg,
@@ -3821,12 +3842,14 @@ fn ionosphere_delay_klobuchar(
     )
 }
 
-/// Galileo NeQuick-G ionospheric group delay (positive metres) for a civil UTC
-/// epoch.
+/// Galileo NeQuick-G ionospheric group delay (positive metres) for a civil epoch.
 ///
 /// Delegates to the core `ionosphere_delay` dispatcher with a NeQuick-G model,
-/// building the epoch `Instant` via `Instant::from_utc_civil`; the dispatcher
-/// derives the Galileo second-of-day and day-of-year from that epoch. Receiver
+/// which derives the Galileo second-of-day and day-of-year from the epoch.
+/// `time_scale` is the scale of `year` to `second` and has no default. The model
+/// reads the day of the year and the second of the day in that scale, without a
+/// conversion; it is defined for Galileo System Time, so state the epoch in GST for
+/// an exact result. Receiver
 /// latitude/longitude and the satellite azimuth/elevation are in degrees;
 /// `height_m` is the receiver ellipsoidal height. `ai0` / `ai1` / `ai2` are the
 /// three broadcast NeQuick-G coefficients. Raises `ValueError` on out-of-range
@@ -3834,7 +3857,7 @@ fn ionosphere_delay_klobuchar(
 #[pyfunction]
 #[pyo3(signature = (
     ai0, ai1, ai2, lat_deg, lon_deg, azimuth_deg, elevation_deg,
-    year, month, day, hour, minute, second, frequency_hz, height_m=0.0
+    year, month, day, hour, minute, second, frequency_hz, height_m=0.0, *, time_scale
 ))]
 #[allow(clippy::too_many_arguments)]
 fn ionosphere_delay_nequick(
@@ -3853,8 +3876,9 @@ fn ionosphere_delay_nequick(
     second: f64,
     frequency_hz: f64,
     height_m: f64,
+    time_scale: PyTimeScale,
 ) -> PyResult<f64> {
-    let epoch = instant_from_utc_civil(year, month, day, hour, minute, second)?;
+    let epoch = instant_from_civil(time_scale, year, month, day, hour, minute, second)?;
     let model = IonoModel::GalileoNequickG(GalileoNequickCoeffs { ai0, ai1, ai2 });
     iono_delay(
         lat_deg,

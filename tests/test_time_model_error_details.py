@@ -49,7 +49,7 @@ def test_clock_instant_split_refusal_keeps_typed_time_model_fields():
     )
 
 
-def test_ionosphere_civil_epoch_refusal_keeps_typed_time_model_fields():
+def test_ionosphere_civil_epoch_refusal_keeps_typed_fields():
     with pytest.raises(ValueError) as caught:
         sidereon.ionosphere_delay_klobuchar(
             [0.0] * 4,
@@ -65,14 +65,13 @@ def test_ionosphere_civil_epoch_refusal_keeps_typed_time_model_fields():
             minute=0,
             second=86_401.0,
             frequency_hz=1_575.42e6,
+            time_scale=sidereon.TimeScale.UTC,
         )
 
-    _assert_time_model_error(
-        caught.value,
-        "fraction",
-        "must be within one residual day",
-        "invalid epoch: invalid time model fraction: must be within one residual day",
-    )
+    assert str(caught.value).startswith("invalid epoch: ")
+    assert caught.value.detail["family"] == "TimeConversionError"
+    assert caught.value.detail["kind"] == "out_of_range"
+    assert caught.value.detail["field"] == "second"
 
 
 def test_sidereal_duration_refusal_keeps_prefixed_legacy_text_and_fields():
