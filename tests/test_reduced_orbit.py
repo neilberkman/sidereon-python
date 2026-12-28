@@ -192,3 +192,69 @@ def test_the_deprecated_sp3_calls_give_what_the_source_calls_give():
     assert old_fit.orbit.a_m == fit.orbit.a_m
     assert old_fit.requested_samples == fit.requested_samples
     assert old_drift.report.max_m == drift.report.max_m
+
+
+def test_the_rule_for_instants_outside_the_ut1_table():
+    sp3 = _load_sp3()
+    sat = next(s for s in sp3.satellites if s.startswith("G"))
+    span = (_epoch_for_node(FIRST), _epoch_for_node(FIRST + COUNT - 1), 900.0)
+    model = sidereon.ReducedOrbitModel.CIRCULAR_SECULAR
+    frame = sidereon.ReducedOrbitFrame.ECEF
+    scale = sidereon.TimeScale.GPST
+    permissive = sidereon.ValidityMode.PERMISSIVE
+    samples = _samples()
+    ends = span[:2]
+
+    # Inside the table the result is that of the plain call and there is no reason.
+    fit, reason = sidereon.reduced_orbit_fit_with_validity(samples, scale, model)
+    plain = sidereon.reduced_orbit_fit(samples, scale, model)
+    assert reason is None and fit.a_m == plain.a_m
+    pieces, reason = sidereon.reduced_orbit_fit_piecewise_with_validity(
+        samples, scale, model, *ends, 9000, validity=permissive
+    )
+    assert reason is None and pieces.n_segments >= 1
+    found, reason = sidereon.reduced_orbit_fit_source_with_validity(
+        sp3, *span, model, satellite=sat, validity=permissive
+    )
+    assert reason is None and found.requested_samples == COUNT
+    found, reason = sidereon.reduced_orbit_fit_piecewise_source_with_validity(
+        sp3, *span, model, 9000.0, satellite=sat, validity=permissive
+    )
+    assert reason is None and found.requested_samples == COUNT
+    for drift, orbit in (
+        (sidereon.reduced_orbit_drift_source_with_validity, fit),
+        (sidereon.reduced_orbit_drift_piecewise_source_with_validity, pieces),
+    ):
+        drifted, reason = drift(
+            orbit, sp3, *span, 1.0e9, satellite=sat, validity=permissive
+        )
+        assert reason is None and drifted.requested_samples == COUNT
+
+    # Decades later the strict rule refuses the instant; the other one names the side.
+    far = sidereon.CalendarEpoch(2100, 1, 1, 0, 0, 0.0)
+    with pytest.raises(sidereon.SolveError):
+        plain.position(far, frame)
+    with pytest.raises(sidereon.SolveError):
+        plain.position_with_validity(far, frame)
+    position, reason = plain.position_with_validity(far, frame, validity=permissive)
+    assert reason == "after_coverage" and np.isfinite(position).all()
+    (same, velocity), reason = plain.position_velocity_with_validity(
+        far, frame, validity=permissive
+    )
+    assert reason == "after_coverage" and np.array_equal(same, position)
+    assert np.isfinite(velocity).all()
+    truth = [(far, *(float(x) for x in position))]
+    with pytest.raises(sidereon.SolveError):
+        plain.drift(truth, 1.0)
+    report, reason = plain.drift_with_validity(truth, 1.0, validity=permissive)
+    assert reason == "after_coverage" and report.max_m < 1.0e-3
+
+    # A piecewise orbit has no instant outside its span.
+    epoch = ends[0]
+    position, reason = pieces.position_with_validity(epoch, frame, validity=permissive)
+    assert reason is None and np.array_equal(position, pieces.position(epoch, frame))
+    pair, reason = pieces.position_velocity_with_validity(epoch, frame)
+    assert reason is None
+    assert np.array_equal(pair[1], pieces.position_velocity(epoch, frame)[1])
+    report, reason = pieces.drift_with_validity(samples, 1.0e9)
+    assert reason is None and report.max_m == pieces.drift(samples, 1.0e9).max_m
