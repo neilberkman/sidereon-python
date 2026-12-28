@@ -327,6 +327,100 @@ def test_public_header_helpers_surface_malformed_fields():
         sidereon.parse_rinex_leap_seconds(bad_leap)
 
 
+def _with_beidou_set(text, alpha, beta):
+    rows = "".join(
+        _header_line(
+            label + " " + "".join(f"{value:12.4E}" for value in values),
+            "IONOSPHERIC CORR",
+        )
+        for label, values in (("BDSA", alpha), ("BDSB", beta))
+    )
+    end = text.rindex("\n", 0, text.index("END OF HEADER")) + 1
+    return text[:end] + rows + text[end:]
+
+
+# A period of 4.6 days: at local midnight, the time of the observations, every set with
+# a period of about a day gives the same constant delay.
+BEIDOU_SET = ([2.0e-08, 0.0, 0.0, 0.0], [4.0e05, 0.0, 0.0, 0.0])
+ZERO_SET = ([0.0] * 4, [0.0] * 4)
+
+
+def test_a_header_set_of_zeros_counts_as_not_transmitted():
+    text = _read_nav("ESBC00DNK_R_20201770000_01D_MN.rnx")
+    for values, stated in ((BEIDOU_SET, True), (ZERO_SET, False)):
+        changed = _with_beidou_set(text, *values)
+        for iono in (
+            sidereon.parse_rinex_iono_corrections(changed),
+            sidereon.parse_rinex_nav(changed).iono_corrections,
+            sidereon.repair_rinex_nav(changed).iono_corrections,
+        ):
+            assert (iono.beidou is not None) is stated
+            assert iono.gps is not None
+
+
+def test_a_frame_of_zeros_leaves_the_set_of_the_header():
+    text = _read_nav("KMS300DNK_R_20221591000_01H_MN.rnx")
+    head, frame = text.split("> ION C08 D1D2\n")
+    lines = frame.split("\n")
+    zero = " 0.000000000000E+00"
+    lines[:3] = [lines[0][:23] + zero * 3, "    " + zero * 4, "    " + zero * 2]
+    zeros = head + "> ION C08 D1D2\n" + "\n".join(lines)
+
+    def beidou(text):
+        iono = sidereon.parse_rinex_iono_corrections(text)
+        stored = sidereon.parse_rinex_nav(text).iono_corrections
+        assert (iono.beidou is None) is (stored.beidou is None)
+        return iono.beidou
+
+    assert beidou(text).alpha[0] == 2.142041921616e-08
+    assert beidou(zeros) is None
+    assert beidou(_with_beidou_set(text, *BEIDOU_SET)).alpha[0] == 2.142041921616e-08
+    assert beidou(_with_beidou_set(zeros, *BEIDOU_SET)).alpha[0] == 2.0e-08
+
+
+def test_a_solve_takes_a_set_of_zeros_only_when_it_is_stated():
+    text = _read_nav("ESBC00DNK_R_20201770000_01D_MN.rnx")
+    obs = sidereon.load_rinex_obs(
+        os.path.join(
+            CORE_FIXTURES, "obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx"
+        )
+    )
+    options = sidereon.RinexSppOptions(
+        obs,
+        signal_policy=sidereon.SignalPolicy(
+            [
+                (sidereon.GnssSystem.GPS, ["C1C"]),
+                (sidereon.GnssSystem.BEIDOU, ["C2I"]),
+            ]
+        ),
+    )
+
+    def solve(text, **stated):
+        nav = sidereon.parse_rinex_nav(text)
+        assembled = sidereon.solve_spp_from_rinex_obs(nav, obs, options)[0].solution
+        inputs = sidereon.spp_inputs_from_rinex_obs(nav, obs, options)[0].inputs
+        gps = nav.iono_corrections.gps
+        config = sidereon.SppConfig(
+            inputs.observations,
+            inputs.t_rx_j2000_s,
+            46_800.0,  # the ionosphere of 13:00, where the sets differ
+            inputs.day_of_year,
+            inputs.initial_guess,
+            klobuchar=sidereon.SppKlobucharCoeffs(list(gps.alpha), list(gps.beta)),
+            **stated,
+        )
+        position = sidereon.solve_broadcast(nav, config).position
+        return list(assembled.position), list(position)
+
+    none = solve(text)
+    assert solve(_with_beidou_set(text, *ZERO_SET)) == none
+    transmitted = solve(_with_beidou_set(text, *BEIDOU_SET))
+    assert transmitted[0] != none[0]
+    assert transmitted[1] != none[1]
+    stated = solve(text, beidou_klobuchar=sidereon.SppKlobucharCoeffs())
+    assert stated[1] != none[1]
+
+
 def test_encode_rinex_nav_round_trips_records():
     text = _read_nav("BRDC00GOP_R_20210010000_01D_MN.rnx")
     records = sidereon.parse_rinex_nav_records(text)

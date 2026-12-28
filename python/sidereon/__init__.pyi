@@ -5257,7 +5257,10 @@ class KlobucharAlphaBeta:
     def __repr__(self) -> str: ...
 
 class IonoCorrections:
-    """GPS and BeiDou broadcast Klobuchar coefficient sets from a NAV header."""
+    """GPS and BeiDou broadcast Klobuchar coefficient sets of a NAV file.
+
+    A set comes from the latest RINEX 4 ``> ION`` frame that has one, or else from the
+    header, and is ``None`` when the file has none. Eight zeros count as no set."""
 
     @property
     def gps(self) -> KlobucharAlphaBeta | None: ...
@@ -6125,7 +6128,11 @@ class SppConfig:
     ``sbas_iono``, and ``met`` beside a stated ``troposphere_model`` of ``RTKLIB``,
     raise ``ValueError``: nothing reads them. An ionosphere-free ``pseudorange_code``
     has no ionosphere delay left to correct, so it raises ``ValueError`` until
-    ``corrections`` states the ionosphere switch."""
+    ``corrections`` states the ionosphere switch.
+
+    Without ``beidou_klobuchar`` a solve over broadcast ephemerides takes the BeiDou
+    coefficients of the navigation product, and ``klobuchar`` when it has none. Eight
+    zeros in the product count as none."""
 
     def __init__(
         self,

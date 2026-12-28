@@ -668,6 +668,10 @@ impl PySppConfig {
     /// `ValueError`: nothing reads them. An ionosphere-free `pseudorange_code` has no
     /// ionosphere delay left to correct, so it raises `ValueError` until `corrections`
     /// states the ionosphere switch.
+    ///
+    /// Without `beidou_klobuchar` a solve over broadcast ephemerides takes the BeiDou
+    /// coefficients of the navigation product, and `klobuchar` when it has none. Eight
+    /// zeros in the product count as none.
     #[new]
     #[pyo3(signature = (
         observations,

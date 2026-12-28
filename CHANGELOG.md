@@ -61,6 +61,20 @@ All notable changes to the Sidereon Python interface are documented here.
   that instant. `Tle.find_passes`, `Constellation.passes`, `Constellation.passes_detailed` and
   `eclipse_seasons` refused it. `lunar_solar_eclipses` and `lunar_solar_eclipses_jd` could
   return an eclipse whose maximum is at that instant, and now return none.
+- With the ionosphere corrected and no `beidou_klobuchar` stated, a solve over broadcast
+  ephemerides takes the BeiDou coefficients of the navigation product for BeiDou
+  satellites. It took the GPS coefficients, as it still does when the product has none. To
+  get the old result, state the GPS coefficients as `beidou_klobuchar`.
+- A Klobuchar set of eight zeros in a navigation file, in the header or in a RINEX 4
+  `> ION` frame, counts as not transmitted. The latest earlier frame with coefficients
+  gives the set, then the header, and otherwise it is `None`. Before,
+  `BroadcastEphemeris.iono_corrections`, `parse_rinex_iono_corrections` and
+  `RinexNavRepair.iono_corrections` gave the zeros, and `spp_inputs_from_rinex_obs`,
+  `spp_inputs_from_rtcm_msm` and the solves of RINEX observations passed them on. A solve
+  takes built-in coefficients of 2004 for a set of zeros; it takes the GPS coefficients
+  for BeiDou now. With such a file, a position of a station in Denmark from GPS and BeiDou
+  moves by 0.56 m. To get the old result, state the zeros: `SppConfig(...,
+  beidou_klobuchar=SppKlobucharCoeffs())`.
 - `dgnss_solve` raises `ValueError` for a config whose observations differ from
   `rover_observations`. It ignored them. Pass an empty list or the same observations.
 - `solve_float_epoch`, `fde_float_epoch` and `solve_float_epoch_with_raim` raise
