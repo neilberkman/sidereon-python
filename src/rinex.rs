@@ -3783,10 +3783,11 @@ impl PyKlobucharAlphaBeta {
     }
 }
 
-/// Broadcast ionosphere coefficients parsed from a RINEX NAV header.
+/// Broadcast ionosphere coefficients of a RINEX NAV file.
 ///
-/// GPS and BeiDou Klobuchar-8 coefficient sets are exposed independently. A
-/// missing header pair is returned as `None`.
+/// GPS and BeiDou Klobuchar-8 coefficient sets are exposed independently. A set comes
+/// from the latest RINEX 4 `> ION` frame that has one, or else from the header, and is
+/// `None` when the file has none. Eight zeros count as no set.
 #[pyclass(module = "sidereon._sidereon", name = "IonoCorrections")]
 #[derive(Clone, Copy)]
 pub struct PyIonoCorrections {
@@ -3859,7 +3860,7 @@ impl PyBroadcastEphemeris {
             .collect()
     }
 
-    /// Broadcast ionosphere coefficients parsed from the NAV header.
+    /// Broadcast ionosphere coefficients of the file. Eight zeros count as no set.
     #[getter]
     fn iono_corrections(&self) -> PyIonoCorrections {
         self.inner.iono_corrections().into()
@@ -5095,7 +5096,8 @@ fn parse_rinex_glonass_records(text: &str) -> PyResult<Vec<PyGlonassRecord>> {
         .collect())
 }
 
-/// Parse GPS and BeiDou Klobuchar coefficients from a RINEX NAV header.
+/// Parse the GPS and BeiDou Klobuchar coefficients of a RINEX NAV file: the latest
+/// RINEX 4 `> ION` frame with a set, or else the header. Eight zeros count as no set.
 #[pyfunction]
 fn parse_rinex_iono_corrections(text: &str) -> PyResult<PyIonoCorrections> {
     Ok(parse_iono_corrections(text).map_err(to_nav_err)?.into())
