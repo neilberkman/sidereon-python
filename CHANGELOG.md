@@ -85,7 +85,8 @@ All notable changes to the Sidereon Python interface are documented here.
   constructor and `replace` refuse an entry that states a value the version of the file has
   no place for, and name the field.
 - `BroadcastRecord.without`, `GlonassRecord.without` and `SbasRecord.without`, a copy of a
-  record without the named fields, to write it in a version that has no place for them.
+  record without the named fields, `cnav.flags` among them, to write it in a version that
+  has no place for them.
 - The ionosphere frames of the NavIC L1 message: the Klobuchar set with its `KlobucharArea`
   in a `RinexNavIonosphereFrame`, and the NeQuick-N frame as `NavicNequick`. A solve takes
   the Klobuchar set for NavIC satellites inside its area. `BroadcastIonosphere.navic_l1`
@@ -264,13 +265,21 @@ All notable changes to the Sidereon Python interface are documented here.
   `rinex_spp_receive_time_scale` raise `TypeError`, not `ValueError`, for an object that is
   no ephemeris source, and so does `ephemeris_sample`. Catch `TypeError` for it.
 - `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
-  while the ionosphere is corrected, which is the default. It subtracted the Klobuchar
-  delay from a combination that has none left. State `SppCorrections(ionosphere=False)`.
-- Eight zeros in `SppKlobucharCoeffs`, and a GPS set that is left out, state no set: a solve
-  takes the GPS coefficients of the navigation product at reception. Without any there it
-  raises `SolveError`, unless every observed system has its own set. It took RTKLIB's
-  coefficients of 2004-01-01 in both cases, which moves a position by day by about 6 m. To
-  get the old result, state `klobuchar=SppKlobucharCoeffs.GPS_2004_01_01`.
+  for `SppCorrections(ionosphere=True)` too, as it does when that switch is left out. It
+  subtracted the Klobuchar delay from a combination that has none left. State
+  `SppCorrections(ionosphere=False)`.
+- Eight zeros in `SppKlobucharCoeffs`, and a GPS set that is left out, state no set: a
+  solve takes the GPS coefficients of the navigation product at reception. Without any
+  there it raises `SolveError`, unless every observed system has its own set, and an epoch
+  of `solve_spp_from_rinex_obs` has the reason in `error`. A solve over an SP3 product
+  alone is such a case. It took RTKLIB's coefficients of 2004-01-01 in both cases, also
+  from a navigation product with a set, which moves a position by day by about 6 m. To get
+  the old result, state `klobuchar=SppKlobucharCoeffs.GPS_2004_01_01`; for observation
+  files, solve over `IonosphereSetSource(source,
+  BroadcastIonosphere(gps=SppKlobucharCoeffs.GPS_2004_01_01))`.
+- Eight zeros as `beidou_klobuchar` state no set either, and the solve takes that of the
+  navigation product. They stood for the coefficients of 2004-01-01. State
+  `SppKlobucharCoeffs.GPS_2004_01_01` for these; they go into the BeiDou model, see below.
 - Galileo satellites are corrected with NeQuick-G where the navigation product has Galileo
   coefficients, in solves of an `SppConfig` and of files. They took the GPS Klobuchar delay
   unless NeQuick-G was stated. Positions of a station with GPS and Galileo move by 0.47 m
@@ -284,11 +293,11 @@ All notable changes to the Sidereon Python interface are documented here.
   broadcast product where the config states none, as the broadcast solve does. It took
   RTKLIB's coefficients of 2004-01-01. To get the old result, state
   `klobuchar=SppKlobucharCoeffs.GPS_2004_01_01`.
-- `solve_rtklib` refuses the settings of its config that it does not read and ignored
-  before. `troposphere_model`, `qzss_clock` and `with_geodetic` raise `ValueError`; `met`,
-  `robust` and, with the ionosphere corrected, `sbas_iono` raise `RtklibSppError`, and so
-  do `beidou_klobuchar`, `galileo_nequick` and `glonass_channels` that differ from what the
-  navigation product states. Leave them out; `solve_spp` applies them.
+- `solve_rtklib` takes a `beidou_klobuchar`, `galileo_nequick` and `glonass_channels` that
+  equal what the navigation product states, and `sbas_iono` with the ionosphere correction
+  off. It raised `ValueError` for each of them. Others, and a stated `met` or `robust`,
+  raise `RtklibSppError`, no longer `ValueError`; `troposphere_model`, `qzss_clock` and
+  `with_geodetic` raise `ValueError` as before. Leave them out; `solve_spp` applies them.
 - `SignalPolicy(entries)` and `with_override` replace the codes of the systems they name and
   keep the default codes of the others, which had no pseudoranges before. To use one
   system only, state its `satellites` in `RinexSppOptions`. An empty list of codes, a code
@@ -303,60 +312,21 @@ All notable changes to the Sidereon Python interface are documented here.
   `StaticSolveOptions` states no `initial_position_m`; it started at the center of the
   Earth. `StaticSolveOptions.initial_position_m` is `None` then. State
   `initial_position_m=[0.0, 0.0, 0.0]` for the old start.
-- `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` require the keyword
-  `time_scale`, the scale of the civil time. Before, they took the time as UTC. NeQuick
-  converts the time to Galileo time, which changes the delay of a UTC time by at most about
-  0.06 %; `TimeScale.GST` with the same numbers gives the result of before. Klobuchar
-  converts the time to GPS time, which changes the delay of a UTC time by up to about 2 cm;
-  `TimeScale.GPST` with the same numbers gives the result of before. State the scale the
-  time is in and do not convert it first. A civil time that is not valid raises
-  `TimeConversionError`, a `ValueError` as before.
-- `Sp3MergeOptions` raises `ValueError` when it is made for a target epoch interval,
-  tolerance or continuity option that no merge takes, such as an interval of 0, -1 or NaN.
-  Before, `merge_sp3` refused them, and `fetch_merged_sp3` only after the downloads. Leave
-  the option out for its default, or state a value above zero.
-- A window with equal ends is one instant: a search finds no event, a sampled series has
-  one sample. `eclipse_seasons` and `passes` give the season and the passes under way at
-  that instant. `Tle.find_passes`, `Constellation.passes`, `Constellation.passes_detailed` and
-  `eclipse_seasons` refused it. `lunar_solar_eclipses` and `lunar_solar_eclipses_jd` could
-  return an eclipse whose maximum is at that instant, and now return none; state a window
-  with some time on both sides of it.
-- A list that is stated and empty raises `ValueError` where leaving it out means all or
-  the default, so that a list that comes out empty does not look like a search without a
-  result. Leave it out, or state `None`.
-  - `systems` of `visible`, `visibility_series` and `passes`: the result was empty or
-    counted no satellite.
-  - `satellites` of `RinexSppOptions`: no epoch was assembled or solved.
-  - `ObservationFilter([])` and `SignalPolicy([])`: the functions that take them returned
-    no row. The list of codes of one system may still be empty in an `ObservationFilter`.
-  - `base_satellite_positions_m` and `rover_satellite_positions_m` of `RtkArcEpoch` and
-    `RtkDualFrequencyArcEpoch`: the shared positions were used, as when they are left out.
-  - `SatelliteSelection.satellites([])`: the report of the event searches was empty.
-  - `systems` of `RelposOptions`: no satellite was used.
-  - `weights` of `StaticEpoch`: `solve_static` refused them.
-- With the ionosphere corrected and no `beidou_klobuchar` stated, a solve over broadcast
-  ephemerides takes the BeiDou coefficients of the navigation product for BeiDou
-  satellites. It took the GPS coefficients, as it still does when the product has none. To
-  correct BeiDou with other coefficients, state them as `beidou_klobuchar`.
+- `ionosphere_delay_nequick` and `ionosphere_delay_klobuchar` convert the time from the
+  stated `time_scale` to that of the model, Galileo time for NeQuick and GPS time for
+  Klobuchar. They read the time of day as stated. The delay of a UTC time changes by at
+  most about 0.06 % with NeQuick and by up to about 2 cm with Klobuchar. State the scale
+  the time is in and do not convert it first. `TimeScale.GST` and `TimeScale.GPST` with
+  the same numbers give the result of before.
+- An empty `base_satellite_positions_m` or `rover_satellite_positions_m` of `RtkArcEpoch`
+  and `RtkDualFrequencyArcEpoch` raises `ValueError`. The shared positions were used, as
+  when they are left out. Leave them out.
 - Every solve but `solve_rtklib` puts the BeiDou coefficients into the model of the BeiDou
   interface document BDS-SIS-ICD-B1I-3.0, 5.2.4.7. It put them into the GPS form of the
   Klobuchar model. Positions from BeiDou alone move by 0.6 m in Prague, 1 m in Beijing and
   2 m in Singapore by day, on average. No option gives the old form. To correct BeiDou with
   the GPS set, solve over an `IonosphereSetSource` whose `BroadcastIonosphere` states `gps`
   and no `beidou`; a GPS set stated as `beidou_klobuchar` goes into the BeiDou model.
-- A Klobuchar set of eight zeros in a navigation file, in the header or in a RINEX 4
-  `> ION` frame, counts as not transmitted. The latest earlier frame with coefficients
-  gives the set, then the header, and otherwise it is `None`. Before,
-  `BroadcastEphemeris.iono_corrections`, `parse_rinex_iono_corrections` and
-  `RinexNavRepair.iono_corrections` gave the zeros, and `spp_inputs_from_rinex_obs`,
-  `spp_inputs_from_rtcm_msm` and the solves of RINEX observations passed them on. A solve
-  took built-in coefficients of 2004 for a set of zeros; it takes the GPS coefficients
-  for BeiDou now. With such a file, a position of a station in Denmark from GPS and BeiDou
-  moves by 0.56 m. To use the coefficients of 2004, state `SppConfig(...,
-  beidou_klobuchar=SppKlobucharCoeffs.GPS_2004_01_01)`.
-- `solve_static` takes a `with_geodetic` that the configs of its epochs state, and raises
-  `ValueError` when they state different ones or when the options state another one. It
-  ignored the value of the configs. State it in the options only to get the old result.
 - `seasons`, `moon_phases`, `planetary_events`, `lunar_solar_eclipses`, `meridian_transits`
   and the `_jd` forms find each time to 1 s unless `time_tolerance_seconds` is stated; it
   was 60 s, and 30 s for `meridian_transits`. In 2026 the old tolerance moved a season by up
@@ -440,6 +410,25 @@ All notable changes to the Sidereon Python interface are documented here.
 - `encode_rinex_nav` raises `RinexNavWriteError` for a record with a value that the file has
   no place for, or would state differently, and names the field. It left the value out or
   changed it. Leave the field out with `BroadcastRecord.without` to write the others.
+- `BroadcastEphemeris` reads the message frame time of an SBAS record in a RINEX 2.10 file
+  as a second of the day, as that version defines it, when it orders the records. It took
+  it for a second of the week, so another record could be chosen around midnight. The
+  records give the stated number.
+- `sbas_protection_levels` takes an Earth radius of 6378.1363 km for the slant of the
+  ionosphere error, as the corrections of an `SbasIonoGrid` do. It took 6371 km. The slant
+  factor changes from 3.03918 to 3.04064 at an elevation of 5 degrees. No option gives the
+  old result.
+- `solve_spp_from_rinex_obs`, `spp_inputs_from_rinex_obs`, `spp_inputs_from_rtcm_msm` and
+  `solve_static` over an `SbasCorrectedEphemeris` correct the ionosphere with the grid of
+  the GEO, where the store holds a usable one at the receive time and the caller states no
+  coefficients. They took the coefficients of the navigation product. Satellites outside the
+  grid are left out. To keep the broadcast models, state them: a `GalileoIonosphereModel`
+  other than `BROADCAST` in `RinexSppOptions`, the coefficients in `SppConfig`, or an
+  `IonosphereSetSource`.
+- An ambiguity that is named twice in an epoch, a state or `ambiguity_ids` of an RTK solve
+  raises an error with its name. One of the two was taken for both.
+- The error of `ephemeris_sample` for a grid above the limit names `max_rows` as the
+  `field` of its `detail`. It named `step_s`.
 - `encode_rinex_nav_modern` and `ModernBroadcastRecord.to_rinex` raise an error for a record
   whose `toc` or `toe` contradicts its clock epoch and its time of week. They wrote the clock
   epoch and the time of week. State the same instants.
