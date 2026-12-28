@@ -223,8 +223,10 @@ def test_bad_window_raises():
     fx = _load_fixture()
     tle = sidereon.Tle(fx["tle"]["line1"], fx["tle"]["line2"])
     station = sidereon.GroundStation(latitude_deg=51.5, longitude_deg=-0.1)
-    with pytest.raises(ValueError):
-        tle.find_passes(station, 1_000, 1_000)  # end == start
+    start = fx["window"]["start_unix_us"]
+    with pytest.raises(ValueError, match="end_unix_us"):
+        tle.find_passes(station, start, start - 1)
+    assert tle.find_passes(station, start, start) == []
 
 
 def test_non_positive_step_raises():

@@ -39,6 +39,28 @@ All notable changes to the Sidereon Python interface are documented here.
   `combine` of `MEAN` or `MEDIAN`, where it had no effect. Leave it out, or combine by
   `PRECEDENCE`; the mean and the median leave out outliers by `position_tolerance_m` and
   `clock_tolerance_s`. Reports of merges made before with both are still verified.
+- The pass searches raise `SolveError` for elements that SGP4 refuses and when SGP4 gives
+  no state in the window, as after a decay: `find_exact_passes`, its batch and
+  `_with_validity` forms, `Tle.find_passes` and the pass methods of `Tle` and
+  `Constellation`. They returned no passes. `detail` names the refused field, `elements`
+  with the SGP4 error as the reason and its number as `sgp4_code`, and in a batch the
+  `satellite_index`. `Constellation.passes` left out a satellite whose search failed for any
+  reason and raises now as well. To keep the other satellites, call
+  `Constellation.passes_detailed` or `Constellation.exact_passes_detailed`, which give each
+  satellite its own error.
+- A window that ends before it starts raises an error in every search and sampled series.
+  `find_exact_passes`, its batch and `_with_validity` forms, `Constellation.exact_passes`,
+  `Constellation.exact_passes_detailed`, `find_moon_elevation_crossings`,
+  `find_moon_transits`, `lunar_solar_eclipses`, `gnss_dop_series_uniform`,
+  `visibility_series`, `passes` and `ephemeris_sample` returned an empty result.
+  `constellation_seasons_serial` and `constellation_seasons_parallel` returned a
+  `SeasonError` for each satellite, and an empty list without satellites; they raise
+  `SeasonError` for the whole call. Swap the ends if the order was not meant.
+- A window with equal ends is one instant: a search finds no event, a sampled series has
+  one sample. `eclipse_seasons` and `passes` give the season and the passes under way at
+  that instant. `Tle.find_passes`, `Constellation.passes`, `Constellation.passes_detailed` and
+  `eclipse_seasons` refused it. `lunar_solar_eclipses` and `lunar_solar_eclipses_jd` could
+  return an eclipse whose maximum is at that instant, and now return none.
 - `dgnss_solve` raises `ValueError` for a config whose observations differ from
   `rover_observations`. It ignored them. Pass an empty list or the same observations.
 - `solve_float_epoch`, `fde_float_epoch` and `solve_float_epoch_with_raim` raise

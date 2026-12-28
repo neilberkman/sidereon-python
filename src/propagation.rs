@@ -100,6 +100,19 @@ fn pass_search_is_long(satellites: usize, start_us: i64, end_us: i64, step_secon
     seconds > 86_400.0 || seconds / step_seconds >= 2_000.0
 }
 
+/// The window of a pass search. Equal ends are one instant, which holds no pass.
+fn pass_window(start_unix_us: i64, end_unix_us: i64) -> PyResult<(UtcInstant, UtcInstant)> {
+    if end_unix_us < start_unix_us {
+        return Err(PyValueError::new_err(
+            "end_unix_us must not be before start_unix_us",
+        ));
+    }
+    Ok((
+        UtcInstant::from_unix_microseconds(start_unix_us),
+        UtcInstant::from_unix_microseconds(end_unix_us),
+    ))
+}
+
 /// The split Julian date `Tle.propagate` propagates at for a unix-microsecond
 /// instant: the core's, Skyfield 1.54's split for that UTC instant.
 fn sgp4_julian_date_from_unix_microseconds(unix_microseconds: i64) -> Sgp4JulianDate {
@@ -2711,7 +2724,8 @@ impl PyTle {
     /// geometry is evaluated exactly through the same core path as
     /// [`Tle.look_angles`]. The pass search spans the first through last epochs; it
     /// and what it can miss are those of [`Tle.find_passes`].
-    /// A search of more than `1e8` sampling steps raises `SolveError`.
+    /// A search of more than `1e8` sampling steps raises `SolveError`, and so does
+    /// a satellite without an SGP4 state in the whole window.
     #[pyo3(signature = (
         station,
         epochs_unix_us,
@@ -2816,8 +2830,9 @@ impl PyTle {
     /// 30 minutes apart at one revolution per day; a smaller `step_seconds` finds them.
     ///
     /// Returns a list of [`SatellitePass`]. Raises `ValueError` on a
-    /// non-positive step or an end at or before the start, and `SolveError` on a
-    /// search of more than `1e8` sampling steps.
+    /// non-positive step or an end before the start, and `SolveError` on a
+    /// search of more than `1e8` sampling steps and when SGP4 gives no state in the
+    /// window, as after a decay. Equal ends are one instant, which holds no pass.
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -2827,8 +2842,10 @@ impl PyTle {
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
+    #[allow(clippy::too_many_arguments)]
     fn find_passes(
         &self,
+        py: Python<'_>,
         station: PyGroundStation,
         start_unix_us: i64,
         end_unix_us: i64,
@@ -2836,11 +2853,7 @@ impl PyTle {
         step_seconds: f64,
         time_tolerance_s: f64,
     ) -> PyResult<Vec<PySatellitePass>> {
-        if end_unix_us <= start_unix_us {
-            return Err(PyValueError::new_err(
-                "end_unix_us must be after start_unix_us",
-            ));
-        }
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         if step_seconds <= 0.0 {
             return Err(PyValueError::new_err("step_seconds must be positive"));
         }
@@ -2851,23 +2864,15 @@ impl PyTle {
             .with_time_tolerance_seconds(time_tolerance_s);
         let passes = detached_if(
             pass_search_is_long(1, start_unix_us, end_unix_us, step_seconds),
-            || {
-                find_passes_for_satellite(
-                    &self.satellite,
-                    station.inner,
-                    UtcInstant::from_unix_microseconds(start_unix_us),
-                    UtcInstant::from_unix_microseconds(end_unix_us),
-                    options,
-                )
-            },
+            || find_passes_for_satellite(&self.satellite, station.inner, start, end, options),
         )
-        .map_err(to_solve_err)?;
+        .map_err(|err| pass_solve_error(py, err))?;
         Ok(passes.iter().map(to_py_pass).collect())
     }
 
     /// Find passes over `station` keeping full-precision event instants.
     ///
-    /// A search of more than `1e8` sampling steps raises `SolveError`.
+    /// Raises as [`Tle.find_passes`].
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -2888,15 +2893,11 @@ impl PyTle {
         step_seconds: f64,
         time_tolerance_s: f64,
     ) -> PyResult<Vec<PyExactSatellitePass>> {
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
-        let passes = find_exact_passes_for_satellite(
-            &self.satellite,
-            station.inner,
-            UtcInstant::from_unix_microseconds(start_unix_us),
-            UtcInstant::from_unix_microseconds(end_unix_us),
-            options,
-        )
-        .map_err(|err| pass_solve_error(py, err))?;
+        let passes =
+            find_exact_passes_for_satellite(&self.satellite, station.inner, start, end, options)
+                .map_err(|err| pass_solve_error(py, err))?;
         Ok(passes.into_iter().map(PyExactSatellitePass::from).collect())
     }
 
@@ -2924,12 +2925,13 @@ impl PyTle {
         time_tolerance_s: f64,
         validity: PyValidityMode,
     ) -> PyResult<(Vec<PyExactSatellitePass>, Option<&'static str>)> {
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
         let validated = find_exact_passes_for_satellite_with_validity(
             &self.satellite,
             station.inner,
-            UtcInstant::from_unix_microseconds(start_unix_us),
-            UtcInstant::from_unix_microseconds(end_unix_us),
+            start,
+            end,
             options,
             validity.into(),
         )
@@ -4391,9 +4393,10 @@ impl PyConstellation {
     /// the fleet-order `satellite_index` it belongs to.
     ///
     /// The search, its defaults and what it can miss are those of [`Tle.find_passes`].
-    /// A satellite that fails to scan contributes no
-    /// passes. Raises `ValueError` on a non-positive step or an end at or before
-    /// the start.
+    /// Raises `SolveError` that names the satellite when the search fails for one, such
+    /// as one that decays before the window; [`Constellation.passes_detailed`] keeps the
+    /// others. Raises `ValueError` on a non-positive step or an end before the start.
+    /// Equal ends are one instant, which holds no pass.
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -4403,8 +4406,10 @@ impl PyConstellation {
         step_seconds = PassFinderOptions::default().coarse_step_seconds,
         time_tolerance_s = PassFinderOptions::default().time_tolerance_seconds,
     ), text_signature = "($self, station, start_unix_us, end_unix_us, *, elevation_mask_deg=0.0, step_seconds=..., time_tolerance_s=...)")]
+    #[allow(clippy::too_many_arguments)]
     fn passes(
         &self,
+        py: Python<'_>,
         station: PyGroundStation,
         start_unix_us: i64,
         end_unix_us: i64,
@@ -4412,17 +4417,11 @@ impl PyConstellation {
         step_seconds: f64,
         time_tolerance_s: f64,
     ) -> PyResult<Vec<PyFleetPass>> {
-        if end_unix_us <= start_unix_us {
-            return Err(PyValueError::new_err(
-                "end_unix_us must be after start_unix_us",
-            ));
-        }
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         if step_seconds <= 0.0 {
             return Err(PyValueError::new_err("step_seconds must be positive"));
         }
 
-        let start = UtcInstant::from_unix_microseconds(start_unix_us);
-        let end = UtcInstant::from_unix_microseconds(end_unix_us);
         let options = PassFinderOptions::default()
             .with_elevation_mask_deg(elevation_mask_deg)
             .with_coarse_step_seconds(step_seconds)
@@ -4446,8 +4445,7 @@ impl PyConstellation {
         );
         let mut out = Vec::new();
         for (index, passes) in results.into_iter().enumerate() {
-            let Ok(passes) = passes else { continue };
-            for pass in &passes {
+            for pass in &passes.map_err(|err| batch_pass_solve_error(py, index, err))? {
                 out.push(PyFleetPass {
                     satellite_index: index,
                     pass: to_py_pass(pass),
@@ -4481,16 +4479,10 @@ impl PyConstellation {
         step_seconds: f64,
         time_tolerance_s: f64,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        if end_unix_us <= start_unix_us {
-            return Err(PyValueError::new_err(
-                "end_unix_us must be after start_unix_us",
-            ));
-        }
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         if step_seconds <= 0.0 {
             return Err(PyValueError::new_err("step_seconds must be positive"));
         }
-        let start = UtcInstant::from_unix_microseconds(start_unix_us);
-        let end = UtcInstant::from_unix_microseconds(end_unix_us);
         let options = PassFinderOptions::default()
             .with_elevation_mask_deg(elevation_mask_deg)
             .with_coarse_step_seconds(step_seconds)
@@ -4545,7 +4537,7 @@ impl PyConstellation {
 
     /// Full-precision passes over `station` within `[start_unix_us, end_unix_us)`
     /// for every satellite, flattened across the constellation. The search and what it can miss are those
-    /// of [`Tle.find_passes`].
+    /// of [`Tle.find_passes`], and it raises as [`Constellation.passes`].
     #[pyo3(signature = (
         station,
         start_unix_us,
@@ -4566,15 +4558,14 @@ impl PyConstellation {
         step_seconds: f64,
         time_tolerance_s: f64,
     ) -> PyResult<Vec<PyExactFleetPass>> {
-        let start = UtcInstant::from_unix_microseconds(start_unix_us);
-        let end = UtcInstant::from_unix_microseconds(end_unix_us);
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
 
         let mut out = Vec::new();
         for (index, satellite) in self.satellites.iter().enumerate() {
             let passes =
                 find_exact_passes_for_satellite(satellite, station.inner, start, end, options)
-                    .map_err(|err| pass_solve_error(py, err))?;
+                    .map_err(|err| batch_pass_solve_error(py, index, err))?;
             for pass in passes {
                 out.push(PyExactFleetPass {
                     satellite_index: index,
@@ -4608,8 +4599,7 @@ impl PyConstellation {
         time_tolerance_s: f64,
         validity: PyValidityMode,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let start = UtcInstant::from_unix_microseconds(start_unix_us);
-        let end = UtcInstant::from_unix_microseconds(end_unix_us);
+        let (start, end) = pass_window(start_unix_us, end_unix_us)?;
         let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
         let mode = validity.into();
         self.satellites
@@ -4729,7 +4719,10 @@ fn pass_instant_to_utc_epoch(instant: &PyClockInstant) -> Option<PyRtklibEpoch> 
 /// Find full-precision satellite passes for a pre-parsed SGP4 [`ElementSet`].
 ///
 /// The search and what it can miss are those of [`Tle.find_passes`].
-/// A search of more than `1e8` sampling steps raises `SolveError`.
+/// Raises `ValueError` on an end before the start, and `SolveError` on a search of more
+/// than `1e8` sampling steps, for elements that SGP4 refuses and when it gives no state in
+/// the window. The `detail` of the error names the field and, where SGP4 has one, its
+/// error code as `sgp4_code`. Equal ends hold no pass.
 #[pyfunction]
 #[pyo3(signature = (
     elements,
@@ -4754,12 +4747,13 @@ fn find_exact_passes(
     step_seconds: f64,
     time_tolerance_s: f64,
 ) -> PyResult<Vec<PyExactSatellitePass>> {
+    let (start, end) = pass_window(start_unix_us, end_unix_us)?;
     let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
     let passes = find_exact_passes_with_opsmode(
         &elements.inner,
         station.inner,
-        UtcInstant::from_unix_microseconds(start_unix_us),
-        UtcInstant::from_unix_microseconds(end_unix_us),
+        start,
+        end,
         options,
         opsmode.into(),
     )
@@ -4794,12 +4788,13 @@ fn find_exact_passes_with_validity(
     time_tolerance_s: f64,
     validity: PyValidityMode,
 ) -> PyResult<(Vec<PyExactSatellitePass>, Option<&'static str>)> {
+    let (start, end) = pass_window(start_unix_us, end_unix_us)?;
     let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
     let validated = core_find_exact_passes_with_validity(
         &elements.inner,
         station.inner,
-        UtcInstant::from_unix_microseconds(start_unix_us),
-        UtcInstant::from_unix_microseconds(end_unix_us),
+        start,
+        end,
         options,
         opsmode.into(),
         validity.into(),
@@ -4817,7 +4812,8 @@ fn find_exact_passes_with_validity(
 
 /// Find full-precision satellite passes for many [`ElementSet`] entries.
 ///
-/// The search and what it can miss are those of [`Tle.find_passes`].
+/// The search and what it can miss are those of [`Tle.find_passes`]. Raises as
+/// [`find_exact_passes`]; `detail["satellite_index"]` is the entry of a `SolveError`.
 #[pyfunction]
 #[pyo3(signature = (
     elements,
@@ -4849,8 +4845,7 @@ fn find_exact_passes_batch(
         .map(|entry| entry.borrow(py).inner.clone())
         .collect();
     let ground_station = station.inner;
-    let start = UtcInstant::from_unix_microseconds(start_unix_us);
-    let end = UtcInstant::from_unix_microseconds(end_unix_us);
+    let (start, end) = pass_window(start_unix_us, end_unix_us)?;
     let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
     let mode = opsmode.into();
 
@@ -4920,8 +4915,7 @@ fn find_exact_passes_batch_with_validity(
         .map(|entry| entry.borrow(py).inner.clone())
         .collect();
     let ground_station = station.inner;
-    let start = UtcInstant::from_unix_microseconds(start_unix_us);
-    let end = UtcInstant::from_unix_microseconds(end_unix_us);
+    let (start, end) = pass_window(start_unix_us, end_unix_us)?;
     let options = make_pass_finder_options(elevation_mask_deg, step_seconds, time_tolerance_s);
     let mode = opsmode.into();
     let validity_mode = validity.into();
@@ -5151,6 +5145,9 @@ fn pass_error_detail<'py>(py: Python<'py>, error: &CorePassError) -> PyResult<Bo
             node.set_item("kind", "invalid_input")?;
             fields.set_item("field", field)?;
             fields.set_item("reason", reason)?;
+            if let Some(code) = error.sgp4_code() {
+                fields.set_item("sgp4_code", code)?;
+            }
         }
         CorePassError::Ut1OutsideCoverage(reason) => {
             node.set_item("kind", "ut1_outside_coverage")?;
