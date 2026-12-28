@@ -310,3 +310,40 @@ def test_fast_is_refused_without_nequick_g():
         solve(nav, obs, options, nequick_g_arithmetic=FAST)
     # The default takes the coefficients of the navigation product.
     assert solve(nav, obs, nequick_g_arithmetic=FAST)[0].solution
+
+
+def test_both_solves_of_a_fallback_can_use_the_arithmetic():
+    rows = precise("GAL    2.8250e+01")
+
+    def config(ionosphere):
+        return s.SppConfig(
+            observations=rows.observations,
+            t_rx_j2000_s=rows.t_rx_j2000_s,
+            t_rx_second_of_day_s=rows.t_rx_second_of_day_s,
+            day_of_year=rows.day_of_year,
+            initial_guess=rows.initial_guess,
+            corrections=s.SppCorrections(ionosphere=ionosphere),
+        )
+
+    # The precise solve takes the coefficients of the broadcast product.
+    of = navigation("GAL    2.8250e+01")
+    for choice in ({}, {"nequick_g_arithmetic": FAST}):
+        fixed = s.solve_with_fallback(
+            [sp3()], of, config(True), broadcast_config=config(False), **choice
+        )
+        assert fixed.is_precise
+        models = dict(fixed.solution.ionosphere_models)
+        assert models[s.GnssSystem.GALILEO] == s.AppliedIonosphere.NEQUICK_G
+    # Nothing is left to evaluate where the set of the config takes Galileo.
+    gps = s.SppConfig(
+        observations=rows.observations,
+        t_rx_j2000_s=rows.t_rx_j2000_s,
+        t_rx_second_of_day_s=rows.t_rx_second_of_day_s,
+        day_of_year=rows.day_of_year,
+        initial_guess=rows.initial_guess,
+        galileo_nequick=s.GalileoIonosphereModel.GPS_KLOBUCHAR,
+    )
+    with pytest.raises(ValueError, match="nequick_g_arithmetic is not used"):
+        s.solve_with_fallback(
+            [sp3()], of, gps, broadcast_config=config(False), nequick_g_arithmetic=FAST
+        )

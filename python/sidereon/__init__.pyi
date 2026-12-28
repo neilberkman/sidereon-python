@@ -11538,7 +11538,10 @@ def solve_spp(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `strategy`, an `EstimationStrategy` for `SPP`, or `solver`, a `SolverRecipe`,
     solves in another way; both together raise `ValueError`. These solves take the
@@ -11570,7 +11573,10 @@ def solve_spp_exact(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -11598,7 +11604,10 @@ def solve_spp_batch(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -11626,7 +11635,10 @@ def solve_spp_batch_exact(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -11674,8 +11686,11 @@ def solve_spp_from_rinex_obs(
     """Assemble RINEX observation epochs and solve each of them.
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` the ionosphere is
-    corrected with the broadcast coefficients; to use the grid of the GEO, solve the
-    epochs of `spp_inputs_from_rinex_obs` with `solve_spp`.
+    corrected with the grid of the GEO where the store holds a usable one at the receive
+    time, before the coefficients of the `broadcast_context`. A satellite outside the
+    grid is left out. To keep the broadcast models, state a `GalileoIonosphereModel`
+    other than `BROADCAST` in `options`, or the coefficients in an
+    `IonosphereSetSource`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless `options` select
@@ -11694,7 +11709,10 @@ def solve_static(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless
@@ -14564,7 +14582,10 @@ def solve_spp_with_doppler_velocity(
 
     `source` is any ephemeris source. With an `SbasCorrectedEphemeris` and a config
     without ionosphere coefficients or grid, the ionosphere is corrected with the grid
-    of the GEO, unless the config states that the correction is off.
+    of the GEO where the store holds a usable one at the receive time, unless the config
+    states that the correction is off. A satellite outside the grid is left out. To keep
+    the broadcast models, state coefficients in the config or in an
+    `IonosphereSetSource`.
 
     `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
     meet; those of `SolutionValidationOptions()` apply when it is left out.
@@ -34997,7 +35018,7 @@ def solve_with_placement_pseudoranges(
 
     With an `SbasCorrectedEphemeris` the grid of the GEO corrects the ionosphere
     when the store holds a usable one, unless `config` states a model of its own
-    or that the correction is off.
+    or that the correction is off. A satellite outside the grid is left out.
 
     `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
     evaluated. `FAST` raises `ValueError` unless

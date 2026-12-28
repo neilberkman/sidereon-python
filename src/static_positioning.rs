@@ -11,13 +11,12 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use sidereon_core::astro::math::least_squares::Status;
 use sidereon_core::positioning::{
-    solve_static as core_solve_static, QzssClock, RejectedSat, RobustConfig, SolveInputs,
-    StaticCovariance, StaticEpoch, StaticInfluenceStatus, StaticSolution, StaticSolveOptions,
-    TroposphereModel,
+    solve_static as core_solve_static, QzssClock, RejectedSat, RobustConfig, StaticCovariance,
+    StaticEpoch, StaticInfluenceStatus, StaticSolution, StaticSolveOptions, TroposphereModel,
 };
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
-use crate::any_source::{with_borrowed_source, with_source};
+use crate::any_source::with_source;
 use crate::events::PyWgs84Geodetic;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::ionex::PyNequickGArithmetic;
@@ -26,7 +25,7 @@ use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::np_array;
 use crate::qc::PySolutionValidationOptions;
 use crate::spp::{
-    check_met_is_read, check_nequick_g_arithmetic, given, rejected_rows,
+    check_met_is_read, check_nequick_g_arithmetic_over, given, rejected_rows,
     rejected_rows_with_details, solve_policy, IonosphereSwitch, PyQzssClock, PySppConfig,
     PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
@@ -120,8 +119,7 @@ pub struct PyStaticEpoch {
     /// The initial position of the config.
     start_m: [f64; 3],
     stated: StatedModels,
-    /// The inputs of a config without a model of the ionosphere, for a source with a grid.
-    without_model: Option<Box<SolveInputs>>,
+    ionosphere: IonosphereSwitch,
 }
 
 impl PyStaticEpoch {
@@ -149,21 +147,6 @@ impl PyStaticEpoch {
     fn stated_troposphere_model(&self) -> Option<TroposphereModel> {
         (self.stated.troposphere_model && self.inner.corrections.troposphere)
             .then_some(self.config.troposphere_model)
-    }
-
-    /// The epoch for a solve over `source`, with the ionosphere grid of an
-    /// `SbasCorrectedEphemeris` where the config states no model.
-    fn over(&self, source: &Bound<'_, PyAny>) -> PyResult<StaticEpoch> {
-        let Some(inputs) = &self.without_model else {
-            return Ok(self.inner.clone());
-        };
-        let mut epoch = StaticEpoch::from_solve_inputs(crate::spp::with_sbas_grid(
-            (**inputs).clone(),
-            self.stated.ionosphere,
-            source,
-        )?);
-        epoch.weights.clone_from(&self.inner.weights);
-        Ok(epoch)
     }
 }
 
@@ -214,7 +197,7 @@ impl PyStaticEpoch {
         }
         let stated = config.stated_models();
         let inputs = config.to_inputs();
-        let without_model = (!config.states_ionosphere_model()).then(|| Box::new(inputs.clone()));
+        let ionosphere = IonosphereSwitch::of(&inputs);
         let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
         let start_m = config.initial_position_m;
         let mut inner = StaticEpoch::from_solve_inputs(inputs);
@@ -224,7 +207,7 @@ impl PyStaticEpoch {
             config,
             start_m,
             stated,
-            without_model,
+            ionosphere,
         })
     }
 
@@ -811,28 +794,12 @@ fn solve_static(
         Some(options) => options.with_epoch_settings(&epochs)?,
         None => PyStaticSolveOptions::default().with_epoch_settings(&epochs)?,
     };
-    let epochs = epochs
-        .iter()
-        .map(|epoch| epoch.over(source))
-        .collect::<PyResult<Vec<_>>>()?;
-    if nequick_g_arithmetic != PyNequickGArithmetic::default() {
-        let switches: Vec<_> = epochs
-            .iter()
-            .map(|epoch| {
-                IonosphereSwitch::new(
-                    epoch.corrections.ionosphere,
-                    epoch.galileo_nequick,
-                    epoch.sbas_iono.is_some(),
-                    epoch.t_rx_j2000_s,
-                )
-            })
-            .collect();
-        with_borrowed_source(source, |source| {
-            check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, |time| {
-                source.has_galileo_set_at(time)
-            })
-        })??;
-    }
+    check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        epochs.iter().map(|epoch| epoch.ionosphere),
+    )?;
+    let epochs: Vec<_> = epochs.into_iter().map(|epoch| epoch.inner).collect();
     let (inner, extrapolated_sats) = with_source(source, |source| {
         let source = source.solve(nequick_g_arithmetic);
         core_solve_static(&source, &epochs, options).map(|solution| {
