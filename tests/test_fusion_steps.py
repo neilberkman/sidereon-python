@@ -56,7 +56,7 @@ def test_a_covariance_of_any_size_is_checked_and_repaired():
     assert caught.value.detail["kind"] == "non_positive_semidefinite"
     assert not s.fusion_covariance_is_psd(np.array([[1.0, 0.5], [0.0, 1.0]]))
     for call in (s.fusion_covariance_is_psd, s.reproject_covariance_psd):
-        with pytest.raises(ValueError, match="covariance must not be empty"):
+        with pytest.raises(ValueError, match="covariance.*must not be empty"):
             call(np.zeros((0, 0)))
         with pytest.raises(ValueError, match="covariance must be square"):
             call(np.zeros((2, 3)))

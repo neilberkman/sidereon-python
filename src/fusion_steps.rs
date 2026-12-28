@@ -2,7 +2,6 @@
 //! prediction of the covariance and one correction with stated rows.
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray2};
-use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -35,11 +34,7 @@ fn rows(values: &PyReadonlyArray2<'_, f64>) -> Vec<Vec<f64>> {
 }
 
 fn covariance_rows(values: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<Vec<f64>>> {
-    let rows = square_matrix_from_array(values, "covariance", None)?;
-    if rows.is_empty() {
-        return Err(PyValueError::new_err("covariance must not be empty"));
-    }
-    Ok(rows)
+    square_matrix_from_array(values, "covariance", None)
 }
 
 /// Whether a covariance of any size is symmetric and positive semidefinite up to rounding
