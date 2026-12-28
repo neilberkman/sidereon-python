@@ -3123,8 +3123,7 @@ class ObservationFilter:
     """Optional per-constellation observation-code allow-list.
 
     ``None`` keeps all observations. An entry without codes keeps every code of its
-    system. An empty list selects no system, and the functions that take the filter
-    return no row."""
+    system. An empty list raises ``ValueError``."""
 
     def __init__(
         self,
@@ -3140,7 +3139,7 @@ class SignalPolicy:
     """Per-constellation pseudorange code-selection policy.
 
     ``None`` is the default policy for the RINEX version of the file it is used
-    with. An empty list selects no system. The codes of a system are an order of
+    with. An empty list raises ``ValueError``. The codes of a system are an order of
     preference, so a system with an empty list of codes is left out."""
 
     def __init__(
@@ -6213,7 +6212,8 @@ class RinexSppOptions:
 
     A correction is applied unless ``corrections`` states its switch as ``False``.
     ``galileo_ionosphere`` (ionosphere), ``met`` and ``troposphere_model``
-    (troposphere) are not used then."""
+    (troposphere) are not used then. ``None`` for ``satellites`` takes all; an empty
+    list raises ``ValueError``."""
 
     def __init__(
         self,
@@ -6300,7 +6300,8 @@ class StaticEpoch:
 
     A ``robust``, ``with_geodetic``, ``qzss_clock`` or ``troposphere_model`` that the
     config states is taken for the solve when the options do not state it.
-    ``solve_static`` refuses epochs that state different ones.
+    ``solve_static`` refuses epochs that state different ones. ``None`` for
+    ``weights`` takes those of a single solve; an empty list raises ``ValueError``.
     """
 
     def __init__(
@@ -6958,6 +6959,10 @@ class RelposStatus:
     def from_rtklib_code(code: int) -> RelposStatus | None: ...
 
 class RelposOptions:
+    """Options of ``RtklibRelpos``. One that is left out has its default.
+
+    An empty list of ``systems`` raises ``ValueError``."""
+
     def __init__(
         self,
         *,
@@ -14750,7 +14755,12 @@ def visible(
     t_rx_j2000_s: float,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
-) -> list[VisibleSatellite]: ...
+) -> list[VisibleSatellite]:
+    """Give the satellites above the mask at one instant.
+
+    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    """
+
 def visibility_series(
     sp3: Sp3,
     receiver_ecef_m: npt.NDArray[np.float64],
@@ -14759,7 +14769,12 @@ def visibility_series(
     step_seconds: int,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
-) -> list[VisibilitySeriesPoint]: ...
+) -> list[VisibilitySeriesPoint]:
+    """Count the satellites above the mask on a uniform time grid.
+
+    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    """
+
 def passes(
     sp3: Sp3,
     receiver_ecef_m: npt.NDArray[np.float64],
@@ -14768,7 +14783,11 @@ def passes(
     step_seconds: int,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
-) -> list[VisibilityPass]: ...
+) -> list[VisibilityPass]:
+    """Find the passes above the mask on a uniform time grid.
+
+    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    """
 
 # --- Observable prediction + broadcast-source velocity -----------------------
 class RangePredictionRequest:
@@ -28993,7 +29012,9 @@ class SatelliteSelection:
     @staticmethod
     def system(system: GnssSystem) -> SatelliteSelection: ...
     @staticmethod
-    def satellites(satellites: Sequence[str]) -> SatelliteSelection: ...
+    def satellites(satellites: Sequence[str]) -> SatelliteSelection:
+        """Examine the listed satellites. An empty list raises ``ValueError``."""
+
     @property
     def kind(self) -> str: ...
     @property

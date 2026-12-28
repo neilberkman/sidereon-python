@@ -839,18 +839,16 @@ fn data_latest_ultra_issue(
     let target = ProductDateTime::new(date(year, month, day)?, hour, minute, second)
         .map_err(data_catalog_err)?;
     let available = available
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(year, month, day, issue)| {
-            UltraIssue::new(date(year, month, day)?, &issue).map_err(data_catalog_err)
+        .map(|issues| {
+            issues
+                .into_iter()
+                .map(|(year, month, day, issue)| {
+                    UltraIssue::new(date(year, month, day)?, &issue).map_err(data_catalog_err)
+                })
+                .collect::<PyResult<Vec<_>>>()
         })
-        .collect::<PyResult<Vec<_>>>()?;
-    let available_ref = if available.is_empty() {
-        None
-    } else {
-        Some(available.as_slice())
-    };
-    core::latest_ultra_issue(center(center_code)?, target, available_ref)
+        .transpose()?;
+    core::latest_ultra_issue(center(center_code)?, target, available.as_deref())
         .map(|issue| {
             (
                 issue.date.year,

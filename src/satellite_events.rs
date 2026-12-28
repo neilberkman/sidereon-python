@@ -378,9 +378,13 @@ impl PySatelliteSelection {
     }
 
     /// Examine only the listed satellite identifiers (e.g. `["G03", "G04"]`).
+    /// An empty list raises `ValueError`.
     #[staticmethod]
     #[pyo3(signature = (satellites))]
     fn satellites(satellites: Vec<String>) -> PyResult<Self> {
+        if satellites.is_empty() {
+            return Err(PyValueError::new_err("satellites must not be empty"));
+        }
         let parsed = parse_satellites(&satellites)?;
         Ok(Self {
             inner: SatelliteSelection::Satellites(parsed),

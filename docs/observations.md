@@ -130,7 +130,7 @@ obs.pseudoranges(0, policy)
 ```
 
 `ObservationFilter.all()`, or the default `None`, keeps every parsed system and
-code; `ObservationFilter([])` keeps none. A system with an empty list of codes
+code; an empty list raises `ValueError`. A system with an empty list of codes
 keeps all its codes in a filter. In a `SignalPolicy` the codes are an order of
 preference, so a system with an empty list is left out.
 
