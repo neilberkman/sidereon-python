@@ -317,6 +317,95 @@ def test_a_record_is_refused_where_a_field_has_no_place(v4):
     assert record.status_flags is not None
 
 
+def test_the_flags_of_a_cnav_record_need_the_latest_version():
+    path = pathlib.Path(CORE_FIXTURES) / "nav/BRD400DLR_S_20261800000_01H_MN_trim.rnx"
+    entry = next(
+        e
+        for e in s.RinexNavFile.parse(text_of(path)).entries
+        if type(e.item) is s.BroadcastRecord
+        and e.item.cnav is not None
+        and e.item.cnav.flags is not None
+    )
+    record = entry.item
+    for version in ((4, 0), (4, 1)):
+        with pytest.raises(s.RinexNavWriteError, match=r"entries\[0\].*cnav\.flags"):
+            s.RinexNavFile(header(version), [entry])
+        fewer = record.without("cnav.flags")
+        (back,) = written([s.RinexNavEntry(fewer)], version=version).entries
+        assert back.item.cnav.flags is None
+        assert back.item.cnav.adot_m_s == record.cnav.adot_m_s
+    (back,) = written([s.RinexNavEntry(record)], version=(4, 2)).entries
+    assert back.item.cnav.flags == record.cnav.flags
+
+
+def test_a_record_without_cnav_parameters_has_no_flags(store):
+    with pytest.raises(ValueError, match="cnav.flags"):
+        gps_record(store).without("cnav.flags")
+
+
+def test_the_frame_time_is_in_the_unit_of_the_version(v4):
+    # 2022-06-08 is a Wednesday, the third day of the week.
+    record = next(
+        e.item
+        for e in v4.entries
+        if type(e.item) is s.GlonassRecord and e.item.message_frame_time_s is not None
+    )
+    bare = record.without(
+        "status_flags", "l1_l2_group_delay_field_s", "urai", "health_flags"
+    )
+    entry = s.RinexNavEntry(bare)
+    week = record.message_frame_time_s
+    assert week // 86_400 == 3
+    day = s.RinexNavFile.parse(
+        s.RinexNavFile(header((2, 11), file_type="G"), [entry]).encode()
+    )
+    assert day.entries[0].item.message_frame_time_s == week - 3 * 86_400
+    back = written(day.entries, version=(3, 4))
+    assert back.entries[0].item.message_frame_time_s == week
+    assert entry.item.message_frame_time_s == week
+
+
+def test_a_message_of_a_later_version_is_read_and_not_added():
+    epoch = s.NavEpoch(2025, 9, 1, 8, 0, 0)
+    offset = s.RinexNavEntry(s.SystemTimeOffset("I10", "L1NV", epoch, "INGP", 0.0, 0.0))
+    file = s.RinexNavFile(header((4, 2)), [offset])
+    with pytest.raises(s.RinexNavWriteError, match="L1NV needs RINEX 4.02"):
+        s.RinexNavFile(header((4, 0)), [offset])
+    text = file.encode().replace("4.02", "4.00", 1)
+    old = s.RinexNavFile.parse(text)
+    assert old.encode() == text
+    assert len(old.departures) == 1
+    # The strict readers take the file too.
+    s.parse_rinex_nav_modern(text)
+    assert len(s.parse_rinex_nav_frames(text).system_time_offsets) == 1
+
+
+def test_the_area_of_a_qzss_frame():
+    epoch = s.NavEpoch(2025, 9, 1, 8, 0, 0)
+
+    def frame(token, *code):
+        values = [1e-8] * 8 + list(code)
+        return s.RinexNavEntry(s.RinexNavIonosphereFrame("J02", token, epoch, values))
+
+    # The ninth value up to 4.01, and the subtype of the marker in 4.02.
+    japan = frame("CNVX", 1.0)
+    old = s.RinexNavFile(header((4, 1)), [japan]).encode()
+    new = s.RinexNavFile(header((4, 2)), [japan]).encode()
+    assert "JAPN" in new and "JAPN" not in old
+    for text in (old, new):
+        (back,) = s.RinexNavFile.parse(text).entries
+        assert back.item.region_code == 1.0
+    # A LNAV frame of 4.02 states no area.
+    with pytest.raises(s.RinexNavWriteError, match="region_code"):
+        s.RinexNavFile(header((4, 2)), [frame("LNAV", 0.0)])
+    file = s.RinexNavFile.parse(
+        s.RinexNavFile(header((4, 2)), [frame("LNAV")]).encode()
+    )
+    assert file.entries[0].item.region_code is None
+    with pytest.raises(s.RinexNavWriteError, match="region_code"):
+        file.replace(header=file.header.replace(version=(4, 1)))
+
+
 def test_fields_of_a_record_can_be_left_out(v4, store):
     record = gps_record(store)
     fewer = record.without("fit_interval_s", "group_delays.gps_tgd_s")

@@ -3535,13 +3535,17 @@ impl PyBroadcastRecord {
     ///
     /// A navigation file of a version without a place for a field refuses the record. This
     /// makes the one to write without it. The names are those of the `RinexNavWriteError`:
-    /// `fit_interval_s`, `sv_accuracy_m`, `group_delays.` and a name of
+    /// `cnav.flags`, `fit_interval_s`, `sv_accuracy_m`, `group_delays.` and a name of
     /// `BroadcastGroupDelays`, and `stated.` and a key of `stated_fields`.
     #[pyo3(signature = (*fields))]
     fn without(&self, fields: Vec<String>) -> PyResult<Self> {
         let mut record = self.inner;
         without_fields(&fields, |name| {
             match name {
+                "cnav.flags" => match &mut record.cnav {
+                    Some(cnav) => cnav.flags = None,
+                    None => return false,
+                },
                 "fit_interval_s" => record.fit_interval_s = None,
                 "sv_accuracy_m" => record.sv_accuracy_m = None,
                 "group_delays.gps_tgd_s" => record.group_delays.gps_tgd_s = None,

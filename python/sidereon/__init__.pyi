@@ -34720,7 +34720,11 @@ class RinexNavIonosphereFrame:
     @property
     def model(self) -> Literal["klobuchar", "nequick_g", "bdgim"]: ...
     @property
-    def region_code(self) -> float | None: ...
+    def region_code(self) -> float | None:
+        """The area of a QZSS set: 0 for the wide one, 1 for that around Japan.
+
+        A frame of RINEX 4.02 without a subtype states none, and no solve takes its set.
+        """
     @property
     def area(self) -> KlobucharArea | None: ...
     @property
