@@ -4,6 +4,12 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `interface/coverage.tsv` in the repository lists the features of the engine and says for
+  each one whether this package offers it, under which names, and what is missing. It
+  replaces `COVERAGE.md`.
+
 ### Changed
 
 - `SppCorrections`: a switch that is left out is on, the default of the engine, in every
