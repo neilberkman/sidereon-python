@@ -13,10 +13,17 @@ use sidereon_core::astro::time::{normalize_julian_date_split, JulianDateSplit};
 use crate::frames::PyJulianDate;
 use crate::gil::detached;
 use crate::spk::PySpk;
-use crate::SidereonError;
+use crate::{degrade_reason_label, PyValidityMode, SidereonError};
 
-fn to_almanac_err<E: std::fmt::Display>(err: E) -> PyErr {
-    PyValueError::new_err(err.to_string())
+/// `Ut1OutsideCoverageError` for an instant outside the UT1 table, `ValueError` for every
+/// other refusal.
+fn to_almanac_err(err: core::AlmanacError) -> PyErr {
+    match err {
+        core::AlmanacError::Ut1OutsideCoverage(reason) => {
+            crate::ut1_outside_coverage_err("almanac search", reason)
+        }
+        other => PyValueError::new_err(other.to_string()),
+    }
 }
 
 fn instant(us: i64) -> UtcInstant {
@@ -597,7 +604,8 @@ fn planetary_events(
 ///
 /// Latitude and longitude are supplied in degrees. The search steps 1800 s unless
 /// `step_seconds` is stated, and finds each time within `time_tolerance_seconds`,
-/// 1 s unless stated.
+/// 1 s unless stated. A window that reaches past the UT1 table raises
+/// `Ut1OutsideCoverageError`; `meridian_transits_with_validity` takes another rule.
 fn meridian_transits(
     body: PyTransitBody,
     latitude_deg: f64,
@@ -609,13 +617,47 @@ fn meridian_transits(
     time_tolerance_seconds: f64,
     spk: Option<&PySpk>,
 ) -> PyResult<Vec<PyCulminationEvent>> {
+    meridian_transits_with_validity(
+        body,
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        start_unix_us,
+        end_unix_us,
+        step_seconds,
+        time_tolerance_seconds,
+        spk,
+        PyValidityMode::STRICT,
+    )
+    .map(|(events, _)| events)
+}
+
+#[pyfunction]
+#[pyo3(signature = (body, latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, step_seconds=core::DEFAULT_TRANSIT_STEP_SECONDS, time_tolerance_seconds=core::DEFAULT_TIME_TOLERANCE_SECONDS, spk=None, *, validity=PyValidityMode::default()))]
+#[allow(clippy::too_many_arguments)]
+/// As `meridian_transits`, with `validity` as the rule for instants outside the UT1 table.
+///
+/// Returns the transits and the reason for the first such instant that the search
+/// evaluated, or `None`.
+fn meridian_transits_with_validity(
+    body: PyTransitBody,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    spk: Option<&PySpk>,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PyCulminationEvent>, Option<&'static str>)> {
     let source = spk
         .map(|spk| core::EphemerisSource::Spk(&spk.inner))
         .unwrap_or(core::EphemerisSource::Analytic);
     let station = station(latitude_deg, longitude_deg, altitude_km);
     let body = body.to_core()?;
     detached(|| {
-        core::meridian_transits(
+        core::meridian_transits_with_validity(
             source,
             body,
             &station,
@@ -623,15 +665,29 @@ fn meridian_transits(
             instant(end_unix_us),
             step_seconds,
             time_tolerance_seconds,
+            validity.into(),
         )
     })
     .map(|events| {
-        events
+        let degraded = events.degraded.map(degrade_reason_label);
+        let events = events
+            .value
             .into_iter()
             .map(|inner| PyCulminationEvent { inner })
-            .collect()
+            .collect();
+        (events, degraded)
     })
     .map_err(to_almanac_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (epoch_unix_us, *, spk=None))]
+/// The phase angle of the Moon at a unix-microsecond UTC instant, degrees on `[0, 360)`:
+/// ecliptic longitude of the Moon less that of the Sun, 0 at new Moon and 180 at full Moon.
+///
+/// Pass an SPK kernel for ephemeris-backed evaluation, or omit it for the analytic source.
+fn moon_phase_deg(epoch_unix_us: i64, spk: Option<&PySpk>) -> PyResult<f64> {
+    core::moon_phase_deg(almanac_source(spk), instant(epoch_unix_us)).map_err(to_almanac_err)
 }
 
 #[pyfunction]
@@ -684,6 +740,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(moon_phases, m)?)?;
     m.add_function(wrap_pyfunction!(planetary_events, m)?)?;
     m.add_function(wrap_pyfunction!(meridian_transits, m)?)?;
+    m.add_function(wrap_pyfunction!(meridian_transits_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(moon_phase_deg, m)?)?;
     m.add_function(wrap_pyfunction!(lunar_solar_eclipses, m)?)?;
     m.add_class::<PyAlmanacTimeScale>()?;
     m.add_class::<PySeasonEventJd>()?;

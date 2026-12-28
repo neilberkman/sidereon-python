@@ -6,9 +6,9 @@
 //! single-call `state(target, center, et)` query returning position (km) and
 //! velocity (km/s) at an ephemeris epoch (TDB seconds past J2000). No modeling
 //! lives here: the parse is `Spk::from_bytes` and the query is `Spk::spk_state`,
-//! so the numbers are exactly what `sidereon-core` produces, including segment
-//! Type 21 (Extended Modified Difference Arrays).
+//! so the numbers are exactly what `sidereon-core` produces.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use numpy::{PyArray1, PyArray2};
@@ -17,9 +17,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyModule};
 
 use sidereon_core::astro::spk::{
-    inertial_frame_name as core_inertial_frame_name,
-    inertial_frame_rotation as core_inertial_frame_rotation, Spk, SpkError, SpkKernels,
-    SpkSegmentDescriptor, SpkState,
+    self as core_spk, inertial_frame_name as core_inertial_frame_name,
+    inertial_frame_rotation as core_inertial_frame_rotation, parse_daf_spk, DafByteOrder, Spk,
+    SpkError, SpkKernels, SpkSegmentDescriptor, SpkState, SpkStateVector,
 };
 
 use crate::gil::PyErrExt;
@@ -189,6 +189,20 @@ impl PySpkSegment {
             end_address: descriptor.end_address,
         }
     }
+
+    fn descriptor(&self) -> SpkSegmentDescriptor {
+        SpkSegmentDescriptor {
+            name: self.name.clone(),
+            target: self.target,
+            center: self.center,
+            frame: self.frame,
+            data_type: self.data_type,
+            start_et: self.start_et,
+            stop_et: self.stop_et,
+            start_address: self.start_address,
+            end_address: self.end_address,
+        }
+    }
 }
 
 #[pymethods]
@@ -217,7 +231,8 @@ impl PySpkSegment {
         self.frame
     }
 
-    /// SPK segment data type (2, 3, or 21 are evaluable here).
+    /// SPK segment data type. `Spk.state` and `spk_segment_state` evaluate the types
+    /// 1, 2, 3, 5, 8, 9, 12, 13, 14, 15, 17, 18, 19 and 21.
     #[getter]
     fn data_type(&self) -> i32 {
         self.data_type
@@ -339,7 +354,7 @@ impl PySpkState {
 /// Construct with [`load_spk`]. Inspect the parsed segments with
 /// [`Spk.segments`] and query a body's state relative to a center at an epoch
 /// with [`Spk.state`]. Wraps [`sidereon_core::astro::spk::Spk`] unchanged; it
-/// reads SPK segment Types 2, 3, and 21.
+/// evaluates SPK segment types 1, 2, 3, 5, 8, 9, 12, 13, 14, 15, 17, 18, 19 and 21.
 #[pyclass(module = "sidereon._sidereon", name = "Spk")]
 #[derive(Clone)]
 pub struct PySpk {
@@ -515,25 +530,86 @@ fn spk_inertial_frame_rotation<'py>(
 /// bytes nor a path.
 #[pyfunction]
 fn load_spk(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<PySpk> {
-    // bytes-like first, so a `bytes` argument keeps the "content" meaning.
-    if let Ok(bytes) = source.downcast::<PyBytes>() {
-        let inner = Spk::from_bytes(bytes.as_bytes()).map_err(|err| to_spk_err(py, err))?;
-        return Ok(PySpk { inner });
-    }
-    if let Ok(buf) = source.downcast::<PyByteArray>() {
-        // SAFETY: the buffer is copied into the parser synchronously here; no
-        // Python code runs in between to mutate or free it.
-        let inner =
-            Spk::from_bytes(unsafe { buf.as_bytes() }).map_err(|err| to_spk_err(py, err))?;
-        return Ok(PySpk { inner });
-    }
-    // Otherwise treat it as a path (str / os.PathLike via PyO3's fspath support).
-    let path: PathBuf = source.extract().map_err(|_| {
-        PyValueError::new_err("load_spk expects bytes, bytearray, or a path (str/os.PathLike)")
-    })?;
-    let data = std::fs::read(&path)?;
-    let inner = Spk::from_bytes(&data).map_err(|err| to_spk_err(py, err))?;
+    let bytes = source_bytes("load_spk", source)?;
+    let inner = Spk::from_bytes(&bytes).map_err(|err| to_spk_err(py, err))?;
     Ok(PySpk { inner })
+}
+
+/// The content of a kernel given as bytes or a path. Bytes come first, so a `bytes`
+/// argument is always content.
+fn source_bytes<'a>(call: &str, source: &'a Bound<'_, PyAny>) -> PyResult<Cow<'a, [u8]>> {
+    if let Ok(bytes) = source.downcast::<PyBytes>() {
+        return Ok(Cow::Borrowed(bytes.as_bytes()));
+    }
+    if let Ok(buffer) = source.downcast::<PyByteArray>() {
+        return Ok(Cow::Owned(buffer.to_vec()));
+    }
+    let path: PathBuf = source.extract().map_err(|_| {
+        PyValueError::new_err(format!(
+            "{call} expects bytes, bytearray, or a path (str/os.PathLike)"
+        ))
+    })?;
+    Ok(Cow::Owned(std::fs::read(&path)?))
+}
+
+type SegmentEvaluator =
+    fn(&[u8], DafByteOrder, &SpkSegmentDescriptor, f64) -> Result<SpkStateVector, SpkError>;
+
+fn segment_evaluator(data_type: i32) -> Option<SegmentEvaluator> {
+    Some(match data_type {
+        1 => core_spk::evaluate_type1_state,
+        2 => core_spk::evaluate_type2_state,
+        3 => core_spk::evaluate_type3_state,
+        5 => core_spk::evaluate_type5_state,
+        8 => core_spk::evaluate_type8_state,
+        9 => core_spk::evaluate_type9_state,
+        12 => core_spk::evaluate_type12_state,
+        13 => core_spk::evaluate_type13_state,
+        14 => core_spk::evaluate_type14_state,
+        15 => core_spk::evaluate_type15_state,
+        17 => core_spk::evaluate_type17_state,
+        18 => core_spk::evaluate_type18_state,
+        19 => core_spk::evaluate_type19_state,
+        21 => core_spk::evaluate_type21_state,
+        _ => return None,
+    })
+}
+
+/// The state of one segment by itself at `et` (TDB seconds past J2000), of its target
+/// relative to its center and in its frame, without a search for a segment or a chain.
+///
+/// `source` is the kernel that holds the segment, as bytes or a path as for `load_spk`, and
+/// `segment` one of `Spk.segments`. An epoch outside the segment and a data type that has
+/// no evaluator raise `SolveError`.
+#[pyfunction]
+fn spk_segment_state(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    segment: &PySpkSegment,
+    et: f64,
+) -> PyResult<PySpkState> {
+    let bytes = source_bytes("spk_segment_state", source)?;
+    let byte_order = parse_daf_spk(&bytes)
+        .map_err(|err| to_spk_err(py, err))?
+        .file_record
+        .byte_order;
+    let evaluate = segment_evaluator(segment.data_type).ok_or_else(|| {
+        state_query_err(
+            py,
+            SpkError::UnsupportedStateSegmentType {
+                data_type: segment.data_type,
+            },
+        )
+    })?;
+    let state = evaluate(&bytes, byte_order, &segment.descriptor(), et)
+        .map_err(|err| state_query_err(py, err))?;
+    Ok(PySpkState {
+        target: segment.target,
+        center: segment.center,
+        position_km: state.position_km,
+        velocity_km_s: state.velocity_km_s,
+        frame: segment.frame,
+    })
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -546,5 +622,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySpkState>()?;
     m.add_class::<PySpkSegment>()?;
     m.add_function(wrap_pyfunction!(load_spk, m)?)?;
+    m.add_function(wrap_pyfunction!(spk_segment_state, m)?)?;
     Ok(())
 }

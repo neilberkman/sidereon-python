@@ -15,13 +15,14 @@ use sidereon_core::orbit_determination::{
     self as core, OrbitFitError, OrbitFitOptionsError, Ut1ProviderRole,
 };
 
-use crate::earth_orientation::{PyIers2010EarthOrientationProvider, PyPropagationContext};
+use crate::earth_orientation::PyPropagationContext;
 use crate::ephemeris::{parse_sat, PySp3};
 use crate::force_models::force_object;
 use crate::forces::PyDragParameters;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::gil::{detached, PyErrExt};
 use crate::orbit_determination::PyOrbitResidualStats;
+use crate::orientation_provider::ProviderArgument;
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::rinex_clock::PyClockInstant;
@@ -845,7 +846,7 @@ impl PyOrbitParameterFitOptions {
             inner.integrator_options = options.over(inner.integrator_options);
         }
         let propagation_context = propagation_context.cloned().unwrap_or_default();
-        inner.propagation_context = propagation_context.inner.clone();
+        inner.propagation_context = propagation_context.for_fit()?;
         if let Some(observation_sigma_m) = observation_sigma_m {
             inner.observation_sigma_m = observation_sigma_m;
         }
@@ -1029,23 +1030,24 @@ fn fit_inertial_orbit_parameters_with_validity(
 fn fit_sp3_ecef_orbit_parameters(
     product: &PySp3,
     satellite: &str,
-    orientation_provider: &PyIers2010EarthOrientationProvider,
+    orientation_provider: ProviderArgument,
     initial_state: Option<&PyCartesianState>,
     options: &PyOrbitParameterFitOptions,
 ) -> PyResult<PyOrbitParameterFit> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    detached(|| {
+    let fit = detached(|| {
         core::fit_sp3_ecef_orbit_parameters(
             &product.inner,
             satellite,
-            orientation_provider.0.as_ref(),
+            orientation_provider.provider.as_ref(),
             initial_state,
             &options.inner,
         )
     })
     .map(PyOrbitParameterFit)
-    .map_err(orbit_parameter_fit_error)
+    .map_err(orbit_parameter_fit_error);
+    orientation_provider.raised(fit)
 }
 
 /// Fit initial state and selected force parameters with an explicit UT1 coverage policy.
@@ -1054,18 +1056,18 @@ fn fit_sp3_ecef_orbit_parameters(
 fn fit_sp3_ecef_orbit_parameters_with_validity(
     product: &PySp3,
     satellite: &str,
-    orientation_provider: &PyIers2010EarthOrientationProvider,
+    orientation_provider: ProviderArgument,
     initial_state: Option<&PyCartesianState>,
     options: &PyOrbitParameterFitOptions,
     mode: PyValidityMode,
 ) -> PyResult<(PyOrbitParameterFit, Option<&'static str>)> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    detached(|| {
+    let fit = detached(|| {
         core::fit_sp3_ecef_orbit_parameters_with_validity(
             &product.inner,
             satellite,
-            orientation_provider.0.as_ref(),
+            orientation_provider.provider.as_ref(),
             initial_state,
             &options.inner,
             mode.into(),
@@ -1077,7 +1079,8 @@ fn fit_sp3_ecef_orbit_parameters_with_validity(
             result.degraded.map(degrade_reason_label),
         )
     })
-    .map_err(orbit_parameter_fit_error)
+    .map_err(orbit_parameter_fit_error);
+    orientation_provider.raised(fit)
 }
 
 /// Fit initial state and selected force parameters, returning the unscaled formal covariance.
@@ -1141,23 +1144,24 @@ fn fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
 fn fit_sp3_ecef_orbit_parameters_with_formal_covariance(
     product: &PySp3,
     satellite: &str,
-    orientation_provider: &PyIers2010EarthOrientationProvider,
+    orientation_provider: ProviderArgument,
     initial_state: Option<&PyCartesianState>,
     options: &PyOrbitParameterFitOptions,
 ) -> PyResult<PyFormalOrbitParameterFit> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    detached(|| {
+    let fit = detached(|| {
         core::fit_sp3_ecef_orbit_parameters_with_formal_covariance(
             &product.inner,
             satellite,
-            orientation_provider.0.as_ref(),
+            orientation_provider.provider.as_ref(),
             initial_state,
             &options.inner,
         )
     })
     .map(PyFormalOrbitParameterFit)
-    .map_err(orbit_parameter_fit_error)
+    .map_err(orbit_parameter_fit_error);
+    orientation_provider.raised(fit)
 }
 
 /// Fit initial state and selected force parameters to SP3 ECEF positions with formal covariance and UT1 policy.
@@ -1166,18 +1170,18 @@ fn fit_sp3_ecef_orbit_parameters_with_formal_covariance(
 fn fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
     product: &PySp3,
     satellite: &str,
-    orientation_provider: &PyIers2010EarthOrientationProvider,
+    orientation_provider: ProviderArgument,
     initial_state: Option<&PyCartesianState>,
     options: &PyOrbitParameterFitOptions,
     mode: PyValidityMode,
 ) -> PyResult<(PyFormalOrbitParameterFit, Option<&'static str>)> {
     let satellite = parse_sat(satellite)?;
     let initial_state = initial_state.map(|state| *state.inner());
-    detached(|| {
+    let fit = detached(|| {
         core::fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
             &product.inner,
             satellite,
-            orientation_provider.0.as_ref(),
+            orientation_provider.provider.as_ref(),
             initial_state,
             &options.inner,
             mode.into(),
@@ -1189,7 +1193,8 @@ fn fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
             result.degraded.map(degrade_reason_label),
         )
     })
-    .map_err(orbit_parameter_fit_error)
+    .map_err(orbit_parameter_fit_error);
+    orientation_provider.raised(fit)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import sidereon as s
-from _interface_calls import Unavailable, call, civil, refusal, stated
+from _interface_calls import call, civil, refusal, stated
 from _interface_cases import CaseError
 
 DEGREE = math.pi / 180.0
@@ -78,16 +78,25 @@ def j2000_seconds(given, options, folder):
 
 @call("time.to_gnss_week")
 def to_gnss_week(given, options, folder):
-    raise Unavailable("the week and the seconds of the week of an instant")
+    try:
+        week = clock_instant(given["time"]).to_gnss_week_tow()
+    except ValueError as error:
+        raise CaseError("invalid_input", str(error)) from error
+    return {"week": week.week, "time_of_week_s": week.tow_s}
 
 
 @call("time.from_gnss_week")
 def from_gnss_week(given, options, folder):
+    week = given["week"], given["time_of_week_s"]
     try:
-        s.GnssWeekTow(scale_of(given["scale"]), given["week"], given["time_of_week_s"])
+        week_tow = s.GnssWeekTow(scale_of(given["scale"]), *week)
+        time = s.ClockInstant.from_gnss_week_tow(week_tow).to_calendar()
     except Exception as error:
         raise refusal(error, "unsupported") from error
-    raise Unavailable("the civil time of a week and seconds of the week")
+    return {
+        "civil": [time.year, time.month, time.day, time.hour, time.minute],
+        "second": time.second,
+    }
 
 
 @call("time.parse_iso8601")

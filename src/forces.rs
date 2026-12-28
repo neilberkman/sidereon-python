@@ -150,7 +150,6 @@ impl PyDragParameters {
             self.inner.to_force().acceleration(state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -167,7 +166,6 @@ impl PyDragParameters {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -184,7 +182,6 @@ impl PyDragParameters {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -201,7 +198,6 @@ impl PyDragParameters {
                 .parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 
     #[staticmethod]
@@ -322,9 +318,7 @@ impl PyDragForce {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.inner.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.inner.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -340,7 +334,6 @@ impl PyDragForce {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -356,7 +349,6 @@ impl PyDragForce {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -372,7 +364,6 @@ impl PyDragForce {
                 .parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 
     #[staticmethod]
@@ -481,7 +472,6 @@ impl PySourcedDragForce {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -497,7 +487,6 @@ impl PySourcedDragForce {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -513,7 +502,6 @@ impl PySourcedDragForce {
                 .parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 
     #[new]
@@ -898,12 +886,13 @@ fn estimate_decay_with_context(
         dense_output,
     ));
 
-    let context = &context.inner;
-    crate::gil::release(py, move || {
-        core_estimate_decay_with_context(initial, &config, context)
+    let engine_context = &context.inner;
+    let estimate = crate::gil::release(py, move || {
+        core_estimate_decay_with_context(initial, &config, engine_context)
     })
     .map(|inner| PyDecayEstimate { inner })
-    .map_err(decay_error)
+    .map_err(decay_error);
+    context.raised(estimate)
 }
 
 /// Estimate reentry time using an explicit propagation context and per-epoch space weather.
@@ -983,12 +972,13 @@ fn estimate_decay_with_source_and_context(
         dense_output,
     ));
     let weather = source.source();
-    let context = &context.inner;
-    crate::gil::release(py, move || {
-        core_estimate_decay_with_source_and_context(initial, &config, &weather, context)
+    let engine_context = &context.inner;
+    let estimate = crate::gil::release(py, move || {
+        core_estimate_decay_with_source_and_context(initial, &config, &weather, engine_context)
     })
     .map(|inner| PyDecayEstimate { inner })
-    .map_err(decay_error)
+    .map_err(decay_error);
+    context.raised(estimate)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

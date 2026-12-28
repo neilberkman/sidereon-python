@@ -6,14 +6,16 @@ use numpy::PyArray2;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use sidereon_core::astro::frames::iau2006::Iau2006Rotation;
-use sidereon_core::astro::frames::transforms::FrameTransformError;
+use sidereon_core::astro::frames::transforms::{FrameTransformError, PolarMotion};
 use sidereon_core::astro::frames::{
     EarthOrientation, EarthOrientationProvider, Iers2010EarthOrientationProvider, Iers2010EopSample,
 };
 use sidereon_core::astro::propagator::api::PropagationContext;
 
 use crate::de::PyDeEphemeris;
+use crate::frame_rotations::EpochArgument;
 use crate::marshal::rows3_to_array;
+use crate::orientation_provider::ProviderArgument;
 use crate::{binding_error, degrade_reason_label, PyValidityMode, SolveError};
 
 pub(crate) fn frame_error(error: FrameTransformError) -> PyErr {
@@ -147,6 +149,72 @@ pub struct PyEarthOrientation(pub(crate) EarthOrientation);
 
 #[pymethods]
 impl PyEarthOrientation {
+    /// The orientation from the UT1 of an `Instant` or `ResolvedTimeScales` and the stated
+    /// polar motion, which is zero when it is left out. `validity` is the rule for an epoch
+    /// outside the UT1 table, which `ut1_degraded` reports.
+    #[staticmethod]
+    #[pyo3(signature = (epoch, polar_motion=None, *, validity=PyValidityMode::default()))]
+    fn from_time_scales(
+        epoch: EpochArgument,
+        polar_motion: Option<crate::body_observe::PyPolarMotion>,
+        validity: PyValidityMode,
+    ) -> PyResult<Self> {
+        let pole = polar_motion.map_or(PolarMotion::ZERO, |pole| pole.inner);
+        EarthOrientation::from_time_scales_with_validity(&epoch.0, pole, validity.into())
+            .map(|orientation| Self(orientation.value))
+            .map_err(frame_error)
+    }
+
+    /// The time scales of the epoch.
+    fn time_scales(&self) -> crate::eop::PyResolvedTimeScales {
+        let scales = self.0.time_scales();
+        crate::eop::PyResolvedTimeScales::from_core(scales, self.ut1_degraded())
+    }
+
+    /// The polar motion of the orientation.
+    fn polar_motion(&self) -> crate::body_observe::PyPolarMotion {
+        crate::body_observe::PyPolarMotion {
+            inner: self.0.polar_motion(),
+        }
+    }
+
+    /// Rotate a position in kilometres from GCRF into ITRF.
+    fn gcrf_to_itrf_position_km(&self, position_gcrf_km: [f64; 3]) -> PyResult<[f64; 3]> {
+        self.0
+            .gcrf_to_itrf_position_km(position_gcrf_km)
+            .map_err(frame_error)
+    }
+
+    /// Rotate a position in kilometres from ITRF into GCRF.
+    fn itrf_to_gcrf_position_km(&self, position_itrf_km: [f64; 3]) -> PyResult<[f64; 3]> {
+        self.0
+            .itrf_to_gcrf_position_km(position_itrf_km)
+            .map_err(frame_error)
+    }
+
+    /// Convert position and velocity from GCRF into ITRF, in kilometres and km/s. The
+    /// velocity is that relative to the rotating Earth.
+    fn gcrf_to_itrf_state_km(
+        &self,
+        position_gcrf_km: [f64; 3],
+        velocity_gcrf_km_s: [f64; 3],
+    ) -> PyResult<([f64; 3], [f64; 3])> {
+        self.0
+            .gcrf_to_itrf_state_km(position_gcrf_km, velocity_gcrf_km_s)
+            .map_err(frame_error)
+    }
+
+    /// Convert position and velocity from ITRF into GCRF, in kilometres and km/s.
+    fn itrf_to_gcrf_state_km(
+        &self,
+        position_itrf_km: [f64; 3],
+        velocity_itrf_km_s: [f64; 3],
+    ) -> PyResult<([f64; 3], [f64; 3])> {
+        self.0
+            .itrf_to_gcrf_state_km(position_itrf_km, velocity_itrf_km_s)
+            .map_err(frame_error)
+    }
+
     /// IERS 2010 rotation quaternion, scalar component first.
     fn iers2010_quaternion(&self) -> Option<[f64; 4]> {
         self.0.iers2010_quaternion()
@@ -366,6 +434,28 @@ impl PyIers2010EarthOrientationProvider {
 pub struct PyPropagationContext {
     pub(crate) inner: PropagationContext,
     de: Option<PyDeEphemeris>,
+    provider: Option<ProviderArgument>,
+}
+
+impl PyPropagationContext {
+    /// `result`, or the exception of an orientation function that made it fail.
+    pub(crate) fn raised<T>(&self, result: PyResult<T>) -> PyResult<T> {
+        match &self.provider {
+            Some(provider) => provider.raised(result),
+            None => result,
+        }
+    }
+
+    /// The context for the options of a fit, which cannot raise the exception of an
+    /// orientation function.
+    pub(crate) fn for_fit(&self) -> PyResult<PropagationContext> {
+        if let Some(provider) = &self.provider {
+            provider
+                .clone()
+                .without_function("the propagation_context of a fit")?;
+        }
+        Ok(self.inner.clone())
+    }
 }
 
 #[pymethods]
@@ -381,6 +471,7 @@ impl PyPropagationContext {
         Self {
             inner: self.inner.clone().with_de_ephemeris(ephemeris.0.clone()),
             de: Some(ephemeris.clone()),
+            provider: self.provider.clone(),
         }
     }
 
@@ -389,29 +480,23 @@ impl PyPropagationContext {
         self.de.clone()
     }
 
-    /// Use the IERS 2010 provider for the terrestrial frame during propagation.
-    fn with_body_fixed_frame_provider(
-        &self,
-        provider: &PyIers2010EarthOrientationProvider,
-    ) -> Self {
+    /// Use an Earth orientation provider for the terrestrial frame during propagation: a
+    /// `Iers2010EarthOrientationProvider`, `PolarMotionSeriesEarthOrientationProvider`,
+    /// `TdbEarthOrientationProvider` or `EarthOrientationFunctionProvider`.
+    fn with_body_fixed_frame_provider(&self, provider: ProviderArgument) -> Self {
         Self {
             inner: self
                 .inner
                 .clone()
-                .with_body_fixed_frame_provider(provider.0.clone()),
+                .with_body_fixed_frame_provider(provider.provider.clone()),
             de: self.de.clone(),
+            provider: Some(provider),
         }
     }
 
-    /// Use an Earth orientation provider built from a polar-motion time series.
-    fn with_polar_motion_provider(&self, provider: &crate::eop::PyPolarMotionProvider) -> Self {
-        Self {
-            inner: self
-                .inner
-                .clone()
-                .with_body_fixed_frame_provider(provider.0.clone()),
-            de: self.de.clone(),
-        }
+    /// The same as `with_body_fixed_frame_provider`.
+    fn with_polar_motion_provider(&self, provider: ProviderArgument) -> Self {
+        self.with_body_fixed_frame_provider(provider)
     }
 
     /// First recorded departure from UT1 coverage, if any.

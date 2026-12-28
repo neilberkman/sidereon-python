@@ -29,31 +29,34 @@ use sidereon_core::astro::frames::nutation::{
 };
 use sidereon_core::astro::frames::precession::compute_skyfield_precession_matrix;
 use sidereon_core::astro::frames::transforms::{
-    gcrs_to_itrs_compute, geodetic_to_itrs, greenwich_apparent_sidereal_time_radians,
-    greenwich_mean_sidereal_time_radians, itrs_to_gcrs_compute, itrs_to_geodetic_compute,
-    teme_to_gcrs_compute, teme_to_gcrs_matrix as core_teme_to_gcrs_matrix, FrameTransformError,
-    TemeStateKm,
+    gcrs_to_teme_compute, geodetic_to_itrs, greenwich_apparent_sidereal_time_radians,
+    greenwich_mean_sidereal_time_radians, itrs_to_geodetic_compute, teme_to_gcrs_compute,
+    teme_to_gcrs_matrix as core_teme_to_gcrs_matrix, FrameTransformError, TemeStateKm, Vec3,
 };
 use sidereon_core::astro::time::civil::{
-    day_of_year as core_day_of_year, j2000_seconds as core_j2000_seconds,
-    second_of_day as core_second_of_day, split_julian_date as core_split_julian_date,
+    civil_from_split_julian_date, day_of_year as core_day_of_year,
+    j2000_seconds as core_j2000_seconds, j2000_seconds_from_split,
+    second_of_day as core_second_of_day, seconds_between_splits,
+    split_julian_date as core_split_julian_date, split_julian_date_add_seconds,
 };
 use sidereon_core::astro::time::scales::{
     find_leap_seconds, leap_second_table, timescale_offset_at_s, timescale_offset_s, ut1_coverage,
     TimeOffsetError, TimeOffsetErrorCode,
 };
 use sidereon_core::astro::time::{
-    instant_from_calendar, instant_to_rounded_unix_microseconds, GnssWeekTow, JulianDateSplit,
-    LeapSecondHandling, TimeRounding, TimeScale, TimeScales,
+    instant_from_calendar, instant_to_rounded_unix_microseconds,
+    split_julian_date_from_binary_j2000_seconds, GnssWeekTow, JulianDateSplit, LeapSecondHandling,
+    TimeRounding, TimeScale, TimeScales, Ut1Provenance,
 };
 use sidereon_core::constants::SECONDS_PER_DAY;
 
 use crate::events::PyWgs84Geodetic;
-use crate::gil::PyErrExt;
-use crate::marshal::{
-    mat3_to_array, rows3_from_array, rows3_to_array, time_scales_from_unix_micros, EmptyPolicy,
-    FinitePolicy,
+use crate::frame_rotations::{
+    epoch_scales, frame_refusal, gcrs_to_itrs_with_validity, itrs_to_gcrs_with_validity,
+    EpochArgument,
 };
+use crate::gil::PyErrExt;
+use crate::marshal::{mat3_to_array, rows3_from_array, rows3_to_array, EmptyPolicy, FinitePolicy};
 use crate::{binding_error, np_array};
 
 create_exception!(
@@ -363,6 +366,36 @@ impl PyJulianDate {
         sidereon_core::astro::time::JulianDateSplit::new(self.whole, self.fraction)
             .map(|split| split.to_jd())
             .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// The Julian date of seconds since J2000, with the time scale of the seconds.
+    #[staticmethod]
+    fn from_j2000_seconds(seconds: f64) -> PyResult<Self> {
+        split_julian_date_from_binary_j2000_seconds(seconds)
+            .map(Self::from)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Seconds since J2000.
+    fn j2000_seconds(&self) -> f64 {
+        j2000_seconds_from_split(self.whole, self.fraction)
+    }
+
+    /// The date `seconds` later, with a fraction in `[0, 1)`.
+    fn add_seconds(&self, seconds: f64) -> PyResult<Self> {
+        let (whole, fraction) = split_julian_date_add_seconds(self.whole, self.fraction, seconds);
+        Self::new(whole, fraction)
+    }
+
+    /// Seconds from `earlier` to this date, both in one time scale.
+    fn seconds_since(&self, earlier: &PyJulianDate) -> f64 {
+        seconds_between_splits(self.whole, self.fraction, earlier.whole, earlier.fraction)
+    }
+
+    /// `(year, month, day, hour, minute, second)` in the time scale of the date.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_civil(&self) -> (i64, i64, i64, i64, i64, f64) {
+        civil_from_split_julian_date(self.whole, self.fraction)
     }
 
     fn __repr__(&self) -> String {
@@ -752,12 +785,7 @@ impl PyLeapSecondTable {
 /// Provenance and coverage of the embedded UT1-UTC / delta-T (EOP) table.
 #[pyclass(module = "sidereon._sidereon", name = "Ut1Coverage")]
 pub struct PyUt1Coverage {
-    source: &'static str,
-    first_mjd: i32,
-    last_mjd: i32,
-    first_jd_tt: f64,
-    last_jd_tt: f64,
-    entries: usize,
+    pub(crate) inner: Ut1Provenance,
 }
 
 #[pymethods]
@@ -765,44 +793,49 @@ impl PyUt1Coverage {
     /// Human-readable provenance string for the table.
     #[getter]
     fn source(&self) -> &'static str {
-        self.source
+        self.inner.source
     }
 
     /// Modified Julian date of the first table entry.
     #[getter]
     fn first_mjd(&self) -> i32 {
-        self.first_mjd
+        self.inner.first_mjd
     }
 
     /// Modified Julian date of the last table entry.
     #[getter]
     fn last_mjd(&self) -> i32 {
-        self.last_mjd
+        self.inner.last_mjd
     }
 
     /// TT Julian date of the first table entry (coverage lower bound).
     #[getter]
     fn first_jd_tt(&self) -> f64 {
-        self.first_jd_tt
+        self.inner.first_jd_tt
     }
 
     /// TT Julian date of the last table entry (coverage upper bound).
     #[getter]
     fn last_jd_tt(&self) -> f64 {
-        self.last_jd_tt
+        self.inner.last_jd_tt
     }
 
     /// Number of entries in the table.
     #[getter]
     fn entries(&self) -> usize {
-        self.entries
+        self.inner.entries
     }
 
     fn __repr__(&self) -> String {
         format!(
             "Ut1Coverage(entries={}, first_mjd={}, last_mjd={})",
-            self.entries, self.first_mjd, self.last_mjd
+            self.inner.entries, self.inner.first_mjd, self.inner.last_mjd
         )
+    }
+
+    /// Whether a TT Julian date lies in the table. `False` for one that is not finite.
+    fn covers_jd_tt(&self, jd_tt: f64) -> bool {
+        self.inner.covers_jd_tt(jd_tt)
     }
 }
 
@@ -853,26 +886,14 @@ fn day_of_year(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: 
 /// Provenance and coverage of the embedded leap-second (TAI-UTC) table.
 #[pyfunction]
 fn leap_second_table_info() -> PyLeapSecondTable {
-    let table = leap_second_table();
-    PyLeapSecondTable {
-        source: table.source,
-        first_mjd: table.first_mjd,
-        last_mjd: table.last_mjd,
-        entries: table.entries,
-    }
+    leap_second_table().into()
 }
 
 /// Provenance and coverage of the embedded UT1-UTC / delta-T (EOP) table.
 #[pyfunction]
 fn ut1_coverage_info() -> PyUt1Coverage {
-    let prov = ut1_coverage();
     PyUt1Coverage {
-        source: prov.source,
-        first_mjd: prov.first_mjd,
-        last_mjd: prov.last_mjd,
-        first_jd_tt: prov.first_jd_tt,
-        last_jd_tt: prov.last_jd_tt,
-        entries: prov.entries,
+        inner: ut1_coverage(),
     }
 }
 
@@ -996,7 +1017,7 @@ fn timescale_offset_at(
 }
 
 /// Require that a position array's row count matches the epoch count.
-fn check_lengths(positions: &[[f64; 3]], epochs: usize) -> PyResult<()> {
+pub(crate) fn check_lengths(positions: &[[f64; 3]], epochs: usize) -> PyResult<()> {
     if positions.len() != epochs {
         return Err(PyValueError::new_err(format!(
             "positions ({}) and epochs ({epochs}) must have the same length",
@@ -1050,43 +1071,73 @@ impl PyFrameStates {
 /// [`FrameStates`] whose `position_km` / `velocity_km_s` are numpy `(n, 3)` arrays
 /// in GCRS. The default applies the matrices of the other frame transforms to
 /// kilometres. `skyfield_compat=True` repeats the arithmetic of Skyfield, which
-/// scales by the astronomical unit.
+/// scales by the astronomical unit. `tables` replaces the built-in leap seconds
+/// and UT1.
 #[pyfunction]
-#[pyo3(signature = (position_km, velocity_km_s, epochs_unix_us, *, skyfield_compat=false))]
+#[pyo3(signature = (position_km, velocity_km_s, epochs_unix_us, *, skyfield_compat=false, tables=None))]
 fn teme_to_gcrs(
     position_km: PyReadonlyArray2<'_, f64>,
     velocity_km_s: PyReadonlyArray2<'_, f64>,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
     skyfield_compat: bool,
+    tables: Option<&crate::eop::PyTimeTables>,
+) -> PyResult<PyFrameStates> {
+    teme_states(
+        &position_km,
+        &velocity_km_s,
+        &epoch_scales(&epochs_unix_us, tables)?,
+        |state, scales| teme_to_gcrs_compute(state, scales, skyfield_compat),
+    )
+}
+
+/// Transform a batch of GCRS states to TEME, each at its own epoch: the inverse of
+/// `teme_to_gcrs`, with the same arguments.
+#[pyfunction]
+#[pyo3(signature = (position_km, velocity_km_s, epochs_unix_us, *, skyfield_compat=false, tables=None))]
+fn gcrs_to_teme(
+    position_km: PyReadonlyArray2<'_, f64>,
+    velocity_km_s: PyReadonlyArray2<'_, f64>,
+    epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    skyfield_compat: bool,
+    tables: Option<&crate::eop::PyTimeTables>,
+) -> PyResult<PyFrameStates> {
+    teme_states(
+        &position_km,
+        &velocity_km_s,
+        &epoch_scales(&epochs_unix_us, tables)?,
+        |state, scales| gcrs_to_teme_compute(state, scales, skyfield_compat),
+    )
+}
+
+fn teme_states(
+    position_km: &PyReadonlyArray2<'_, f64>,
+    velocity_km_s: &PyReadonlyArray2<'_, f64>,
+    scales: &[TimeScales],
+    convert: impl Fn(&TemeStateKm, &TimeScales) -> Result<(Vec3, Vec3), FrameTransformError>,
 ) -> PyResult<PyFrameStates> {
     let positions = rows3_from_array(
         "position_km",
-        &position_km,
+        position_km,
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
     )?;
     let velocities = rows3_from_array(
         "velocity_km_s",
-        &velocity_km_s,
+        velocity_km_s,
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
     )?;
-    let scales = time_scales_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
     check_lengths(&positions, scales.len())?;
     check_lengths(&velocities, scales.len())?;
 
     let mut out_pos = Vec::with_capacity(scales.len());
     let mut out_vel = Vec::with_capacity(scales.len());
-    for ((pos, vel), ts) in positions.iter().zip(velocities.iter()).zip(scales.iter()) {
-        let (p, v) = teme_to_gcrs_compute(
-            &TemeStateKm {
-                position_km: *pos,
-                velocity_km_s: *vel,
-            },
-            ts,
-            skyfield_compat,
-        )
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    for ((pos, vel), scales) in positions.iter().zip(&velocities).zip(scales) {
+        let state = TemeStateKm {
+            position_km: *pos,
+            velocity_km_s: *vel,
+        };
+        let (p, v) = convert(&state, scales).map_err(frame_refusal)?;
         out_pos.push([p.0, p.1, p.2]);
         out_vel.push([v.0, v.1, v.2]);
     }
@@ -1102,65 +1153,57 @@ fn teme_to_gcrs(
 /// `position_km` is a numpy `(n, 3)` array; `epochs_unix_us` is a 1-D `int64`
 /// array of unix-microsecond UTC stamps. Returns a numpy `(n, 3)` ITRS array.
 /// `skyfield_compat=True` repeats the arithmetic of Skyfield, which scales by
-/// the astronomical unit; the default works in kilometres.
+/// the astronomical unit; the default works in kilometres. `polar_motion` is one
+/// `PolarMotion` for all epochs or a list with one for each, and zero when it is
+/// left out. `tables` replaces the built-in leap seconds and UT1. An epoch outside
+/// the UT1 table raises `Ut1OutsideCoverageError`; `gcrs_to_itrs_with_validity`
+/// takes another rule.
 #[pyfunction]
-#[pyo3(signature = (position_km, epochs_unix_us, *, skyfield_compat=false))]
+#[pyo3(signature = (position_km, epochs_unix_us, *, skyfield_compat=false, polar_motion=None, tables=None))]
 fn gcrs_to_itrs<'py>(
     py: Python<'py>,
     position_km: PyReadonlyArray2<'_, f64>,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
     skyfield_compat: bool,
+    polar_motion: Option<&Bound<'_, PyAny>>,
+    tables: Option<&crate::eop::PyTimeTables>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let positions = rows3_from_array(
-        "position_km",
-        &position_km,
-        EmptyPolicy::Allow,
-        FinitePolicy::AllowNonFinite,
-    )?;
-    let scales = time_scales_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
-    check_lengths(&positions, scales.len())?;
-
-    let out: Vec<[f64; 3]> = positions
-        .iter()
-        .zip(scales.iter())
-        .map(|(p, ts)| {
-            gcrs_to_itrs_compute(p[0], p[1], p[2], ts, skyfield_compat)
-                .map(|(x, y, z)| [x, y, z])
-                .map_err(|err| PyValueError::new_err(err.to_string()))
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(rows3_to_array(py, &out))
+    gcrs_to_itrs_with_validity(
+        py,
+        position_km,
+        epochs_unix_us,
+        skyfield_compat,
+        polar_motion,
+        tables,
+        crate::PyValidityMode::STRICT,
+    )
+    .map(|(positions, _)| positions)
 }
 
 /// Transform a batch of ITRS (ECEF) positions to GCRS, each at its own epoch.
 ///
 /// `position_km` is a numpy `(n, 3)` array; `epochs_unix_us` is a 1-D `int64`
 /// array of unix-microsecond UTC stamps. Returns a numpy `(n, 3)` GCRS array.
+/// `polar_motion`, `tables` and epochs outside the UT1 table are as in
+/// `gcrs_to_itrs`; `itrs_to_gcrs_with_validity` takes another rule.
 #[pyfunction]
+#[pyo3(signature = (position_km, epochs_unix_us, *, polar_motion=None, tables=None))]
 fn itrs_to_gcrs<'py>(
     py: Python<'py>,
     position_km: PyReadonlyArray2<'_, f64>,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    polar_motion: Option<&Bound<'_, PyAny>>,
+    tables: Option<&crate::eop::PyTimeTables>,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let positions = rows3_from_array(
-        "position_km",
-        &position_km,
-        EmptyPolicy::Allow,
-        FinitePolicy::AllowNonFinite,
-    )?;
-    let scales = time_scales_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
-    check_lengths(&positions, scales.len())?;
-
-    let out: Vec<[f64; 3]> = positions
-        .iter()
-        .zip(scales.iter())
-        .map(|(p, ts)| {
-            itrs_to_gcrs_compute(p[0], p[1], p[2], ts)
-                .map(|(x, y, z)| [x, y, z])
-                .map_err(|err| PyValueError::new_err(err.to_string()))
-        })
-        .collect::<PyResult<Vec<_>>>()?;
-    Ok(rows3_to_array(py, &out))
+    itrs_to_gcrs_with_validity(
+        py,
+        position_km,
+        epochs_unix_us,
+        polar_motion,
+        tables,
+        crate::PyValidityMode::STRICT,
+    )
+    .map(|(positions, _)| positions)
 }
 
 /// Convert a batch of geodetic coordinates to ITRS (ECEF).
@@ -1222,20 +1265,8 @@ fn ecef_to_geodetic<'py>(
 /// Returns a numpy `(3, 3)` `float64` orthogonal rotation matrix `R` such that
 /// `r_gcrs = R @ r_teme` and `P_gcrs = R @ P_teme @ R.T`.
 #[pyfunction]
-fn teme_to_gcrs_matrix<'py>(
-    py: Python<'py>,
-    epoch: &Bound<'py, PyAny>,
-) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let ts = if let Ok(instant) = epoch.extract::<PyRef<'_, PyInstant>>() {
-        instant.time_scales()?
-    } else if let Ok(resolved) = epoch.extract::<PyRef<'_, crate::eop::PyResolvedTimeScales>>() {
-        resolved.scales()
-    } else {
-        return Err(pyo3::exceptions::PyTypeError::new_err(
-            "epoch must be an Instant or ResolvedTimeScales",
-        ));
-    };
-    let matrix = core_teme_to_gcrs_matrix(&ts).map_err(frame_transform_value_error)?;
+fn teme_to_gcrs_matrix(py: Python<'_>, epoch: EpochArgument) -> PyResult<Bound<'_, PyArray2<f64>>> {
+    let matrix = core_teme_to_gcrs_matrix(&epoch.0).map_err(frame_transform_value_error)?;
     Ok(mat3_to_array(py, &matrix))
 }
 
@@ -1291,6 +1322,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(timescale_offset, m)?)?;
     m.add_function(wrap_pyfunction!(timescale_offset_at, m)?)?;
     m.add_function(wrap_pyfunction!(teme_to_gcrs, m)?)?;
+    m.add_function(wrap_pyfunction!(gcrs_to_teme, m)?)?;
     m.add_function(wrap_pyfunction!(teme_to_gcrs_matrix, m)?)?;
     m.add_function(wrap_pyfunction!(gcrs_to_itrs, m)?)?;
     m.add_function(wrap_pyfunction!(itrs_to_gcrs, m)?)?;

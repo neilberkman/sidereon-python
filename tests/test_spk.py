@@ -220,3 +220,29 @@ def test_spk_unknown_frame_raises_typed_non_inertial_error():
     assert exc.value.detail["kind"] == "NonInertialFrameRotation"
     assert exc.value.detail["from"] == seg.frame
     assert exc.value.detail["to"] == 100_001
+
+
+def test_one_segment_by_itself():
+    path = pathlib.Path(EROS_TYPE21)
+    data = path.read_bytes()
+    kernel = sidereon.load_spk(data)
+    segment = kernel.segments[0]
+    for et, _ in REFERENCE:
+        through_kernel = kernel.state(segment.target, segment.center, et)
+        for source in (data, bytearray(data), path, str(path)):
+            state = sidereon.spk_segment_state(source, segment, et)
+            assert (state.target, state.center, state.frame) == (
+                segment.target,
+                segment.center,
+                segment.frame,
+            )
+            assert np.array_equal(state.position_km, through_kernel.position_km)
+            assert np.array_equal(state.velocity_km_s, through_kernel.velocity_km_s)
+
+    with pytest.raises(sidereon.SolveError) as outside:
+        sidereon.spk_segment_state(data, segment, segment.stop_et + 1.0e9)
+    assert outside.value.detail["kind"] == "OutOfCoverage"
+    with pytest.raises(sidereon.SpkParseError):
+        sidereon.spk_segment_state(b"not a kernel", segment, REFERENCE[0][0])
+    with pytest.raises(ValueError, match="spk_segment_state expects"):
+        sidereon.spk_segment_state(3, segment, REFERENCE[0][0])

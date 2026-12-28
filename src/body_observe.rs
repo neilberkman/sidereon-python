@@ -6,13 +6,26 @@ use pyo3::types::{PyAny, PyModule};
 
 use sidereon::passes::UtcInstant;
 use sidereon_core::astro::bodies::observe as core;
-use sidereon_core::astro::frames::transforms::{GeodeticStationKm, PolarMotion};
+use sidereon_core::astro::frames::transforms::{
+    with_ut1_validity, FrameTransformError, GeodeticStationKm, PolarMotion,
+};
+use sidereon_core::astro::time::{TimeScales, Validated};
 
+use crate::frame_rotations::EpochArgument;
 use crate::marshal::{fixed_array_from_any, FinitePolicy};
 use crate::spk::PySpk;
+use crate::{degrade_reason_label, PyValidityMode};
 
-fn to_observe_err<E: std::fmt::Display>(err: E) -> PyErr {
-    PyValueError::new_err(err.to_string())
+/// `Ut1OutsideCoverageError` for an instant outside the UT1 table, `ValueError` for every
+/// other refusal.
+fn to_observe_err(err: core::ObserveError) -> PyErr {
+    match err {
+        core::ObserveError::FrameTransform(FrameTransformError::Ut1OutsideCoverage { reason }) => {
+            crate::ut1_outside_coverage_err("body observation", reason)
+        }
+        core::ObserveError::SunMoon(error) => crate::bodies::sun_moon_value_error(error),
+        other => PyValueError::new_err(other.to_string()),
+    }
 }
 
 fn station(latitude_deg: f64, longitude_deg: f64, altitude_km: f64) -> GeodeticStationKm {
@@ -43,7 +56,15 @@ impl PyPolarMotion {
     fn new(xp_rad: f64, yp_rad: f64) -> PyResult<Self> {
         PolarMotion::from_radians(xp_rad, yp_rad)
             .map(|inner| Self { inner })
-            .map_err(to_observe_err)
+            .map_err(|error| PyValueError::new_err(error.to_string()))
+    }
+
+    /// Build polar motion offsets in arcseconds, the unit of the IERS tables.
+    #[staticmethod]
+    fn from_arcseconds(xp_arcsec: f64, yp_arcsec: f64) -> PyResult<Self> {
+        PolarMotion::from_arcseconds(xp_arcsec, yp_arcsec)
+            .map(|inner| Self { inner })
+            .map_err(|error| PyValueError::new_err(error.to_string()))
     }
 
     #[getter]
@@ -348,11 +369,15 @@ impl PyEcliptic {
 /// Complete apparent-place observation result for a target body.
 pub struct PyObservation {
     inner: core::Observation,
+    ut1_degraded: Option<&'static str>,
 }
 
-impl From<core::Observation> for PyObservation {
-    fn from(inner: core::Observation) -> Self {
-        Self { inner }
+impl From<Validated<core::Observation>> for PyObservation {
+    fn from(result: Validated<core::Observation>) -> Self {
+        Self {
+            inner: result.value,
+            ut1_degraded: result.degraded.map(degrade_reason_label),
+        }
     }
 }
 
@@ -408,6 +433,13 @@ impl PyObservation {
         self.inner.reduced
     }
 
+    /// `"before_coverage"` or `"after_coverage"` if the epoch lies outside the UT1 table and
+    /// `validity` let it through, otherwise `None`.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Observation(hour_angle_deg={:.6}, reduced={})",
@@ -416,14 +448,72 @@ impl PyObservation {
     }
 }
 
-#[pyfunction(name = "observe_body")]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, target, options=None))]
+/// Observe `target` at time scales under a UT1 rule.
+fn observe_at(
+    py: Python<'_>,
+    station: &GeodeticStationKm,
+    scales: &TimeScales,
+    target: &PyTarget,
+    options: Option<&PyObserveOptions>,
+    validity: PyValidityMode,
+) -> PyResult<PyObservation> {
+    let options = options.map(PyObserveOptions::inner).unwrap_or_default();
+    if options.polar_motion.is_some() && matches!(target.kind, TargetKind::Sun | TargetKind::Moon) {
+        return Err(PyValueError::new_err(
+            "polar_motion applies only to a target from an SPK kernel",
+        ));
+    }
+    let kernel = match &target.kind {
+        TargetKind::Sun | TargetKind::Moon => None,
+        TargetKind::Spk { kernel, .. } | TargetKind::BarycentricState { kernel, .. } => {
+            Some(kernel.borrow(py))
+        }
+    };
+    let target = match (&target.kind, &kernel) {
+        (TargetKind::Spk { naif_id, .. }, Some(kernel)) => core::Target::Spk {
+            kernel: &kernel.inner,
+            naif_id: *naif_id,
+        },
+        (
+            TargetKind::BarycentricState {
+                position_km,
+                velocity_km_s,
+                ..
+            },
+            Some(kernel),
+        ) => core::Target::BarycentricState {
+            kernel: &kernel.inner,
+            position_km: *position_km,
+            velocity_km_s: *velocity_km_s,
+        },
+        (TargetKind::Moon, _) => core::Target::Moon,
+        _ => core::Target::Sun,
+    };
+    with_ut1_validity(scales, validity.into(), |scales| {
+        core::observe_with_time_scales(station, scales, target, options)
+    })
+    .map(PyObservation::from)
+    .map_err(to_observe_err)
+}
+
+fn utc_scales(epoch_unix_us: i64) -> PyResult<TimeScales> {
+    UtcInstant::from_unix_microseconds(epoch_unix_us)
+        .try_time_scales()
+        .ok_or_else(|| {
+            PyValueError::new_err("invalid frame transform datetime: invalid UTC instant")
+        })
+}
+
+#[pyfunction]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, target, options=None, *, validity=PyValidityMode::default()))]
 /// Observe the Sun, Moon, SPK body, or barycentric target from a ground station.
 ///
 /// Latitude and longitude are supplied in degrees and the epoch is Unix microseconds.
 /// The analytic Sun and Moon have no deflection, aberration or polar motion:
 /// `ObserveOptions.deflection` and `aberration` do not apply to them, and
-/// `polar_motion` raises `ValueError`.
+/// `polar_motion` raises `ValueError`. `validity` is the rule for an epoch outside the
+/// UT1 table.
+#[allow(clippy::too_many_arguments)]
 fn observe_body(
     py: Python<'_>,
     latitude_deg: f64,
@@ -432,57 +522,49 @@ fn observe_body(
     epoch_unix_us: i64,
     target: &PyTarget,
     options: Option<&PyObserveOptions>,
+    validity: PyValidityMode,
 ) -> PyResult<PyObservation> {
-    let station = station(latitude_deg, longitude_deg, altitude_km);
-    let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let options = options.map(PyObserveOptions::inner).unwrap_or_default();
-    if options.polar_motion.is_some() && matches!(target.kind, TargetKind::Sun | TargetKind::Moon) {
-        return Err(PyValueError::new_err(
-            "polar_motion applies only to a target from an SPK kernel",
-        ));
-    }
-    match &target.kind {
-        TargetKind::Sun => core::observe(&station, time, core::Target::Sun, options),
-        TargetKind::Moon => core::observe(&station, time, core::Target::Moon, options),
-        TargetKind::Spk { kernel, naif_id } => {
-            let kernel = kernel.borrow(py);
-            core::observe(
-                &station,
-                time,
-                core::Target::Spk {
-                    kernel: &kernel.inner,
-                    naif_id: *naif_id,
-                },
-                options,
-            )
-        }
-        TargetKind::BarycentricState {
-            kernel,
-            position_km,
-            velocity_km_s,
-        } => {
-            let kernel = kernel.borrow(py);
-            core::observe(
-                &station,
-                time,
-                core::Target::BarycentricState {
-                    kernel: &kernel.inner,
-                    position_km: *position_km,
-                    velocity_km_s: *velocity_km_s,
-                },
-                options,
-            )
-        }
-    }
-    .map(PyObservation::from)
-    .map_err(to_observe_err)
+    observe_at(
+        py,
+        &station(latitude_deg, longitude_deg, altitude_km),
+        &utc_scales(epoch_unix_us)?,
+        target,
+        options,
+        validity,
+    )
 }
 
 #[pyfunction]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, kernel, naif_id))]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch, target, options=None, *, validity=PyValidityMode::default()))]
+/// As `observe_body`, at an `Instant` or at the `ResolvedTimeScales` of the caller's
+/// time tables.
+#[allow(clippy::too_many_arguments)]
+fn observe_body_at_time_scales(
+    py: Python<'_>,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    epoch: EpochArgument,
+    target: &PyTarget,
+    options: Option<&PyObserveOptions>,
+    validity: PyValidityMode,
+) -> PyResult<PyObservation> {
+    observe_at(
+        py,
+        &station(latitude_deg, longitude_deg, altitude_km),
+        &epoch.0,
+        target,
+        options,
+        validity,
+    )
+}
+
+#[pyfunction]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, kernel, naif_id, *, validity=PyValidityMode::default()))]
 /// Observe one SPK body from a ground station.
 ///
-/// This convenience wrapper uses the default observation options.
+/// This convenience wrapper uses the default observation options. `validity` is the rule
+/// for an epoch outside the UT1 table.
 fn observe_spk_body(
     latitude_deg: f64,
     longitude_deg: f64,
@@ -490,12 +572,17 @@ fn observe_spk_body(
     epoch_unix_us: i64,
     kernel: &PySpk,
     naif_id: i32,
+    validity: PyValidityMode,
 ) -> PyResult<PyObservation> {
-    let station = station(latitude_deg, longitude_deg, altitude_km);
-    let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    core::observe_spk_body(&station, time, &kernel.inner, naif_id)
-        .map(PyObservation::from)
-        .map_err(to_observe_err)
+    core::observe_spk_body_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
+        UtcInstant::from_unix_microseconds(epoch_unix_us),
+        &kernel.inner,
+        naif_id,
+        validity.into(),
+    )
+    .map(PyObservation::from)
+    .map_err(to_observe_err)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -508,6 +595,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEcliptic>()?;
     m.add_class::<PyObservation>()?;
     m.add_function(wrap_pyfunction!(observe_body, m)?)?;
+    m.add_function(wrap_pyfunction!(observe_body_at_time_scales, m)?)?;
     m.add_function(wrap_pyfunction!(observe_spk_body, m)?)?;
     Ok(())
 }

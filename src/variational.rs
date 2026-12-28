@@ -19,7 +19,7 @@ use crate::covariance::{
     PyCovarianceEphemeris, PyCovarianceFrame, PyLabeledCovariance6, PyProcessNoise,
 };
 use crate::earth_orientation::PyPropagationContext;
-use crate::force_models::{force_object, propagation_error, with_context};
+use crate::force_models::{force_object, with_context};
 use crate::forces::PyDragParameters;
 use crate::marshal::{covariance6_from_array, covariance6_to_array, rows_to_array};
 use crate::propagation::{PyForceModelKind, PyIntegrator};
@@ -433,7 +433,6 @@ fn propagate_variational(
         )
     })
     .map(|states| states.into_iter().map(PyVariationalState).collect())
-    .map_err(propagation_error)
 }
 
 /// Continuous Cartesian output from the accepted steps of a DP54 arc.
@@ -593,7 +592,6 @@ impl PyStatePropagator {
                 .collect(),
             dense: result.dense.map(|output| PyDenseOutput(Arc::new(output))),
         })
-        .map_err(propagation_error)
     }
 
     /// Evaluate Cartesian states on the specified TDB grid using the context.
@@ -610,19 +608,19 @@ impl PyStatePropagator {
             .iter()
             .map(force_object)
             .collect::<PyResult<Vec<_>>>()?;
-        self.0
-            .ephemeris_with_additional_forces(
+        with_context(Some(context), |context| {
+            self.0.ephemeris_with_additional_forces(
                 &epochs_tdb_seconds,
                 &additional_forces,
-                &context.inner,
+                context,
             )
-            .map(|states| {
-                states
-                    .into_iter()
-                    .map(PyCartesianState::from_inner)
-                    .collect()
-            })
-            .map_err(propagation_error)
+        })
+        .map(|states| {
+            states
+                .into_iter()
+                .map(PyCartesianState::from_inner)
+                .collect()
+        })
     }
 
     /// Evaluate the state-transition matrix at an absolute TDB epoch.
@@ -632,10 +630,11 @@ impl PyStatePropagator {
         epoch_tdb_seconds: f64,
         context: &PyPropagationContext,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        self.0
-            .state_transition_matrix_to_with_context(epoch_tdb_seconds, &context.inner)
-            .map(|matrix| rows_to_array(py, &matrix))
-            .map_err(propagation_error)
+        with_context(Some(context), |context| {
+            self.0
+                .state_transition_matrix_to_with_context(epoch_tdb_seconds, context)
+        })
+        .map(|matrix| rows_to_array(py, &matrix))
     }
 
     /// Propagate a labeled covariance over TDB epochs with an explicit context.
@@ -653,15 +652,15 @@ impl PyStatePropagator {
         if let Some(process_noise) = process_noise {
             options.process_noise = process_noise.inner();
         }
-        self.0
-            .propagate_covariance_with_context(
+        with_context(Some(context), |context| {
+            self.0.propagate_covariance_with_context(
                 initial.inner(),
                 &epochs_tdb_seconds,
                 &options,
-                &context.inner,
+                context,
             )
-            .map(|inner| PyCovarianceEphemeris { inner })
-            .map_err(propagation_error)
+        })
+        .map(|inner| PyCovarianceEphemeris { inner })
     }
 
     /// Propagate an inertial state and covariance over a relative span with the context.
@@ -673,10 +672,10 @@ impl PyStatePropagator {
         context: &PyPropagationContext,
     ) -> PyResult<(PyCartesianState, Bound<'py, PyArray2<f64>>)> {
         let covariance0 = covariance6_from_array(&covariance0, "covariance0")?;
-        let (state, covariance) = self
-            .0
-            .propagate_state_with_covariance_with_context(covariance0, span_seconds, &context.inner)
-            .map_err(propagation_error)?;
+        let (state, covariance) = with_context(Some(context), |context| {
+            self.0
+                .propagate_state_with_covariance_with_context(covariance0, span_seconds, context)
+        })?;
         Ok((
             PyCartesianState::from_inner(state),
             covariance6_to_array(py, &covariance),

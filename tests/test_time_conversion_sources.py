@@ -128,6 +128,7 @@ STEP_LIMIT = "default limit on the number of integrator steps"
 INTEGRATOR = "default tolerance or step length of an integrator"
 EXPECTED = "expected value of a unit test, formed apart from the engine"
 WAIT = "waiting time or time limit in seconds, a duration"
+OFFERED = "the conversion of the engine, offered under its name"
 SAMPLE = "epoch of a sample, kept closer than the split at midnight of the engine"
 
 # (file, line without surrounding space, reason)
@@ -391,6 +392,66 @@ ALLOWED: list[tuple[str, str, str]] = [
         "python/sidereon/ntrip.py",
         "now.hour, now.minute, now.second + now.microsecond / 1e6",
         "second field of the clock with its microseconds",
+    ),
+    (
+        "src/frames.rs",
+        "j2000_seconds as core_j2000_seconds, j2000_seconds_from_split,",
+        OFFERED,
+    ),
+    (
+        "src/frames.rs",
+        "second_of_day as core_second_of_day, seconds_between_splits,",
+        OFFERED,
+    ),
+    (
+        "src/frames.rs",
+        "j2000_seconds_from_split(self.whole, self.fraction)",
+        OFFERED,
+    ),
+    (
+        "src/frames.rs",
+        "seconds_between_splits(self.whole, self.fraction, earlier.whole, earlier.fraction)",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "fn civil_from_julian_day_number(julian_day_number: i64) -> (i64, i64, i64) {",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "time::civil_from_julian_day_number(julian_day_number)",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "fn julian_day_number(year: i32, month: u8, day: u8) -> PyResult<i64> {",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "Ok(time::scales::julian_day_number(",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "m.add_function(wrap_pyfunction!(civil_from_julian_day_number, m)?)?;",
+        OFFERED,
+    ),
+    (
+        "src/time_labels.rs",
+        "m.add_function(wrap_pyfunction!(julian_day_number, m)?)?;",
+        OFFERED,
+    ),
+    (
+        "python/sidereon/__init__.py",
+        "civil_from_julian_day_number,",
+        OFFERED,
+    ),
+    (
+        "python/sidereon/__init__.py",
+        "julian_day_number,",
+        OFFERED,
     ),
 ]
 

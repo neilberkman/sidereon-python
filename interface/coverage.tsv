@@ -1,8 +1,8 @@
 feature	digest	status	names	reason
 almanac.eclipses	577f28bf37b6	full	lunar_solar_eclipses lunar_solar_eclipses_jd AlmanacTimeScale EclipseEvent EclipseEventJd EclipseKind	
 almanac.ecliptic_position	e6574a2672ea	full	observe_body Observation.ecliptic Ecliptic	
-almanac.meridian_transits	dbf8de4a9bd0	partial	meridian_transits CulminationEvent TransitBody	Not available yet: a stated rule for instants outside the UT1 table.
-almanac.moon_phase_angle	7023c9d6c739	partial	moon_phase_deg_jd	Not available yet: a UTC instant in microseconds; the call takes a split Julian date.
+almanac.meridian_transits	dbf8de4a9bd0	full	meridian_transits meridian_transits_with_validity CulminationEvent TransitBody	
+almanac.moon_phase_angle	7023c9d6c739	full	moon_phase_deg moon_phase_deg_jd	
 almanac.moon_phases	767db3e2e239	full	moon_phases moon_phases_jd MoonPhaseEvent MoonPhaseEventJd MoonPhaseKind	
 almanac.planetary_events	b0555ed72fac	full	planetary_events Planet PlanetaryEvent PlanetaryEventKind	
 almanac.seasons	e3b7f2b6ec42	full	seasons seasons_jd SeasonEvent SeasonEventJd SeasonKind	
@@ -36,17 +36,17 @@ bias.write_dcb	4f193cd1408b	full	write_code_dcb write_code_dcb_bytes
 bias.write_sinex	61b9ecb9a259	full	write_bias_sinex write_bias_sinex_bytes	
 bodies.apparent_geocentric	1f65775bfb17	full	observe_body Observation.apparent Observation.apparent_icrs	
 bodies.apparent_topocentric	f2a42d996a96	full	observe_body Observation.apparent Observation.hour_angle_deg Observation.horizontal	
-bodies.moon_illumination	6fae0f15c326	partial	moon_illumination MoonIllumination	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.moon_look_angle	236584af448d	partial	moon_az_el moon_elevation_deg BodyAzEl	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.moon_rise_set	f646baa5b43e	partial	find_moon_elevation_crossings MoonElevationCrossing	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.moon_transits	6379b519a00f	partial	find_moon_transits MoonTransit	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.observe	d22a38c5e43b	partial	observe_body Observation Target ObserveOptions	Not available yet: a stated rule for instants outside the UT1 table and observation at given time scales.
-bodies.observe_spk_body	d4b1ae18f58f	partial	observe_spk_body observe_body Target.spk	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.sun_look_angle	0c97e8a43193	partial	sun_az_el BodyAzEl	Not available yet: a stated rule for instants outside the UT1 table.
-bodies.sun_moon_earth_fixed	1dadde3fa651	partial	sun_moon_ecef SunMoon	Not available yet: stated polar motion.
+bodies.moon_illumination	6fae0f15c326	full	moon_illumination MoonIllumination MoonIllumination.ut1_degraded	
+bodies.moon_look_angle	236584af448d	full	moon_az_el moon_elevation_deg moon_elevation_deg_with_validity BodyAzEl BodyAzEl.ut1_degraded	
+bodies.moon_rise_set	f646baa5b43e	full	find_moon_elevation_crossings find_moon_elevation_crossings_with_validity MoonElevationCrossing	
+bodies.moon_transits	6379b519a00f	full	find_moon_transits find_moon_transits_with_validity MoonTransit	
+bodies.observe	d22a38c5e43b	full	observe_body observe_body_at_time_scales Observation Observation.ut1_degraded Target ObserveOptions	
+bodies.observe_spk_body	d4b1ae18f58f	full	observe_spk_body observe_body Target.spk Observation.ut1_degraded	
+bodies.sun_look_angle	0c97e8a43193	full	sun_az_el sun_elevation_deg sun_elevation_deg_with_validity BodyAzEl BodyAzEl.ut1_degraded	
+bodies.sun_moon_earth_fixed	1dadde3fa651	full	sun_moon_ecef SunMoon SunMoon.ut1_degraded	
 bodies.sun_moon_gcrs	3efd2524b4e9	full	sun_moon_gcrs sun_moon_gcrs_at sun_moon_gcrs_at_tdb_seconds	
 bodies.sun_moon_mean_of_date	0a99f345b26b	full	sun_moon_eci	
-bodies.sun_rise_set	67a411b1c7c0	absent		Not available yet: a search for the crossings of an elevation by the Sun.
+bodies.sun_rise_set	67a411b1c7c0	full	find_sun_elevation_crossings find_sun_elevation_crossings_with_validity SunElevationCrossing	
 body_frames.ellipsoid	6f316be584bb	full	BodyEllipsoid BodyEllipsoid.from_iau_body BodySurfaceObserver.surface_normal	
 body_frames.iau_orientation	5ae0cf98996e	full	iau_orientation iau_orientation_angles iau_orientation_by_naif_id BodyInertialPositionKm BodyInertialStateKm BodyOrientation IauBody IauOrientationAngles BodyOrientation.body_fixed_to_icrf_position BodyOrientation.body_fixed_to_icrf_state BodyOrientation.icrf_to_body_fixed_position BodyOrientation.icrf_to_body_fixed_state PckTransform.state_transform_6x6 IauBody.iau_frame_name	
 body_frames.illumination	75482f46e2b8	full	surface_illumination_angles IlluminationAngles	
@@ -154,7 +154,7 @@ eop.finals	13b3e97f6867	full	parse_finals2000a parse_finals_iau1980 EopFlag Fina
 eop.leap_seconds	428176b8a6b9	full	parse_iers_leap_second_dat parse_leap_seconds_list parse_tai_utc_dat LeapSecondTable LeapSecondFile LeapSecondFileEntry LeapSecondFileFormat LeapSecondFile.leap_second_table LeapSecondFile.to_leap_second_entries	
 eop.providers	d3159a6538b5	full	PolarMotionSeriesEarthOrientationProvider Iers2010EarthOrientationProvider PolarMotionSample FinalsTable.to_iers2010_provider FinalsTable.to_polar_motion_provider	
 eop.ut1_entries	3ffe1328ec37	full	Ut1Entry FinalsTable	
-eop.ut1_validity	fd49506fee72	partial	ValidityMode ut1_coverage_info time_scales_from_tt_split_validated ResolvedTimeScales.ut1_degraded	Not available yet: the check of an instant alone.
+eop.ut1_validity	fd49506fee72	full	check_ut1_coverage ValidityMode ut1_coverage_info Ut1Coverage.covers_jd_tt TimeTables.ut1_coverage time_scales_from_tt_split_validated ResolvedTimeScales.ut1_degraded	
 ephemeris.sample	b358fb0dbdd8	full	ephemeris_sample EphemerisSampleRow EphemerisSampleStatus	
 erp.evaluate	b0224af775ec	full	IgsErpFile ErpEvalOptions ErpValue	
 erp.providers	f3d7c0550156	full	IgsErpFile.to_iers2010_provider MissingFieldPolicy	
@@ -168,7 +168,7 @@ estimation.strategies	436ed535296c	full	EstimationStrategy EstimationRecipe Esti
 events.bisect	3cd6ffcd8c6c	absent		Not available yet: refining a zero crossing of a function of the caller.
 events.constellation_seasons	da5db30cb1bd	full	constellation_seasons_parallel constellation_seasons_serial SatelliteSeasons	
 events.eclipse_seasons	7bcdec985853	full	eclipse_seasons season_geometry EclipseSeason EclipseSeasonLimit SeasonGeometry SeasonSpan ShadowPass SeasonOptions	
-events.eclipse_status	63f6ef740d1d	partial	eclipse_status status_with_moon status_with_model_and_moon EclipseStatus	Not available yet: the status with a stated shadow model and without the Moon.
+events.eclipse_status	63f6ef740d1d	full	eclipse_status status_with_model status_with_moon status_with_model_and_moon EclipseStatus	
 events.finder	c91b14689f4e	absent		Not available yet: a search for the events of a function of the caller.
 events.lighting_ratio	1556812ef7b1	full	orekit_earth_lighting_ratio_m orekit_earth_moon_lighting_ratio_m orekit_earth_moon_shadow_fraction_m orekit_moon_lighting_ratio_m EarthShadowModel	
 events.shadow	7548181b3320	full	moon_shadow_fraction shadow_fraction shadow_fraction_with_gradient shadow_fraction_with_model shadow_fraction_with_model_and_gradient shadow_fraction_with_model_and_moon	
@@ -200,18 +200,18 @@ frame_catalog.plate_velocity	39c96a57e214	full	plate_displacement plate_velocity
 frame_catalog.propagate_position	93819b36cadf	full	frame_catalog_propagate_position propagate_position_on_plate	
 frame_catalog.transform	7a9ffebbef72	full	frame_catalog_transform transform_between_epochs frame_catalog_transform_from_epoch TerrestrialState	
 frames.earth_orientation	c539b14acd34	full	EarthOrientation EarthOrientation.gcrf_to_itrf_matrix EarthOrientation.itrf_to_gcrf_matrix EarthOrientation.gcrf_to_itrf_rotation_rate_matrix EarthOrientation.earth_rotation_vector_itrf_rad_s	
-frames.earth_orientation_provider	be033ccbd5f7	partial	Iers2010EarthOrientationProvider PolarMotionSeriesEarthOrientationProvider PropagationContext.with_body_fixed_frame_provider PropagationContext.with_polar_motion_provider	Not available yet: a provider written by the caller and constant polar motion.
-frames.gcrs_to_itrs	1279f6e5224e	partial	gcrs_to_itrs EarthOrientation.gcrf_to_itrf_matrix	Not available yet: the conversion with time tables of the caller and beyond the UT1 table.
-frames.gcrs_to_teme	beec2358b860	partial	teme_to_gcrs_matrix Instant.teme_to_gcrs_matrix	Not available yet: the conversion itself; the transposed matrix gives the rotation.
+frames.earth_orientation_provider	be033ccbd5f7	full	Iers2010EarthOrientationProvider PolarMotionSeriesEarthOrientationProvider TdbEarthOrientationProvider EarthOrientationFunctionProvider EarthOrientation.from_time_scales PropagationContext.with_body_fixed_frame_provider PropagationContext.with_polar_motion_provider	
+frames.gcrs_to_itrs	1279f6e5224e	full	gcrs_to_itrs gcrs_to_itrs_with_validity gcrs_to_itrs_matrix EarthOrientation.gcrf_to_itrf_matrix EarthOrientation.gcrf_to_itrf_position_km EarthOrientation.gcrf_to_itrf_state_km	
+frames.gcrs_to_teme	beec2358b860	full	gcrs_to_teme	
 frames.geodetic	c8d189171f55	full	geodetic_to_ecef ecef_to_geodetic	
 frames.iau2006_rotation	603463d00bc3	full	Iau2006Rotation Iau2006Rotation.from_utc Iau2006Rotation.from_utc_with_leap_seconds Iers2010EopSample	
-frames.itrs_to_gcrs	1eebdcba3097	partial	itrs_to_gcrs EarthOrientation.itrf_to_gcrf_matrix EarthOrientation.itrf_to_gcrf_position_m	Not available yet: the conversion with time tables of the caller and beyond the UT1 table.
-frames.mean_of_date	4cfad483665d	partial	gcrs_to_mean_of_date_matrix gcrs_to_mean_of_date_vector mean_of_date_to_gcrs_matrix mean_of_date_to_gcrs_vector	Not available yet: the rotation from the mean equator of date to the ITRS.
+frames.itrs_to_gcrs	1eebdcba3097	full	itrs_to_gcrs itrs_to_gcrs_with_validity itrs_to_gcrs_matrix EarthOrientation.itrf_to_gcrf_matrix EarthOrientation.itrf_to_gcrf_position_m EarthOrientation.itrf_to_gcrf_position_km EarthOrientation.itrf_to_gcrf_state_km	
+frames.mean_of_date	4cfad483665d	full	gcrs_to_mean_of_date_matrix gcrs_to_mean_of_date_vector mean_of_date_to_gcrs_matrix mean_of_date_to_gcrs_vector mean_of_date_to_itrs_matrix	
 frames.sidereal_time	fa57125ca474	full	Instant.gmst_radians Instant.gast_radians ResolvedTimeScales.gmst_radians ResolvedTimeScales.gast_radians	
 frames.teme_to_gcrs	3e93dc409b25	full	teme_to_gcrs teme_to_gcrs_matrix	
-frames.topocentric	3ff3dba2b863	partial	itrs_to_topocentric_skyfield	Not available yet: the direction to a position in the GCRS.
-frames.true_of_date	c334a0481598	partial	Instant.precession_matrix Instant.nutation_matrix	Not available yet: the combined matrix.
-frames.ut1_validity	5658f3eec301	partial	time_scales_from_tt_split_validated TimeTables.from_scale look_angle_at_instant_with_validity	Not available yet: a stated rule for the frame conversions and for the calls that take UTC microseconds.
+frames.topocentric	3ff3dba2b863	full	gcrs_to_topocentric itrs_to_topocentric itrs_to_topocentric_skyfield	
+frames.true_of_date	c334a0481598	full	gcrs_to_true_of_date_matrix Instant.precession_matrix Instant.nutation_matrix	
+frames.ut1_validity	5658f3eec301	full	with_ut1_validity gcrs_to_itrs_with_validity itrs_to_gcrs_with_validity ValidityMode Ut1OutsideCoverageError	
 frequencies.carrier	f26403e4a837	full	carrier_frequency_hz wavelength_m glonass_fdma_channel	
 frequencies.default_pair	8092d36809c3	full	default_pair CarrierPair	
 frequencies.default_spp_carrier	3d971b291853	full	default_spp_carrier default_spp_frequency_hz	
@@ -552,7 +552,7 @@ space_weather.value	f2b0899d3b33	partial	SpaceWeatherTable SpaceWeatherTable.sam
 space_weather.write	f9f515a853e4	full	SpaceWeatherTable.to_csv_text SpaceWeatherTable.to_txt_text	
 spk.inertial_frames	33f2390b2713	full	spk_inertial_frame_name spk_inertial_frame_rotation	
 spk.read	667fefcf0d7d	full	load_spk Spk SpkKernels SpkKernels.push Spk.segments	
-spk.segments	01508d668b59	partial	Spk.state Spk.segments	Not available yet: the evaluation of one segment by itself; Spk.state evaluates the data types.
+spk.segments	01508d668b59	full	spk_segment_state Spk.segments SpkSegment	
 spk.state	8001a9cba985	full	Spk.state Spk.state_in_frame SpkKernels.state SpkKernels.state_in_frame SpkState	
 spp.ephemeris_source	2ac26694a6cd	full	solve_spp solve_broadcast solve_static EphemerisFunctionSource EphemerisFunctionState IonosphereSetSource BroadcastIonosphere	
 spp.from_rtcm	a383e1fff821	full	spp_inputs_from_rtcm_msm RtcmSppEpochInputs	
@@ -612,26 +612,26 @@ tides.ocean_loading	73203153da20	full	ocean_tide_loading ocean_tide_loading_arg2
 tides.pole	c66a5be725b4	full	solid_earth_pole_tide	
 tides.solid_earth	b74182adcb5f	full	solid_earth_tide station_tide_displacement StationTideConstants	
 tides.station_displacement	d6a0d88fee7e	full	station_displacement_ecef_m station_displacement_ecef_m_batch StationDisplacement StationDisplacementEpoch StationDisplacementPosition StationPolarMotion	
-time.calendar	9cf124979da4	partial	ClockInstant.from_civil ClockInstant.to_iso8601	Not available yet: the calendar fields of an instant other than as ISO 8601 text.
+time.calendar	9cf124979da4	full	CalendarDateTime ClockInstant.from_civil ClockInstant.from_calendar ClockInstant.to_calendar	
 time.ccsds_binary	6ab4632446aa	full	decode_ccsds_cds decode_ccsds_cuc encode_ccsds_cds encode_ccsds_cuc CcsdsCdsPField CcsdsCdsTime CcsdsCucPField CcsdsCucTime CdsDayWidth CcsdsCdsPField.t_field_len CucEpoch.epoch_mjd	
-time.coordinate_scales	0f24c31a5f78	partial	ResolvedTimeScales.jd_tcg ResolvedTimeScales.jd_tcb	Not available yet: the conversion from TCG or TCB and from a Julian date alone.
-time.day_of_year	fbee1f7bb894	partial	day_of_year	Not available yet: the date of a day of the year, and instants.
+time.coordinate_scales	0f24c31a5f78	full	tt_to_tcg_jd tcg_to_tt_jd tdb_to_tcb_jd tcb_to_tdb_jd ResolvedTimeScales.jd_tcg ResolvedTimeScales.jd_tcb	
+time.day_of_year	fbee1f7bb894	full	day_of_year ClockInstant.from_day_of_year ClockInstant.to_day_of_year	
 time.exact_epoch	419202e8cc1e	full	ExactEpoch ExactEpochQuery ExactEpochQuery.epoch ExactEpochQuery.seconds_since_query	
-time.gnss_week	05828daaea45	partial	GnssWeekTow GnssWeekTow.normalized GnssWeekTow.unrolled_week	Not available yet: the conversion between an instant and week and seconds of week.
+time.gnss_week	05828daaea45	full	GnssWeekTow GnssWeekTow.normalized GnssWeekTow.unrolled_week ClockInstant.from_gnss_week_tow ClockInstant.to_gnss_week_tow	
 time.gps_seconds	0882a5a6eaa6	full	GpsCoordDays GpsCoordSeconds GpsCoordDays.to_days GpsCoordSeconds.from_seconds GpsCoordSeconds.to_seconds	
 time.instant	cb79816acb4b	full	ClockInstant TimeScale	
 time.iso8601	88bef633e886	full	Iso8601DateFormat Iso8601DateTime Iso8601Precision Iso8601Separator Iso8601UtcSuffix Iso8601DateTime.to_time_scales Iso8601FormatOptions.with_date_format Iso8601FormatOptions	
-time.j2000	2a85014bfc64	partial	j2000_seconds ExactEpoch.from_j2000_seconds ExactEpoch.j2000_seconds	Not available yet: the conversion of a ClockInstant and the date of a number of seconds.
-time.julian_date	d341f8f68bb3	partial	split_julian_date ClockInstant.from_split_julian_date ClockInstant.jd_whole ClockInstant.fraction JulianDate	Not available yet: the date of a Julian date.
-time.label	22adb1144faf	absent		Not available yet.
+time.j2000	2a85014bfc64	full	j2000_seconds civil_from_j2000_seconds ClockInstant.from_j2000_seconds ClockInstant.to_j2000_seconds ClockInstant.from_whole_j2000_seconds ClockInstant.to_whole_j2000_seconds JulianDate.from_j2000_seconds JulianDate.j2000_seconds ExactEpoch.from_j2000_seconds ExactEpoch.j2000_seconds	
+time.julian_date	d341f8f68bb3	full	split_julian_date julian_day_number civil_from_julian_day_number JulianDate JulianDate.to_civil JulianDate.add_seconds JulianDate.seconds_since ClockInstant.from_julian_date ClockInstant.to_julian_date ClockInstant.from_split_julian_date	
+time.label	22adb1144faf	full	label_states_time	
 time.modified_julian_date	6a29f75bd1ff	full	ClockInstant.from_mjd_split ClockInstant.mjd_split ModifiedJulianDateSplit ModifiedJulianDateSplit.from_instant ModifiedJulianDateSplit.to_instant	
 time.rtklib_epoch	bc86ae8716a9	full	RtklibEpoch	
 time.scale_offsets	73b89e92b505	full	leap_seconds gps_utc_offset_s tai_to_utc_jd tai_utc_offset_s timescale_offset_at timescale_offset	
 time.scales	48f9548e073b	full	ResolvedTimeScales Instant TimeTables.from_scale time_scales_from_tt_split time_scales_from_tt_split_validated	
-time.tables	1cadf5e23caa	partial	TimeTables TimeTables.from_scale Instant.time_scales_with_tables leap_second_table_info	Not available yet: tables of the caller in the frame conversions.
+time.tables	1cadf5e23caa	full	TimeTables TimeTables.embedded TimeTables.from_scale TimeTables.ut1_coverage TimeTables.leap_second_table CalendarDateTime.to_time_scales Instant.time_scales_with_tables leap_second_table_info gcrs_to_itrs	
 time.tdb_tt	b6b9af4b97b2	full	tdb_from_tt_j2000_seconds tdb_minus_tt_seconds tt_from_tdb_j2000_seconds	
-time.unix	d6baf7a24f17	absent		Not available yet: unix time of a ClockInstant in its own scale.
-time.utc_unix	b158a2b1a8b4	partial	Instant.from_unix_micros Instant.unix_micros	Not available yet: the conversion of an instant in another scale than UTC, and seconds and nanoseconds.
+time.unix	d6baf7a24f17	full	ClockInstant.from_unix_seconds ClockInstant.from_unix_microseconds ClockInstant.from_unix_nanoseconds ClockInstant.unix_seconds ClockInstant.unix_microseconds ClockInstant.unix_nanoseconds	
+time.utc_unix	b158a2b1a8b4	full	ClockInstant.from_utc_unix_seconds ClockInstant.from_utc_unix_microseconds ClockInstant.from_utc_unix_nanoseconds ClockInstant.to_utc_unix_seconds ClockInstant.to_utc_unix_microseconds ClockInstant.to_utc_unix_nanoseconds TimeRounding LeapSecondHandling Instant.from_unix_micros	
 tle.catalog_number	69360be4adb8	full	encode_tle_catalog_number decode_tle_catalog_number Tle.catalog_number	
 tle.read	cc24ae4996a0	full	Tle parse_tle_file TleElements TlePolicy	
 tle.write	4f273e8d4da6	full	encode_tle Tle.to_lines TleFit.to_lines tle_line_checksum	

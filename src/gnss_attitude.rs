@@ -13,10 +13,10 @@ use sidereon_core::GnssSatelliteId;
 
 use crate::analytic::{PyBrouwerLyddanePropagator, PyEcksteinHechlerPropagator};
 use crate::de::PyDeEphemeris;
-use crate::earth_orientation::PyIers2010EarthOrientationProvider;
 use crate::ephemeris::{parse_sat, PySp3};
 use crate::marshal::{aligned_f64_copy, PyGnssSystem};
 use crate::orbit_scoring::{orbit_score_error, OwnedOrbitSource, PyOrbitSource};
+use crate::orientation_provider::ProviderArgument;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::variational::PyDenseOutput;
 use crate::{binding_error, SolveError};
@@ -1174,7 +1174,7 @@ enum AttitudeOrbit {
     EarthFixed {
         orbit: EarthFixedOrbit,
         satellite: GnssSatelliteId,
-        orientation: Option<PyIers2010EarthOrientationProvider>,
+        orientation: Option<ProviderArgument>,
     },
 }
 
@@ -1203,7 +1203,7 @@ pub(crate) enum OwnedAttitudeOrbit {
     EarthFixed {
         orbit: Box<OwnedEarthFixedOrbit>,
         satellite: GnssSatelliteId,
-        orientation: Option<Arc<sidereon_core::astro::frames::Iers2010EarthOrientationProvider>>,
+        orientation: Option<Arc<dyn EarthOrientationProvider>>,
     },
 }
 
@@ -1305,7 +1305,7 @@ impl PyOrbitAttitudeTrajectory {
                 OwnedAttitudeOrbit::EarthFixed {
                     orbit: Box::new(owned_orbit),
                     satellite: *satellite,
-                    orientation: orientation.as_ref().map(|p| Arc::clone(&p.0)),
+                    orientation: orientation.as_ref().map(|p| Arc::clone(&p.provider)),
                 }
             }
         };
@@ -1319,12 +1319,14 @@ impl PyOrbitAttitudeTrajectory {
     fn earth_fixed(
         orbit: EarthFixedOrbit,
         satellite: &str,
-        orientation: Option<PyIers2010EarthOrientationProvider>,
+        orientation: Option<ProviderArgument>,
     ) -> PyResult<Self> {
         Ok(Self::new(AttitudeOrbit::EarthFixed {
             orbit,
             satellite: parse_sat(satellite)?,
-            orientation,
+            orientation: orientation
+                .map(|provider| provider.without_function("an OrbitAttitudeTrajectory"))
+                .transpose()?,
         }))
     }
 
@@ -1361,7 +1363,7 @@ impl PyOrbitAttitudeTrajectory {
             } => {
                 let default_orientation = TdbEarthOrientationProvider::new();
                 let provider: &dyn EarthOrientationProvider = match orientation {
-                    Some(provider) => provider.0.as_ref(),
+                    Some(provider) => provider.provider.as_ref(),
                     None => &default_orientation,
                 };
                 match orbit {
@@ -1397,7 +1399,7 @@ impl PyOrbitAttitudeTrajectory {
     fn from_sp3(
         product: Py<PySp3>,
         satellite: &str,
-        orientation: Option<PyIers2010EarthOrientationProvider>,
+        orientation: Option<ProviderArgument>,
     ) -> PyResult<Self> {
         Self::earth_fixed(EarthFixedOrbit::Sp3(product), satellite, orientation)
     }
@@ -1409,7 +1411,7 @@ impl PyOrbitAttitudeTrajectory {
     fn from_broadcast(
         ephemeris: Py<PyBroadcastEphemeris>,
         satellite: &str,
-        orientation: Option<PyIers2010EarthOrientationProvider>,
+        orientation: Option<ProviderArgument>,
     ) -> PyResult<Self> {
         Self::earth_fixed(
             EarthFixedOrbit::Broadcast(ephemeris),
@@ -1425,7 +1427,7 @@ impl PyOrbitAttitudeTrajectory {
     fn from_orbit_source(
         source: PyOrbitSource,
         satellite: &str,
-        orientation: Option<PyIers2010EarthOrientationProvider>,
+        orientation: Option<ProviderArgument>,
     ) -> PyResult<Self> {
         Self::earth_fixed(EarthFixedOrbit::Scoring(source), satellite, orientation)
     }

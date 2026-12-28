@@ -8,12 +8,12 @@ use sidereon_core::astro::frames::transforms::{self, GeodeticStationKm};
 use sidereon_core::astro::time::scales;
 
 use crate::earth_orientation::frame_error;
-use crate::frames::PyInstant;
+use crate::frame_rotations::EpochArgument;
 use crate::gil::PyErrExt;
 use crate::marshal::rows3_to_array;
 use crate::{binding_error, SolveError};
 
-fn sun_moon_error(error: SunMoonError) -> PyErr {
+pub(crate) fn sun_moon_error(error: SunMoonError) -> PyErr {
     match error {
         SunMoonError::InvalidInput { field, reason } => binding_error(
             SolveError::new_err(error.to_string()),
@@ -45,10 +45,11 @@ fn sun_moon_gcrs(t_tt_centuries: f64) -> PyResult<([f64; 3], [f64; 3])> {
     Ok((result.sun, result.moon))
 }
 
-/// Analytic Sun and Moon positions in GCRS, in metres, at a UTC instant.
+/// Analytic Sun and Moon positions in GCRS, in metres, at an `Instant` or
+/// `ResolvedTimeScales`.
 #[pyfunction]
-fn sun_moon_gcrs_at(instant: &PyInstant) -> PyResult<([f64; 3], [f64; 3])> {
-    let result = bodies::sun_moon_gcrs_at(&instant.time_scales()?).map_err(sun_moon_error)?;
+fn sun_moon_gcrs_at(instant: EpochArgument) -> PyResult<([f64; 3], [f64; 3])> {
+    let result = bodies::sun_moon_gcrs_at(&instant.0).map_err(sun_moon_error)?;
     Ok((result.sun, result.moon))
 }
 
@@ -63,10 +64,9 @@ fn sun_moon_gcrs_at_tdb_seconds(epoch_tdb_seconds: f64) -> PyResult<([f64; 3], [
 #[pyfunction]
 fn gcrs_to_mean_of_date_matrix<'py>(
     py: Python<'py>,
-    instant: &PyInstant,
+    instant: EpochArgument,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let matrix =
-        transforms::gcrs_to_mean_of_date_matrix(&instant.time_scales()?).map_err(frame_error)?;
+    let matrix = transforms::gcrs_to_mean_of_date_matrix(&instant.0).map_err(frame_error)?;
     Ok(rows3_to_array(py, &matrix))
 }
 
@@ -74,23 +74,22 @@ fn gcrs_to_mean_of_date_matrix<'py>(
 #[pyfunction]
 fn mean_of_date_to_gcrs_matrix<'py>(
     py: Python<'py>,
-    instant: &PyInstant,
+    instant: EpochArgument,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-    let matrix =
-        transforms::mean_of_date_to_gcrs_matrix(&instant.time_scales()?).map_err(frame_error)?;
+    let matrix = transforms::mean_of_date_to_gcrs_matrix(&instant.0).map_err(frame_error)?;
     Ok(rows3_to_array(py, &matrix))
 }
 
 /// Rotate a vector from GCRS into the mean equator and equinox of date at TT.
 #[pyfunction]
-fn gcrs_to_mean_of_date_vector(vector: [f64; 3], instant: &PyInstant) -> PyResult<[f64; 3]> {
-    transforms::gcrs_to_mean_of_date_vector(vector, &instant.time_scales()?).map_err(frame_error)
+fn gcrs_to_mean_of_date_vector(vector: [f64; 3], instant: EpochArgument) -> PyResult<[f64; 3]> {
+    transforms::gcrs_to_mean_of_date_vector(vector, &instant.0).map_err(frame_error)
 }
 
 /// Rotate a vector from the mean equator and equinox of date into GCRS at TT.
 #[pyfunction]
-fn mean_of_date_to_gcrs_vector(vector: [f64; 3], instant: &PyInstant) -> PyResult<[f64; 3]> {
-    transforms::mean_of_date_to_gcrs_vector(vector, &instant.time_scales()?).map_err(frame_error)
+fn mean_of_date_to_gcrs_vector(vector: [f64; 3], instant: EpochArgument) -> PyResult<[f64; 3]> {
+    transforms::mean_of_date_to_gcrs_vector(vector, &instant.0).map_err(frame_error)
 }
 
 /// Geometrical topocentric `(azimuth_deg, elevation_deg, range_km)` from ITRS kilometres
