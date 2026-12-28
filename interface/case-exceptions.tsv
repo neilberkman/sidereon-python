@@ -1,0 +1,66 @@
+case	what	reason
+broadcast.read_header	galileo_nequick	Not available yet: the Galileo ionosphere coefficients of a navigation header; the solves use them.
+elements.from_state_ellipse	call	rv2coe takes the gravitational parameter as a required argument.
+elements.to_state_ellipse	call	coe2rv takes the gravitational parameter as a required argument.
+nmea.write_gga_west	call	Not available yet: a GGA sentence with a stated geoid separation; write_gga takes it from the geoid.
+passes.station_without_height	error	GroundStation takes a height of 0 m when none is stated.
+relative.state_zero_chief	field	The message names the zero position vector and not whose it is.
+sgp4.deep_space_afspc	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.deep_space_improved	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.minutes_before_epoch	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.minutes_decayed	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.minutes_epoch	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.minutes_six_hours	call	Not available yet: SGP4 states at minutes since the epoch of the elements; Tle.propagate takes UTC.
+sp3.merge_partial_limits	error	Sp3OutlierRejectOptions takes 0.5 m and 5e-9 s for a limit that is not stated.
+spp.assembled_defaults	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.assembled_defaults	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.assembled_weather_robust	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.assembled_weather_robust	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_defaults	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_defaults	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_galileo_nequick	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_galileo_nequick	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_ionosphere_off	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_ionosphere_off	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_only_ionosphere_stated	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_only_ionosphere_stated	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_only_troposphere_stated	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_only_troposphere_stated	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_rtklib_troposphere	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_rtklib_troposphere	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_satellites	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_satellites	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_second_epoch	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_second_epoch	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_troposphere_off	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_troposphere_off	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rinex_weather_robust	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rinex_weather_robust	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_beidou_gps_coefficients	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_beidou_gps_coefficients	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_beidou_own_coefficients	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_beidou_own_coefficients	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_beidou_set_of_product	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_beidou_set_of_product	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_beidou_stated_over_product	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_beidou_stated_over_product	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_from_earth_center	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_from_earth_center	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_galileo_nequick	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_galileo_nequick	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_gps	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_gps	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_robust	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_robust	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_two_systems	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_two_systems	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_uncorrected	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_uncorrected	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+spp.rows_weather	ionosphere_applied	Not available yet: whether the solve applied the ionosphere correction.
+spp.rows_weather	troposphere_applied	Not available yet: whether the solve applied the troposphere correction.
+time.from_week_bdt	call	Not available yet: the instant of a week and seconds of the week.
+time.from_week_gpst	call	Not available yet: the instant of a week and seconds of the week.
+time.week_of_bdt	call	Not available yet: the week and the seconds of the week of an instant.
+time.week_of_gpst	call	Not available yet: the week and the seconds of the week of an instant.
+time.week_of_gst	call	Not available yet: the week and the seconds of the week of an instant.
+time.week_of_utc	call	Not available yet: the week and the seconds of the week of an instant.
