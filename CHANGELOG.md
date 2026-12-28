@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.15.0] - 2026-12-28
 
 ### Added
 
@@ -12,6 +12,7 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.15.0 and `sidereon-core` 4.15.0.
 - `SppCorrections`: a switch that is left out is on, the default of the engine, in every
   call that takes it. Before, stating one switch turned the other one off, so
   `SppCorrections(ionosphere=True)` solved without the troposphere correction and
