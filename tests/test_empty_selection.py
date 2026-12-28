@@ -1,4 +1,4 @@
-"""An empty list of satellites or systems selects nothing; None selects all."""
+"""An empty selection is refused where None selects all."""
 
 import datetime
 import json
@@ -39,36 +39,34 @@ def _time():
     return float(sp3().epochs_j2000_seconds[80])
 
 
-def test_visible_shows_no_satellite_of_no_system():
-    assert s.visible(sp3(), STATION, _time(), 5.0, []) == []
-    assert s.visible(sp3(), STATION, _time(), 5.0, None)
-
-
-def test_visibility_series_counts_no_satellite_of_no_system():
-    def counts(systems):
-        end = _time() + 300.0
-        rows = s.visibility_series(sp3(), STATION, _time(), end, 300, 5.0, systems)
-        return [row.n_visible for row in rows]
-
-    assert counts([]) == [0, 0]
-    assert min(counts(None)) > 0
-
-
-def test_passes_has_no_pass_of_no_system():
-    end = _time() + 1800.0
-    assert s.passes(sp3(), STATION, _time(), end, 300, 5.0, []) == []
-    assert s.passes(sp3(), STATION, _time(), end, 300, 5.0, None)
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        lambda systems: s.visible(sp3(), STATION, _time(), 5.0, systems),
+        lambda systems: s.visibility_series(
+            sp3(), STATION, _time(), _time() + 300.0, 300, 5.0, systems
+        ),
+        lambda systems: s.passes(
+            sp3(), STATION, _time(), _time() + 1800.0, 300, 5.0, systems
+        ),
+    ],
+)
+def test_the_geometry_functions_refuse_an_empty_list_of_systems(geometry):
+    with pytest.raises(ValueError, match="^systems must not be empty"):
+        geometry([])
+    assert geometry(None)
 
 
 @pytest.mark.parametrize("solve", [s.spp_inputs_from_rinex_obs, None])
-def test_no_epoch_is_assembled_from_no_satellite(solve):
+def test_the_epochs_of_a_file_take_every_satellite_without_a_list(solve):
     solve = solve or s.solve_spp_from_rinex_obs
     obs, nav = observations(OBS), navigation(GAL)
-    assert solve(nav, obs, s.RinexSppOptions(obs, satellites=[])) == []
+    with pytest.raises(ValueError, match="^satellites must not be empty"):
+        s.RinexSppOptions(obs, satellites=[])
     assert solve(nav, obs, s.RinexSppOptions(obs, satellites=None))
 
 
-def test_no_epoch_is_assembled_from_no_satellite_of_a_message():
+def test_the_epochs_of_a_message_take_every_satellite_without_a_list():
     def assemble(satellites):
         options = s.RinexSppOptions(
             signal_policy=s.SignalPolicy.default_for(3.05), satellites=satellites
@@ -78,16 +76,16 @@ def test_no_epoch_is_assembled_from_no_satellite_of_a_message():
             navigation(GAL), [_galileo_msm(1, 5)], options, lambda *_: time
         )
 
-    assert assemble([]) == []
+    with pytest.raises(ValueError, match="^satellites must not be empty"):
+        assemble([])
     assert len(assemble(None)) == 1
 
 
 @pytest.mark.parametrize("rows", ["observation_values", "carrier_phase_rows"])
-def test_an_observation_filter_of_no_system_has_no_row(rows):
+def test_an_observation_filter_refuses_an_empty_list(rows):
     read = getattr(observations(OBS), rows)
-    assert read(0, s.ObservationFilter([])).satellites == []
-    with pytest.raises(ValueError):
-        read(10**6, s.ObservationFilter([]))
+    with pytest.raises(ValueError, match="^entries must not be empty"):
+        s.ObservationFilter([])
     everything = set(read(0).satellites)
     assert set(read(0, s.ObservationFilter(None)).satellites) == everything
     assert set(read(0, s.ObservationFilter.all()).satellites) == everything
@@ -95,13 +93,19 @@ def test_an_observation_filter_of_no_system_has_no_row(rows):
     assert set(gps) == {name for name in everything if name[0] == "G"}
 
 
-def test_a_signal_policy_of_no_system_has_no_pseudorange():
-    obs, nav = observations(OBS), navigation(GAL)
-    policy = s.SignalPolicy([])
-    assert obs.pseudoranges(0, policy).satellites == []
-    assert obs.pseudoranges(0, None).satellites
-    options = s.RinexSppOptions(obs, signal_policy=policy)
-    assert s.spp_inputs_from_rinex_obs(nav, obs, options) == []
+def test_a_signal_policy_refuses_an_empty_list():
+    with pytest.raises(ValueError, match="^entries must not be empty"):
+        s.SignalPolicy([])
+    assert observations(OBS).pseudoranges(0, None).satellites
+
+
+def test_a_static_epoch_refuses_empty_weights():
+    rows = [s.SppObservation("G01", 2.2e7)]
+    config = s.SppConfig(rows, _time(), 0.0, 177.0, [0.0] * 4)
+    with pytest.raises(ValueError, match="^weights must not be empty"):
+        s.StaticEpoch(config, [])
+    assert s.StaticEpoch(config, None).weights is None
+    assert s.StaticEpoch(config, [2.0]).weights == [2.0]
 
 
 def test_a_merge_refuses_an_empty_list_of_systems():
@@ -140,13 +144,14 @@ def test_a_merged_fetch_refuses_an_empty_list_of_systems(fetch, tmp_path):
         ),
     ],
 )
-def test_events_of_no_satellite_are_empty(examine):
+def test_an_event_search_refuses_an_empty_selection(examine):
     choose = s.SatelliteSelection.satellites
-    assert dict(examine(choose([])).satellites) == {}
+    with pytest.raises(ValueError, match="^satellites must not be empty"):
+        choose([])
     assert list(examine(choose(["G05"])).satellites) == ["G05"]
 
 
-def test_relative_positioning_uses_no_satellite_of_no_system():
+def test_relative_positioning_refuses_an_empty_list_of_systems():
     path = Path(CORE_FIXTURES) / "rtk" / "relpos" / "wtzz_static.json"
     fixture = json.loads(path.read_text())
     record = fixture["epochs"][0]
@@ -157,7 +162,8 @@ def test_relative_positioning_uses_no_satellite_of_no_system():
         assert solver.update(_epoch(record))
         return solver.status
 
-    assert update([]) == s.RelposStatus.NONE
+    with pytest.raises(ValueError, match="^systems must not be empty"):
+        update([])
     assert update([s.GnssSystem.GPS]) == s.RelposStatus.FLOAT
 
 
@@ -218,7 +224,7 @@ def test_an_orbit_score_of_no_satellite_scores_no_epoch():
 
 def test_a_filter_goes_back_into_its_constructor():
     codes = [(s.GnssSystem.GPS, ["C1C"])]
-    for entries in (None, [], codes, [(s.GnssSystem.GPS, [])]):
+    for entries in (None, codes, [(s.GnssSystem.GPS, [])]):
         kept = s.ObservationFilter(entries)
         assert kept.entries == entries
     assert s.ObservationFilter.all().entries is None
@@ -228,7 +234,6 @@ def test_a_signal_policy_without_entries_is_the_default_for_the_file():
     default = s.SignalPolicy()
     assert default.entries is None
     assert s.SignalPolicy(None).entries is None
-    assert s.SignalPolicy([]).entries == []
     stated = s.SignalPolicy.default_for(3.05)
     assert s.SignalPolicy(stated.entries).entries == stated.entries
 
@@ -243,8 +248,17 @@ def test_a_signal_policy_without_entries_is_the_default_for_the_file():
     assert omitted
     assert rows(default) == omitted
     assert rows(s.SignalPolicy.default_for(obs.header.version)) == omitted
-    assert rows(s.SignalPolicy([])) == []
     with pytest.raises(ValueError, match="default_for"):
         default.with_override(s.GnssSystem.GPS, ["C1W"])
     with pytest.raises(ValueError, match="signal_policy with entries"):
         s.RinexSppOptions(signal_policy=default)
+
+
+def test_an_empty_list_of_available_issues_has_no_issue():
+    target = datetime.datetime(2026, 7, 14, 12, 0)
+    newest = data.ops_ultra_sp3("igs_ult", target)
+    listed = [(newest.date, newest.issue)]
+    assert data.ops_ultra_sp3("igs_ult", target, available_issues=None) == newest
+    assert data.ops_ultra_sp3("igs_ult", target, available_issues=listed) == newest
+    with pytest.raises(data.UnsupportedProduct, match="no available ultra issue"):
+        data.ops_ultra_sp3("igs_ult", target, available_issues=[])

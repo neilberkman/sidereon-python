@@ -66,6 +66,17 @@ All notable changes to the Sidereon Python interface are documented here.
   that instant. `Tle.find_passes`, `Constellation.passes`, `Constellation.passes_detailed` and
   `eclipse_seasons` refused it. `lunar_solar_eclipses` and `lunar_solar_eclipses_jd` could
   return an eclipse whose maximum is at that instant, and now return none.
+- A list that is stated and empty raises `ValueError` where leaving it out means all or
+  the default, so that a list that comes out empty does not look like a search without a
+  result. Leave it out, or state `None`.
+  - `systems` of `visible`, `visibility_series` and `passes`: the result was empty or
+    counted no satellite.
+  - `satellites` of `RinexSppOptions`: no epoch was assembled or solved.
+  - `ObservationFilter([])` and `SignalPolicy([])`: the functions that take them returned
+    no row. The list of codes of one system may still be empty.
+  - `SatelliteSelection.satellites([])`: the report of the event searches was empty.
+  - `systems` of `RelposOptions`: no satellite was used.
+  - `weights` of `StaticEpoch`: `solve_static` refused them.
 - With the ionosphere corrected and no `beidou_klobuchar` stated, a solve over broadcast
   ephemerides takes the BeiDou coefficients of the navigation product for BeiDou
   satellites. It took the GPS coefficients, as it still does when the product has none. To

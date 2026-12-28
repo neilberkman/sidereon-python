@@ -210,20 +210,24 @@ impl PyStaticEpoch {
     /// `StaticSolveOptions`, so the initial position is read there. A `robust`,
     /// `with_geodetic`, `qzss_clock` or `troposphere_model` that the config states
     /// is taken for the solve when the options do not state it;
-    /// `solve_static` refuses epochs that state different ones.
+    /// `solve_static` refuses epochs that state different ones. An empty `weights`
+    /// raises `ValueError`.
     #[new]
     #[pyo3(signature = (config, weights=None))]
-    fn new(config: &PySppConfig, weights: Option<Vec<f64>>) -> Self {
+    fn new(config: &PySppConfig, weights: Option<Vec<f64>>) -> PyResult<Self> {
+        if weights.as_ref().is_some_and(Vec::is_empty) {
+            return Err(PyValueError::new_err("weights must not be empty"));
+        }
         let stated = config.stated_models();
         let inputs = config.to_inputs();
         let config = StaticSolveOptions::from_solve_inputs(&inputs, config.with_geodetic_flag());
         let mut inner = StaticEpoch::from_solve_inputs(inputs);
         inner.weights = weights;
-        Self {
+        Ok(Self {
             inner,
             config,
             stated,
-        }
+        })
     }
 
     /// Number of pseudorange measurements in the epoch.

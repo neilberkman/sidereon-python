@@ -1637,7 +1637,8 @@ def ops_ultra_sp3(
     ``datetime`` target and the latest issue not after that time is selected. A
     timezone-aware ``datetime`` is converted to UTC; a naive ``datetime`` is
     interpreted as UTC. If ``available_issues`` is given, selection falls back
-    to the newest issue present in that list. When ``sample`` is omitted, the
+    to the newest issue present in that list, and raises ``UnsupportedProduct``
+    if the list has none, as an empty list does. When ``sample`` is omitted, the
     core catalog selects the published cadence for that exact issue, including
     intraday transitions.
     """

@@ -1,6 +1,7 @@
 //! Stateful RTKLIB relative positioning.
 
 use numpy::{ndarray::Array2, PyArray1, PyArray2};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use sidereon::rtk_filter as core;
 
@@ -133,14 +134,17 @@ macro_rules! relpos_options {
                 ambiguity_mode: Option<PyRelposAmbiguityMode>,
                 glonass_ambiguity_mode: Option<PyRelposGlonassAmbiguityMode>,
                 $($field: Option<$ty>),+
-            ) -> Self {
+            ) -> PyResult<Self> {
+                if systems.as_ref().is_some_and(Vec::is_empty) {
+                    return Err(PyValueError::new_err("systems must not be empty"));
+                }
                 let mut options = core::RelposOptions::default();
                 if let Some(value) = mode { options = options.with_mode(value.into()); }
                 if let Some(value) = systems { options = options.with_systems(value.into_iter().map(Into::into).collect()); }
                 if let Some(value) = ambiguity_mode { options = options.with_ambiguity_mode(value.into()); }
                 if let Some(value) = glonass_ambiguity_mode { options = options.with_glonass_ambiguity_mode(value.into()); }
                 $(if let Some(value) = $field { options = options.$with_field(value); })+
-                Self(options)
+                Ok(Self(options))
             }
 
             #[staticmethod]

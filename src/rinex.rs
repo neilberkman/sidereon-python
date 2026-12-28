@@ -207,16 +207,15 @@ fn check_epoch_index(obs: &CoreRinexObs, epoch_index: usize) -> PyResult<&CoreOb
     })
 }
 
-/// The filter to read the rows with, or `None` when it selects no system.
 fn filter_from_optional(
     py: Python<'_>,
     filter: Option<Py<PyObservationFilter>>,
-) -> Option<CoreObservationFilter> {
+) -> CoreObservationFilter {
     option_py_or_default(
         py,
         filter.as_ref(),
-        |filter| (!filter.selects_nothing).then(|| filter.inner.clone()),
-        || Some(CoreObservationFilter::all()),
+        |filter| filter.inner.clone(),
+        CoreObservationFilter::all,
     )
 }
 
@@ -241,13 +240,15 @@ fn obs_entries_to_py(
 }
 
 fn obs_entries_from_py(
-    entries: Option<Vec<(PyGnssSystem, Vec<String>)>>,
-) -> BTreeMap<GnssSystem, Vec<String>> {
-    entries
-        .unwrap_or_default()
+    entries: Vec<(PyGnssSystem, Vec<String>)>,
+) -> PyResult<BTreeMap<GnssSystem, Vec<String>>> {
+    if entries.is_empty() {
+        return Err(PyValueError::new_err("entries must not be empty"));
+    }
+    Ok(entries
         .into_iter()
         .map(|(system, codes)| (system.into(), codes))
-        .collect()
+        .collect())
 }
 
 /// Which supported RINEX NAV message a broadcast record carries.
@@ -1745,8 +1746,6 @@ impl PyObsEpoch {
 #[derive(Clone)]
 pub struct PyObservationFilter {
     inner: CoreObservationFilter,
-    /// An empty list was stated. The empty core filter keeps everything.
-    selects_nothing: bool,
 }
 
 #[pymethods]
@@ -1755,14 +1754,15 @@ impl PyObservationFilter {
     ///
     /// Only the systems with an entry are kept; an entry without codes keeps every
     /// code of its system. `None` keeps all observations, as `all()` does. An empty
-    /// list selects no system, and the functions that take the filter return no row.
+    /// list raises `ValueError`.
     #[new]
     #[pyo3(signature = (entries=None))]
-    fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> Self {
-        Self {
-            selects_nothing: entries.as_ref().is_some_and(Vec::is_empty),
-            inner: CoreObservationFilter::from_entries(obs_entries_from_py(entries)),
-        }
+    fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> PyResult<Self> {
+        let inner = match entries {
+            Some(entries) => CoreObservationFilter::from_entries(obs_entries_from_py(entries)?),
+            None => CoreObservationFilter::all(),
+        };
+        Ok(Self { inner })
     }
 
     /// Filter that keeps every parsed observation.
@@ -1770,7 +1770,6 @@ impl PyObservationFilter {
     fn all() -> Self {
         Self {
             inner: CoreObservationFilter::all(),
-            selects_nothing: false,
         }
     }
 
@@ -1779,8 +1778,7 @@ impl PyObservationFilter {
     /// filter.
     #[getter]
     fn entries(&self) -> Option<Vec<(PyGnssSystem, Vec<String>)>> {
-        (self.selects_nothing || !self.inner.codes.is_empty())
-            .then(|| obs_entries_to_py(&self.inner.codes))
+        (!self.inner.codes.is_empty()).then(|| obs_entries_to_py(&self.inner.codes))
     }
 
     fn __repr__(&self) -> String {
@@ -1810,15 +1808,14 @@ impl PySignalPolicy {
     /// Build a pseudorange policy from `(GnssSystem, [code, ...])` entries.
     ///
     /// `None` is the default policy for the RINEX version of the file it is used
-    /// with. An empty list selects no system.
+    /// with. An empty list raises `ValueError`.
     #[new]
     #[pyo3(signature = (entries=None))]
-    fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> Self {
-        Self {
-            inner: entries.map(|entries| CoreSignalPolicy {
-                codes: obs_entries_from_py(Some(entries)),
-            }),
-        }
+    fn new(entries: Option<Vec<(PyGnssSystem, Vec<String>)>>) -> PyResult<Self> {
+        let codes = entries.map(obs_entries_from_py).transpose()?;
+        Ok(Self {
+            inner: codes.map(|codes| CoreSignalPolicy { codes }),
+        })
     }
 
     /// Core default policy for a RINEX version.
@@ -2903,9 +2900,7 @@ impl PyRinexObs {
         filter: Option<Py<PyObservationFilter>>,
     ) -> PyResult<PyObservationValueSeries> {
         let epoch = check_epoch_index(&self.inner, epoch_index)?;
-        let Some(filter) = filter_from_optional(py, filter) else {
-            return Ok(PyObservationValueSeries::from_rows(Vec::new()));
-        };
+        let filter = filter_from_optional(py, filter);
         Ok(PyObservationValueSeries::from_rows(
             observation_values(&self.inner, epoch, &filter).map_err(to_obs_err)?,
         ))
@@ -2932,9 +2927,7 @@ impl PyRinexObs {
     ) -> PyResult<PyCarrierPhaseSeries> {
         let epoch = check_epoch_index(&self.inner, epoch_index)?;
         let header = self.inner.header_at(epoch_index).map_err(to_obs_err)?;
-        let Some(filter) = filter_from_optional(py, filter) else {
-            return Ok(PyCarrierPhaseSeries::from_rows(Vec::new()));
-        };
+        let filter = filter_from_optional(py, filter);
         Ok(PyCarrierPhaseSeries::from_rows(
             carrier_phase_rows(&header, epoch, &filter).map_err(to_obs_err)?,
         ))

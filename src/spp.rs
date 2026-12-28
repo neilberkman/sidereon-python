@@ -1111,6 +1111,9 @@ fn rinex_spp_options(
         options = options.with_initial_guess(initial_guess);
     }
     if let Some(satellites) = satellites {
+        if satellites.is_empty() {
+            return Err(PyValueError::new_err("satellites must not be empty"));
+        }
         let parsed = satellites
             .iter()
             .map(|sat| parse_satellite_token(sat))

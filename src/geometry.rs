@@ -157,6 +157,9 @@ fn system_filter(systems: Option<Vec<String>>) -> PyResult<Option<BTreeSet<GnssS
     let Some(systems) = systems else {
         return Ok(None);
     };
+    if systems.is_empty() {
+        return Err(PyValueError::new_err("systems must not be empty"));
+    }
     let mut set = BTreeSet::new();
     for system in &systems {
         let mut chars = system.chars();
@@ -192,6 +195,7 @@ fn visibility_options(
 ///
 /// `receiver_ecef_m` is a 3-vector in ITRF meters; `t_rx_j2000_s` is the receive
 /// time in seconds since J2000. Rows are sorted by descending elevation.
+/// `systems` is `None` for all; an empty list raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (sp3, receiver_ecef_m, t_rx_j2000_s, elevation_mask_deg, systems=None))]
 fn visible(
@@ -226,6 +230,8 @@ fn visible(
 }
 
 /// Count visible satellites over an inclusive sampled time window.
+///
+/// `systems` is `None` for all; an empty list raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
@@ -271,6 +277,8 @@ fn visibility_series(
 }
 
 /// Build sampled rise/set/peak passes over an inclusive time window.
+///
+/// `systems` is `None` for all; an empty list raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
     sp3,
