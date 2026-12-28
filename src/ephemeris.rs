@@ -53,6 +53,7 @@ use sidereon_core::DigestProvenance;
 use sidereon_core::Error as CoreError;
 use sidereon_core::GnssSatelliteId;
 
+use crate::any_source::with_observables;
 use crate::core_error_detail::{
     attach_core_error_detail, attach_observables_error_detail, observables_error_detail,
 };
@@ -4787,41 +4788,6 @@ pub(crate) fn observable_state_batch_error(err: ObservablesError) -> PyErr {
     attach_observables_error_detail(python_error, &err)
 }
 
-pub(crate) fn with_ephemeris_source<R>(
-    py: Python<'_>,
-    source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&dyn EphemerisSource) -> PyResult<R>,
-) -> PyResult<R> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        f(&sp3.inner)
-    } else if let Ok(interpolant) = source.extract::<PyRef<'_, PyPreciseEphemerisInterpolant>>() {
-        f(&interpolant.inner)
-    } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
-        f(&artifact.inner)
-    } else if let Ok(selection) = source.extract::<PyRef<'_, crate::staleness::PySp3Selection>>() {
-        f(&selection.sp3)
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&*broadcast.inner)
-    } else if let Ok(sbas) =
-        source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
-    {
-        let broadcast = sbas.broadcast.borrow(py);
-        let store = sbas.store.borrow(py);
-        let src = sbas.source(&broadcast, &store);
-        f(&src)
-    } else if let Ok(ssr) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
-    {
-        let broadcast = ssr.broadcast.borrow(py);
-        let store = ssr.store.borrow(py);
-        let src = ssr.source(&broadcast, &store);
-        f(&src)
-    } else {
-        Err(PyTypeError::new_err(
-            "source must be Sp3, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, Sp3Selection, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
-        ))
-    }
-}
-
 pub(crate) fn with_observable_source<R>(
     source: &Bound<'_, PyAny>,
     f: impl FnOnce(&dyn ObservableEphemerisSource) -> PyResult<R>,
@@ -4845,9 +4811,7 @@ pub(crate) fn with_observable_source<R>(
 
 /// Evaluate ECEF states for parallel satellite and epoch arrays.
 ///
-/// `source` may be [`Sp3`], [`PreciseEphemerisSamples`],
-/// [`PreciseEphemerisInterpolant`], [`PreciseInterpolantArtifact`], or
-/// [`BroadcastEphemeris`](crate). The input arrays are parallel:
+/// `source` is any ephemeris source. The input arrays are parallel:
 /// `satellites[i]` is evaluated at `epochs_j2000_s[i]`. The returned
 /// [`ObservableStateBatch`] keeps ECEF position metres, clock seconds,
 /// per-element status, and per-element error text.
@@ -4861,18 +4825,16 @@ fn observable_states_at_j2000_s(
     let epochs = epochs_j2000_s
         .as_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    with_observable_source(source, |source| {
-        core_observable_states_at_j2000_s(source, &satellites, epochs)
-            .map(PyObservableStateBatch::from)
-            .map_err(observable_state_batch_error)
-    })
+    with_observables(source, true, |source| {
+        core_observable_states_at_j2000_s(source.source, &satellites, epochs)
+    })?
+    .map(PyObservableStateBatch::from)
+    .map_err(observable_state_batch_error)
 }
 
 /// Evaluate ECEF states for many satellites at one shared J2000-second epoch.
 ///
-/// `source` may be [`Sp3`], [`PreciseEphemerisSamples`],
-/// [`PreciseEphemerisInterpolant`], [`PreciseInterpolantArtifact`], or
-/// [`BroadcastEphemeris`](crate). The result is index-aligned with `satellites`.
+/// `source` is any ephemeris source. The result is index-aligned with `satellites`.
 #[pyfunction]
 fn observable_states_at_shared_j2000_s(
     source: &Bound<'_, PyAny>,
@@ -4880,9 +4842,10 @@ fn observable_states_at_shared_j2000_s(
     epoch_j2000_s: f64,
 ) -> PyResult<PyObservableStateBatch> {
     let satellites = parse_satellites(&satellites)?;
-    with_observable_source(source, |source| {
-        Ok(core_observable_states_at_shared_j2000_s(source, &satellites, epoch_j2000_s).into())
+    with_observables(source, false, |source| {
+        core_observable_states_at_shared_j2000_s(source.source, &satellites, epoch_j2000_s)
     })
+    .map(Into::into)
 }
 
 #[pyfunction]
@@ -4898,48 +4861,16 @@ fn ephemeris_sample(
         .map(|token| parse_sat(token))
         .collect::<PyResult<Vec<_>>>()?;
 
-    let rows = if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        core_sample(&sp3.inner, &satellites, start_j2000_s, stop_j2000_s, step_s)
-    } else if let Ok(samples) = source.extract::<PyRef<'_, PyPreciseEphemerisSamples>>() {
+    let rows = with_observables(source, true, |source| {
         core_sample(
-            &samples.inner,
+            source.source,
             &satellites,
             start_j2000_s,
             stop_j2000_s,
             step_s,
         )
-    } else if let Ok(interpolant) = source.extract::<PyRef<'_, PyPreciseEphemerisInterpolant>>() {
-        core_sample(
-            &interpolant.inner,
-            &satellites,
-            start_j2000_s,
-            stop_j2000_s,
-            step_s,
-        )
-    } else if let Ok(artifact) = source.extract::<PyRef<'_, PyPreciseInterpolantArtifact>>() {
-        core_sample(
-            &artifact.inner,
-            &satellites,
-            start_j2000_s,
-            stop_j2000_s,
-            step_s,
-        )
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        core_sample(
-            &*broadcast.inner,
-            &satellites,
-            start_j2000_s,
-            stop_j2000_s,
-            step_s,
-        )
-    } else {
-        return Err(PyValueError::new_err(
-            "source must be Sp3, PreciseEphemerisSamples, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, or BroadcastEphemeris",
-        ));
-    }
-    .map_err(|error| {
-        attach_observables_error_detail(to_solve_err(error.to_string()), &error)
-    })?;
+    })?
+    .map_err(|error| attach_observables_error_detail(to_solve_err(error.to_string()), &error))?;
 
     Ok(rows.into_iter().map(PyEphemerisSampleRow::from).collect())
 }

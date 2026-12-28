@@ -36,6 +36,25 @@ All notable changes to the Sidereon Python interface are documented here.
   `DgnssSolution.solution`, the whole solution of a differential solve.
 - `epoch_states_receive_time` of `RinexSppEpochInputs` and `RtcmSppEpochInputs`.
 - `solve_spp_batch_exact` has `parallel`, on by default as in `solve_spp_batch`.
+- The visibility, pass and dilution-of-precision functions, `observe`, `observe_batch`, the
+  other predictions, the satellite states, `ephemeris_sample`,
+  `emission_media_batch_at_j2000_s`, the fault exclusion of a precise point epoch, the
+  kinematic precise point solves, `fit_broadcast_ephemeris`, `broadcast_record_fit_accuracy`,
+  `assess_prediction` and `prediction_continuity` take every ephemeris source too.
+- `visible`, `visibility_series` and `passes` have `satellites`. It is required for an
+  `EphemerisFunctionSource`, which lists none, also by the dilution-of-precision functions.
+- `transmit_time_satellite_state` and `pseudorange_transmit_state`, the state of a satellite
+  at the emission of a signal, from the geometry or from a measured pseudorange.
+- `predict_ranges_with_media`, and `observable_media_corrections` for the delays on a signal
+  from a stated direction.
+- `sagnac_rotate_ecef_m` and `sagnac_range_m`, the rotation of the earth during the flight of
+  a signal.
+- `geometry_cofactor`, `geometry_cofactor_from_design_rows`,
+  `position_covariance_from_geometry` and `error_ellipse_from_geometry`, the accuracy of a
+  geometry without a solve, with `line_of_sight_from_az_el_deg`, `ecef_to_enu_rotation`,
+  `rotate_covariance_ecef_to_enu` and `horizontal_error_ellipse`.
+- `default_spp_carrier` and `default_spp_frequency_hz`, the carrier a position solve assumes
+  for a system.
 
 ### Changed
 
@@ -44,11 +63,13 @@ All notable changes to the Sidereon Python interface are documented here.
   `solve_spp_robust_fde`, `spp_robust_fde_driver`, `dgnss_solve`,
   `dgnss_pseudorange_corrections`, `solve_static_reference_station_rinex`,
   `ppp_extrapolated_sats`, `solve_float_epoch`, `solve_ppp_float`, `solve_ppp_fixed` and the
-  `solve_ppp_auto_init` functions is called `source`, not `sp3`. Calls that state it by
+  `solve_ppp_auto_init` functions is called `source`, not `sp3`, and so is that of `visible`,
+  `visibility_series`, `passes`, `gnss_dop_series`, `gnss_dop_at_epoch`,
+  `gnss_dop_series_uniform`, `observe` and `observe_batch`. Calls that state it by
   position stay as they are; write `source=` for `sp3=`.
 - `solve_spp_from_rinex_obs`, `spp_inputs_from_rinex_obs`, `spp_inputs_from_rtcm_msm` and
   `rinex_spp_receive_time_scale` raise `TypeError`, not `ValueError`, for an object that is
-  no ephemeris source.
+  no ephemeris source, and so does `ephemeris_sample`.
 - `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
   while the ionosphere is corrected, which is the default. It subtracted the Klobuchar
   delay from a combination that has none left. State `SppCorrections(ionosphere=False)`.

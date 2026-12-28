@@ -191,6 +191,12 @@ pub struct PyPositionCovariance {
     inner: PositionCovariance,
 }
 
+impl From<PositionCovariance> for PyPositionCovariance {
+    fn from(inner: PositionCovariance) -> Self {
+        Self { inner }
+    }
+}
+
 impl PyPositionCovariance {
     fn inner(&self) -> PositionCovariance {
         self.inner

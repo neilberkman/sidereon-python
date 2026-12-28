@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
@@ -17,23 +17,27 @@ use sidereon_core::carrier_phase::{
     SlipResult, SmoothCodeResult, DEFAULT_HATCH_WINDOW_CAP,
 };
 use sidereon_core::combinations::{self, IonosphereFreeError, PseudorangeDropReason};
-use sidereon_core::ephemeris::{PreciseEphemerisSamples, Sp3};
 use sidereon_core::frequencies::{
-    default_iono_free_pair, frequency_hz, rinex_band_frequency_hz, rinex_band_wavelength_m,
+    default_iono_free_pair, default_spp_carrier, default_spp_frequency_hz, frequency_hz,
+    rinex_band_frequency_hz, rinex_band_wavelength_m,
     rinex_observation_frequency_hz as core_rinex_observation_frequency_hz,
     rinex_observation_wavelength_m as core_rinex_observation_wavelength_m, wavelength_m,
     CarrierBand, CarrierPair,
 };
 use sidereon_core::observables::{
-    predict, predict_batch as core_predict_batch,
-    predict_batch_parallel as core_predict_batch_parallel,
+    observable_media_corrections as core_observable_media_corrections, predict,
+    predict_batch as core_predict_batch, predict_batch_parallel as core_predict_batch_parallel,
     predict_batch_with_media as core_predict_batch_with_media,
     predict_batch_with_media_parallel as core_predict_batch_with_media_parallel,
-    predict_ranges as core_predict_ranges, predict_with_media as core_predict_with_media,
-    AppliedMediaCorrections, MediaPredictOptions, MediaPredictedObservables,
-    ObservableEphemerisSource, ObservableIonosphereCorrection, ObservableMediaOptions,
-    ObservableTroposphereCorrection, ObservablesError, PredictOptions, PredictRequest,
-    PredictedObservables, RangePrediction, RangePredictionRequest,
+    predict_ranges as core_predict_ranges,
+    predict_ranges_with_media as core_predict_ranges_with_media,
+    predict_with_media as core_predict_with_media, pseudorange_transmit_epoch_j2000_s,
+    pseudorange_transmit_satellite_state,
+    transmit_time_satellite_state as core_transmit_time_satellite_state, AppliedMediaCorrections,
+    MediaPredictOptions, MediaPredictedObservables, MediaRangePrediction,
+    ObservableIonosphereCorrection, ObservableMediaOptions, ObservableTroposphereCorrection,
+    ObservablesError, PredictOptions, PredictRequest, PredictedObservables, RangePrediction,
+    RangePredictionRequest, TransmitTimeOptions, TransmitTimeSatelliteState,
 };
 use sidereon_core::positioning::{
     solve_with_doppler_velocity_with_policy as core_solve_with_doppler_velocity,
@@ -53,8 +57,9 @@ use sidereon_core::velocity::{
 };
 use sidereon_core::GnssSatelliteId;
 
-use crate::any_source::{has_navigation, with_source};
+use crate::any_source::{has_navigation, with_observables, with_source};
 use crate::core_error_detail::attach_observables_error_detail;
+use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::{PyIonex, PyIonexSlantPolicy, PyNequickGArithmetic};
@@ -66,7 +71,7 @@ use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{PySppConfig, PySppSolution};
 use crate::tropo::{PyMappingModel, PyMet};
-use crate::{np_array, quality_err, to_solve_err, PyPreciseEphemerisSamples, PySp3};
+use crate::{np_array, quality_err, to_solve_err};
 
 type PyPseudorangeObservation = (String, f64);
 type PyDroppedPseudorange = (String, PyPseudorangeDropReason);
@@ -2382,17 +2387,17 @@ fn observables_error(err: ObservablesError) -> PyErr {
     attach_observables_error_detail(python_error, &err)
 }
 
-/// Predict geometric observables for one satellite from an SP3 precise product.
+/// Predict geometric observables for one satellite from any ephemeris source.
 ///
 /// A satellite state outside the records of an interpolated product raises
 /// `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
 /// seconds outside by the default gap policy, with an error that can reach
 /// decimetres.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, *, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(sp3, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True, *, extrapolate=False)")]
+#[pyo3(signature = (source, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, *, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, carrier_hz, light_time=True, sagnac=True, *, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn observe(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     satellite_id: &str,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     t_rx_j2000_s: f64,
@@ -2412,8 +2417,10 @@ fn observe(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    let inner = predict(&sp3.inner, sat, receiver_ecef_m, t_rx_j2000_s, options)
-        .map_err(observables_error)?;
+    let inner = with_observables(source, false, |source| {
+        predict(source.source, sat, receiver_ecef_m, t_rx_j2000_s, options)
+    })?
+    .map_err(observables_error)?;
     Ok(PyPredictedObservables { inner })
 }
 
@@ -2549,30 +2556,55 @@ impl PyRangePrediction {
     }
 }
 
-/// An owned precise-ephemeris source for [`predict_ranges_py`], decoded under
-/// the GIL so the batch compute can run with the GIL released without holding a
-/// Python borrow across the `allow_threads` boundary.
-enum OwnedRangeSource {
-    // `Sp3` is far larger than `Samples`; box it so the enum is not sized to the
-    // largest variant (clippy::large_enum_variant).
-    Sp3(Box<Sp3>),
-    Samples(PreciseEphemerisSamples),
+/// A geometric range with the media delays added, from `predict_ranges_with_media`.
+#[pyclass(module = "sidereon._sidereon", name = "MediaRangePrediction", frozen)]
+#[derive(Clone, Copy)]
+pub struct PyMediaRangePrediction {
+    inner: MediaRangePrediction,
 }
 
-impl OwnedRangeSource {
-    fn as_source(&self) -> &dyn ObservableEphemerisSource {
-        match self {
-            OwnedRangeSource::Sp3(sp3) => sp3.as_ref(),
-            OwnedRangeSource::Samples(samples) => samples,
+#[pymethods]
+impl PyMediaRangePrediction {
+    /// The geometric prediction, without the delays.
+    #[getter]
+    fn prediction(&self) -> PyRangePrediction {
+        self.inner.prediction.into()
+    }
+
+    /// `geometric_range_m` of `prediction` and `total_m` of `media`, metres.
+    #[getter]
+    fn range_m(&self) -> f64 {
+        self.inner.range_m
+    }
+
+    /// The troposphere and ionosphere delays.
+    #[getter]
+    fn media(&self) -> PyAppliedMediaCorrections {
+        PyAppliedMediaCorrections {
+            inner: self.inner.media,
         }
     }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "MediaRangePrediction(range_m={:.3}, total_media_m={:.3})",
+            self.inner.range_m, self.inner.media.total_m
+        )
+    }
 }
+
+/// Fills a result until the engine writes it.
+const NO_RANGE: RangePrediction = RangePrediction {
+    geometric_range_m: 0.0,
+    sat_clock_s: None,
+    transmit_time_j2000_s: 0.0,
+    sat_pos_ecef_m: [0.0; 3],
+};
 
 /// Predict geometric ranges for many `(satellite, receiver, epoch)` requests in
 /// one call.
 ///
-/// `source` is an [`Sp3`](crate) precise product or a
-/// [`PreciseEphemerisSamples`](crate) source. `requests` is a list of
+/// `source` is any ephemeris source. `requests` is a list of
 /// [`RangePredictionRequest`]; the whole batch is evaluated inside one call so no
 /// per-request Python dispatch is paid. Returns a list of [`RangePrediction`]
 /// whose entry `i` corresponds to request `i`, using the same light-time
@@ -2602,44 +2634,286 @@ fn predict_ranges_py(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    let mut out = vec![
-        RangePrediction {
-            geometric_range_m: 0.0,
-            sat_clock_s: None,
-            transmit_time_j2000_s: 0.0,
-            sat_pos_ecef_m: [0.0; 3],
-        };
-        requests.len()
-    ];
+    let mut out = vec![NO_RANGE; requests.len()];
 
-    // Decode and own the selected source under the GIL: the borrow from the
-    // PyRef must not cross the `allow_threads` boundary, so clone the underlying
-    // core source into an owned value the compute can hold with the GIL
-    // released. The source-polymorphism (Sp3 | PreciseEphemerisSamples,
-    // anything else -> TypeError) is unchanged.
-    let source: OwnedRangeSource = if let Ok(sp3) = source.downcast::<PySp3>() {
-        OwnedRangeSource::Sp3(Box::new(sp3.borrow().inner.clone()))
-    } else if let Ok(samples) = source.downcast::<PyPreciseEphemerisSamples>() {
-        OwnedRangeSource::Samples(samples.borrow().inner.clone())
-    } else {
-        return Err(PyTypeError::new_err(
-            "source must be an Sp3 or a PreciseEphemerisSamples",
-        ));
-    };
-
-    // The source, requests, and output buffer are all fully owned, so the
-    // pure-Rust batch runs with the GIL released and reacquires it only to build
-    // the Python result list. Releasing the GIL does not change results.
-    crate::gil::release(py, || {
-        core_predict_ranges(source.as_source(), &requests, options, &mut out)
-    })
+    with_observables(source, true, |source| {
+        core_predict_ranges(source.source, &requests, options, &mut out)
+    })?
     .map_err(observables_error)?;
 
     Ok(out.into_iter().map(PyRangePrediction::from).collect())
 }
 
+/// Predict the ranges of `predict_ranges` with the troposphere and ionosphere delays added.
+///
+/// `troposphere` is `False` or `None` for no troposphere, `True` for the standard-atmosphere
+/// Niell correction, or an `ObservableTroposphereCorrection`. `ionosphere` is an
+/// `ObservableIonosphereCorrection`, and `carrier_hz` the carrier of its delay: it is
+/// required with `ionosphere` and raises `ValueError` without it. The other arguments and the
+/// errors are those of `predict_ranges`.
+#[pyfunction(name = "predict_ranges_with_media")]
+#[pyo3(signature = (source, requests, *, troposphere=None, ionosphere=None, carrier_hz=None, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(source, requests, *, troposphere=None, ionosphere=None, carrier_hz=None, light_time=True, sagnac=True, extrapolate=False)")]
+#[allow(clippy::too_many_arguments)]
+fn predict_ranges_with_media_py(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    requests: Vec<Py<PyRangePredictionRequest>>,
+    #[pyo3(from_py_with = extract_troposphere_selection)] troposphere: Option<
+        ObservableTroposphereCorrection,
+    >,
+    ionosphere: Option<&PyObservableIonosphereCorrection>,
+    carrier_hz: Option<f64>,
+    light_time: bool,
+    sagnac: bool,
+    extrapolate: bool,
+) -> PyResult<Vec<PyMediaRangePrediction>> {
+    let mut prediction = PredictOptions::default()
+        .with_light_time(light_time)
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
+    match (ionosphere, carrier_hz) {
+        (Some(_), Some(carrier_hz)) => prediction = prediction.with_carrier_hz(carrier_hz),
+        (Some(_), None) => {
+            return Err(PyValueError::new_err(
+                "carrier_hz is required for the ionosphere delay",
+            ))
+        }
+        (None, Some(_)) => {
+            return Err(PyValueError::new_err(
+                "carrier_hz is not used without ionosphere",
+            ))
+        }
+        (None, None) => {}
+    }
+    let requests: Vec<RangePredictionRequest> =
+        requests.iter().map(|r| r.borrow(py).inner).collect();
+    let mut out = vec![
+        MediaRangePrediction {
+            prediction: NO_RANGE,
+            range_m: 0.0,
+            media: AppliedMediaCorrections::default(),
+        };
+        requests.len()
+    ];
+    with_observable_media(py, troposphere, ionosphere, |media| {
+        let options = MediaPredictOptions::default()
+            .with_prediction(prediction)
+            .with_media(media);
+        with_observables(source, true, |source| {
+            core_predict_ranges_with_media(source.source, &requests, options, &mut out)
+        })?
+        .map_err(observables_error)
+    })?;
+    Ok(out
+        .into_iter()
+        .map(|inner| PyMediaRangePrediction { inner })
+        .collect())
+}
+
+/// The troposphere and ionosphere delays on a signal from a stated direction.
+///
+/// `receiver` is the position of the receiver, and `elevation_rad` and `azimuth_rad` the
+/// direction of the satellite there. `t_rx_j2000_s` is the time of the reception in seconds
+/// since J2000 and `carrier_hz` the carrier of the ionosphere delay. `troposphere` and
+/// `ionosphere` are those of `predict_with_media`, which evaluates the same delays, and
+/// `troposphere=True` is the standard-atmosphere Niell correction. A delay that is not asked
+/// for is zero. Raises `ValueError` for input that is not finite or outside a model.
+#[pyfunction(name = "observable_media_corrections")]
+#[pyo3(signature = (receiver, elevation_rad, azimuth_rad, t_rx_j2000_s, carrier_hz, *, troposphere=None, ionosphere=None))]
+#[allow(clippy::too_many_arguments)]
+fn observable_media_corrections_py(
+    py: Python<'_>,
+    receiver: &PyWgs84Geodetic,
+    elevation_rad: f64,
+    azimuth_rad: f64,
+    t_rx_j2000_s: f64,
+    carrier_hz: f64,
+    #[pyo3(from_py_with = extract_troposphere_selection)] troposphere: Option<
+        ObservableTroposphereCorrection,
+    >,
+    ionosphere: Option<&PyObservableIonosphereCorrection>,
+) -> PyResult<PyAppliedMediaCorrections> {
+    let receiver = receiver.try_into()?;
+    with_observable_media(py, troposphere, ionosphere, |media| {
+        core_observable_media_corrections(
+            receiver,
+            elevation_rad,
+            azimuth_rad,
+            t_rx_j2000_s,
+            carrier_hz,
+            media,
+        )
+        .map(|inner| PyAppliedMediaCorrections { inner })
+        .map_err(observables_error)
+    })
+}
+
+/// Satellite state at the emission of a signal received at one epoch, from
+/// `transmit_time_satellite_state` or `pseudorange_transmit_state`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "TransmitTimeSatelliteState",
+    frozen
+)]
+#[derive(Clone, Copy)]
+pub struct PyTransmitTimeSatelliteState {
+    inner: TransmitTimeSatelliteState,
+}
+
+#[pymethods]
+impl PyTransmitTimeSatelliteState {
+    /// Reception less emission time, seconds: the flight time of the signal, with the clock
+    /// offsets of receiver and satellite from `pseudorange_transmit_state`.
+    #[getter]
+    fn signal_flight_time_s(&self) -> f64 {
+        self.inner.signal_flight_time_s
+    }
+
+    /// `signal_flight_time_s` rounded to whole microseconds.
+    #[getter]
+    fn transmit_offset_us(&self) -> i64 {
+        self.inner.transmit_offset_us
+    }
+
+    /// Emission time, seconds since J2000.
+    #[getter]
+    fn transmit_time_j2000_s(&self) -> f64 {
+        self.inner.transmit_time_j2000_s
+    }
+
+    /// Satellite clock offset at the emission, seconds, or `None`.
+    #[getter]
+    fn clock_s(&self) -> Option<f64> {
+        self.inner.clock_s
+    }
+
+    /// Position in the earth-fixed frame of the emission, metres, `(3,)`.
+    #[getter]
+    fn transmit_position_ecef_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.transmit_position_ecef_m)
+    }
+
+    /// Position in the earth-fixed frame of the reception, metres, `(3,)`. It is
+    /// `transmit_position_ecef_m` with `sagnac=False` and from `pseudorange_transmit_state`.
+    #[getter]
+    fn position_ecef_m<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.position_ecef_m)
+    }
+
+    /// Velocity in the frame of `position_ecef_m`, metres per second, `(3,)`.
+    #[getter]
+    fn velocity_m_s<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.velocity_m_s)
+    }
+
+    /// Geometric range, metres.
+    #[getter]
+    fn geometric_range_m(&self) -> f64 {
+        self.inner.geometric_range_m
+    }
+
+    /// Unit vector from the receiver to the satellite, `(3,)`.
+    #[getter]
+    fn los_unit<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.los_unit)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "TransmitTimeSatelliteState(transmit_time_j2000_s={}, geometric_range_m={:.3}, clock_s={:?})",
+            self.inner.transmit_time_j2000_s, self.inner.geometric_range_m, self.inner.clock_s
+        )
+    }
+}
+
+/// Satellite state at the emission of a signal, from the geometry alone.
+///
+/// `source` is any ephemeris source, `receiver_ecef_m` the position of a static receiver and
+/// `t_rx_j2000_s` the true time of the reception. The flight time is iterated, as in
+/// `observe`, which gives the same state with the other predicted values. With `sagnac`,
+/// position and velocity are rotated into the frame of the reception. Place the satellite of
+/// a measured pseudorange with `pseudorange_transmit_state`.
+#[pyfunction(name = "transmit_time_satellite_state")]
+#[pyo3(signature = (source, satellite_id, receiver_ecef_m, t_rx_j2000_s, *, light_time=TransmitTimeOptions::default().light_time, sagnac=TransmitTimeOptions::default().sagnac, extrapolate=TransmitTimeOptions::default().extrapolate), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, *, light_time=True, sagnac=True, extrapolate=False)")]
+fn transmit_time_satellite_state_py(
+    source: &Bound<'_, PyAny>,
+    satellite_id: &str,
+    receiver_ecef_m: [f64; 3],
+    t_rx_j2000_s: f64,
+    light_time: bool,
+    sagnac: bool,
+    extrapolate: bool,
+) -> PyResult<PyTransmitTimeSatelliteState> {
+    let sat = parse_satellite(satellite_id)?;
+    let options = TransmitTimeOptions::default()
+        .with_light_time(light_time)
+        .with_sagnac(sagnac)
+        .with_extrapolate(extrapolate);
+    with_observables(source, false, |source| {
+        core_transmit_time_satellite_state(
+            source.source,
+            sat,
+            receiver_ecef_m,
+            t_rx_j2000_s,
+            options,
+        )
+    })?
+    .map(|inner| PyTransmitTimeSatelliteState { inner })
+    .map_err(observables_error)
+}
+
+/// Satellite state at the emission of a measured pseudorange, as the position solves place it.
+///
+/// `source` is any ephemeris source, `t_rx_j2000_s` the time tag of the receiver and
+/// `pseudorange_m` the pseudorange. The emission is the time tag less the pseudorange over the
+/// speed of light and less the satellite clock there, which no offset of the receiver clock
+/// moves. Position and velocity are in the earth-fixed frame of the emission. With `sagnac`,
+/// the range contains the rotation of the earth to first order, as `sagnac_range_m` gives it.
+/// Raises `SolveError` where the source has no state or no clock.
+#[pyfunction]
+#[pyo3(signature = (source, satellite_id, receiver_ecef_m, t_rx_j2000_s, pseudorange_m, *, sagnac=TransmitTimeOptions::default().sagnac), text_signature = "(source, satellite_id, receiver_ecef_m, t_rx_j2000_s, pseudorange_m, *, sagnac=True)")]
+fn pseudorange_transmit_state(
+    source: &Bound<'_, PyAny>,
+    satellite_id: &str,
+    receiver_ecef_m: [f64; 3],
+    t_rx_j2000_s: f64,
+    pseudorange_m: f64,
+    sagnac: bool,
+) -> PyResult<PyTransmitTimeSatelliteState> {
+    let sat = parse_satellite(satellite_id)?;
+    with_observables(source, false, |source| {
+        let source = source.source;
+        let t_tx_j2000_s =
+            pseudorange_transmit_epoch_j2000_s(source, sat, t_rx_j2000_s, pseudorange_m)?;
+        pseudorange_transmit_satellite_state(
+            source,
+            sat,
+            receiver_ecef_m,
+            t_rx_j2000_s,
+            t_tx_j2000_s,
+            sagnac,
+        )
+    })?
+    .map(|inner| PyTransmitTimeSatelliteState { inner })
+    .map_err(observables_error)
+}
+
+/// The carrier whose ionosphere delay a position solve assumes for a pseudorange of `system`
+/// without a stated carrier, or `None` for a system without one: GLONASS, whose carrier
+/// belongs to the satellite, and SBAS.
+#[pyfunction(name = "default_spp_carrier")]
+fn default_spp_carrier_py(system: PyGnssSystem) -> Option<PyCarrierBand> {
+    default_spp_carrier(system.into()).map(Into::into)
+}
+
+/// The frequency of `default_spp_carrier`, hertz.
+#[pyfunction(name = "default_spp_frequency_hz")]
+fn default_spp_frequency_hz_py(system: PyGnssSystem) -> Option<f64> {
+    default_spp_frequency_hz(system.into())
+}
+
 /// Predict geometric observables for many `(satellite, receiver, epoch)` requests
-/// from an SP3 precise product, in one call.
+/// from any ephemeris source, in one call.
 ///
 /// `satellite_ids` is a length-`n` list of canonical tokens, `receivers_ecef_m`
 /// an `(n, 3)` numpy array of static receiver ECEF positions in metres, and
@@ -2658,10 +2932,10 @@ fn predict_ranges_py(
 /// seconds outside by the default gap policy, with an error that can reach
 /// decimetres.
 #[pyfunction]
-#[pyo3(signature = (sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, parallel=sidereon_core::DEFAULT_PARALLEL, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(sp3, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True, extrapolate=False)")]
+#[pyo3(signature = (source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=sidereon_core::observables::PredictOptions::default().light_time, sagnac=sidereon_core::observables::PredictOptions::default().sagnac, parallel=sidereon_core::DEFAULT_PARALLEL, extrapolate=sidereon_core::observables::PredictOptions::default().extrapolate), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn observe_batch(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     satellite_ids: Vec<String>,
     receivers_ecef_m: PyReadonlyArray2<'_, f64>,
     t_rx_j2000_s: PyReadonlyArray1<'_, f64>,
@@ -2697,11 +2971,7 @@ fn observe_batch(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    let results = if parallel {
-        core_predict_batch_parallel(&sp3.inner, &requests, options)
-    } else {
-        core_predict_batch(&sp3.inner, &requests, options)
-    };
+    let results = predict_requests(source, &requests, options, parallel)?;
     results
         .into_iter()
         .map(|result| match result {
@@ -2923,167 +3193,20 @@ impl PyMediaPredictedObservables {
     }
 }
 
-struct BorrowedSyncSbas<'a> {
-    broadcast: &'a sidereon_core::ephemeris::BroadcastEphemeris,
-    store: &'a sidereon_core::sbas::SbasCorrectionStore,
-    geo: GnssSatelliteId,
-    mode: sidereon_core::sbas::SbasSolveMode,
-}
-
-impl<'a> BorrowedSyncSbas<'a> {
-    fn borrowed(&self) -> sidereon_core::sbas::SbasCorrectedEphemeris<'a> {
-        sidereon_core::sbas::SbasCorrectedEphemeris::new(self.broadcast, self.store, self.geo)
-            .with_mode(self.mode)
-    }
-}
-
-impl ObservableEphemerisSource for BorrowedSyncSbas<'_> {
-    fn observable_state_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-    ) -> Result<sidereon_core::observables::ObservableState, ObservablesError> {
-        self.borrowed().observable_state_at_j2000_s(sat, t_j2000_s)
-    }
-
-    fn extrapolates_at_j2000_s(&self, sat: GnssSatelliteId, t_j2000_s: f64) -> bool {
-        ObservableEphemerisSource::extrapolates_at_j2000_s(&self.borrowed(), sat, t_j2000_s)
-    }
-
-    fn allows_extrapolation(&self) -> bool {
-        ObservableEphemerisSource::allows_extrapolation(&self.borrowed())
-    }
-
-    fn velocity_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-    ) -> Option<Result<[f64; 3], ObservablesError>> {
-        self.borrowed().velocity_at_j2000_s(sat, t_j2000_s)
-    }
-
-    fn clock_includes_relativity(&self) -> bool {
-        self.borrowed().clock_includes_relativity()
-    }
-
-    fn single_frequency_group_delay_s(&self, sat: GnssSatelliteId, t_j2000_s: f64) -> Option<f64> {
-        self.borrowed()
-            .single_frequency_group_delay_s(sat, t_j2000_s)
-    }
-
-    fn observable_state_group_delay_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-    ) -> Result<(sidereon_core::observables::ObservableState, Option<f64>), ObservablesError> {
-        self.borrowed()
-            .observable_state_group_delay_at_j2000_s(sat, t_j2000_s)
-    }
-
-    fn try_observable_state_group_delay_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-    ) -> Result<
-        sidereon_core::astro::time::Validated<(
-            sidereon_core::observables::ObservableState,
-            Option<f64>,
-        )>,
-        ObservablesError,
-    > {
-        self.borrowed()
-            .try_observable_state_group_delay_at_j2000_s(sat, t_j2000_s)
-    }
-
-    fn try_observable_transmit_epoch_clock_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-        selection_j2000_s: f64,
-    ) -> Result<sidereon_core::astro::time::Validated<Option<f64>>, ObservablesError> {
-        self.borrowed()
-            .try_observable_transmit_epoch_clock_s(sat, t_j2000_s, selection_j2000_s)
-    }
-
-    fn try_observable_state_group_delay_selected_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-        selection_j2000_s: f64,
-    ) -> Result<
-        sidereon_core::astro::time::Validated<(
-            sidereon_core::observables::ObservableState,
-            Option<f64>,
-        )>,
-        ObservablesError,
-    > {
-        self.borrowed()
-            .try_observable_state_group_delay_selected_at_j2000_s(sat, t_j2000_s, selection_j2000_s)
-    }
-
-    fn velocity_selected_at_j2000_s(
-        &self,
-        sat: GnssSatelliteId,
-        t_j2000_s: f64,
-        selection_j2000_s: f64,
-    ) -> Option<Result<[f64; 3], ObservablesError>> {
-        self.borrowed()
-            .velocity_selected_at_j2000_s(sat, t_j2000_s, selection_j2000_s)
-    }
-
-    fn velocity_selected_at_epoch_query(
-        &self,
-        sat: GnssSatelliteId,
-        epoch: &sidereon_core::astro::time::ExactEpochQuery,
-        selection_j2000_s: f64,
-    ) -> Result<[f64; 3], ObservablesError> {
-        self.borrowed()
-            .velocity_selected_at_epoch_query(sat, epoch, selection_j2000_s)
-    }
-}
-
-fn with_sync_observable_source<R>(
-    py: Python<'_>,
+/// Predict `requests`, on several threads with `parallel` unless the source is a function of
+/// the caller.
+fn predict_requests(
     source: &Bound<'_, PyAny>,
-    f: impl FnOnce(&(dyn ObservableEphemerisSource + Sync)) -> PyResult<R>,
-) -> PyResult<R> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        f(&sp3.inner)
-    } else if let Ok(samples) = source.extract::<PyRef<'_, PyPreciseEphemerisSamples>>() {
-        f(&samples.inner)
-    } else if let Ok(interpolant) =
-        source.extract::<PyRef<'_, crate::ephemeris::PyPreciseEphemerisInterpolant>>()
-    {
-        f(&interpolant.inner)
-    } else if let Ok(artifact) =
-        source.extract::<PyRef<'_, crate::ephemeris::PyPreciseInterpolantArtifact>>()
-    {
-        f(&artifact.inner)
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        f(&*broadcast.inner)
-    } else if let Ok(sbas) =
-        source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>()
-    {
-        let broadcast = sbas.broadcast.borrow(py);
-        let store = sbas.store.borrow(py);
-        let src = BorrowedSyncSbas {
-            broadcast: &broadcast.inner,
-            store: &store.inner,
-            geo: sbas.geo,
-            mode: sbas.mode,
-        };
-        f(&src)
-    } else if let Ok(ssr) = source.extract::<PyRef<'_, crate::sbas_ssr::PySsrCorrectedEphemeris>>()
-    {
-        let broadcast = ssr.broadcast.borrow(py);
-        let store = ssr.store.borrow(py);
-        let src = ssr.source(&broadcast, &store);
-        f(&src)
-    } else {
-        Err(PyTypeError::new_err(
-            "source must be Sp3, PreciseEphemerisSamples, PreciseEphemerisInterpolant, PreciseInterpolantArtifact, BroadcastEphemeris, SbasCorrectedEphemeris, or SsrCorrectedEphemeris",
-        ))
-    }
+    requests: &[PredictRequest],
+    options: PredictOptions,
+    parallel: bool,
+) -> PyResult<Vec<Result<PredictedObservables, ObservablesError>>> {
+    with_observables(source, true, |source| {
+        match source.shared.filter(|_| parallel) {
+            Some(shared) => core_predict_batch_parallel(shared, requests, options),
+            None => core_predict_batch(source.source, requests, options),
+        }
+    })
 }
 
 fn build_predict_requests(
@@ -3236,12 +3359,12 @@ fn predict_with_media_py(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    with_sync_observable_source(py, source, |src| {
-        with_media_options(py, prediction, troposphere, ionosphere, |options| {
-            let inner = core_predict_with_media(src, sat, receiver, t_rx_j2000_s, options)
-                .map_err(observables_error)?;
-            Ok(PyMediaPredictedObservables { inner })
-        })
+    with_media_options(py, prediction, troposphere, ionosphere, |options| {
+        with_observables(source, false, |source| {
+            core_predict_with_media(source.source, sat, receiver, t_rx_j2000_s, options)
+        })?
+        .map(|inner| PyMediaPredictedObservables { inner })
+        .map_err(observables_error)
     })
 }
 
@@ -3267,7 +3390,6 @@ fn predict_with_media_py(
 ), text_signature = "(source, satellite_ids, receivers_ecef_m, t_rx_j2000_s, carrier_hz, *, light_time=True, sagnac=True, parallel=True, extrapolate=False)")]
 #[allow(clippy::too_many_arguments)]
 fn predict_batch_py(
-    py: Python<'_>,
     source: &Bound<'_, PyAny>,
     satellite_ids: Vec<String>,
     receivers_ecef_m: PyReadonlyArray2<'_, f64>,
@@ -3284,13 +3406,7 @@ fn predict_batch_py(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    let results = with_sync_observable_source(py, source, |src| {
-        Ok(if parallel {
-            crate::gil::release(py, || core_predict_batch_parallel(src, &requests, options))
-        } else {
-            core_predict_batch(src, &requests, options)
-        })
-    })?;
+    let results = predict_requests(source, &requests, options, parallel)?;
     results
         .into_iter()
         .map(|result| match result {
@@ -3345,15 +3461,12 @@ fn predict_batch_with_media_py(
         .with_light_time(light_time)
         .with_sagnac(sagnac)
         .with_extrapolate(extrapolate);
-    let results = with_sync_observable_source(py, source, |src| {
-        with_media_options(py, prediction, troposphere, ionosphere, |options| {
-            Ok(if parallel {
-                crate::gil::release(py, || {
-                    core_predict_batch_with_media_parallel(src, &requests, options)
-                })
-            } else {
-                core_predict_batch_with_media(src, &requests, options)
-            })
+    let results = with_media_options(py, prediction, troposphere, ionosphere, |options| {
+        with_observables(source, true, |source| {
+            match source.shared.filter(|_| parallel) {
+                Some(shared) => core_predict_batch_with_media_parallel(shared, &requests, options),
+                None => core_predict_batch_with_media(source.source, &requests, options),
+            }
         })
     })?;
     results
@@ -3765,6 +3878,14 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRangePredictionRequest>()?;
     m.add_class::<PyRangePrediction>()?;
     m.add_function(wrap_pyfunction!(predict_ranges_py, m)?)?;
+    m.add_function(wrap_pyfunction!(predict_ranges_with_media_py, m)?)?;
+    m.add_function(wrap_pyfunction!(observable_media_corrections_py, m)?)?;
+    m.add_function(wrap_pyfunction!(transmit_time_satellite_state_py, m)?)?;
+    m.add_function(wrap_pyfunction!(pseudorange_transmit_state, m)?)?;
+    m.add_function(wrap_pyfunction!(default_spp_carrier_py, m)?)?;
+    m.add_function(wrap_pyfunction!(default_spp_frequency_hz_py, m)?)?;
+    m.add_class::<PyMediaRangePrediction>()?;
+    m.add_class::<PyTransmitTimeSatelliteState>()?;
     m.add_function(wrap_pyfunction!(ca_code_py, m)?)?;
     m.add_function(wrap_pyfunction!(ca_chip_py, m)?)?;
     m.add_function(wrap_pyfunction!(autocorrelation, m)?)?;

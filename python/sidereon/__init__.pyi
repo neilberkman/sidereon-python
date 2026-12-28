@@ -10569,16 +10569,12 @@ def build_precise_interpolant_artifact_bytes(
     gap_threshold_factor: float | None = ...,
 ) -> bytes: ...
 def observable_states_at_j2000_s(
-    source: (
-        Sp3 | PreciseEphemerisSamples | PreciseEphemerisInterpolant | BroadcastEphemeris
-    ),
+    source: _EphemerisSource,
     satellites: Sequence[str],
     epochs_j2000_s: npt.NDArray[np.float64],
 ) -> ObservableStateBatch: ...
 def observable_states_at_shared_j2000_s(
-    source: (
-        Sp3 | PreciseEphemerisSamples | PreciseEphemerisInterpolant | BroadcastEphemeris
-    ),
+    source: _EphemerisSource,
     satellites: Sequence[str],
     epoch_j2000_s: float,
 ) -> ObservableStateBatch: ...
@@ -11195,7 +11191,7 @@ def gnss_dop(
     receiver: Wgs84Geodetic,
 ) -> Dop: ...
 def gnss_dop_series(
-    sp3: Sp3,
+    source: _EphemerisSource,
     station: Wgs84Geodetic | npt.NDArray[np.float64],
     j2000_seconds: npt.NDArray[np.float64],
     *,
@@ -11204,7 +11200,13 @@ def gnss_dop_series(
     systems: Sequence[str] | None = ...,
     weighting: DopWeighting | str = ...,
     light_time: bool = ...,
-) -> DopSeries: ...
+) -> DopSeries:
+    """Give the dilution of precision at every time, from any ephemeris source.
+
+    Times are in the time scale of the source. `satellites` is required for an
+    `EphemerisFunctionSource`, which lists none.
+    """
+
 def solve_ppp_fixed(
     source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
@@ -14129,11 +14131,7 @@ class EmissionMediaBatch:
     def __repr__(self) -> str: ...
 
 def emission_media_batch_at_j2000_s(
-    source: Sp3
-    | PreciseEphemerisSamples
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris,
+    source: _EphemerisSource,
     satellites: Sequence[str],
     emission_epochs_j2000_s: npt.NDArray[np.float64],
     receiver_ecef_m: Sequence[float] | npt.NDArray[np.float64],
@@ -15365,43 +15363,55 @@ class VisibilityPass:
     def __repr__(self) -> str: ...
 
 def visible(
-    sp3: Sp3,
+    source: _EphemerisSource,
     receiver_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: float,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
+    *,
+    satellites: Sequence[str] | None = ...,
 ) -> list[VisibleSatellite]:
     """Give the satellites above the mask at one instant.
 
-    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
+    all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
+    satellites, so ``satellites`` is required for it.
     """
 
 def visibility_series(
-    sp3: Sp3,
+    source: _EphemerisSource,
     receiver_ecef_m: npt.NDArray[np.float64],
     start_j2000_s: float,
     end_j2000_s: float,
     step_seconds: int,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
+    *,
+    satellites: Sequence[str] | None = ...,
 ) -> list[VisibilitySeriesPoint]:
     """Count the satellites above the mask on a uniform time grid.
 
-    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
+    all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
+    satellites, so ``satellites`` is required for it.
     """
 
 def passes(
-    sp3: Sp3,
+    source: _EphemerisSource,
     receiver_ecef_m: npt.NDArray[np.float64],
     start_j2000_s: float,
     end_j2000_s: float,
     step_seconds: int,
     elevation_mask_deg: float,
     systems: Sequence[str] | None = ...,
+    *,
+    satellites: Sequence[str] | None = ...,
 ) -> list[VisibilityPass]:
     """Find the passes above the mask on a uniform time grid.
 
-    ``None`` for ``systems`` takes all; an empty list raises ``ValueError``.
+    ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
+    all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
+    satellites, so ``satellites`` is required for it.
     """
 
 # --- Observable prediction + broadcast-source velocity -----------------------
@@ -15437,7 +15447,7 @@ class RangePrediction:
     def __repr__(self) -> str: ...
 
 def predict_ranges(
-    source: Sp3 | PreciseEphemerisSamples,
+    source: _EphemerisSource,
     requests: Sequence[RangePredictionRequest],
     *,
     light_time: bool = ...,
@@ -15450,6 +15460,123 @@ def predict_ranges(
     `SolveError`. `extrapolate=True` gives the extrapolated state, up to 900
     seconds past the records, where the orbit error can reach decimetres.
     """
+
+class MediaRangePrediction:
+    """A geometric range with the media delays added."""
+
+    @property
+    def prediction(self) -> RangePrediction: ...
+    @property
+    def range_m(self) -> float: ...
+    @property
+    def media(self) -> AppliedMediaCorrections: ...
+    def __repr__(self) -> str: ...
+
+def predict_ranges_with_media(
+    source: _EphemerisSource,
+    requests: Sequence[RangePredictionRequest],
+    *,
+    troposphere: bool | ObservableTroposphereCorrection | None = ...,
+    ionosphere: ObservableIonosphereCorrection | None = ...,
+    carrier_hz: float | None = ...,
+    light_time: bool = ...,
+    sagnac: bool = ...,
+    extrapolate: bool = False,
+) -> list[MediaRangePrediction]:
+    """Predict the ranges of `predict_ranges` with troposphere and ionosphere delays.
+
+    `troposphere=True` is the standard-atmosphere Niell correction. `carrier_hz` is the
+    carrier of the ionosphere delay: it is required with `ionosphere` and raises
+    `ValueError` without it.
+    """
+
+def observable_media_corrections(
+    receiver: Wgs84Geodetic,
+    elevation_rad: float,
+    azimuth_rad: float,
+    t_rx_j2000_s: float,
+    carrier_hz: float,
+    *,
+    troposphere: bool | ObservableTroposphereCorrection | None = ...,
+    ionosphere: ObservableIonosphereCorrection | None = ...,
+) -> AppliedMediaCorrections:
+    """Give the troposphere and ionosphere delays on a signal from a stated direction.
+
+    These are the delays of `predict_with_media`. `troposphere=True` is the
+    standard-atmosphere Niell correction. A delay that is not asked for is zero.
+    """
+
+class TransmitTimeSatelliteState:
+    """Satellite state at the emission of a signal received at one time.
+
+    `signal_flight_time_s` is the reception less the emission.
+    `transmit_position_ecef_m` is in the earth-fixed frame of the emission,
+    `position_ecef_m` and `velocity_m_s` in that of the reception. From
+    `pseudorange_transmit_state`, and with `sagnac=False`, all are in the frame of the
+    emission.
+    """
+
+    @property
+    def signal_flight_time_s(self) -> float: ...
+    @property
+    def transmit_offset_us(self) -> int: ...
+    @property
+    def transmit_time_j2000_s(self) -> float: ...
+    @property
+    def clock_s(self) -> float | None: ...
+    @property
+    def transmit_position_ecef_m(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position_ecef_m(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def velocity_m_s(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def geometric_range_m(self) -> float: ...
+    @property
+    def los_unit(self) -> npt.NDArray[np.float64]: ...
+    def __repr__(self) -> str: ...
+
+def transmit_time_satellite_state(
+    source: _EphemerisSource,
+    satellite_id: str,
+    receiver_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    t_rx_j2000_s: float,
+    *,
+    light_time: bool = ...,
+    sagnac: bool = ...,
+    extrapolate: bool = False,
+) -> TransmitTimeSatelliteState:
+    """Give the satellite state at the emission of a signal, from the geometry alone.
+
+    The flight time is iterated, as in `observe`, from the true time of the reception.
+    `pseudorange_transmit_state` places the satellite of a measured pseudorange.
+    """
+
+def pseudorange_transmit_state(
+    source: _EphemerisSource,
+    satellite_id: str,
+    receiver_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    t_rx_j2000_s: float,
+    pseudorange_m: float,
+    *,
+    sagnac: bool = ...,
+) -> TransmitTimeSatelliteState:
+    """Give the satellite state at the emission of a measured pseudorange.
+
+    The position solves place their satellites this way: `t_rx_j2000_s` is the time tag
+    of the receiver, and the emission is that time less the pseudorange over the speed
+    of light and less the satellite clock. With `sagnac`, the range contains the
+    rotation of the earth to first order, as `sagnac_range_m` gives it.
+    """
+
+def default_spp_carrier(system: GnssSystem) -> CarrierBand | None:
+    """Give the carrier a position solve assumes for the ionosphere delay of a system.
+
+    ``None`` for GLONASS, whose carrier belongs to the satellite, and for SBAS.
+    """
+
+def default_spp_frequency_hz(system: GnssSystem) -> float | None:
+    """Give the frequency of `default_spp_carrier`."""
 
 class PredictedObservables:
     """Predicted single-satellite geometric observables at a receive epoch."""
@@ -15479,7 +15606,7 @@ class PredictedObservables:
     def __repr__(self) -> str: ...
 
 def observe(
-    sp3: Sp3,
+    source: _EphemerisSource,
     satellite_id: str,
     receiver_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: float,
@@ -15763,7 +15890,7 @@ class DopSeriesPoint:
     def __repr__(self) -> str: ...
 
 def gnss_dop_at_epoch(
-    sp3: Sp3,
+    source: _EphemerisSource,
     station: Wgs84Geodetic | npt.NDArray[np.float64],
     t_rx_j2000_s: float,
     *,
@@ -15772,9 +15899,15 @@ def gnss_dop_at_epoch(
     systems: Sequence[str] | None = ...,
     weighting: DopWeighting | str = ...,
     light_time: bool = ...,
-) -> DopAtEpoch: ...
+) -> DopAtEpoch:
+    """Give the dilution of precision at one time, from any ephemeris source.
+
+    Times are in the time scale of the source. `satellites` is required for an
+    `EphemerisFunctionSource`, which lists none.
+    """
+
 def gnss_dop_series_uniform(
-    sp3: Sp3,
+    source: _EphemerisSource,
     station: Wgs84Geodetic | npt.NDArray[np.float64],
     start_j2000_s: float,
     end_j2000_s: float,
@@ -15785,7 +15918,12 @@ def gnss_dop_series_uniform(
     systems: Sequence[str] | None = ...,
     weighting: DopWeighting | str = ...,
     light_time: bool = ...,
-) -> list[DopSeriesPoint]: ...
+) -> list[DopSeriesPoint]:
+    """Give the dilution of precision on a uniform time grid, from any ephemeris source.
+
+    Times are in the time scale of the source. `satellites` is required for an
+    `EphemerisFunctionSource`, which lists none.
+    """
 
 # --- GPS LNAV navigation-message codec (sidereon_core::navigation::lnav) ------
 class LnavDecoded:
@@ -19564,6 +19702,99 @@ def gnss_dop_with_convention(
     convention: EnuConvention | str,
     weights: npt.NDArray[np.float64] | None = ...,
 ) -> Dop: ...
+def line_of_sight_from_az_el_deg(
+    azimuth_deg: float, elevation_deg: float, receiver: Wgs84Geodetic
+) -> npt.NDArray[np.float64]:
+    """Give the earth-fixed unit vector toward an azimuth and elevation."""
+
+def ecef_to_enu_rotation(lat_rad: float, lon_rad: float) -> npt.NDArray[np.float64]:
+    """Give the rotation to east, north and up, whose rows are these unit vectors."""
+
+class GeometryCofactor:
+    """The cofactor matrix of a geometry with one receiver clock.
+
+    `state` is for x, y, z in the earth-fixed frame and the clock.
+    """
+
+    @property
+    def state(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position_ecef(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position_enu(self) -> npt.NDArray[np.float64]: ...
+
+class DesignGeometryCofactor:
+    """The cofactor matrix of stated design rows.
+
+    `position` is zero for an axis without a column.
+    """
+
+    @property
+    def state(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def position_rotated(self) -> npt.NDArray[np.float64]: ...
+
+def geometry_cofactor(
+    line_of_sight: npt.NDArray[np.float64],
+    receiver: Wgs84Geodetic,
+    weights: npt.NDArray[np.float64] | None = ...,
+    *,
+    convention: EnuConvention | str = ...,
+) -> GeometryCofactor:
+    """Give the cofactor matrix that `gnss_dop` takes its values from.
+
+    ``weights`` are one when left out. ``convention`` is that of ``position_enu``.
+    """
+
+def geometry_cofactor_from_design_rows(
+    rows: npt.NDArray[np.float64],
+    position_rotation: npt.NDArray[np.float64],
+    weights: npt.NDArray[np.float64] | None = ...,
+) -> DesignGeometryCofactor:
+    """Give the cofactor matrix of rows with one to three position columns and a clock.
+
+    ``position_rotation`` gives ``position_rotated``: the identity for a local frame, or
+    `ecef_to_enu_rotation` for earth-fixed rows.
+    """
+
+def position_covariance_from_geometry(
+    line_of_sight: npt.NDArray[np.float64],
+    receiver: Wgs84Geodetic,
+    range_variance_scale_m2: float,
+    weights: npt.NDArray[np.float64] | None = ...,
+) -> PositionCovariance:
+    """Give the position covariance of a geometry without a solve.
+
+    ``range_variance_scale_m2`` is the variance of the ranges for a weight of one:
+    ``sigma ** 2`` without ``weights``, 1.0 for weights that are inverse variances.
+    """
+
+def error_ellipse_from_geometry(
+    line_of_sight: npt.NDArray[np.float64],
+    receiver: Wgs84Geodetic,
+    range_variance_scale_m2: float,
+    confidence: float,
+    weights: npt.NDArray[np.float64] | None = ...,
+) -> ErrorEllipse:
+    """Give the horizontal error ellipse of a geometry without a solve.
+
+    The orientation is from east toward north.
+    """
+
+def horizontal_error_ellipse(
+    covariance_enu_m2: npt.NDArray[np.float64], confidence: float
+) -> ErrorEllipse:
+    """Give the horizontal error ellipse of a covariance in east, north and up.
+
+    `error_ellipse_from_enu_m2` gives the ellipse of one sigma.
+    """
+
+def rotate_covariance_ecef_to_enu(
+    covariance_ecef_m2: npt.NDArray[np.float64], receiver: Wgs84Geodetic
+) -> npt.NDArray[np.float64]:
+    """Rotate an earth-fixed position covariance to east, north and up."""
 
 # --- Estimation and detection primitives -----------------------------------
 
@@ -20150,7 +20381,7 @@ def shapiro_wilk(x: npt.NDArray[np.float64]) -> NormalityTest: ...
 # --- Vectorized batch observe ----------------------------------------------
 
 def observe_batch(
-    sp3: Sp3,
+    source: _EphemerisSource,
     satellite_ids: Sequence[str],
     receivers_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: npt.NDArray[np.float64],
@@ -20974,9 +21205,7 @@ class EphemerisSampleRow:
     def __repr__(self) -> str: ...
 
 def ephemeris_sample(
-    source: (
-        Sp3 | PreciseEphemerisSamples | PreciseEphemerisInterpolant | BroadcastEphemeris
-    ),
+    source: _EphemerisSource,
     satellites: Sequence[str],
     start_j2000_s: float,
     stop_j2000_s: float,
@@ -25471,14 +25700,14 @@ def fault_free_accuracy_bounds(
     config: PppRaimConfig,
 ) -> PppProtectionLevels: ...
 def fde_float_epoch(
-    source: Sp3,
+    source: _EphemerisSource,
     epoch: PppEpoch,
     initial_state: PppFloatState,
     solve_config: PppFloatConfig,
     raim_config: PppRaimConfig,
 ) -> PppRaimFdeResult: ...
 def solve_float_epoch_with_raim(
-    source: Sp3,
+    source: _EphemerisSource,
     epoch: PppEpoch,
     initial_state: PppFloatState,
     solve_config: PppFloatConfig,
@@ -25595,7 +25824,7 @@ def predict_kinematic_state(
     config: PppKinematicConfig,
 ) -> list[list[float]]: ...
 def correct_kinematic_state(
-    source: Sp3,
+    source: _EphemerisSource,
     epoch_index: int,
     epoch: PppEpoch,
     state: PppKinematicState,
@@ -25603,7 +25832,7 @@ def correct_kinematic_state(
     config: PppKinematicConfig,
 ) -> tuple[PppKinematicUpdateSummary, list[list[float]]]: ...
 def solve_kinematic_ppp(
-    source: Sp3,
+    source: _EphemerisSource,
     epochs: Sequence[PppEpoch],
     config: PppKinematicConfig,
 ) -> list[PppKinematicEpochSolution]: ...
@@ -27636,6 +27865,27 @@ def dop_rtklib(
     azimuth_elevation_rad: Sequence[Sequence[float]],
     elevation_mask_rad: float,
 ) -> Dop: ...
+def sagnac_rotate_ecef_m(
+    position_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    signal_flight_time_s: float,
+    *,
+    earth_rotation_rate_rad_s: float = ...,
+) -> npt.NDArray[np.float64]:
+    """Rotate a satellite position at the emission into the frame of the reception."""
+
+def sagnac_range_m(
+    satellite_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    receiver_ecef_m: Sequence[float] | npt.NDArray[np.float64],
+    *,
+    earth_rotation_rate_rad_s: float = ...,
+    speed_of_light_m_s: float = ...,
+) -> float:
+    """Give the range with the rotation of the earth during the flight to first order.
+
+    The satellite is in the frame of the emission, the receiver in that of the
+    reception.
+    """
+
 def azimuth_elevation_rtklib(
     receiver: Sequence[float],
     satellite: Sequence[float],
@@ -29136,24 +29386,14 @@ _EphemerisSource = (
     | IonosphereSetSource
 )
 
-_EphemerisSourceLike = (
-    Sp3
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | Sp3Selection
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris
-)
-
 def fit_broadcast_ephemeris(
-    source: _EphemerisSourceLike,
+    source: _EphemerisSource,
     satellite: str,
     toe: GnssWeekTow,
     options: BroadcastFitOptions | None = ...,
 ) -> BroadcastFit: ...
 def broadcast_record_fit_accuracy(
-    source: _EphemerisSourceLike,
+    source: _EphemerisSource,
     record: BroadcastRecord,
     options: BroadcastFitOptions | None = ...,
 ) -> BroadcastFitAccuracy: ...
@@ -29589,15 +29829,15 @@ class PredictionContinuityReport:
     def __repr__(self) -> str: ...
 
 def assess_prediction(
-    predicted: _EphemerisSourceLike,
-    truth: _EphemerisSourceLike,
+    predicted: _EphemerisSource,
+    truth: _EphemerisSource,
     satellites: Sequence[str],
     span: PredictionSpan,
     options: PredictionQualityOptions | None = ...,
 ) -> PredictionQualityReport: ...
 def prediction_continuity(
-    earlier: _EphemerisSourceLike,
-    later: _EphemerisSourceLike,
+    earlier: _EphemerisSource,
+    later: _EphemerisSource,
     satellites: Sequence[str],
     span: PredictionSpan,
     options: PredictionQualityOptions | None = ...,
@@ -32572,13 +32812,7 @@ class MediaPredictedObservables:
     def __repr__(self) -> str: ...
 
 def predict_with_media(
-    source: Sp3
-    | PreciseEphemerisSamples
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     satellite_id: str,
     receiver_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: float,
@@ -32598,13 +32832,7 @@ def predict_with_media(
     """
 
 def predict_batch(
-    source: Sp3
-    | PreciseEphemerisSamples
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     satellite_ids: Sequence[str],
     receivers_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: npt.NDArray[np.float64],
@@ -32623,13 +32851,7 @@ def predict_batch(
     """
 
 def predict_batch_with_media(
-    source: Sp3
-    | PreciseEphemerisSamples
-    | PreciseEphemerisInterpolant
-    | PreciseInterpolantArtifact
-    | BroadcastEphemeris
-    | SbasCorrectedEphemeris
-    | SsrCorrectedEphemeris,
+    source: _EphemerisSource,
     satellite_ids: Sequence[str],
     receivers_ecef_m: npt.NDArray[np.float64],
     t_rx_j2000_s: npt.NDArray[np.float64],

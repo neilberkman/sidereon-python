@@ -22,8 +22,9 @@ use sidereon_core::astro::events::eclipse as core_eclipse;
 use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
+use crate::any_source::{satellites_of, with_observables};
 use crate::marshal::{fixed_array, rows3_from_array, EmptyPolicy, FinitePolicy, PyGnssSystem};
-use crate::{np_array, to_solve_err, PySp3};
+use crate::{np_array, to_solve_err};
 
 fn ensure_finite(name: &str, value: f64) -> PyResult<f64> {
     if value.is_finite() {
@@ -64,7 +65,7 @@ fn check_same_len(
     Ok(())
 }
 
-fn weights_or_unit(
+pub(crate) fn weights_or_unit(
     weights: Option<&PyReadonlyArray1<'_, f64>>,
     expected_len: usize,
 ) -> PyResult<Vec<f64>> {
@@ -95,15 +96,20 @@ fn dop_from_los(
     weights: &[f64],
     receiver: &PyWgs84Geodetic,
 ) -> PyResult<PyDop> {
-    match core_geometry::dop(los, weights, Wgs84Geodetic::try_from(receiver)?) {
-        Ok(dop) => Ok(PyDop::from(dop)),
-        Err(CoreDopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
-            "invalid DOP input {field}: {reason}"
-        ))),
-        Err(CoreDopError::TooFewSatellites) => Err(PyValueError::new_err(
-            "at least four geometry rows are required",
-        )),
-        Err(CoreDopError::Singular) => Err(to_solve_err(CoreDopError::Singular)),
+    core_geometry::dop(los, weights, Wgs84Geodetic::try_from(receiver)?)
+        .map(PyDop::from)
+        .map_err(dop_error)
+}
+
+pub(crate) fn dop_error(error: CoreDopError) -> PyErr {
+    match error {
+        CoreDopError::InvalidInput { field, reason } => {
+            PyValueError::new_err(format!("invalid DOP input {field}: {reason}"))
+        }
+        CoreDopError::TooFewSatellites => {
+            PyValueError::new_err("at least four geometry rows are required")
+        }
+        CoreDopError::Singular => to_solve_err(error),
     }
 }
 
@@ -352,7 +358,7 @@ impl TryFrom<&PyWgs84Geodetic> for Wgs84Geodetic {
     }
 }
 
-/// DOP row weighting policy for SP3-derived geometry series.
+/// DOP row weighting policy for geometry series.
 #[pyclass(module = "sidereon._sidereon", name = "DopWeighting", eq, eq_int)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[allow(non_camel_case_types)]
@@ -465,7 +471,7 @@ impl PyEnuConvention {
     }
 }
 
-fn extract_enu_convention(obj: &Bound<'_, PyAny>) -> PyResult<PyEnuConvention> {
+pub(crate) fn extract_enu_convention(obj: &Bound<'_, PyAny>) -> PyResult<PyEnuConvention> {
     if let Ok(value) = obj.extract::<PyEnuConvention>() {
         return Ok(value);
     }
@@ -1043,32 +1049,25 @@ fn gnss_dop_with_convention(
         .iter()
         .map(|r| LineOfSight::new(r[0], r[1], r[2]))
         .collect();
-    match core_dop_with_convention(
+    core_dop_with_convention(
         &los,
         &weights,
         Wgs84Geodetic::try_from(&*receiver)?,
         convention.into(),
-    ) {
-        Ok(dop) => Ok(PyDop::from(dop)),
-        Err(CoreDopError::InvalidInput { field, reason }) => Err(PyValueError::new_err(format!(
-            "invalid DOP input {field}: {reason}"
-        ))),
-        Err(CoreDopError::TooFewSatellites) => Err(PyValueError::new_err(
-            "at least four geometry rows are required",
-        )),
-        Err(CoreDopError::Singular) => Err(to_solve_err(CoreDopError::Singular)),
-    }
+    )
+    .map(PyDop::from)
+    .map_err(dop_error)
 }
 
-/// Sample SP3-derived GNSS DOP over a J2000 epoch grid.
+/// Sample the GNSS DOP over a J2000 epoch grid, from any ephemeris source.
 ///
 /// `station` is either [`Wgs84Geodetic`] or an ECEF metre vector `(3,)`.
-/// `j2000_seconds` is a numpy `(n,)` float64 grid in the SP3 product time
-/// scale. Samples with too few satellites or singular geometry are omitted.
+/// `j2000_seconds` is a numpy `(n,)` float64 grid in the time scale of the
+/// source. Samples with too few satellites or singular geometry are omitted.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
-    sp3,
+    source,
     station,
     j2000_seconds,
     *,
@@ -1077,9 +1076,9 @@ fn gnss_dop_with_convention(
     systems=None,
     weighting=PyDopWeighting::default(),
     light_time=sidereon_core::geometry::DopOptions::default().light_time,
-), text_signature = "(sp3, station, j2000_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
+), text_signature = "(source, station, j2000_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_series(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     station: &Bound<'_, PyAny>,
     j2000_seconds: PyReadonlyArray1<'_, f64>,
     satellites: Option<Vec<String>>,
@@ -1107,6 +1106,10 @@ fn gnss_dop_series(
 
     let receiver_ecef_m = receiver_ecef_m_from_station(station)?;
     let explicit_satellites = satellites.map(parse_satellites).transpose()?;
+    let all_satellites = match &explicit_satellites {
+        Some(_) => Vec::new(),
+        None => satellites_of(source, None)?,
+    };
     let systems = systems.map(parse_systems).transpose()?;
     let mut visibility = VisibilityOptions::default();
     visibility.elevation_mask_deg = elevation_mask_deg;
@@ -1128,16 +1131,22 @@ fn gnss_dop_series(
         satellite_count: Vec::new(),
         satellites: Vec::new(),
     };
-    let all_satellites = sp3.inner.satellites();
-    for (index, &epoch) in epochs.iter().enumerate() {
-        let result = core_geometry::dop_at_epoch(
-            &sp3.inner,
-            all_satellites,
-            explicit_satellites.as_deref(),
-            receiver_ecef_m,
-            epoch,
-            &options,
-        );
+    let of_epochs = with_observables(source, true, |source| {
+        epochs
+            .iter()
+            .map(|&epoch| {
+                core_geometry::dop_at_epoch(
+                    source.source,
+                    &all_satellites,
+                    explicit_satellites.as_deref(),
+                    receiver_ecef_m,
+                    epoch,
+                    &options,
+                )
+            })
+            .collect::<Vec<_>>()
+    })?;
+    for ((index, &epoch), result) in epochs.iter().enumerate().zip(of_epochs) {
         let Ok(geometry) = result else {
             continue;
         };
@@ -1256,15 +1265,15 @@ fn dop_at_epoch_to_py(geometry: core_geometry::DopAtEpoch) -> PyDopAtEpoch {
     }
 }
 
-/// SP3-derived GNSS DOP at one epoch, with the contributing satellites.
+/// GNSS DOP at one epoch from any ephemeris source, with the contributing satellites.
 ///
 /// `station` is either [`Wgs84Geodetic`] or an ECEF metre vector `(3,)`;
-/// `t_rx_j2000_s` is the receive epoch in seconds since J2000 in the SP3 product
-/// time scale. Delegates to the core `dop_at_epoch`.
+/// `t_rx_j2000_s` is the receive epoch in seconds since J2000 in the time scale of
+/// the source. `satellites` is required for an `EphemerisFunctionSource`, which lists none.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
-    sp3,
+    source,
     station,
     t_rx_j2000_s,
     *,
@@ -1273,9 +1282,9 @@ fn dop_at_epoch_to_py(geometry: core_geometry::DopAtEpoch) -> PyDopAtEpoch {
     systems=None,
     weighting=PyDopWeighting::default(),
     light_time=sidereon_core::geometry::DopOptions::default().light_time,
-), text_signature = "(sp3, station, t_rx_j2000_s, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
+), text_signature = "(source, station, t_rx_j2000_s, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_at_epoch(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     station: &Bound<'_, PyAny>,
     t_rx_j2000_s: f64,
     satellites: Option<Vec<String>>,
@@ -1289,28 +1298,34 @@ fn gnss_dop_at_epoch(
     }
     let receiver_ecef_m = receiver_ecef_m_from_station(station)?;
     let explicit_satellites = satellites.map(parse_satellites).transpose()?;
+    let all_satellites = match &explicit_satellites {
+        Some(_) => Vec::new(),
+        None => satellites_of(source, None)?,
+    };
     let options = build_dop_options(elevation_mask_deg, systems, weighting, light_time)?;
-    let geometry = core_geometry::dop_at_epoch(
-        &sp3.inner,
-        sp3.inner.satellites(),
-        explicit_satellites.as_deref(),
-        receiver_ecef_m,
-        t_rx_j2000_s,
-        &options,
-    )
+    let geometry = with_observables(source, false, |source| {
+        core_geometry::dop_at_epoch(
+            source.source,
+            &all_satellites,
+            explicit_satellites.as_deref(),
+            receiver_ecef_m,
+            t_rx_j2000_s,
+            &options,
+        )
+    })?
     .map_err(to_solve_err)?;
     Ok(dop_at_epoch_to_py(geometry))
 }
 
-/// Sample SP3-derived GNSS DOP over a uniform inclusive `[start, end]` window.
+/// Sample the GNSS DOP over a uniform inclusive `[start, end]` window, from any ephemeris
+/// source.
 ///
 /// `step_seconds` is the sample spacing. Singular or underdetermined samples are
-/// omitted. Delegates to the core `dop_series`; each returned point carries the
-/// core step index and the [`DopAtEpoch`] geometry.
+/// omitted; each returned point carries its step index and the [`DopAtEpoch`] geometry.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
-    sp3,
+    source,
     station,
     start_j2000_s,
     end_j2000_s,
@@ -1321,9 +1336,9 @@ fn gnss_dop_at_epoch(
     systems=None,
     weighting=PyDopWeighting::default(),
     light_time=sidereon_core::geometry::DopOptions::default().light_time,
-), text_signature = "(sp3, station, start_j2000_s, end_j2000_s, step_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
+), text_signature = "(source, station, start_j2000_s, end_j2000_s, step_seconds, *, satellites=None, elevation_mask_deg=5.0, systems=None, weighting=..., light_time=False)")]
 fn gnss_dop_series_uniform(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     station: &Bound<'_, PyAny>,
     start_j2000_s: f64,
     end_j2000_s: f64,
@@ -1341,16 +1356,22 @@ fn gnss_dop_series_uniform(
     }
     let receiver_ecef_m = receiver_ecef_m_from_station(station)?;
     let explicit_satellites = satellites.map(parse_satellites).transpose()?;
+    let all_satellites = match &explicit_satellites {
+        Some(_) => Vec::new(),
+        None => satellites_of(source, None)?,
+    };
     let options = build_dop_options(elevation_mask_deg, systems, weighting, light_time)?;
-    let points = core_geometry::dop_series(
-        &sp3.inner,
-        sp3.inner.satellites(),
-        explicit_satellites.as_deref(),
-        receiver_ecef_m,
-        (start_j2000_s, end_j2000_s),
-        step_seconds,
-        &options,
-    )
+    let points = with_observables(source, true, |source| {
+        core_geometry::dop_series(
+            source.source,
+            &all_satellites,
+            explicit_satellites.as_deref(),
+            receiver_ecef_m,
+            (start_j2000_s, end_j2000_s),
+            step_seconds,
+            &options,
+        )
+    })?
     .map_err(to_solve_err)?;
     Ok(points
         .into_iter()

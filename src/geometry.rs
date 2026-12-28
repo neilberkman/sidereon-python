@@ -1,7 +1,7 @@
-//! SP3-backed GNSS geometry: visibility, visibility series, and passes.
+//! GNSS geometry over an ephemeris source: visibility, visibility series, and passes.
 //!
 //! This module is a thin INTERFACE over `sidereon_core::geometry`. It decodes
-//! the loaded SP3 handle, receiver ECEF, epoch/window scalars, and the API-level
+//! the source, receiver ECEF, epoch/window scalars, and the API-level
 //! elevation mask and constellation filter, then calls the crate's
 //! [`visible`](sidereon_core::geometry::visible) /
 //! [`visibility_series`](sidereon_core::geometry::visibility_series) /
@@ -16,19 +16,21 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use pyo3::Bound;
 
-use numpy::PyReadonlyArray1;
+use numpy::{PyArray1, PyReadonlyArray1};
 
+use sidereon_core::constants::{C_M_S, OMEGA_E_DOT_RAD_S};
 use sidereon_core::geometry::{
     azimuth_elevation_rtklib as core_azimuth_elevation_rtklib, passes as core_passes,
+    sagnac_range_first_order_m_with_rate, sagnac_rotate_ecef_m_with_rate,
     try_azimuth_elevation_rtklib as core_try_azimuth_elevation_rtklib,
     visibility_series as core_visibility_series, visible as core_visible, DopError,
     VisibilityOptions,
 };
 use sidereon_core::GnssSystem;
 
-use crate::gil::detached;
+use crate::any_source::{satellites_of, with_observables};
 use crate::marshal::{fixed_array, FinitePolicy};
-use crate::{binding_error, to_solve_err, PySp3};
+use crate::{binding_error, np_array, to_solve_err};
 
 /// One satellite visible from the receiver at an epoch.
 #[pyclass(module = "sidereon._sidereon", name = "GnssVisibleSatellite")]
@@ -195,15 +197,18 @@ fn visibility_options(
 ///
 /// `receiver_ecef_m` is a 3-vector in ITRF meters; `t_rx_j2000_s` is the receive
 /// time in seconds since J2000. Rows are sorted by descending elevation.
-/// `systems` is `None` for all; an empty list raises `ValueError`.
+/// `source` is any ephemeris source. `systems` and `satellites` are `None` for all; an
+/// empty list raises `ValueError`. An `EphemerisFunctionSource` lists no satellites, so
+/// `satellites` is required for it.
 #[pyfunction]
-#[pyo3(signature = (sp3, receiver_ecef_m, t_rx_j2000_s, elevation_mask_deg, systems=None))]
+#[pyo3(signature = (source, receiver_ecef_m, t_rx_j2000_s, elevation_mask_deg, systems=None, *, satellites=None))]
 fn visible(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     t_rx_j2000_s: f64,
     elevation_mask_deg: f64,
     systems: Option<Vec<String>>,
+    satellites: Option<Vec<String>>,
 ) -> PyResult<Vec<PyVisibleSatellite>> {
     let receiver_ecef_m = fixed_array::<3>(
         "receiver_ecef_m",
@@ -211,13 +216,16 @@ fn visible(
         FinitePolicy::RequireFinite,
     )?;
     let options = visibility_options(elevation_mask_deg, systems)?;
-    let rows = core_visible(
-        &sp3.inner,
-        sp3.inner.satellites(),
-        receiver_ecef_m,
-        t_rx_j2000_s,
-        &options,
-    )
+    let satellites = satellites_of(source, satellites)?;
+    let rows = with_observables(source, false, |source| {
+        core_visible(
+            source.source,
+            &satellites,
+            receiver_ecef_m,
+            t_rx_j2000_s,
+            &options,
+        )
+    })?
     .map_err(to_solve_err)?;
     Ok(rows
         .into_iter()
@@ -231,26 +239,31 @@ fn visible(
 
 /// Count visible satellites over an inclusive sampled time window.
 ///
-/// `systems` is `None` for all; an empty list raises `ValueError`.
+/// `source` is any ephemeris source. `systems` and `satellites` are `None` for all; an
+/// empty list raises `ValueError`. An `EphemerisFunctionSource` lists no satellites, so
+/// `satellites` is required for it.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     receiver_ecef_m,
     start_j2000_s,
     end_j2000_s,
     step_seconds,
     elevation_mask_deg,
     systems=None,
+    *,
+    satellites=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn visibility_series(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     start_j2000_s: f64,
     end_j2000_s: f64,
     step_seconds: u64,
     elevation_mask_deg: f64,
     systems: Option<Vec<String>>,
+    satellites: Option<Vec<String>>,
 ) -> PyResult<Vec<PyVisibilitySeriesPoint>> {
     let receiver_ecef_m = fixed_array::<3>(
         "receiver_ecef_m",
@@ -258,14 +271,17 @@ fn visibility_series(
         FinitePolicy::RequireFinite,
     )?;
     let options = visibility_options(elevation_mask_deg, systems)?;
-    let points = core_visibility_series(
-        &sp3.inner,
-        sp3.inner.satellites(),
-        receiver_ecef_m,
-        (start_j2000_s, end_j2000_s),
-        step_seconds,
-        &options,
-    )
+    let satellites = satellites_of(source, satellites)?;
+    let points = with_observables(source, true, |source| {
+        core_visibility_series(
+            source.source,
+            &satellites,
+            receiver_ecef_m,
+            (start_j2000_s, end_j2000_s),
+            step_seconds,
+            &options,
+        )
+    })?
     .map_err(to_solve_err)?;
     Ok(points
         .into_iter()
@@ -278,26 +294,31 @@ fn visibility_series(
 
 /// Build sampled rise/set/peak passes over an inclusive time window.
 ///
-/// `systems` is `None` for all; an empty list raises `ValueError`.
+/// `source` is any ephemeris source. `systems` and `satellites` are `None` for all; an
+/// empty list raises `ValueError`. An `EphemerisFunctionSource` lists no satellites, so
+/// `satellites` is required for it.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     receiver_ecef_m,
     start_j2000_s,
     end_j2000_s,
     step_seconds,
     elevation_mask_deg,
     systems=None,
+    *,
+    satellites=None,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn passes(
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     receiver_ecef_m: PyReadonlyArray1<'_, f64>,
     start_j2000_s: f64,
     end_j2000_s: f64,
     step_seconds: u64,
     elevation_mask_deg: f64,
     systems: Option<Vec<String>>,
+    satellites: Option<Vec<String>>,
 ) -> PyResult<Vec<PyVisibilityPass>> {
     let receiver_ecef_m = fixed_array::<3>(
         "receiver_ecef_m",
@@ -305,16 +326,17 @@ fn passes(
         FinitePolicy::RequireFinite,
     )?;
     let options = visibility_options(elevation_mask_deg, systems)?;
-    let found = detached(|| {
+    let satellites = satellites_of(source, satellites)?;
+    let found = with_observables(source, true, |source| {
         core_passes(
-            &sp3.inner,
-            sp3.inner.satellites(),
+            source.source,
+            &satellites,
             receiver_ecef_m,
             (start_j2000_s, end_j2000_s),
             step_seconds,
             &options,
         )
-    })
+    })?
     .map_err(to_solve_err)?;
     Ok(found
         .into_iter()
@@ -326,6 +348,68 @@ fn passes(
             peak_step_index: pass.peak_step_index,
         })
         .collect())
+}
+
+/// The position of a satellite at the emission of a signal, in the earth-fixed frame of
+/// its reception.
+///
+/// `position_ecef_m` is a 3-vector in the earth-fixed frame of the emission, in metres. The
+/// frame turns by `earth_rotation_rate_rad_s` during `signal_flight_time_s`.
+#[pyfunction]
+#[pyo3(name = "sagnac_rotate_ecef_m", signature = (position_ecef_m, signal_flight_time_s, *, earth_rotation_rate_rad_s=OMEGA_E_DOT_RAD_S), text_signature = "(position_ecef_m, signal_flight_time_s, *, earth_rotation_rate_rad_s=7.2921151467e-05)")]
+fn sagnac_rotate_ecef_m_py<'py>(
+    py: Python<'py>,
+    position_ecef_m: [f64; 3],
+    signal_flight_time_s: f64,
+    earth_rotation_rate_rad_s: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    finite("position_ecef_m", &position_ecef_m)?;
+    finite("signal_flight_time_s", &[signal_flight_time_s])?;
+    finite("earth_rotation_rate_rad_s", &[earth_rotation_rate_rad_s])?;
+    let rotated = sagnac_rotate_ecef_m_with_rate(
+        position_ecef_m,
+        signal_flight_time_s,
+        earth_rotation_rate_rad_s,
+    );
+    Ok(np_array(py, &rotated))
+}
+
+/// The distance from a satellite to a receiver, with the rotation of the earth during the
+/// flight of the signal to first order, in metres.
+///
+/// Both positions are 3-vectors in metres, the satellite in the earth-fixed frame of the
+/// emission and the receiver in that of the reception. This is `geodist` of RTKLIB, which
+/// the solves use; `sagnac_rotate_ecef_m` rotates the position itself.
+#[pyfunction]
+#[pyo3(signature = (satellite_ecef_m, receiver_ecef_m, *, earth_rotation_rate_rad_s=OMEGA_E_DOT_RAD_S, speed_of_light_m_s=C_M_S), text_signature = "(satellite_ecef_m, receiver_ecef_m, *, earth_rotation_rate_rad_s=7.2921151467e-05, speed_of_light_m_s=299792458.0)")]
+fn sagnac_range_m(
+    satellite_ecef_m: [f64; 3],
+    receiver_ecef_m: [f64; 3],
+    earth_rotation_rate_rad_s: f64,
+    speed_of_light_m_s: f64,
+) -> PyResult<f64> {
+    finite("satellite_ecef_m", &satellite_ecef_m)?;
+    finite("receiver_ecef_m", &receiver_ecef_m)?;
+    finite("earth_rotation_rate_rad_s", &[earth_rotation_rate_rad_s])?;
+    if !(speed_of_light_m_s.is_finite() && speed_of_light_m_s > 0.0) {
+        return Err(PyValueError::new_err(
+            "speed_of_light_m_s must be finite and positive",
+        ));
+    }
+    Ok(sagnac_range_first_order_m_with_rate(
+        satellite_ecef_m,
+        receiver_ecef_m,
+        earth_rotation_rate_rad_s,
+        speed_of_light_m_s,
+    ))
+}
+
+fn finite(name: &str, values: &[f64]) -> PyResult<()> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(PyValueError::new_err(format!("{name} must be finite")))
+    }
 }
 
 /// RTKLIB azimuth and elevation in radians from ECEF receiver and satellite positions in metres.
@@ -366,6 +450,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(visible, m)?)?;
     m.add_function(wrap_pyfunction!(visibility_series, m)?)?;
     m.add_function(wrap_pyfunction!(passes, m)?)?;
+    m.add_function(wrap_pyfunction!(sagnac_range_m, m)?)?;
+    m.add_function(wrap_pyfunction!(sagnac_rotate_ecef_m_py, m)?)?;
     m.add_function(wrap_pyfunction!(azimuth_elevation_rtklib, m)?)?;
     m.add_function(wrap_pyfunction!(try_azimuth_elevation_rtklib, m)?)?;
     Ok(())

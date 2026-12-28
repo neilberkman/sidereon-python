@@ -14,7 +14,8 @@ use sidereon::broadcast_fit::{
     GPS_CNAV_OMEGA_DOT_REF_SEMICIRCLES_S,
 };
 
-use crate::ephemeris::{parse_sat, with_ephemeris_source};
+use crate::any_source::with_source;
+use crate::ephemeris::parse_sat;
 use crate::frames::{PyGnssWeekTow, PyTimeScale};
 use crate::rinex::{PyBroadcastRecord, PyNavMessage};
 use crate::{binding_error, SolveError};
@@ -565,7 +566,6 @@ impl PyBroadcastFit {
 #[pyfunction]
 #[pyo3(signature = (source, satellite, toe, options=None))]
 fn fit_broadcast_ephemeris(
-    py: Python<'_>,
     source: &Bound<'_, PyAny>,
     satellite: &str,
     toe: &PyGnssWeekTow,
@@ -573,28 +573,29 @@ fn fit_broadcast_ephemeris(
 ) -> PyResult<PyBroadcastFit> {
     let sat = parse_sat(satellite)?;
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
-    with_ephemeris_source(py, source, |src| {
-        core_fit_broadcast_ephemeris(src, sat, toe.inner, &opts)
-            .map(PyBroadcastFit::from)
-            .map_err(broadcast_fit_error)
-    })
+    let toe = toe.inner;
+    with_source(source, |source| {
+        core_fit_broadcast_ephemeris(source.plain(), sat, toe, &opts)
+    })?
+    .map(PyBroadcastFit::from)
+    .map_err(broadcast_fit_error)
 }
 
 /// Evaluate orbit, clock, and URE differences of a GPS LNAV or CNAV broadcast record against `source`.
 #[pyfunction]
 #[pyo3(signature = (source, record, options=None))]
 fn broadcast_record_fit_accuracy(
-    py: Python<'_>,
     source: &Bound<'_, PyAny>,
     record: &PyBroadcastRecord,
     options: Option<&PyBroadcastFitOptions>,
 ) -> PyResult<PyBroadcastFitAccuracy> {
     let opts = options.map(|o| o.inner.clone()).unwrap_or_default();
-    with_ephemeris_source(py, source, |src| {
-        core_broadcast_record_fit_accuracy(src, &record.inner, &opts)
-            .map(PyBroadcastFitAccuracy::from)
-            .map_err(broadcast_fit_error)
-    })
+    let record = record.inner;
+    with_source(source, |source| {
+        core_broadcast_record_fit_accuracy(source.plain(), &record, &opts)
+    })?
+    .map(PyBroadcastFitAccuracy::from)
+    .map_err(broadcast_fit_error)
 }
 
 /// Quantize a GPS LNAV or CNAV broadcast record to IS-GPS-200 transmitted scale factors.

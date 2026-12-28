@@ -32,6 +32,7 @@ use sidereon_core::astro::propagator::{
     CovariancePropagationOptions, LabeledCovariance6 as CoreLabeledCovariance6,
     ProcessNoise as CoreProcessNoise,
 };
+use sidereon_core::dop::HorizontalErrorEllipse;
 use sidereon_core::geometry::{error_ellipse_2x2 as core_error_ellipse_2x2, DopError};
 
 use crate::forces::PyDragParameters;
@@ -552,6 +553,18 @@ fn error_ellipse_2x2(
         semi_minor: ellipse.semi_minor,
         orientation_rad: ellipse.orientation_rad,
     })
+}
+
+impl From<HorizontalErrorEllipse> for PyErrorEllipse {
+    fn from(ellipse: HorizontalErrorEllipse) -> Self {
+        Self {
+            confidence: ellipse.confidence,
+            chi_square_scale: ellipse.chi_square_scale,
+            semi_major: ellipse.semi_major_m,
+            semi_minor: ellipse.semi_minor_m,
+            orientation_rad: ellipse.azimuth_rad,
+        }
+    }
 }
 
 /// Convert a km-based 6x6 state covariance to m-based units.

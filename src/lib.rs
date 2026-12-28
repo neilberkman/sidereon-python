@@ -51,6 +51,7 @@ mod data_catalog;
 mod de;
 mod defaults;
 mod dgnss;
+mod dop_geometry;
 mod doppler;
 mod earth_orientation;
 mod eclipse;
@@ -156,7 +157,7 @@ mod tle_fit_error_detail;
 mod tropo;
 mod unix_compress;
 
-pub(crate) use ephemeris::{PyPreciseEphemerisSamples, PySp3};
+pub(crate) use ephemeris::PySp3;
 
 create_exception!(
     _sidereon,
@@ -1223,6 +1224,7 @@ fn _sidereon(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     broadcast_fit::register(m)?;
     ppp_corrections::register(m)?;
     static_positioning::register(m)?;
+    dop_geometry::register(m)?;
     emission::register(m)?;
     fusion::register(m)?;
     scenario::register(m)?;
