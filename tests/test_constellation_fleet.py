@@ -192,8 +192,10 @@ def test_detailed_fleet_outcomes_preserve_station_and_ut1_causes():
     )
 
     start, end = int(epochs[0]), int(epochs[-1]) + 60_000_000
-    legacy_passes = const.passes(invalid_station, start, end)
-    assert legacy_passes == []
+    with pytest.raises(sidereon.SolveError, match="satellite 0") as refused:
+        const.passes(invalid_station, start, end)
+    assert refused.value.detail["satellite_index"] == 0
+    assert refused.value.detail["fields"]["field"] == "ground_station.latitude_deg"
     pass_outcomes = const.passes_detailed(
         invalid_station,
         start,
@@ -293,8 +295,10 @@ def test_passes_rejects_bad_window():
     fx = _load_fixture()
     const = sidereon.Constellation(_tles(fx))
     station = _station()
-    with pytest.raises(ValueError):
-        const.passes(station, 10, 10)
+    with pytest.raises(ValueError, match="end_unix_us"):
+        const.passes(station, 10, 9)
+    start = int(_epochs(fx)[0])
+    assert const.passes(station, start, start) == []
     with pytest.raises(ValueError):
         const.passes(station, 100, 200, step_seconds=0.0)
 

@@ -115,16 +115,14 @@ def test_finders_reject_nonpositive_step():
         )
 
 
-def test_finders_reversed_window_returns_empty():
-    """An end-before-start window is the documented empty-result contract, not an
-    error: the finder returns no events."""
+def test_finders_refuse_a_reversed_window():
     good_start = _us(2024, 4, 23, 0, 0, 0)
     good_end = _us(2024, 4, 25, 0, 0, 0)
-    assert (
-        sidereon.find_moon_elevation_crossings(LAT, LON, ALT_KM, good_end, good_start)
-        == []
-    )
-    assert sidereon.find_moon_transits(LAT, LON, ALT_KM, good_end, good_start) == []
+    for find in (sidereon.find_moon_elevation_crossings, sidereon.find_moon_transits):
+        with pytest.raises(ValueError, match="end"):
+            find(LAT, LON, ALT_KM, good_end, good_start)
+        # Equal ends are one instant.
+        assert find(LAT, LON, ALT_KM, good_start, good_start) == []
 
 
 def test_sky_out_of_range_instants_raise_value_error():

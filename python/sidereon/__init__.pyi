@@ -9360,9 +9360,12 @@ LookAngleErrorDetail = (
     | _LookAngleFrameTransformError
 )
 
-class _PassInvalidInputFields(TypedDict):
+class _PassInvalidInputField(TypedDict):
     field: str
     reason: str
+
+class _PassInvalidInputFields(_PassInvalidInputField, total=False):
+    sgp4_code: int
 
 class _PassUt1Fields(TypedDict):
     reason: Literal["before_coverage", "after_coverage"]

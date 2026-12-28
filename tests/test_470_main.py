@@ -484,21 +484,33 @@ def test_exact_passes_and_rtklib_epoch_error_paths():
     assert strict_ut1.value.detail["kind"] == "ut1_outside_coverage"
     assert strict_ut1.value.detail["fields"]["reason"] == "after_coverage"
 
+    # This satellite has decayed long before the window.
+    with pytest.raises(sidereon.SolveError, match="decayed") as decayed:
+        sidereon.find_exact_passes_with_validity(
+            elements,
+            station,
+            far_start,
+            far_end,
+            validity=sidereon.ValidityMode.PERMISSIVE,
+        )
+    assert decayed.value.detail["fields"]["field"] == "elements"
+
+    low_drag = sidereon.Tle(
+        "1 08195U 75081A   06176.33215444  .00000099  00000-0  11873-3 0   813",
+        "2 08195  64.1586 279.0717 6877146 264.7651  20.2257  2.00491383225656",
+    ).elements.to_element_set()
+    low_drag_start = 1_906_502_400_000_000  # 2030-06-01T00:00:00Z
     perm_passes, perm_deg = sidereon.find_exact_passes_with_validity(
-        elements,
+        low_drag,
         station,
-        far_start,
-        far_end,
+        low_drag_start,
+        low_drag_start + 86_400_000_000,
         validity=sidereon.ValidityMode.PERMISSIVE,
     )
     assert isinstance(perm_passes, list)
     assert perm_deg == "after_coverage"
 
-    # LookAngleError::FrameTransform(Ut1OutsideCoverage) with a low-drag orbit
-    low_drag = sidereon.Tle(
-        "1 08195U 75081A   06176.33215444  .00000099  00000-0  11873-3 0   813",
-        "2 08195  64.1586 279.0717 6877146 264.7651  20.2257  2.00491383225656",
-    ).elements.to_element_set()
+    # LookAngleError::FrameTransform(Ut1OutsideCoverage)
     far_instant = sidereon.ClockInstant.parse_iso8601(
         "2030-06-01T00:00:00Z", sidereon.TimeScale.UTC
     )

@@ -196,3 +196,26 @@ def test_eclipse_and_turn_seasons_and_constellation_parallel():
     with pytest.raises(sidereon.SeasonError) as exc_info:
         sidereon.eclipse_seasons(traj0, end_s, start_s)
     assert exc_info.value.detail["kind"] == "invalid_input"
+
+
+@pytest.mark.parametrize("satellites", [0, 1])
+@pytest.mark.parametrize(
+    "search",
+    [sidereon.constellation_seasons_serial, sidereon.constellation_seasons_parallel],
+)
+def test_the_seasons_of_a_constellation_refuse_a_reversed_window(search, satellites):
+    orbit = sidereon.EcksteinHechlerPropagator.from_mean_elements(
+        0.0,
+        sidereon.CircularElements(
+            26_560.0, 0.003, -0.004, math.radians(55.0), 0.0, 0.4
+        ),
+        sidereon.ZonalHarmonics.earth(),
+    )
+    trajectory = sidereon.OrbitAttitudeTrajectory.from_eckstein_hechler(orbit)
+    laws, trajectories = [None] * satellites, [trajectory] * satellites
+    with pytest.raises(sidereon.SeasonError) as error:
+        search(laws, trajectories, 10.0, 0.0)
+    assert error.value.detail["kind"] == "invalid_input"
+    assert error.value.detail["field"] == "end_s"
+    assert error.value.detail["reason"] == "before start_s"
+    assert len(search(laws, trajectories, 0.0, 0.0)) == satellites

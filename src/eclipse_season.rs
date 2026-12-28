@@ -75,6 +75,17 @@ fn season_error(err: CoreSeasonError) -> PyErr {
     }
 }
 
+/// Refuse a window that ends before it starts, for a whole constellation.
+fn refuse_reversed_window(start_s: f64, end_s: f64) -> PyResult<()> {
+    if end_s < start_s {
+        return Err(season_error(CoreSeasonError::InvalidInput {
+            field: "end_s",
+            reason: "before start_s",
+        }));
+    }
+    Ok(())
+}
+
 /// Criterion bounding an eclipse season.
 #[pyclass(module = "sidereon._sidereon", name = "EclipseSeasonLimit", eq, frozen)]
 #[derive(Clone, Copy, PartialEq)]
@@ -1058,6 +1069,7 @@ fn gnss_turn_seasons(
 ///
 /// Each element of the returned list is a `SatelliteSeasons` on success or a
 /// `SeasonError` instance if that satellite failed (one failure does not stop others).
+/// A window that ends before it starts raises `SeasonError` for the whole call.
 #[pyfunction]
 #[pyo3(signature = (laws, trajectories, start_s, end_s, options=None))]
 fn constellation_seasons_serial(
@@ -1073,6 +1085,7 @@ fn constellation_seasons_serial(
             "laws and trajectories must have the same length",
         ));
     }
+    refuse_reversed_window(start_s, end_s)?;
     let opts = options.map(|o| o.inner).unwrap_or_default();
     let core_laws: Vec<Option<sidereon::astro::attitude::gnss::GnssAttitudeLaw>> =
         laws.into_iter().map(|law| law.map(|l| l.0)).collect();
@@ -1116,6 +1129,7 @@ fn constellation_seasons_serial(
 ///
 /// Each element of the returned list is a `SatelliteSeasons` on success or a
 /// `SeasonError` instance if that satellite failed (one failure does not stop others).
+/// A window that ends before it starts raises `SeasonError` for the whole call.
 #[pyfunction]
 #[pyo3(signature = (laws, trajectories, start_s, end_s, options=None))]
 fn constellation_seasons_parallel(
@@ -1131,6 +1145,7 @@ fn constellation_seasons_parallel(
             "laws and trajectories must have the same length",
         ));
     }
+    refuse_reversed_window(start_s, end_s)?;
     let opts = options.map(|o| o.inner).unwrap_or_default();
     let core_laws: Vec<Option<sidereon::astro::attitude::gnss::GnssAttitudeLaw>> =
         laws.into_iter().map(|law| law.map(|l| l.0)).collect();
