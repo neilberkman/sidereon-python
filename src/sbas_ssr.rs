@@ -34,8 +34,9 @@ use sidereon_core::ssr::{
     SignalCode, SsrClockCorrection, SsrCorrectedEphemeris, SsrCorrectionSize,
     SsrCorrectionSizePolicy, SsrCorrectionStore, SsrFallbackPolicy, SsrHighRateClock,
     SsrNavigationMessage, SsrOrbitCorrection, SsrRawSignal, SsrSatelliteAttitude, SsrSignalKey,
-    SsrSolution, SsrSource,
+    SsrSolution, SsrSource, SsrVtecAgePolicy,
 };
+use sidereon_core::staleness::StalenessPolicy;
 use sidereon_core::GnssSatelliteId;
 
 use crate::antex::PyAntex;
@@ -44,7 +45,11 @@ use crate::frames::{PyGnssWeekTow, PyTimeScale};
 use crate::has::PyHasMt1Message;
 use crate::marshal::{debug_variant_snake, PyGnssSystem};
 use crate::rinex::PyBroadcastEphemeris;
-use crate::rtcm::PyRtcmMessage;
+use crate::rtcm::{to_rtcm_conversion_err, PyRtcmMessage, PyRtcmSsrVtecMessage};
+use crate::ssr_biases::{
+    PyPhaseContinuityToken, PySsrCodeBiasQueryResult, PySsrPhaseBiasQueryResult, PySsrRawSignal,
+    PySsrSignal, PySsrVtecQueryResult,
+};
 use crate::{to_rtcm_encode_err, RtcmParseError};
 
 type PyCheckedSsrState = (Option<([f64; 3], f64)>, Option<&'static str>);
@@ -372,14 +377,37 @@ fn ssr_signal_key(
         })?;
         return Ok(GnssSignal::new(sat.system, code).into());
     }
+    let key = if let Ok(signal) = signal.downcast::<PySsrSignal>() {
+        Some(signal.get().inner)
+    } else if let Ok(raw) = signal.downcast::<PySsrRawSignal>() {
+        Some(raw.get().inner.into())
+    } else {
+        None
+    };
+    if let Some(key) = key {
+        if source.is_some() {
+            return Err(PyValueError::new_err(
+                "source applies only to a raw integer signal index",
+            ));
+        }
+        if key.system() != sat.system {
+            return Err(PyValueError::new_err(format!(
+                "the signal is one of {}, not of the system of {sat}",
+                key.system()
+            )));
+        }
+        return Ok(key);
+    }
     let index: u8 = signal.extract().map_err(|_| {
         PyValueError::new_err(
-            "signal must be a RINEX 3 signal code string or a raw index in 0..=255",
+            "signal must be a RINEX 3 signal code string, an SsrSignal, an SsrRawSignal or a raw \
+             index in 0..=255",
         )
     })?;
     let source = source.ok_or_else(|| {
         PyValueError::new_err(
-            "a raw signal index needs source (SsrSource.RTCM_SSR or SsrSource.GALILEO_HAS)",
+            "a raw signal index needs source (SsrSource.RTCM_SSR, SsrSource.GALILEO_HAS or \
+             SsrSource.IGS_SSR)",
         )
     })?;
     Ok(SsrRawSignal::new(source.into(), sat.system, index).into())
@@ -401,6 +429,23 @@ fn parse_satellite(token: &str) -> PyResult<GnssSatelliteId> {
     token
         .parse()
         .map_err(|err| PyValueError::new_err(format!("invalid satellite_id {token:?}: {err}")))
+}
+
+fn require_finite_time(t_j2000_s: f64) -> PyResult<()> {
+    if t_j2000_s.is_finite() {
+        return Ok(());
+    }
+    Err(PyValueError::new_err("t_j2000_s must be finite"))
+}
+
+/// A stated maximum age as the policy of a store.
+fn staleness_policy(name: &str, seconds: f64) -> PyResult<StalenessPolicy> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(PyValueError::new_err(format!(
+            "{name} must be finite and non-negative"
+        )));
+    }
+    Ok(StalenessPolicy::seconds(seconds))
 }
 
 fn gnss_week_tow(scale: PyTimeScale, week: u32, tow_s: f64) -> PyResult<GnssWeekTow> {
@@ -1573,6 +1618,13 @@ impl PySbasFastCorrection {
         self.inner.udrei
     }
 
+    /// The variance that belongs to `udrei`, in square metres. `None` for a satellite that
+    /// is not monitored or not to be used.
+    #[getter]
+    fn udre_variance_m2(&self) -> Option<f64> {
+        self.inner.udre_variance_m2()
+    }
+
     #[getter]
     fn t_of_j2000_s(&self) -> f64 {
         self.inner.t_of_j2000_s
@@ -1924,11 +1976,22 @@ pub struct PySbasCorrectionStore {
 #[pymethods]
 impl PySbasCorrectionStore {
     /// Build an empty SBAS correction store.
+    ///
+    /// With `allow_partial`, a satellite that has a fast correction alone or a long-term
+    /// correction alone is corrected with it; otherwise it counts as one without corrections,
+    /// which `SbasSolveMode` decides about. `max_staleness_s`
+    /// is the longest age of every correction. Without it a fast correction is used for 30
+    /// seconds, a long-term correction for 1800 seconds and the rest for 360 seconds.
     #[new]
-    fn new() -> Self {
-        Self {
-            inner: Arc::new(SbasCorrectionStore::new()),
+    #[pyo3(signature = (*, allow_partial=false, max_staleness_s=None))]
+    fn new(allow_partial: bool, max_staleness_s: Option<f64>) -> PyResult<Self> {
+        let mut store = SbasCorrectionStore::new().allow_partial(allow_partial);
+        if let Some(seconds) = max_staleness_s {
+            store = store.with_policy(staleness_policy("max_staleness_s", seconds)?);
         }
+        Ok(Self {
+            inner: Arc::new(store),
+        })
     }
 
     /// Ingest a decoded SBAS block for a GEO satellite and epoch.
@@ -1996,6 +2059,14 @@ impl PySbasCorrectionStore {
     fn iono_grid(&self, geo_satellite_id: &str) -> PyResult<Option<PySbasIonoGrid>> {
         let geo = parse_satellite(geo_satellite_id)?;
         Ok(self.inner.iono_grid(geo).cloned().map(Into::into))
+    }
+
+    /// Whether a solve at `t_j2000_s` can use the ionospheric grid of a GEO satellite: its
+    /// latest delays are recent enough and the grid has a usable point.
+    fn has_usable_iono_grid(&self, geo_satellite_id: &str, t_j2000_s: f64) -> PyResult<bool> {
+        require_finite_time(t_j2000_s)?;
+        let geo = parse_satellite(geo_satellite_id)?;
+        Ok(self.inner.has_usable_iono_grid(geo, t_j2000_s))
     }
 
     /// Return the navigation state for a GEO satellite.
@@ -3036,12 +3107,137 @@ pub struct PySsrCorrectionStore {
 #[pymethods]
 impl PySsrCorrectionStore {
     /// Build an empty SSR correction store.
+    ///
+    /// `max_staleness_s` is the longest age of a correction, also in an
+    /// `SsrCorrectedEphemeris` that states none, and that of the ionosphere model unless
+    /// `max_vtec_staleness_s` states another. Without either the model is used for the
+    /// update interval it announces.
     #[new]
-    #[pyo3(signature = (reference_point=PyOrbitReferencePoint::CENTER_OF_MASS))]
-    fn new(reference_point: PyOrbitReferencePoint) -> Self {
-        Self {
-            inner: Arc::new(SsrCorrectionStore::new().with_reference_point(reference_point.into())),
+    #[pyo3(signature = (reference_point=PyOrbitReferencePoint::CENTER_OF_MASS, *, max_staleness_s=None, max_vtec_staleness_s=None))]
+    fn new(
+        reference_point: PyOrbitReferencePoint,
+        max_staleness_s: Option<f64>,
+        max_vtec_staleness_s: Option<f64>,
+    ) -> PyResult<Self> {
+        let mut store = SsrCorrectionStore::new().with_reference_point(reference_point.into());
+        if let Some(seconds) = max_staleness_s {
+            store = store.with_staleness(staleness_policy("max_staleness_s", seconds)?);
         }
+        if let Some(seconds) = max_vtec_staleness_s {
+            store = store.with_vtec_staleness(staleness_policy("max_vtec_staleness_s", seconds)?);
+        }
+        Ok(Self {
+            inner: Arc::new(store),
+        })
+    }
+
+    /// The longest age of a correction, in seconds.
+    #[getter]
+    fn max_staleness_s(&self) -> f64 {
+        self.inner.staleness().max_staleness_s
+    }
+
+    /// The longest age of the ionosphere model in seconds, or `None` for the update
+    /// interval that the model announces.
+    #[getter]
+    fn max_vtec_staleness_s(&self) -> Option<f64> {
+        match self.inner.vtec_age_policy() {
+            SsrVtecAgePolicy::AdvertisedUpdateInterval => None,
+            SsrVtecAgePolicy::MaxAge(policy) => Some(policy.max_staleness_s),
+        }
+    }
+
+    /// Ingest one ionosphere model. A model older than the one in the store is not taken.
+    #[pyo3(signature = (message, week, tow_s, time_scale=PyTimeScale::GPST))]
+    fn ingest_vtec(
+        &mut self,
+        message: &PyRtcmSsrVtecMessage,
+        week: u32,
+        tow_s: f64,
+        time_scale: PyTimeScale,
+    ) -> PyResult<()> {
+        let epoch = gnss_week_tow(time_scale, week, tow_s)?;
+        Arc::make_mut(&mut self.inner)
+            .ingest_vtec(&message.inner, epoch)
+            .map_err(to_rtcm_err)
+    }
+
+    /// The latest ionosphere model, whatever its age.
+    #[getter]
+    fn vtec(&self) -> Option<PyRtcmSsrVtecMessage> {
+        self.inner.vtec().map(|message| PyRtcmSsrVtecMessage {
+            inner: message.clone(),
+        })
+    }
+
+    /// The delay of the ionosphere model between a receiver and a satellite at a time, with
+    /// a check of the age of the model. The position of the satellite is that at the
+    /// transmission of the signal. See `RtcmSsrVtecMessage.evaluate` for the delay.
+    #[pyo3(signature = (receiver_ecef_m, satellite_transmit_ecef_m, week, tow_s, frequency_hz, time_scale=PyTimeScale::GPST))]
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_vtec(
+        &self,
+        py: Python<'_>,
+        receiver_ecef_m: [f64; 3],
+        satellite_transmit_ecef_m: [f64; 3],
+        week: u32,
+        tow_s: f64,
+        frequency_hz: f64,
+        time_scale: PyTimeScale,
+    ) -> PyResult<PySsrVtecQueryResult> {
+        self.inner
+            .evaluate_vtec(
+                receiver_ecef_m,
+                satellite_transmit_ecef_m,
+                gnss_week_tow(time_scale, week, tow_s)?,
+                frequency_hz,
+            )
+            .map(Into::into)
+            .map_err(|error| to_rtcm_conversion_err(py, error))
+    }
+
+    /// The code bias of a signal at a time, with its status and the reason for it.
+    ///
+    /// `signal` and `source` are read as `code_bias` reads them; `signal` can be an
+    /// `SsrSignal` or `SsrRawSignal` too.
+    #[pyo3(signature = (satellite_id, signal, t_j2000_s, source=None))]
+    fn query_code_bias(
+        &self,
+        satellite_id: &str,
+        signal: &Bound<'_, PyAny>,
+        t_j2000_s: f64,
+        source: Option<PySsrSource>,
+    ) -> PyResult<PySsrCodeBiasQueryResult> {
+        require_finite_time(t_j2000_s)?;
+        let sat = parse_satellite(satellite_id)?;
+        let key = ssr_signal_key(sat, signal, source)?;
+        PySsrCodeBiasQueryResult::from_core(self.inner.query_code_bias(sat, key, t_j2000_s))
+    }
+
+    /// The phase bias of a signal at a time, with its status and the reason for it.
+    ///
+    /// `acknowledged_token` is the `continuity_token` of the arc in use. A bias that does
+    /// not continue that arc has the status `PHASE_DISCONTINUITY_NEEDS_RESET`. Without a
+    /// token an arc starts with this bias. `signal` and `source` are read as
+    /// `query_code_bias` reads them.
+    #[pyo3(signature = (satellite_id, signal, t_j2000_s, source=None, *, acknowledged_token=None))]
+    fn query_phase_bias(
+        &self,
+        satellite_id: &str,
+        signal: &Bound<'_, PyAny>,
+        t_j2000_s: f64,
+        source: Option<PySsrSource>,
+        acknowledged_token: Option<&PyPhaseContinuityToken>,
+    ) -> PyResult<PySsrPhaseBiasQueryResult> {
+        require_finite_time(t_j2000_s)?;
+        let sat = parse_satellite(satellite_id)?;
+        let key = ssr_signal_key(sat, signal, source)?;
+        PySsrPhaseBiasQueryResult::from_core(self.inner.query_phase_bias(
+            sat,
+            key,
+            t_j2000_s,
+            acknowledged_token.map(|token| token.inner),
+        ))
     }
 
     /// Ingest one decoded SSR message at a GNSS week and time-of-week.

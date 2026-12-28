@@ -9,10 +9,11 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use sidereon_core::geometry::LineOfSight;
+use sidereon_core::sbas::{give_variance_m2_for_givei, udre_variance_m2_for_udrei};
 use sidereon_core::sbas_pl::{
-    sbas_protection_levels as core_sbas_protection_levels, AirborneModel, DegradationParams,
-    ProtectionGeometry, ProtectionRow, SbasErrorModel, SbasKMultipliers, SbasPlError,
-    SbasProtection, SbasSisError,
+    sbas_protection_levels as core_sbas_protection_levels, sigma_air_multipath_m,
+    sigma_flt_m_for_udrei, sigma_tropo_m, AirborneModel, DegradationParams, ProtectionGeometry,
+    ProtectionRow, SbasErrorModel, SbasKMultipliers, SbasPlError, SbasProtection, SbasSisError,
 };
 use sidereon_core::{GnssSatelliteId, GnssSystem, Wgs84Geodetic};
 
@@ -706,6 +707,64 @@ fn sbas_protection_levels(
         .map_err(|err| to_sbas_pl_err(py, err))
 }
 
+/// The highest value of the four-bit UDREI and GIVEI fields.
+const HIGHEST_INDICATOR: u8 = 15;
+
+fn require_indicator(name: &str, value: u8) -> PyResult<()> {
+    if value <= HIGHEST_INDICATOR {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "{name} must be in 0..={HIGHEST_INDICATOR}"
+    )))
+}
+
+fn at_elevation(sigma_m: Option<f64>) -> PyResult<f64> {
+    sigma_m.ok_or_else(|| PyValueError::new_err("elevation_rad must be finite"))
+}
+
+/// The variance of the fast and long-term corrections that belongs to a UDREI, in square
+/// metres, before degradation. `None` for 14, not monitored, and 15, do not use.
+#[pyfunction]
+fn sbas_udre_variance_m2(udrei: u8) -> PyResult<Option<f64>> {
+    require_indicator("udrei", udrei)?;
+    Ok(udre_variance_m2_for_udrei(udrei))
+}
+
+/// The variance of a vertical delay of the ionospheric grid that belongs to a GIVEI, in
+/// square metres. `None` for 15, not monitored.
+#[pyfunction]
+fn sbas_give_variance_m2(givei: u8) -> PyResult<Option<f64>> {
+    require_indicator("givei", givei)?;
+    Ok(give_variance_m2_for_givei(givei))
+}
+
+/// The standard deviation of the fast and long-term corrections for a UDREI, in metres,
+/// with their degradation. `None` for a UDREI without a variance.
+#[pyfunction]
+fn sbas_sigma_flt_m(udrei: u8, degradation: &PyDegradationParams) -> PyResult<Option<f64>> {
+    require_indicator("udrei", udrei)?;
+    if !degradation.inner.is_valid() {
+        return Err(PyValueError::new_err(
+            "degradation must hold finite, non-negative terms",
+        ));
+    }
+    Ok(sigma_flt_m_for_udrei(udrei, &degradation.inner))
+}
+
+/// The standard deviation of the troposphere correction at an elevation, in metres.
+#[pyfunction]
+fn sbas_sigma_tropo_m(elevation_rad: f64) -> PyResult<f64> {
+    at_elevation(sigma_tropo_m(elevation_rad))
+}
+
+/// The standard deviation of the multipath at the airborne antenna at an elevation, in
+/// metres.
+#[pyfunction]
+fn sbas_sigma_air_multipath_m(elevation_rad: f64) -> PyResult<f64> {
+    at_elevation(sigma_air_multipath_m(elevation_rad))
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySbasPlError>()?;
     m.add_class::<PyProtectionRow>()?;
@@ -717,5 +776,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyDegradationParams>()?;
     m.add_class::<PySbasSisError>()?;
     m.add_function(wrap_pyfunction!(sbas_protection_levels, m)?)?;
+    m.add_function(wrap_pyfunction!(sbas_udre_variance_m2, m)?)?;
+    m.add_function(wrap_pyfunction!(sbas_give_variance_m2, m)?)?;
+    m.add_function(wrap_pyfunction!(sbas_sigma_flt_m, m)?)?;
+    m.add_function(wrap_pyfunction!(sbas_sigma_tropo_m, m)?)?;
+    m.add_function(wrap_pyfunction!(sbas_sigma_air_multipath_m, m)?)?;
     Ok(())
 }

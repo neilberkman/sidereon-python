@@ -23,14 +23,14 @@ bias.clock_reference	a6c8fbe4eda4	full	BiasSet.clock_reference
 bias.code_bias_model	8be93fa604dd	full	BiasSet.code_bias_model_m	
 bias.code_dcb	a3774d15d126	full	BiasSet.code_dsb_seconds	
 bias.code_osb	6a3f38ed3728	full	BiasSet.code_osb_seconds	
-bias.edit_header	b027d2ce9579	absent		Not available yet: setting the header of a bias product.
-bias.header	fc980dc8d956	partial	BiasSet.mode BiasSet.clock_reference BiasSet.time_system_label	Not available yet: the other header fields of a bias product.
-bias.ionosphere_free_coefficients	7a0b3aabf4f3	absent		Not available yet: the two coefficients on their own.
+bias.edit_header	b027d2ce9579	full	BiasSet.set_sinex_header BiasSet.set_dcb_meta	
+bias.header	fc980dc8d956	full	BiasSet.mode BiasSet.clock_reference BiasSet.time_system_label BiasSet.header BiasSetHeader BiasSinexHeader BiasInfoRow	
+bias.ionosphere_free_coefficients	7a0b3aabf4f3	full	ionosphere_free_coefficients	
 bias.phase_osb	01f70619692b	full	BiasSet.phase_osb_cycles	
 bias.read_dcb	23451481c0da	full	parse_code_dcb parse_code_dcb_lossy load_code_dcb load_code_dcb_lossy CodeDcbOptions	
 bias.read_sinex	0546a1f2a64e	full	parse_bias_sinex parse_bias_sinex_lossy load_bias_sinex BiasReadPolicy	
-bias.receiver_code_bias	83029ec90fcd	partial	BiasSet.records	Not available yet: a lookup by receiver; the records have to be searched.
-bias.report	4faaa3dd2325	partial	BiasSet.skipped_records BiasSet.notices BiasSet.notice_details	Not available yet: the line counts and the source lines of a bias product.
+bias.receiver_code_bias	83029ec90fcd	full	BiasSet.receiver_code_osb_seconds BiasSet.receiver_code_dsb_seconds	
+bias.report	4faaa3dd2325	full	BiasSet.skipped_records BiasSet.notices BiasSet.notice_details BiasSet.source_lines BiasSet.skipped_lines BiasSet.line_counts BiasSourceLine BiasLineCounts	
 bias.set	d28cadb1e89a	full	BiasSet BiasRecord BiasSet.records BiasSet.mode	
 bias.write_dcb	4f193cd1408b	full	write_code_dcb write_code_dcb_bytes	
 bias.write_sinex	61b9ecb9a259	full	write_bias_sinex write_bias_sinex_bytes	
@@ -123,7 +123,7 @@ coverage.look_angles	feb00255985c	partial	coverage_look_angles CoverageGrid	Not 
 coverage.visibility	626691eda430	partial	CoverageGrid.visible_mask CoverageGrid.access_counts CoverageGrid.max_elevation	Not available yet: the satellites without a look angle with their errors, for a station or a cell.
 crinex.decode	3aa14b28b125	full	decode_crinex decode_crinex_lines load_crinex	
 crinex.encode	92eaf0cfbbcc	full	encode_crinex	
-crinex.stream	8d8ce1c0df39	partial	decode_crinex_lines	Not available yet: the sequence of typed records of a Hatanaka file.
+crinex.stream	8d8ce1c0df39	full	CrinexStream CrinexStream.parse CrinexStream.encode CrinexVersion CrinexEpoch CrinexEvent CrinexSatellite	
 de.read	a4cb287ebb3c	full	DeBody DeEphemeris DeState DeSunMoon	
 de.sun_moon	ac4cd82c1a13	full	DeEphemeris.sun_moon_at_tdb_seconds DeEphemeris.sun_moon_positions_at_tdb_seconds	
 density.local_solar_time	95f05b2fab05	partial	atmosphere_density	Not available yet: the local solar time as a value of its own; atmosphere_density computes it when none is stated.
@@ -327,11 +327,11 @@ observation.parallactic_angle	bc1ef3df8f19	full	parallactic_angle_deg
 observation.sub_observer_point	5e1ef944755a	full	sub_observer_point SurfacePoint	
 observation.sub_solar_point	3df409cddc38	full	sub_solar_point terminator_latitude_deg	
 observation.visual_magnitude	47c18f308a9d	full	satellite_visual_magnitude	
-observation_qc.clock_jumps	eb1bd2d570bf	partial	observation_qc ObservationQcReport.clock_jumps ClockJump	Not available yet: a stated threshold of a jump.
+observation_qc.clock_jumps	eb1bd2d570bf	full	detect_clock_jumps ClockJump observation_qc ObservationQcReport.clock_jumps	
 observation_qc.cycle_slips	3dfb7df6f4fe	full	observation_qc CycleSlipQc SystemCycleSlipQc	
-observation_qc.multipath	4249f19a7514	partial	observation_qc MultipathReport MpStats SatelliteMultipathQc SystemMultipathQc	Not available yet: the statistics of a series of the caller; the report takes an observation file.
+observation_qc.multipath	4249f19a7514	full	observation_qc MultipathReport MpStats SatelliteMultipathQc SystemMultipathQc multipath_combination multipath_arc_rms_m	
 observation_qc.render	3a7094654239	full	ObservationQcReport.render_text ObservationQcReport.render_html ObservationQcReport.to_json	
-observation_qc.report	198187ce3c1a	partial	observation_qc ObservationQcReport ObservationDataGap ObservationQcFinding	Not available yet: a stated threshold of a clock jump.
+observation_qc.report	198187ce3c1a	full	observation_qc ObservationQcReport ObservationDataGap ObservationQcFinding	
 oem.read	8be92ac3c1a1	full	parse_oem_kvn parse_oem_xml Oem OemSegment OemCovariance OemMetadata OemSkippedState	
 oem.write	850b1d53ae60	full	Oem.to_kvn_string Oem.to_xml_string	
 omm.read	eeb379c64821	full	parse_omm_csv parse_omm_epoch parse_omm_json parse_omm_kvn parse_omm_xml Omm OmmComments OmmCovariance OmmEpoch OmmSpacecraft	
@@ -436,7 +436,7 @@ rinex_obs.pseudoranges	56eb82e2f31f	full	RinexObs.pseudoranges SignalPolicy
 rinex_obs.read	f8baf1bc7e2e	full	load_rinex_obs parse_rinex_obs RinexObs ObsEpoch ObsHeader	
 rinex_obs.values	8fa858ef5f39	full	RinexObs.observation_values ObservationFilter ObservationKind	
 rinex_obs.write	4bba3bccc6e0	full	downgrade_to_rinex2 RinexObs.to_rinex_string	
-rinex_qc.edit_header	b889edf971df	absent		Not available yet: changing the header of an observation file.
+rinex_qc.edit_header	b889edf971df	full	RinexObs.edit_header ObsHeaderEdit	
 rinex_qc.lint	cfc52b9385f0	full	lint_rinex_obs lint_rinex_nav RinexLintFinding	
 rinex_qc.repair	4866c210c646	full	repair_rinex_obs repair_rinex_nav RinexObsRepair RinexNavRepair RinexRepairOptions	
 rtcm.antenna_descriptor	9c8d27e6523f	full	RtcmAntennaDescriptor RtcmMessage.antenna_descriptor RtcmMessage.from_antenna_descriptor	
@@ -488,15 +488,15 @@ satellite_events.clock_jumps	00493102402a	full	clock_series_jumps sp3_clock_even
 satellite_events.orbit	03a7dd1e9d02	full	sp3_orbit_events GapFitOptions Sp3OrbitEventOptions	
 satellite_events.recovery_seed	2989974a1874	full	post_event_broadcast_seed PostEventSeed	
 sbas.corrected_source	732b6ecc57d1	full	SbasCorrectedEphemeris SbasSolveMode	
-sbas.error_budget	fa93278aec66	partial	SbasErrorModel.from_store SbasErrorModel SbasSisError DegradationParams AirborneModel	Not available yet: the variances that belong to an index of the ionosphere grid and to a UDRE index.
+sbas.error_budget	fa93278aec66	full	SbasErrorModel.from_store SbasErrorModel SbasSisError DegradationParams AirborneModel sbas_udre_variance_m2 sbas_give_variance_m2 sbas_sigma_flt_m sbas_sigma_tropo_m sbas_sigma_air_multipath_m	
 sbas.ionosphere_grid	b3bba533e81d	full	SbasIonoGrid SbasIgp SbasIonoGrid.igps SbasIonoGrid.slant_delay_m SbasIonoGrid.slant_variance_m2	
 sbas.message	a6cebcf48320	full	decode_sbas_message decode_sbas_block decode_sbas_block_with_policy SbasBlock SbasMessage SbasBlock.encode_with_policy	
-sbas.partial_corrections	1b6101c7d9f2	absent		Not available yet: admitting satellites that have only a part of their corrections.
+sbas.partial_corrections	1b6101c7d9f2	full	SbasCorrectionStore	
 sbas.prn	1dfa6cfbb328	full	satellite_id_to_sbas_prn sbas_prn_to_satellite_id	
 sbas.protection_levels	5ff6cab357a8	full	sbas_protection_levels SbasProtection SbasKMultipliers SbasErrorModel AirborneModel	
 sbas.read_ems	e83f5527f1a0	full	parse_sbas_ems_log parse_sbas_ems_lines SbasRefusedLine SbasLog SbasLogBlock SbasMessage.message_type	
 sbas.read_rtklib_log	eeed3e620596	full	parse_sbas_rtklib_lines parse_sbas_rtklib_log	
-sbas.store	02daba86e40e	partial	SbasCorrectionStore SbasCorrectionStore.ingest SbasCorrectionStore.fast SbasCorrectionStore.long_term SbasCorrectionStore.iono_grid	Not available yet: a stated limit of the age of the corrections.
+sbas.store	02daba86e40e	full	SbasCorrectionStore SbasCorrectionStore.ingest SbasCorrectionStore.fast SbasCorrectionStore.long_term SbasCorrectionStore.iono_grid SbasCorrectionStore.has_usable_iono_grid SbasFastCorrection SbasLongTermCorrection	
 scenario.declared_products	d642033137af	full	simulate_scenario_with_source simulate_scenario_with_media simulate_scenario_with_source_and_media ScenarioExternalProduct	
 scenario.describe	fc61cc6a5bf1	full	scenario_to_json scenario_schema_version simulate_scenario	
 scenario.fingerprint	0ea01faaedf8	full	ionex_content_fingerprint scenario_source_transcript_fingerprint	
@@ -568,19 +568,19 @@ spp.solve_with_fallback	902fa7d32baf	full	solve_with_fallback SourcedSolution Br
 spp.solve_with_placement	ec0a3cea92b0	full	solve_with_placement_pseudoranges	
 spp.solve_with_solver	7fb87369a5ea	full	solve_spp SolverRecipe	
 spp.solve_with_velocity	c3d522cb4a35	full	solve_spp_with_doppler_velocity SppDopplerSolution DopplerVelocityOptions	
-ssr.bias_lookup	6faf031981f3	partial	SsrCorrectionStore.code_bias SsrCorrectionStore.phase_bias	Not available yet: the reason why a bias is missing and the discontinuity counter of a phase bias.
+ssr.bias_lookup	6faf031981f3	full	SsrCorrectionStore.code_bias SsrCorrectionStore.phase_bias SsrCorrectionStore.query_code_bias SsrCorrectionStore.query_phase_bias SsrCodeBiasQueryResult SsrPhaseBiasQueryResult SsrBiasStatus SsrBiasDetails SsrDiscontinuityDetails	
 ssr.corrected_source	50c74555abd8	full	SsrCorrectedEphemeris SsrCorrectedEphemeris.corrected_state_checked SsrCorrectedEphemeris.corrected_state_at_epoch_query SsrCorrectedEphemeris.position_clock_at_j2000_s	
 ssr.correction_limits	091ee93d9406	full	SsrCorrectionSizePolicy SsrCorrectionSize SsrCorrectedEphemeris.correction_size_refusal_at_epoch_query	
 ssr.fallback	daa847a9cc78	full	MissingCorrectionAction SsrFallbackPolicy	
 ssr.ingest_has	9234ac083556	full	SsrCorrectionStore.ingest_has_mt1 SsrCorrectionStore.ingest_has_mt1_with_report HasIngestionReport	
 ssr.orbit_clock_lookup	62cf56537245	full	SsrCorrectionStore.orbit SsrCorrectionStore.clock SsrCorrectionStore.ura_index SsrOrbitCorrection SsrClockCorrection	
-ssr.phase_continuity	55a5b495f1e1	partial	SsrCorrectionStore.phase_bias	Not available yet: the token that says whether two phase biases belong together.
+ssr.phase_continuity	55a5b495f1e1	full	PhaseContinuityToken SsrCorrectionStore.query_phase_bias	
 ssr.regional_providers	f668b468624a	full	SsrFallbackPolicy SsrCorrectedEphemeris	
 ssr.satellite_antennas	499b58c83aa4	full	SsrCorrectedEphemeris SsrSatelliteAttitude OrbitReferencePoint	
-ssr.signals	0e82bd487bdd	partial	rtcm_msm_signal_rinex_code SsrCorrectionStore.code_bias	Not available yet: the physical signal of a bias on its own.
+ssr.signals	0e82bd487bdd	full	SsrSignal SsrRawSignal rtcm_msm_signal_rinex_code	
 ssr.store	2b17302a066b	full	SsrCorrectionStore SsrCorrectionStore.ingest SsrCorrectionStore.ingest_ssr ssr_store_from_rtcm ssr_store_from_rtcm_strict	
 ssr.ut1_validity	48ed03c9675e	full	SsrCorrectedEphemeris ValidityMode	
-ssr.vtec	064bd592bdd8	partial	RtcmSsrVtecMessage RtcmSsrVtecEvaluation	Not available yet: the ionosphere model in the store with a check of its age; one decoded message can be evaluated.
+ssr.vtec	064bd592bdd8	full	RtcmSsrVtecMessage RtcmSsrVtecEvaluation SsrCorrectionStore.vtec SsrCorrectionStore.ingest_vtec SsrCorrectionStore.evaluate_vtec SsrCorrectionStore.max_vtec_staleness_s SsrVtecQueryResult SsrVtecStatus	
 staleness.select_ionex	e0db3629ea80	full	select_ionex select_ionex_at_instant select_ionex_over_range select_ionex_over_instant_range IonexSelection StalenessPolicy	
 staleness.select_sp3	61a0ed2c4eac	full	select_sp3 select_sp3_over_range Sp3Selection Sp3Selection.sp3	
 static.solve	f6c547ab3d06	full	solve_static StaticCovariance StaticEpoch StaticSolution StaticSolutionMetadata StaticSolveOptions	
@@ -601,8 +601,8 @@ tdm.read	692a801dee55	full	parse_tdm_kvn parse_tdm_kvn_with_policy Tdm TdmCommen
 tdm.write	cba131aaf34c	full	encode_tdm_kvn encode_tdm_kvn_with_policy Tdm.to_kvn_string TdmWritePolicy	
 tec.conversions	8f4834ae6171	full	code_geometry_free_m ionospheric_pierce_point phase_geometry_free_m slant_tec_from_code_geometry_free_m slant_tec_from_phase_geometry_free_m thin_shell_mapping_function PppDualFrequencyObservation PppIonosphericPiercePoint	
 tec.estimate	2d32c712370f	full	estimate_code_slant_tec estimate_phase_slant_tec estimate_tec level_slant_tec_arc PppCodeSlantTecEstimate PppLeveledTecSample PppPhaseSlantTecEstimate PppTecConfig PppTecEpoch	
-tec_grid.slant_delay	dbaa86319940	partial	Ionex.slant_delay	Not available yet: the delay between two positions on a regular grid of the caller.
-tec_grid.vertical_tec	895b3001a860	partial	TecGridSamples Ionex.from_samples	Not available yet: the vertical electron content at a point.
+tec_grid.slant_delay	dbaa86319940	full	TecGrid.slant_tec_xyz TecGrid.slant_delay_xyz TecGridSlantTec TecGridValue IonexMissingNodePolicy IonexNodeGap	
+tec_grid.vertical_tec	895b3001a860	full	TecGrid TecGrid.vertical_tec	
 terrain.build_store	07046697e81a	full	dted_tile_list_to_mmap_store dted_tree_to_mmap_store write_dted_tile_list_to_mmap_store write_dted_tree_to_mmap_store DtedTileListEntry	
 terrain.dted	d76aa3fa6f95	full	DtedTerrain DtedTile DtedTile.from_path DtedTerrain.height_m DtedTerrain.height_batch	
 terrain.store	0a9c8f841c47	full	MmapTerrain MmapTerrain.from_path MmapTerrain.tile_index MmapTerrain.vertical_datum	

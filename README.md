@@ -314,14 +314,17 @@ The Python package mirrors the full breadth of the engine.
   GLONASS (1020), Galileo (1045/1046), BeiDou (1042), and QZSS (1044), each
   real-data validated. `RtcmGlonassEphemeris.to_broadcast_record` converts a
   1020 message to a `GlonassRecord` using the reception epoch in GPS seconds
-  since J2000. Other products include Bias-SINEX code and phase biases
-  (DCB/OSB), IGS satellite metadata SINEX (`parse_sat_metadata`,
+  since J2000. `SsrCorrectionStore.query_phase_bias` gives a bias at a time with
+  its status and phase arc, and `evaluate_vtec` the ionosphere delay of the
+  stream. Other products include Bias-SINEX code and phase biases
+  (DCB/OSB) of satellites and receivers, IGS satellite metadata SINEX (`parse_sat_metadata`,
   `load_sat_metadata`, `SatelliteMetadata`, dated PRN/SVN/COSPAR/NORAD lookups,
   PRN reassignment histories, and epoch-specific constellation catalogs via
   `from_sat_metadata_at`, `merge_sat_metadata_at`, `dated_records`, and
   `DatedCatalog`), Klobuchar (GPS and `beidou_klobuchar` on `SppConfig`),
   SBAS ionospheric grids (`sbas_iono` on `SppConfig`), NeQuick-G ionosphere,
-  IONEX maps (single queries take the receiver height `height_m`),
+  IONEX maps (single queries take the receiver height `height_m`), regular
+  grids of the caller (`TecGrid`),
   troposphere models (Saastamoinen or the exponential ZWD wet profile through
   `TropoModel`, `ZwdProfile`, `zwd_zenith_wet_delay`, and
   `tropo_zwd_delay_xyz`, with Niell or VMF1 mapping), top-level SBAS/SSR
@@ -427,7 +430,7 @@ The Python package mirrors the full breadth of the engine.
   angle, satellite visual magnitude, moonrise/moonset, seasons, moon phases,
   planetary events, meridian transits, and lunar and solar eclipses.
 - **Observation quality and integrity:** RINEX observation QC (completeness,
-  multipath, cycle slips), post-solve RAIM fault detection, ARAIM protection
+  multipath, cycle slips, clock jumps), post-solve RAIM fault detection, ARAIM protection
   levels, carrier-phase combinations, and Hatch smoothing.
 - **Terrain:** DTED elevation lookup with batch probes, a memory-mappable
   terrain store with tile-list and folder builders

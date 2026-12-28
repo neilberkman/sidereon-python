@@ -222,7 +222,7 @@ fn maps_to_arrays3<'py>(
 /// decides absence (`false` -> `None`, `true` -> `Some(val)`). A true-masked cell
 /// with `NaN` or `Inf` fails validation. If the mask is omitted for compatibility,
 /// all values are assumed present and any `NaN` or `Inf` is rejected.
-fn maps_from_array3_with_mask(
+pub(crate) fn maps_from_array3_with_mask(
     values: PyReadonlyArray3<'_, f64>,
     mask: Option<PyReadonlyArray3<'_, bool>>,
 ) -> PyResult<Vec<Vec<Vec<Option<f64>>>>> {

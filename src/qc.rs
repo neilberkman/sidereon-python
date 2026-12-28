@@ -19,6 +19,7 @@ use pyo3::types::{PyAny, PyModule};
 
 use sidereon_core::positioning::{residual_rms as core_residual_rms, ReceiverSolution};
 use sidereon_core::qc_obs::{
+    arc_multipath_rms, detect_clock_jumps as core_detect_clock_jumps, mp_combination,
     observation_qc_with_options as core_observation_qc_with_options,
     render_html as core_observation_qc_render_html, render_text as core_observation_qc_render_text,
     ClockJump, CycleSlipQc, IntervalSource, MpStats, MultipathReport, ObservationDataGap,
@@ -2255,20 +2256,86 @@ impl PyObservationQcFinding {
 
 /// Run RINEX observation quality-control rollups.
 #[pyfunction]
-#[pyo3(signature = (obs, interval_override_s=None, gap_factor=sidereon_core::observation_qc::ObservationQcOptions::default().gap_factor), text_signature = "(obs, interval_override_s=None, gap_factor=1.5)")]
+#[pyo3(signature = (obs, interval_override_s=None, gap_factor=ObservationQcOptions::default().gap_factor, clock_jump_threshold_s=ObservationQcOptions::default().clock_jump_threshold_s), text_signature = "(obs, interval_override_s=None, gap_factor=1.5, clock_jump_threshold_s=0.0005)")]
 fn observation_qc(
     obs: &PyRinexObs,
     interval_override_s: Option<f64>,
     gap_factor: f64,
+    clock_jump_threshold_s: f64,
 ) -> PyResult<PyObservationQcReport> {
     let mut options = ObservationQcOptions::default();
     options.interval_override_s = interval_override_s;
     options.gap_factor = gap_factor;
+    options.clock_jump_threshold_s = clock_jump_threshold_s;
     let report = detached_if(obs.is_long(), || {
         core_observation_qc_with_options(obs.inner(), options)
     })
     .map_err(|err| PyValueError::new_err(err.to_string()))?;
     Ok(report.into())
+}
+
+/// The jumps of the receiver clock by whole milliseconds in an observation file.
+///
+/// The drift is taken off the steps of the clock offset from epoch to epoch. A step is a
+/// jump when it is at least `threshold_s` and differs from whole milliseconds by at most
+/// half of `threshold_s`, and by at most a quarter of a millisecond.
+#[pyfunction]
+#[pyo3(signature = (obs, threshold_s=ObservationQcOptions::default().clock_jump_threshold_s), text_signature = "(obs, threshold_s=0.0005)")]
+fn detect_clock_jumps(obs: &PyRinexObs, threshold_s: f64) -> PyResult<Vec<PyClockJump>> {
+    if !threshold_s.is_finite() || threshold_s <= 0.0 {
+        return Err(PyValueError::new_err(
+            "threshold_s must be finite and positive",
+        ));
+    }
+    let jumps = detached_if(obs.is_long(), || {
+        core_detect_clock_jumps(obs.inner(), threshold_s)
+    });
+    Ok(jumps.into_iter().map(Into::into).collect())
+}
+
+/// The multipath combination of a pseudorange and two carrier phases, in metres.
+///
+/// The pseudorange and the first phase are on the carrier `f_i_hz`, the second phase is on
+/// `f_j_hz`; the phases are in metres. The result holds the multipath of the pseudorange and
+/// a constant of the ambiguities.
+#[pyfunction]
+fn multipath_combination(
+    p_i_m: f64,
+    l_i_m: f64,
+    l_j_m: f64,
+    f_i_hz: f64,
+    f_j_hz: f64,
+) -> PyResult<f64> {
+    for (name, value) in [("p_i_m", p_i_m), ("l_i_m", l_i_m), ("l_j_m", l_j_m)] {
+        if !value.is_finite() {
+            return Err(PyValueError::new_err(format!("{name} must be finite")));
+        }
+    }
+    for (name, value) in [("f_i_hz", f_i_hz), ("f_j_hz", f_j_hz)] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(PyValueError::new_err(format!(
+                "{name} must be finite and positive"
+            )));
+        }
+    }
+    if f_i_hz == f_j_hz {
+        return Err(PyValueError::new_err("f_i_hz and f_j_hz must differ"));
+    }
+    Ok(mp_combination(p_i_m, l_i_m, l_j_m, f_i_hz, f_j_hz))
+}
+
+/// The root mean square of a series of multipath combinations about its mean, in metres.
+///
+/// The series is one arc: the phases of its epochs have no cycle slip between them.
+#[pyfunction]
+fn multipath_arc_rms_m(series_m: Vec<f64>) -> PyResult<f64> {
+    if series_m.is_empty() {
+        return Err(PyValueError::new_err("series_m must not be empty"));
+    }
+    if !series_m.iter().all(|value| value.is_finite()) {
+        return Err(PyValueError::new_err("series_m must be finite"));
+    }
+    Ok(arc_multipath_rms(&series_m))
 }
 
 /// The values of one solution, checked against `validation` or the core limits.
@@ -2364,5 +2431,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(chi2_inv_cephes, m)?)?;
     m.add_function(wrap_pyfunction!(chi2_isf_cephes, m)?)?;
     m.add_function(wrap_pyfunction!(observation_qc, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_clock_jumps, m)?)?;
+    m.add_function(wrap_pyfunction!(multipath_combination, m)?)?;
+    m.add_function(wrap_pyfunction!(multipath_arc_rms_m, m)?)?;
     Ok(())
 }

@@ -377,7 +377,18 @@ fn shown_defaults_are_the_engine_defaults() {
                 p_fa = sidereon_core::quality::DEFAULT_P_FA,
                 max_exclusion_rms_m = sidereon_core::quality::DEFAULT_FDE_MAX_EXCLUSION_RMS_M;
             "observation_qc":
-                gap_factor = sidereon_core::observation_qc::ObservationQcOptions::default().gap_factor;
+                gap_factor = sidereon_core::observation_qc::ObservationQcOptions::default().gap_factor,
+                clock_jump_threshold_s = sidereon_core::observation_qc::ObservationQcOptions::default().clock_jump_threshold_s;
+            "detect_clock_jumps":
+                threshold_s = sidereon_core::observation_qc::ObservationQcOptions::default().clock_jump_threshold_s;
+            "TecGrid.slant_tec_xyz":
+                min_elevation_rad = sidereon_core::atmosphere::TecGridEvalOptions::l1(sidereon_core::atmosphere::TecGridEpoch::new(0, 0)).min_elevation_rad,
+                earth_radius_m = sidereon_core::atmosphere::TecGridShellGeometry::default_shell().earth_radius_m,
+                shell_height_m = sidereon_core::atmosphere::TecGridShellGeometry::default_shell().shell_height_m;
+            "TecGrid.slant_delay_xyz":
+                min_elevation_rad = sidereon_core::atmosphere::TecGridEvalOptions::l1(sidereon_core::atmosphere::TecGridEpoch::new(0, 0)).min_elevation_rad,
+                earth_radius_m = sidereon_core::atmosphere::TecGridShellGeometry::default_shell().earth_radius_m,
+                shell_height_m = sidereon_core::atmosphere::TecGridShellGeometry::default_shell().shell_height_m;
             "RinexRepairOptions":
                 set_interval = sidereon_core::rinex::qc::RepairOptions::default().set_interval,
                 set_time_of_last_obs = sidereon_core::rinex::qc::RepairOptions::default().set_time_of_last_obs,
