@@ -81,6 +81,8 @@ print(states.position_km, states.velocity_km_s)
 import sidereon
 
 sp3 = sidereon.load_sp3(open("igs_product.sp3", "rb").read())
+# An SP3 product has no ionosphere coefficients: take those of a navigation file.
+gps = sidereon.load_rinex_nav("brdc.rnx").iono_corrections.gps
 
 config = sidereon.SppConfig(
     observations=[
@@ -93,6 +95,7 @@ config = sidereon.SppConfig(
     day_of_year=176.5,
     initial_guess=[4_500_000, 500_000, 4_500_000, 0.0],
     corrections=sidereon.SppCorrections(ionosphere=True, troposphere=True),
+    klobuchar=sidereon.SppKlobucharCoeffs(gps.alpha, gps.beta),
     with_geodetic=True,
 )
 
@@ -760,10 +763,11 @@ independently.
   `try_dop_rtklib` raises `DopError` for invalid, insufficient or singular
   geometry. `ocean_tide_loading` uses HARDISP by default. Use
   `ocean_tide_loading_arg2` for the eleven-constituent IERS model.
-- **Galileo code corrections** in `RinexSppOptions` default to
-  `GalileoIonosphereModel.GPS_KLOBUCHAR`. Select `NEQUICK_G` with
-  `galileo_ionosphere` or `with_galileo_ionosphere` to use broadcast
-  `GAL` coefficients. Missing coefficients identify the affected epoch.
+- **Galileo code corrections** use NeQuick-G where the navigation product has
+  `GAL` coefficients, and the GPS Klobuchar set otherwise. In `RinexSppOptions` this
+  is `GalileoIonosphereModel.BROADCAST`, the default. With `NEQUICK_G` as
+  `galileo_ionosphere`, missing coefficients raise an error that names the epoch;
+  `GPS_KLOBUCHAR` takes the GPS set.
   NeQuick-G is evaluated exactly by default, at about 0.6 ms per ray on an
   Apple M4 core. Pass `nequick_g_arithmetic=NequickGArithmetic.FAST` to the
   solve, or to `nequick_g_stec_tecu` and `nequick_g_delay_m`, for double
