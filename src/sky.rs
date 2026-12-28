@@ -17,24 +17,27 @@ use pyo3::types::PyModule;
 
 use sidereon::passes::UtcInstant;
 use sidereon_core::astro::bodies::{
-    find_moon_elevation_crossings as core_find_moon_elevation_crossings,
-    find_moon_transits as core_find_moon_transits, moon_az_el as core_moon_az_el,
-    moon_illumination as core_moon_illumination, sun_az_el as core_sun_az_el, BodyObservationError,
-    MoonElevationCrossingKind, MoonElevationOptions, MoonTransitKind,
+    self as core, moon_az_el_with_validity as core_moon_az_el,
+    moon_illumination_with_validity as core_moon_illumination,
+    sun_az_el_with_validity as core_sun_az_el, BodyObservationError,
 };
 use sidereon_core::astro::events::EventFinderError;
-use sidereon_core::astro::frames::transforms::GeodeticStationKm;
+use sidereon_core::astro::frames::transforms::{FrameTransformError, GeodeticStationKm};
+use sidereon_core::astro::time::Validated;
 
-/// Map a ground-site Sun/Moon observation failure to a Python exception. Every
-/// [`BodyObservationError`] variant is a rejected caller input (a station/time
-/// outside the ephemeris or frame-transform domain, or a degenerate phase-angle
-/// geometry), so each maps to `ValueError`; the exhaustive match forces a
-/// reclassification if the core ever grows a genuine solver-failure variant.
+use crate::{degrade_reason_label, PyValidityMode};
+
+/// Every [`BodyObservationError`] refuses an input of the caller: `ValueError`, and
+/// `Ut1OutsideCoverageError` for an instant outside the UT1 table.
 fn body_observation_error(err: BodyObservationError) -> PyErr {
     match err {
-        BodyObservationError::Ephemeris(_)
-        | BodyObservationError::FrameTransform(_)
-        | BodyObservationError::Angle(_) => PyValueError::new_err(err.to_string()),
+        BodyObservationError::FrameTransform(FrameTransformError::Ut1OutsideCoverage {
+            reason,
+        }) => crate::ut1_outside_coverage_err("Sun and Moon observation", reason),
+        BodyObservationError::Ephemeris(error) => crate::bodies::sun_moon_value_error(error),
+        BodyObservationError::FrameTransform(_) | BodyObservationError::Angle(_) => {
+            PyValueError::new_err(err.to_string())
+        }
     }
 }
 
@@ -66,6 +69,7 @@ pub struct PyBodyAzEl {
     azimuth_deg: f64,
     elevation_deg: f64,
     range_km: f64,
+    ut1_degraded: Option<&'static str>,
 }
 
 #[pymethods]
@@ -88,6 +92,13 @@ impl PyBodyAzEl {
         self.range_km
     }
 
+    /// `"before_coverage"` or `"after_coverage"` if the epoch lies outside the UT1 table and
+    /// `validity` let it through, otherwise `None`.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "BodyAzEl(azimuth_deg={:.3}, elevation_deg={:.3}, range_km={:.3})",
@@ -102,6 +113,7 @@ impl PyBodyAzEl {
 pub struct PyMoonIllumination {
     illuminated_fraction: f64,
     phase_angle_deg: f64,
+    ut1_degraded: Option<&'static str>,
 }
 
 #[pymethods]
@@ -118,10 +130,54 @@ impl PyMoonIllumination {
         self.phase_angle_deg
     }
 
+    /// `"before_coverage"` or `"after_coverage"` if the epoch lies outside the UT1 table and
+    /// `validity` let it through, otherwise `None`.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "MoonIllumination(illuminated_fraction={:.4}, phase_angle_deg={:.3})",
             self.illuminated_fraction, self.phase_angle_deg
+        )
+    }
+}
+
+/// One Sun elevation threshold crossing (sunrise / sunset).
+#[pyclass(module = "sidereon._sidereon", name = "SunElevationCrossing")]
+#[derive(Clone)]
+pub struct PySunElevationCrossing {
+    time_unix_us: i64,
+    kind: &'static str,
+    elevation_deg: f64,
+}
+
+#[pymethods]
+impl PySunElevationCrossing {
+    /// Refined crossing instant as a unix-microsecond UTC stamp.
+    #[getter]
+    fn time_unix_us(&self) -> i64 {
+        self.time_unix_us
+    }
+
+    /// `"rising"` (sunrise) or `"setting"` (sunset).
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// Topocentric Sun elevation at the refined instant, degrees.
+    #[getter]
+    fn elevation_deg(&self) -> f64 {
+        self.elevation_deg
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SunElevationCrossing(time_unix_us={}, kind={:?}, elevation_deg={:.3})",
+            self.time_unix_us, self.kind, self.elevation_deg
         )
     }
 }
@@ -202,84 +258,256 @@ impl PyMoonTransit {
 
 /// Topocentric azimuth/elevation/range of the Sun from a ground site at a
 /// unix-microsecond UTC instant. The station is geodetic latitude/longitude in
-/// degrees and altitude in kilometres.
+/// degrees and altitude in kilometres. `validity` is the rule for an instant outside the
+/// UT1 table.
 #[pyfunction]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us))]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, *, validity=PyValidityMode::default()))]
 fn sun_az_el(
     latitude_deg: f64,
     longitude_deg: f64,
     altitude_km: f64,
     epoch_unix_us: i64,
+    validity: PyValidityMode,
 ) -> PyResult<PyBodyAzEl> {
     let station = station(latitude_deg, longitude_deg, altitude_km);
     let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let look = core_sun_az_el(&station, time).map_err(body_observation_error)?;
+    let look = core_sun_az_el(&station, time, validity.into()).map_err(body_observation_error)?;
     Ok(PyBodyAzEl {
-        azimuth_deg: look.azimuth_deg,
-        elevation_deg: look.elevation_deg,
-        range_km: look.range_km,
+        azimuth_deg: look.value.azimuth_deg,
+        elevation_deg: look.value.elevation_deg,
+        range_km: look.value.range_km,
+        ut1_degraded: look.degraded.map(degrade_reason_label),
     })
 }
 
 /// Topocentric azimuth/elevation/range of the Moon from a ground site at a
-/// unix-microsecond UTC instant (parallax-corrected for the nearby Moon).
+/// unix-microsecond UTC instant (parallax-corrected for the nearby Moon). `validity` is
+/// the rule for an instant outside the UT1 table.
 #[pyfunction]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us))]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, *, validity=PyValidityMode::default()))]
 fn moon_az_el(
     latitude_deg: f64,
     longitude_deg: f64,
     altitude_km: f64,
     epoch_unix_us: i64,
+    validity: PyValidityMode,
 ) -> PyResult<PyBodyAzEl> {
     let station = station(latitude_deg, longitude_deg, altitude_km);
     let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let look = core_moon_az_el(&station, time).map_err(body_observation_error)?;
+    let look = core_moon_az_el(&station, time, validity.into()).map_err(body_observation_error)?;
     Ok(PyBodyAzEl {
-        azimuth_deg: look.azimuth_deg,
-        elevation_deg: look.elevation_deg,
-        range_km: look.range_km,
+        azimuth_deg: look.value.azimuth_deg,
+        elevation_deg: look.value.elevation_deg,
+        range_km: look.value.range_km,
+        ut1_degraded: look.degraded.map(degrade_reason_label),
     })
 }
 
 /// Illuminated fraction and phase angle of the Moon as seen from a ground site at
-/// a unix-microsecond UTC instant.
+/// a unix-microsecond UTC instant. `validity` is the rule for an instant outside the UT1
+/// table.
 #[pyfunction]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us))]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, *, validity=PyValidityMode::default()))]
 fn moon_illumination(
     latitude_deg: f64,
     longitude_deg: f64,
     altitude_km: f64,
     epoch_unix_us: i64,
+    validity: PyValidityMode,
 ) -> PyResult<PyMoonIllumination> {
     let station = station(latitude_deg, longitude_deg, altitude_km);
     let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let illum = core_moon_illumination(&station, time).map_err(body_observation_error)?;
+    let illum =
+        core_moon_illumination(&station, time, validity.into()).map_err(body_observation_error)?;
     Ok(PyMoonIllumination {
-        illuminated_fraction: illum.illuminated_fraction,
-        phase_angle_deg: illum.phase_angle_deg,
+        illuminated_fraction: illum.value.illuminated_fraction,
+        phase_angle_deg: illum.value.phase_angle_deg,
+        ut1_degraded: illum.degraded.map(degrade_reason_label),
     })
 }
 
-/// Topocentric geometric Moon (disk-center) elevation at a ground site and a
-/// unix-microsecond UTC instant, degrees.
-///
-/// Delegates to [`moon_az_el`](sidereon_core::astro::bodies::moon_az_el) and
-/// returns its elevation, so an invalid-but-finite station (for example a
-/// latitude outside `[-90, 90]`) raises `ValueError` rather than panicking inside
-/// the core `moon_elevation_deg` helper, which `expect`s a valid station.
+/// Topocentric geometric elevation of the Sun (centre of the disc) at a ground site and a
+/// unix-microsecond UTC instant, degrees. An instant outside the UT1 table raises
+/// `Ut1OutsideCoverageError`; `sun_elevation_deg_with_validity` takes another rule.
 #[pyfunction]
-#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us))]
+fn sun_elevation_deg(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    epoch_unix_us: i64,
+) -> PyResult<f64> {
+    sun_elevation_deg_with_validity(
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        epoch_unix_us,
+        PyValidityMode::STRICT,
+    )
+    .map(|(elevation, _)| elevation)
+}
+
+/// As `sun_elevation_deg`, with `validity` as the rule for an instant outside the UT1
+/// table. Returns the elevation and the reason, `None` inside the table.
+#[pyfunction]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, *, validity=PyValidityMode::default()))]
+fn sun_elevation_deg_with_validity(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    epoch_unix_us: i64,
+    validity: PyValidityMode,
+) -> PyResult<(f64, Option<&'static str>)> {
+    core::sun_elevation_deg_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
+        UtcInstant::from_unix_microseconds(epoch_unix_us),
+        validity.into(),
+    )
+    .map(labelled)
+    .map_err(body_observation_error)
+}
+
+/// Topocentric geometric elevation of the Moon (centre of the disc) at a ground site and a
+/// unix-microsecond UTC instant, degrees. An instant outside the UT1 table raises
+/// `Ut1OutsideCoverageError`; `moon_elevation_deg_with_validity` takes another rule.
+#[pyfunction]
 fn moon_elevation_deg(
     latitude_deg: f64,
     longitude_deg: f64,
     altitude_km: f64,
     epoch_unix_us: i64,
 ) -> PyResult<f64> {
-    let station = station(latitude_deg, longitude_deg, altitude_km);
-    let time = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    Ok(core_moon_az_el(&station, time)
-        .map_err(body_observation_error)?
-        .elevation_deg)
+    moon_elevation_deg_with_validity(
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        epoch_unix_us,
+        PyValidityMode::STRICT,
+    )
+    .map(|(elevation, _)| elevation)
+}
+
+/// As `moon_elevation_deg`, with `validity` as the rule for an instant outside the UT1
+/// table. Returns the elevation and the reason, `None` inside the table.
+#[pyfunction]
+#[pyo3(signature = (latitude_deg, longitude_deg, altitude_km, epoch_unix_us, *, validity=PyValidityMode::default()))]
+fn moon_elevation_deg_with_validity(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    epoch_unix_us: i64,
+    validity: PyValidityMode,
+) -> PyResult<(f64, Option<&'static str>)> {
+    core::moon_elevation_deg_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
+        UtcInstant::from_unix_microseconds(epoch_unix_us),
+        validity.into(),
+    )
+    .map(labelled)
+    .map_err(body_observation_error)
+}
+
+fn labelled<T>(result: Validated<T>) -> (T, Option<&'static str>) {
+    (result.value, result.degraded.map(degrade_reason_label))
+}
+
+/// Find Sun elevation threshold crossings (sunrise / sunset) over a UTC
+/// window.
+///
+/// `start_unix_us` / `end_unix_us` bound the window; `elevation_threshold_deg`
+/// defaults to the standard `-0.833` upper-limb-on-horizon convention.
+/// `step_seconds` is the scan step and `time_tolerance_seconds` the refinement
+/// tolerance. A window that reaches past the UT1 table raises
+/// `Ut1OutsideCoverageError`; `find_sun_elevation_crossings_with_validity` takes
+/// another rule.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    latitude_deg,
+    longitude_deg,
+    altitude_km,
+    start_unix_us,
+    end_unix_us,
+    elevation_threshold_deg=sidereon_core::astro::bodies::SunElevationOptions::default().elevation_threshold_deg,
+    step_seconds=sidereon_core::astro::bodies::SunElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::SunElevationOptions::default().time_tolerance_seconds,
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, elevation_threshold_deg=-0.833, step_seconds=300.0, time_tolerance_seconds=1.0)")]
+fn find_sun_elevation_crossings(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    elevation_threshold_deg: f64,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+) -> PyResult<Vec<PySunElevationCrossing>> {
+    find_sun_elevation_crossings_with_validity(
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        start_unix_us,
+        end_unix_us,
+        elevation_threshold_deg,
+        step_seconds,
+        time_tolerance_seconds,
+        PyValidityMode::STRICT,
+    )
+    .map(|(crossings, _)| crossings)
+}
+
+/// As `find_sun_elevation_crossings`, with `validity` as the rule for instants outside
+/// the UT1 table. Returns the crossings and the reason for the first such instant that the
+/// search evaluated, or `None`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    latitude_deg,
+    longitude_deg,
+    altitude_km,
+    start_unix_us,
+    end_unix_us,
+    elevation_threshold_deg=sidereon_core::astro::bodies::SunElevationOptions::default().elevation_threshold_deg,
+    step_seconds=sidereon_core::astro::bodies::SunElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::SunElevationOptions::default().time_tolerance_seconds,
+    *,
+    validity=PyValidityMode::default(),
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, elevation_threshold_deg=-0.833, step_seconds=300.0, time_tolerance_seconds=1.0, *, validity=...)")]
+fn find_sun_elevation_crossings_with_validity(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    elevation_threshold_deg: f64,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PySunElevationCrossing>, Option<&'static str>)> {
+    let mut options = core::SunElevationOptions::default();
+    options.elevation_threshold_deg = elevation_threshold_deg;
+    options.step_seconds = step_seconds;
+    options.time_tolerance_seconds = time_tolerance_seconds;
+    let (crossings, degraded) = core::find_sun_elevation_crossings_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
+        UtcInstant::from_unix_microseconds(start_unix_us),
+        UtcInstant::from_unix_microseconds(end_unix_us),
+        options,
+        validity.into(),
+    )
+    .map(labelled)
+    .map_err(event_finder_error)?;
+    let crossings = crossings
+        .into_iter()
+        .map(|crossing| PySunElevationCrossing {
+            time_unix_us: crossing.time.unix_microseconds(),
+            kind: match crossing.kind {
+                core::SunElevationCrossingKind::Rising => "rising",
+                core::SunElevationCrossingKind::Setting => "setting",
+            },
+            elevation_deg: crossing.elevation_deg,
+        })
+        .collect();
+    Ok((crossings, degraded))
 }
 
 /// Find Moon elevation threshold crossings (moonrise / moonset) over a UTC
@@ -288,7 +516,9 @@ fn moon_elevation_deg(
 /// `start_unix_us` / `end_unix_us` bound the window; `elevation_threshold_deg`
 /// defaults to the standard `-0.833` upper-limb-on-horizon convention.
 /// `step_seconds` is the scan step and `time_tolerance_seconds` the refinement
-/// tolerance.
+/// tolerance. A window that reaches past the UT1 table raises
+/// `Ut1OutsideCoverageError`; `find_moon_elevation_crossings_with_validity` takes
+/// another rule.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
@@ -311,35 +541,80 @@ fn find_moon_elevation_crossings(
     step_seconds: f64,
     time_tolerance_seconds: f64,
 ) -> PyResult<Vec<PyMoonElevationCrossing>> {
-    let station = station(latitude_deg, longitude_deg, altitude_km);
-    let mut options = MoonElevationOptions::default();
+    find_moon_elevation_crossings_with_validity(
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        start_unix_us,
+        end_unix_us,
+        elevation_threshold_deg,
+        step_seconds,
+        time_tolerance_seconds,
+        PyValidityMode::STRICT,
+    )
+    .map(|(crossings, _)| crossings)
+}
+
+/// As `find_moon_elevation_crossings`, with `validity` as the rule for instants outside
+/// the UT1 table. Returns the crossings and the reason for the first such instant that the
+/// search evaluated, or `None`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    latitude_deg,
+    longitude_deg,
+    altitude_km,
+    start_unix_us,
+    end_unix_us,
+    elevation_threshold_deg=sidereon_core::astro::bodies::MoonElevationOptions::default().elevation_threshold_deg,
+    step_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().time_tolerance_seconds,
+    *,
+    validity=PyValidityMode::default(),
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, elevation_threshold_deg=-0.833, step_seconds=300.0, time_tolerance_seconds=1.0, *, validity=...)")]
+fn find_moon_elevation_crossings_with_validity(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    elevation_threshold_deg: f64,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PyMoonElevationCrossing>, Option<&'static str>)> {
+    let mut options = core::MoonElevationOptions::default();
     options.elevation_threshold_deg = elevation_threshold_deg;
     options.step_seconds = step_seconds;
     options.time_tolerance_seconds = time_tolerance_seconds;
-    let crossings = core_find_moon_elevation_crossings(
-        &station,
+    let (crossings, degraded) = core::find_moon_elevation_crossings_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
         UtcInstant::from_unix_microseconds(start_unix_us),
         UtcInstant::from_unix_microseconds(end_unix_us),
         options,
+        validity.into(),
     )
+    .map(labelled)
     .map_err(event_finder_error)?;
-    Ok(crossings
+    let crossings = crossings
         .into_iter()
         .map(|crossing| PyMoonElevationCrossing {
             time_unix_us: crossing.time.unix_microseconds(),
             kind: match crossing.kind {
-                MoonElevationCrossingKind::Rising => "rising",
-                MoonElevationCrossingKind::Setting => "setting",
+                core::MoonElevationCrossingKind::Rising => "rising",
+                core::MoonElevationCrossingKind::Setting => "setting",
             },
             elevation_deg: crossing.elevation_deg,
         })
-        .collect())
+        .collect();
+    Ok((crossings, degraded))
 }
 
 /// Find Moon meridian transits (upper and lower culminations) over a UTC window.
 ///
 /// `step_seconds` is the scan step and `time_tolerance_seconds` the refinement
-/// tolerance.
+/// tolerance. A window that reaches past the UT1 table raises `Ut1OutsideCoverageError`;
+/// `find_moon_transits_with_validity` takes another rule.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 #[pyo3(signature = (
@@ -360,31 +635,73 @@ fn find_moon_transits(
     step_seconds: f64,
     time_tolerance_seconds: f64,
 ) -> PyResult<Vec<PyMoonTransit>> {
-    let station = station(latitude_deg, longitude_deg, altitude_km);
-    let transits = core_find_moon_transits(
-        &station,
+    find_moon_transits_with_validity(
+        latitude_deg,
+        longitude_deg,
+        altitude_km,
+        start_unix_us,
+        end_unix_us,
+        step_seconds,
+        time_tolerance_seconds,
+        PyValidityMode::STRICT,
+    )
+    .map(|(transits, _)| transits)
+}
+
+/// As `find_moon_transits`, with `validity` as the rule for instants outside the UT1 table.
+/// Returns the transits and the reason for the first such instant that the search
+/// evaluated, or `None`.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    latitude_deg,
+    longitude_deg,
+    altitude_km,
+    start_unix_us,
+    end_unix_us,
+    step_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().step_seconds,
+    time_tolerance_seconds=sidereon_core::astro::bodies::MoonElevationOptions::default().time_tolerance_seconds,
+    *,
+    validity=PyValidityMode::default(),
+), text_signature = "(latitude_deg, longitude_deg, altitude_km, start_unix_us, end_unix_us, step_seconds=300.0, time_tolerance_seconds=1.0, *, validity=...)")]
+fn find_moon_transits_with_validity(
+    latitude_deg: f64,
+    longitude_deg: f64,
+    altitude_km: f64,
+    start_unix_us: i64,
+    end_unix_us: i64,
+    step_seconds: f64,
+    time_tolerance_seconds: f64,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PyMoonTransit>, Option<&'static str>)> {
+    let (transits, degraded) = core::find_moon_transits_with_validity(
+        &station(latitude_deg, longitude_deg, altitude_km),
         UtcInstant::from_unix_microseconds(start_unix_us),
         UtcInstant::from_unix_microseconds(end_unix_us),
         step_seconds,
         time_tolerance_seconds,
+        validity.into(),
     )
+    .map(labelled)
     .map_err(event_finder_error)?;
-    Ok(transits
+    let transits = transits
         .into_iter()
         .map(|transit| PyMoonTransit {
             time_unix_us: transit.time.unix_microseconds(),
             kind: match transit.kind {
-                MoonTransitKind::Upper => "upper",
-                MoonTransitKind::Lower => "lower",
+                core::MoonTransitKind::Upper => "upper",
+                core::MoonTransitKind::Lower => "lower",
             },
             elevation_deg: transit.elevation_deg,
         })
-        .collect())
+        .collect();
+    Ok((transits, degraded))
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBodyAzEl>()?;
     m.add_class::<PyMoonIllumination>()?;
+    m.add_class::<PySunElevationCrossing>()?;
     m.add_class::<PyMoonElevationCrossing>()?;
     m.add_class::<PyMoonTransit>()?;
     m.add_function(wrap_pyfunction!(sun_az_el, m)?)?;
@@ -393,5 +710,18 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(moon_elevation_deg, m)?)?;
     m.add_function(wrap_pyfunction!(find_moon_elevation_crossings, m)?)?;
     m.add_function(wrap_pyfunction!(find_moon_transits, m)?)?;
+    m.add_function(wrap_pyfunction!(sun_elevation_deg, m)?)?;
+    m.add_function(wrap_pyfunction!(sun_elevation_deg_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(moon_elevation_deg_with_validity, m)?)?;
+    m.add_function(wrap_pyfunction!(find_sun_elevation_crossings, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        find_sun_elevation_crossings_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        find_moon_elevation_crossings_with_validity,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(find_moon_transits_with_validity, m)?)?;
     Ok(())
 }

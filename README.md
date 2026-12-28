@@ -365,7 +365,8 @@ The Python package mirrors the full breadth of the engine.
   ISO 8601 / RFC 3339 parsing and formatting (`Iso8601DateTime`,
   `ClockInstant.parse_iso8601`, `ClockInstant.from_datetime`,
   `ClockInstant.to_iso8601`, `ClockInstant.to_iso8601_full_precision`,
-  `Iso8601Error`), scale-dependent GPS coordinates and split MJD
+  `Iso8601Error`), calendar fields, day of the year, GNSS week, Julian date and unix
+  time of a `ClockInstant`, scale-dependent GPS coordinates and split MJD
   (`GpsCoordSeconds`, `GpsCoordDays`, `ModifiedJulianDateSplit`), CCSDS
   301.0-B-4 CDS and CUC binary codecs (`decode_ccsds_cds`, `encode_ccsds_cds`,
   `decode_ccsds_cuc`, `encode_ccsds_cuc`, `CcsdsCdsTime`, `CcsdsCucTime`,
@@ -430,8 +431,9 @@ The Python package mirrors the full breadth of the engine.
 - **Observation and almanac:** apparent places for the Sun, Moon, and any SPK
   body (astrometric and apparent RA/Dec plus az/el, with refraction and polar
   motion), sub-solar and sub-observer points, the terminator, parallactic
-  angle, satellite visual magnitude, moonrise/moonset, seasons, moon phases,
-  planetary events, meridian transits, and lunar and solar eclipses.
+  angle, satellite visual magnitude, sunrise/sunset, moonrise/moonset, seasons, moon phases,
+  planetary events, meridian transits, and lunar and solar eclipses. `validity` or a
+  `_with_validity` function states the rule for instants outside the UT1 table.
 - **Observation quality and integrity:** RINEX observation QC (completeness,
   multipath, cycle slips, clock jumps), post-solve RAIM fault detection, ARAIM protection
   levels, carrier-phase combinations, and Hatch smoothing.

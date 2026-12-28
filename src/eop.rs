@@ -198,7 +198,7 @@ impl PyTimeTables {
         })
     }
 
-    fn as_core(&self) -> TimeTables<'_> {
+    pub(crate) fn as_core(&self) -> TimeTables<'_> {
         TimeTables {
             leap_seconds: &self.leap_seconds,
             ut1_utc: &self.ut1_utc,
@@ -276,6 +276,28 @@ impl PyTimeTables {
                 })
                 .collect(),
         )
+    }
+
+    /// The built-in tables.
+    #[staticmethod]
+    fn embedded() -> Self {
+        let tables = TimeTables::embedded();
+        Self {
+            leap_seconds: tables.leap_seconds.to_vec(),
+            ut1_utc: tables.ut1_utc.to_vec(),
+        }
+    }
+
+    /// The first and last day of the leap seconds.
+    fn leap_second_table(&self) -> crate::frames::PyLeapSecondTable {
+        self.as_core().leap_second_table().into()
+    }
+
+    /// The interval of the UT1 table, for `check_ut1_coverage`.
+    fn ut1_coverage(&self) -> crate::frames::PyUt1Coverage {
+        crate::frames::PyUt1Coverage {
+            inner: self.as_core().ut1_coverage(),
+        }
     }
 
     #[pyo3(signature = (scale, year, month, day, hour=0, minute=0, second=0.0, *, validity=PyValidityMode::default()))]

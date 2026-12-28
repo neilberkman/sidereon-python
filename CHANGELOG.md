@@ -150,6 +150,46 @@ All notable changes to the Sidereon Python interface are documented here.
   positions, with the reason for each step without one.
 - `encode_tle`, `tle_line_checksum`, `encode_tle_catalog_number` and
   `decode_tle_catalog_number`. `ElementSet` can be made from its values.
+- `ClockInstant` converts to and from calendar fields (the new `CalendarDateTime`), the day
+  of the year, a `GnssWeekTow`, a `JulianDate`, seconds since J2000, and unix seconds,
+  microseconds and nanoseconds, in its own scale or in UTC. A count of whole units refuses
+  an instant between two of them unless `rounding` states a `TimeRounding`, and
+  `leap_second` states the `LeapSecondHandling` of an instant inside a leap second.
+- `JulianDate.from_j2000_seconds`, `j2000_seconds`, `add_seconds`, `seconds_since` and
+  `to_civil`, and `civil_from_j2000_seconds`, `julian_day_number` and
+  `civil_from_julian_day_number`.
+- `tt_to_tcg_jd`, `tcg_to_tt_jd`, `tdb_to_tcb_jd` and `tcb_to_tdb_jd`, and
+  `label_states_time`, whether an epoch label and a count of seconds state one instant.
+- `check_ut1_coverage` and `Ut1Coverage.covers_jd_tt` check a date against the UT1 table.
+  `TimeTables.embedded` gives the built-in tables, and `TimeTables.ut1_coverage` and
+  `leap_second_table` the days that tables cover.
+- `gcrs_to_teme`, and `gcrs_to_itrs_matrix`, `itrs_to_gcrs_matrix`,
+  `mean_of_date_to_itrs_matrix` and `gcrs_to_true_of_date_matrix` for one epoch.
+- `gcrs_to_topocentric` and `itrs_to_topocentric`, the direction and distance from a station
+  to a position.
+- `polar_motion` and `tables` of `gcrs_to_itrs`, `itrs_to_gcrs` and `sun_moon_ecef`, and
+  `tables` of `teme_to_gcrs` and `sun_moon_eci`.
+- `validity`, the rule for instants outside the UT1 table, of `sun_az_el`, `moon_az_el`,
+  `moon_illumination`, `observe_body`, `observe_spk_body` and `sun_moon_ecef`, whose results
+  say in `ut1_degraded` whether it applied. `gcrs_to_itrs_with_validity`,
+  `itrs_to_gcrs_with_validity`, `moon_elevation_deg_with_validity`,
+  `find_moon_elevation_crossings_with_validity`, `find_moon_transits_with_validity` and
+  `meridian_transits_with_validity` return it beside the result. `with_ut1_validity` applies
+  the rule to a function of the caller.
+- `sun_elevation_deg` and `find_sun_elevation_crossings`, sunrise and sunset, both also
+  `_with_validity`.
+- `moon_phase_deg`, the phase angle of the Moon at a UTC instant.
+- `observe_body_at_time_scales`, `observe_body` at an `Instant` or `ResolvedTimeScales`. The
+  mean-of-date functions and `sun_moon_gcrs_at` take both too.
+- `EarthOrientation.from_time_scales`, with `time_scales`, `polar_motion` and the rotation of
+  positions and states in kilometres.
+- `TdbEarthOrientationProvider`, one polar motion for all epochs, and
+  `EarthOrientationFunctionProvider`, a function of the caller. A `PropagationContext` and
+  the fits to SP3 products take every provider. `OrbitAttitudeTrajectory` and the
+  `propagation_context` of a fit refuse one with a function.
+- `PolarMotion.from_arcseconds`.
+- `status_with_model`, the eclipse status with a stated Earth figure and without the Moon.
+- `spk_segment_state`, the state of one segment of an SPK kernel by itself.
 
 ### Changed
 
@@ -343,6 +383,12 @@ All notable changes to the Sidereon Python interface are documented here.
 - The hash of a `GnssSystem`, an `AppliedIonosphere` and the other enum members that had one
   is that of the integer they equal, so that a dict finds a member by its integer. The two
   hashes differed. A stored hash of a member has to be made again.
+- `gcrs_to_itrs`, `itrs_to_gcrs`, `sun_moon_ecef`, `sun_az_el`, `moon_az_el`,
+  `moon_illumination`, `moon_elevation_deg`, `observe_body`, `observe_spk_body` and
+  `meridian_transits` raise `Ut1OutsideCoverageError` for an instant outside the UT1 table,
+  as the other searches do. They raised a plain `ValueError`, which the new error is too.
+  State `validity=ValidityMode.PERMISSIVE`, or take the `_with_validity` function, for a
+  result with the long-term UT1.
 
 ## [4.15.0] - 2026-12-28
 

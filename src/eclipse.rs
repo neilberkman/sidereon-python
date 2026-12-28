@@ -132,6 +132,21 @@ fn shadow_fraction_with_model_and_moon(
     .map_err(eclipse_error)
 }
 
+/// Eclipse classification with an explicit Earth figure, without the Moon.
+///
+/// Positions are inertial vectors in kilometres. `eclipse_status` classifies batches with
+/// a spherical Earth.
+#[pyfunction]
+fn status_with_model(
+    satellite_position_km: [f64; 3],
+    sun_position_km: [f64; 3],
+    model: PyEarthShadowModel,
+) -> PyResult<PyEclipseStatus> {
+    eclipse::status_with_model(satellite_position_km, sun_position_km, model.into())
+        .map(Into::into)
+        .map_err(eclipse_error)
+}
+
 /// Eclipse classification with spherical Earth and Moon occultation.
 ///
 /// Positions are inertial vectors in kilometres.
@@ -280,6 +295,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(moon_shadow_fraction, m)?)?;
     m.add_function(wrap_pyfunction!(shadow_fraction_with_moon, m)?)?;
     m.add_function(wrap_pyfunction!(shadow_fraction_with_model_and_moon, m)?)?;
+    m.add_function(wrap_pyfunction!(status_with_model, m)?)?;
     m.add_function(wrap_pyfunction!(status_with_moon, m)?)?;
     m.add_function(wrap_pyfunction!(status_with_model_and_moon, m)?)?;
     m.add_function(wrap_pyfunction!(shadow_fraction_with_gradient, m)?)?;

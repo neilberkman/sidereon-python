@@ -763,9 +763,7 @@ impl PySphericalHarmonicGravity {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with parameters in the inertial frame.
@@ -781,7 +779,6 @@ impl PySphericalHarmonicGravity {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate acceleration partials in the inertial frame.
@@ -797,7 +794,6 @@ impl PySphericalHarmonicGravity {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate parameter partials in the inertial frame.
@@ -812,7 +808,6 @@ impl PySphericalHarmonicGravity {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|values| values.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 

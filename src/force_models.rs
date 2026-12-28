@@ -47,11 +47,11 @@ pub(crate) fn propagation_error_detail(error: PropagationError, exception: PyErr
 
 pub(crate) fn with_context<T>(
     context: Option<&PyPropagationContext>,
-    action: impl FnOnce(&PropagationContext) -> T,
-) -> T {
+    action: impl FnOnce(&PropagationContext) -> Result<T, PropagationError>,
+) -> PyResult<T> {
     match context {
-        Some(context) => action(&context.inner),
-        None => action(&PropagationContext::default()),
+        Some(context) => context.raised(action(&context.inner).map_err(propagation_error)),
+        None => action(&PropagationContext::default()).map_err(propagation_error),
     }
 }
 
@@ -724,9 +724,7 @@ impl PyEcom1SolarRadiationPressure {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -742,7 +740,6 @@ impl PyEcom1SolarRadiationPressure {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -758,7 +755,6 @@ impl PyEcom1SolarRadiationPressure {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -773,7 +769,6 @@ impl PyEcom1SolarRadiationPressure {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 
@@ -1019,9 +1014,7 @@ impl PyEcom2SolarRadiationPressure {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -1037,7 +1030,6 @@ impl PyEcom2SolarRadiationPressure {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -1053,7 +1045,6 @@ impl PyEcom2SolarRadiationPressure {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -1068,7 +1059,6 @@ impl PyEcom2SolarRadiationPressure {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 
@@ -1279,9 +1269,7 @@ impl PyEmpiricalRtnAcceleration {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -1297,7 +1285,6 @@ impl PyEmpiricalRtnAcceleration {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -1313,7 +1300,6 @@ impl PyEmpiricalRtnAcceleration {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -1328,7 +1314,6 @@ impl PyEmpiricalRtnAcceleration {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 
@@ -1426,9 +1411,7 @@ impl PyEarthRadiationPressure {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -1444,7 +1427,6 @@ impl PyEarthRadiationPressure {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -1460,7 +1442,6 @@ impl PyEarthRadiationPressure {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -1475,7 +1456,6 @@ impl PyEarthRadiationPressure {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 
@@ -1517,9 +1497,7 @@ impl PyCompositeForceModel {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.0.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -1535,7 +1513,6 @@ impl PyCompositeForceModel {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -1551,7 +1528,6 @@ impl PyCompositeForceModel {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -1566,7 +1542,6 @@ impl PyCompositeForceModel {
             self.0.parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 }
 

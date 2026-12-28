@@ -39,6 +39,7 @@ use crate::frames::PyTimeScale;
 use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
 use crate::np_array;
 use crate::rinex::{text_from_source, RinexTextKind};
+use crate::time_labels::{rounding_rule, PyCalendarDateTime, PyLeapSecondHandling, PyTimeRounding};
 use crate::{
     rinex_clock_edit_error_type, rinex_clock_query_error_type, rinex_clock_write_error_type,
     RinexClockParseError,
@@ -1935,6 +1936,264 @@ impl PyClockInstant {
             .to_ccsds_cuc(epoch.inner, coarse, fine)
             .map(|inner| crate::time_formats::PyCcsdsCucTime { inner })
             .map_err(|err| crate::time_formats::ccsds_error(py, err))
+    }
+
+    /// The instant of calendar fields.
+    #[staticmethod]
+    fn from_calendar(calendar: &PyCalendarDateTime) -> PyResult<Self> {
+        calendar.to_instant()
+    }
+
+    /// The calendar fields of this instant in its own scale.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_calendar(&self) -> PyResult<PyCalendarDateTime> {
+        self.inner
+            .to_calendar()
+            .map(PyCalendarDateTime)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of a day of the year in `scale`: 1.0 is the start of the first day, 1.5
+    /// its noon. A day outside the year is one of the year before or after.
+    #[staticmethod]
+    fn from_day_of_year(scale: PyTimeScale, year: i32, day_of_year: f64) -> PyResult<Self> {
+        CoreInstant::from_day_of_year(scale.into(), year, day_of_year)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// `(year, day_of_year)` in the scale of this instant.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_day_of_year(&self) -> PyResult<(i32, f64)> {
+        self.inner
+            .to_day_of_year()
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of a week and seconds of the week, in the time scale of the system.
+    #[staticmethod]
+    fn from_gnss_week_tow(week_tow: &crate::frames::PyGnssWeekTow) -> PyResult<Self> {
+        CoreInstant::from_gnss_week_tow(week_tow.inner)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The week and the seconds of the week in the scale of this instant. A scale without
+    /// weeks, such as UTC, raises `ValueError`.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_gnss_week_tow(&self) -> PyResult<crate::frames::PyGnssWeekTow> {
+        self.inner
+            .to_gnss_week_tow()
+            .map(|inner| crate::frames::PyGnssWeekTow { inner })
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of a Julian date in two parts, in `scale`.
+    #[staticmethod]
+    fn from_julian_date(
+        scale: PyTimeScale,
+        julian_date: &crate::frames::PyJulianDate,
+    ) -> PyResult<Self> {
+        CoreInstant::from_normalized_julian_date(
+            scale.into(),
+            julian_date.whole,
+            julian_date.fraction,
+        )
+        .map(Self::from_core)
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The Julian date in the scale of this instant: a civil midnight and a day fraction.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_julian_date(&self) -> PyResult<crate::frames::PyJulianDate> {
+        self.inner
+            .to_julian_date_split()
+            .map(crate::frames::PyJulianDate::from)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of seconds since J2000, 2000-01-01 12:00:00 in `scale`.
+    #[staticmethod]
+    fn from_j2000_seconds(scale: PyTimeScale, seconds: f64) -> PyResult<Self> {
+        CoreInstant::from_j2000_seconds(scale.into(), seconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Seconds since J2000 in the scale of this instant.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_j2000_seconds(&self) -> PyResult<f64> {
+        self.inner
+            .to_j2000_seconds()
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of whole seconds since J2000 in `scale`.
+    #[staticmethod]
+    fn from_whole_j2000_seconds(scale: PyTimeScale, seconds: i64) -> Self {
+        Self::from_core(CoreInstant::from_whole_j2000_seconds(scale.into(), seconds))
+    }
+
+    /// Whole seconds since J2000 in the scale of this instant.
+    ///
+    /// An instant between two of them raises `ValueError` unless `rounding` says which one
+    /// to take. `leap_second` is the rule for an instant inside a leap second.
+    #[pyo3(signature = (*, rounding=None, leap_second=PyLeapSecondHandling::default()))]
+    #[allow(clippy::wrong_self_convention)]
+    fn to_whole_j2000_seconds(
+        &self,
+        rounding: Option<PyTimeRounding>,
+        leap_second: PyLeapSecondHandling,
+    ) -> PyResult<i64> {
+        match rounding_rule(rounding, leap_second)? {
+            Some((rounding, leap_second)) => self
+                .inner
+                .to_rounded_whole_j2000_seconds(rounding, leap_second),
+            None => self.inner.to_whole_j2000_seconds(),
+        }
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of seconds since 1970-01-01 in `scale` itself, without leap seconds.
+    #[staticmethod]
+    fn from_unix_seconds(scale: PyTimeScale, unix_seconds: i64) -> PyResult<Self> {
+        CoreInstant::from_unix_seconds(scale.into(), unix_seconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Seconds since 1970-01-01 in the scale of this instant.
+    ///
+    /// An instant between two of them raises `ValueError` unless `rounding` says which one
+    /// to take. `leap_second` is the rule for an instant inside a leap second.
+    #[pyo3(signature = (*, rounding=None, leap_second=PyLeapSecondHandling::default()))]
+    #[allow(clippy::wrong_self_convention)]
+    fn unix_seconds(
+        &self,
+        rounding: Option<PyTimeRounding>,
+        leap_second: PyLeapSecondHandling,
+    ) -> PyResult<i64> {
+        match rounding_rule(rounding, leap_second)? {
+            Some((rounding, leap_second)) => self.inner.rounded_unix_seconds(rounding, leap_second),
+            None => self.inner.unix_seconds(),
+        }
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of microseconds since 1970-01-01 in `scale` itself, without leap seconds.
+    #[staticmethod]
+    fn from_unix_microseconds(scale: PyTimeScale, unix_microseconds: i64) -> PyResult<Self> {
+        CoreInstant::from_unix_microseconds(scale.into(), unix_microseconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Microseconds since 1970-01-01 in the scale of this instant.
+    ///
+    /// An instant between two of them raises `ValueError` unless `rounding` says which one
+    /// to take. `leap_second` is the rule for an instant inside a leap second.
+    #[pyo3(signature = (*, rounding=None, leap_second=PyLeapSecondHandling::default()))]
+    #[allow(clippy::wrong_self_convention)]
+    fn unix_microseconds(
+        &self,
+        rounding: Option<PyTimeRounding>,
+        leap_second: PyLeapSecondHandling,
+    ) -> PyResult<i64> {
+        match rounding_rule(rounding, leap_second)? {
+            Some((rounding, leap_second)) => {
+                self.inner.rounded_unix_microseconds(rounding, leap_second)
+            }
+            None => self.inner.unix_microseconds(),
+        }
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant of nanoseconds since 1970-01-01 in `scale` itself, without leap seconds.
+    #[staticmethod]
+    fn from_unix_nanoseconds(scale: PyTimeScale, unix_nanoseconds: i128) -> PyResult<Self> {
+        CoreInstant::from_unix_nanoseconds(scale.into(), unix_nanoseconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Nanoseconds since 1970-01-01 in the scale of this instant.
+    #[allow(clippy::wrong_self_convention)]
+    fn unix_nanoseconds(&self) -> PyResult<i128> {
+        self.inner
+            .unix_nanoseconds()
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant in `scale` of unix seconds in UTC.
+    #[staticmethod]
+    fn from_utc_unix_seconds(scale: PyTimeScale, unix_seconds: i64) -> PyResult<Self> {
+        CoreInstant::from_utc_unix_seconds(scale.into(), unix_seconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Unix seconds in UTC, from an instant in any scale.
+    ///
+    /// An instant between two of them raises `ValueError` unless `rounding` says which one
+    /// to take. `leap_second` is the rule for an instant inside a leap second.
+    #[pyo3(signature = (*, rounding=None, leap_second=PyLeapSecondHandling::default()))]
+    #[allow(clippy::wrong_self_convention)]
+    fn to_utc_unix_seconds(
+        &self,
+        rounding: Option<PyTimeRounding>,
+        leap_second: PyLeapSecondHandling,
+    ) -> PyResult<i64> {
+        match rounding_rule(rounding, leap_second)? {
+            Some((rounding, leap_second)) => self
+                .inner
+                .to_rounded_utc_unix_seconds(rounding, leap_second),
+            None => self.inner.to_utc_unix_seconds(),
+        }
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant in `scale` of unix microseconds in UTC.
+    #[staticmethod]
+    fn from_utc_unix_microseconds(scale: PyTimeScale, unix_microseconds: i64) -> PyResult<Self> {
+        CoreInstant::from_utc_unix_microseconds(scale.into(), unix_microseconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Unix microseconds in UTC, from an instant in any scale.
+    ///
+    /// An instant between two of them raises `ValueError` unless `rounding` says which one
+    /// to take. `leap_second` is the rule for an instant inside a leap second.
+    #[pyo3(signature = (*, rounding=None, leap_second=PyLeapSecondHandling::default()))]
+    #[allow(clippy::wrong_self_convention)]
+    fn to_utc_unix_microseconds(
+        &self,
+        rounding: Option<PyTimeRounding>,
+        leap_second: PyLeapSecondHandling,
+    ) -> PyResult<i64> {
+        match rounding_rule(rounding, leap_second)? {
+            Some((rounding, leap_second)) => self
+                .inner
+                .to_rounded_utc_unix_microseconds(rounding, leap_second),
+            None => self.inner.to_utc_unix_microseconds(),
+        }
+        .map_err(crate::time_convert::py_error)
+    }
+
+    /// The instant in `scale` of unix nanoseconds in UTC.
+    #[staticmethod]
+    fn from_utc_unix_nanoseconds(scale: PyTimeScale, unix_nanoseconds: i128) -> PyResult<Self> {
+        CoreInstant::from_utc_unix_nanoseconds(scale.into(), unix_nanoseconds)
+            .map(Self::from_core)
+            .map_err(crate::time_convert::py_error)
+    }
+
+    /// Unix nanoseconds in UTC, from an instant in any scale.
+    #[allow(clippy::wrong_self_convention)]
+    fn to_utc_unix_nanoseconds(&self) -> PyResult<i128> {
+        self.inner
+            .to_utc_unix_nanoseconds()
+            .map_err(crate::time_convert::py_error)
     }
 
     /// The time scale this epoch is expressed in.

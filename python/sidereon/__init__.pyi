@@ -13,6 +13,7 @@ from typing import (
     Optional,
     Sequence,
     TypedDict,
+    TypeVar,
     overload,
 )
 
@@ -20,6 +21,8 @@ import numpy as np
 import numpy.typing as npt
 
 from .distribution import ProductIdentity as _ProductIdentity
+
+_T = TypeVar("_T")
 
 class SidereonError(Exception):
     """Base class for every Sidereon domain failure."""
@@ -1187,20 +1190,20 @@ def fit_sp3_ecef_precise_orbit(
     satellite: str,
     options: OrbitFitOptions | None = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> OrbitFitReport: ...
 def fit_sp3_ecef_precise_orbits(
     product: Sp3,
     satellites: Sequence[str],
     options: OrbitFitOptions | None = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> OrbitFitReport: ...
 def fit_all_sp3_ecef_precise_orbits(
     product: Sp3,
     options: OrbitFitOptions | None = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> OrbitFitReport: ...
 def fit_precise_ephemeris_sample_orbit(
     samples: Sequence[PreciseEphemerisSample],
@@ -4922,6 +4925,74 @@ class ClockDiagnostic:
     def __repr__(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
+class TimeRounding:
+    """How to round an instant between two units."""
+
+    NEAREST = ...
+    FLOOR = ...
+    def __hash__(self) -> int: ...
+
+class LeapSecondHandling:
+    """What to do with an instant inside a leap second."""
+
+    REFUSE = ...
+    FOLLOWING_SECOND = ...
+    def __hash__(self) -> int: ...
+
+class CalendarDateTime:
+    """Calendar fields in a time scale."""
+
+    def __init__(
+        self,
+        scale: TimeScale,
+        year: int,
+        month: int,
+        day: int,
+        hour: int = 0,
+        minute: int = 0,
+        second: float = 0.0,
+    ) -> None: ...
+    @property
+    def scale(self) -> TimeScale: ...
+    @property
+    def year(self) -> int: ...
+    @property
+    def month(self) -> int: ...
+    @property
+    def day(self) -> int: ...
+    @property
+    def hour(self) -> int: ...
+    @property
+    def minute(self) -> int: ...
+    @property
+    def second(self) -> float: ...
+    def to_instant(self) -> ClockInstant: ...
+    def to_time_scales(
+        self,
+        *,
+        tables: TimeTables | None = ...,
+        validity: ValidityMode = ...,
+    ) -> ResolvedTimeScales: ...
+    def __repr__(self) -> str: ...
+    def __eq__(self, other: object) -> bool: ...
+
+def civil_from_j2000_seconds(seconds: int) -> tuple[int, int, int, int, int, int]: ...
+def civil_from_julian_day_number(julian_day_number: int) -> tuple[int, int, int]: ...
+def julian_day_number(year: int, month: int, day: int) -> int: ...
+def label_states_time(
+    label_j2000_s: float, t_j2000_s: float, time_scale: TimeScale | None = ...
+) -> bool: ...
+def tt_to_tcg_jd(jd_tt: float) -> float: ...
+def tcg_to_tt_jd(jd_tcg: float) -> float: ...
+def tdb_to_tcb_jd(jd_tdb: float) -> float: ...
+def tcb_to_tdb_jd(jd_tcb: float) -> float: ...
+def check_ut1_coverage(
+    jd_tt: float,
+    *,
+    validity: ValidityMode = ...,
+    coverage: Ut1Coverage | None = ...,
+) -> str | None: ...
+
 class ClockInstant:
     """A scale-tagged instant in its native core representation.
 
@@ -5002,6 +5073,77 @@ class ClockInstant:
     def nanos(self) -> int | None: ...
     @property
     def gps_seconds(self) -> float | None: ...
+    @staticmethod
+    def from_calendar(calendar: CalendarDateTime) -> ClockInstant: ...
+    def to_calendar(self) -> CalendarDateTime: ...
+    @staticmethod
+    def from_day_of_year(
+        scale: TimeScale, year: int, day_of_year: float
+    ) -> ClockInstant: ...
+    def to_day_of_year(self) -> tuple[int, float]: ...
+    @staticmethod
+    def from_gnss_week_tow(week_tow: GnssWeekTow) -> ClockInstant: ...
+    def to_gnss_week_tow(self) -> GnssWeekTow: ...
+    @staticmethod
+    def from_julian_date(scale: TimeScale, julian_date: JulianDate) -> ClockInstant: ...
+    def to_julian_date(self) -> JulianDate: ...
+    @staticmethod
+    def from_j2000_seconds(scale: TimeScale, seconds: float) -> ClockInstant: ...
+    def to_j2000_seconds(self) -> float: ...
+    @staticmethod
+    def from_whole_j2000_seconds(scale: TimeScale, seconds: int) -> ClockInstant: ...
+    def to_whole_j2000_seconds(
+        self,
+        *,
+        rounding: TimeRounding | None = ...,
+        leap_second: LeapSecondHandling = ...,
+    ) -> int: ...
+    @staticmethod
+    def from_unix_seconds(scale: TimeScale, unix_seconds: int) -> ClockInstant: ...
+    def unix_seconds(
+        self,
+        *,
+        rounding: TimeRounding | None = ...,
+        leap_second: LeapSecondHandling = ...,
+    ) -> int: ...
+    @staticmethod
+    def from_unix_microseconds(
+        scale: TimeScale, unix_microseconds: int
+    ) -> ClockInstant: ...
+    def unix_microseconds(
+        self,
+        *,
+        rounding: TimeRounding | None = ...,
+        leap_second: LeapSecondHandling = ...,
+    ) -> int: ...
+    @staticmethod
+    def from_unix_nanoseconds(
+        scale: TimeScale, unix_nanoseconds: int
+    ) -> ClockInstant: ...
+    def unix_nanoseconds(self) -> int: ...
+    @staticmethod
+    def from_utc_unix_seconds(scale: TimeScale, unix_seconds: int) -> ClockInstant: ...
+    def to_utc_unix_seconds(
+        self,
+        *,
+        rounding: TimeRounding | None = ...,
+        leap_second: LeapSecondHandling = ...,
+    ) -> int: ...
+    @staticmethod
+    def from_utc_unix_microseconds(
+        scale: TimeScale, unix_microseconds: int
+    ) -> ClockInstant: ...
+    def to_utc_unix_microseconds(
+        self,
+        *,
+        rounding: TimeRounding | None = ...,
+        leap_second: LeapSecondHandling = ...,
+    ) -> int: ...
+    @staticmethod
+    def from_utc_unix_nanoseconds(
+        scale: TimeScale, unix_nanoseconds: int
+    ) -> ClockInstant: ...
+    def to_utc_unix_nanoseconds(self) -> int: ...
     def __repr__(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
@@ -5644,6 +5786,8 @@ class SunMoon:
     @property
     def epoch_count(self) -> int: ...
     def __len__(self) -> int: ...
+    @property
+    def ut1_degraded(self) -> str | None: ...
     def __repr__(self) -> str: ...
 
 class ObservabilityTier:
@@ -10802,6 +10946,12 @@ class JulianDate:
     def fraction(self) -> float: ...
     @property
     def jd(self) -> float: ...
+    @staticmethod
+    def from_j2000_seconds(seconds: float) -> JulianDate: ...
+    def j2000_seconds(self) -> float: ...
+    def add_seconds(self, seconds: float) -> JulianDate: ...
+    def seconds_since(self, earlier: JulianDate) -> float: ...
+    def to_civil(self) -> tuple[int, int, int, int, int, float]: ...
     def __repr__(self) -> str: ...
     def __eq__(self, other: object) -> bool: ...
 
@@ -10956,6 +11106,7 @@ class Ut1Coverage:
     def last_jd_tt(self) -> float: ...
     @property
     def entries(self) -> int: ...
+    def covers_jd_tt(self, jd_tt: float) -> bool: ...
     def __repr__(self) -> str: ...
 
 class FrameStates:
@@ -10976,17 +11127,87 @@ def teme_to_gcrs(
     epochs_unix_us: npt.NDArray[np.int64],
     *,
     skyfield_compat: bool = ...,
+    tables: TimeTables | None = ...,
+) -> FrameStates: ...
+def gcrs_to_teme(
+    position_km: npt.NDArray[np.float64],
+    velocity_km_s: npt.NDArray[np.float64],
+    epochs_unix_us: npt.NDArray[np.int64],
+    *,
+    skyfield_compat: bool = ...,
+    tables: TimeTables | None = ...,
 ) -> FrameStates: ...
 def gcrs_to_itrs(
     position_km: npt.NDArray[np.float64],
     epochs_unix_us: npt.NDArray[np.int64],
     *,
     skyfield_compat: bool = ...,
+    polar_motion: PolarMotion | Sequence[PolarMotion] | None = ...,
+    tables: TimeTables | None = ...,
 ) -> npt.NDArray[np.float64]: ...
+def gcrs_to_itrs_with_validity(
+    position_km: npt.NDArray[np.float64],
+    epochs_unix_us: npt.NDArray[np.int64],
+    *,
+    skyfield_compat: bool = ...,
+    polar_motion: PolarMotion | Sequence[PolarMotion] | None = ...,
+    tables: TimeTables | None = ...,
+    validity: ValidityMode = ...,
+) -> tuple[npt.NDArray[np.float64], str | None]: ...
 def itrs_to_gcrs(
     position_km: npt.NDArray[np.float64],
     epochs_unix_us: npt.NDArray[np.int64],
+    *,
+    polar_motion: PolarMotion | Sequence[PolarMotion] | None = ...,
+    tables: TimeTables | None = ...,
 ) -> npt.NDArray[np.float64]: ...
+def itrs_to_gcrs_with_validity(
+    position_km: npt.NDArray[np.float64],
+    epochs_unix_us: npt.NDArray[np.int64],
+    *,
+    polar_motion: PolarMotion | Sequence[PolarMotion] | None = ...,
+    tables: TimeTables | None = ...,
+    validity: ValidityMode = ...,
+) -> tuple[npt.NDArray[np.float64], str | None]: ...
+def with_ut1_validity(
+    epoch: Instant | ResolvedTimeScales,
+    compute: Callable[[ResolvedTimeScales], _T],
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[_T, str | None]: ...
+def gcrs_to_itrs_matrix(
+    epoch: Instant | ResolvedTimeScales,
+    *,
+    polar_motion: PolarMotion | None = ...,
+) -> npt.NDArray[np.float64]: ...
+def itrs_to_gcrs_matrix(
+    epoch: Instant | ResolvedTimeScales,
+    *,
+    polar_motion: PolarMotion | None = ...,
+) -> npt.NDArray[np.float64]: ...
+def mean_of_date_to_itrs_matrix(
+    epoch: Instant | ResolvedTimeScales,
+    *,
+    polar_motion: PolarMotion | None = ...,
+) -> npt.NDArray[np.float64]: ...
+def gcrs_to_true_of_date_matrix(
+    epoch: Instant | ResolvedTimeScales,
+) -> npt.NDArray[np.float64]: ...
+def gcrs_to_topocentric(
+    position_km: Sequence[float],
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch: Instant | ResolvedTimeScales,
+    *,
+    skyfield_compat: bool = ...,
+) -> tuple[float, float, float]: ...
+def itrs_to_topocentric(
+    position_km: Sequence[float],
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+) -> tuple[float, float, float]: ...
 def geodetic_to_ecef(
     geodetic: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]: ...
@@ -11177,13 +11398,24 @@ def load_space_weather(
     source: bytes | bytearray | str | os.PathLike[str],
 ) -> SpaceWeatherTable: ...
 def load_spk(source: bytes | bytearray | str | os.PathLike[str]) -> Spk: ...
+def spk_segment_state(
+    source: bytes | bytearray | str | os.PathLike[str], segment: SpkSegment, et: float
+) -> SpkState: ...
 def load_antex(source: bytes | bytearray | str | os.PathLike[str]) -> Antex: ...
 def merge_sp3(
     sources: Sequence[Sp3],
     options: Sp3MergeOptions | None = ...,
 ) -> tuple[Sp3, Sp3MergeReport]: ...
-def sun_moon_eci(epochs_unix_us: npt.NDArray[np.int64]) -> SunMoon: ...
-def sun_moon_ecef(epochs_unix_us: npt.NDArray[np.int64]) -> SunMoon: ...
+def sun_moon_eci(
+    epochs_unix_us: npt.NDArray[np.int64], *, tables: TimeTables | None = ...
+) -> SunMoon: ...
+def sun_moon_ecef(
+    epochs_unix_us: npt.NDArray[np.int64],
+    *,
+    polar_motion: PolarMotion | Sequence[PolarMotion] | None = ...,
+    tables: TimeTables | None = ...,
+    validity: ValidityMode = ...,
+) -> SunMoon: ...
 def propagate_batch(
     satellites: _Fleet,
     epochs_unix_us: npt.NDArray[np.int64],
@@ -21269,6 +21501,8 @@ class BodyAzEl:
     def elevation_deg(self) -> float: ...
     @property
     def range_km(self) -> float: ...
+    @property
+    def ut1_degraded(self) -> str | None: ...
     def __repr__(self) -> str: ...
 
 class MoonIllumination:
@@ -21278,6 +21512,19 @@ class MoonIllumination:
     def illuminated_fraction(self) -> float: ...
     @property
     def phase_angle_deg(self) -> float: ...
+    @property
+    def ut1_degraded(self) -> str | None: ...
+    def __repr__(self) -> str: ...
+
+class SunElevationCrossing:
+    """One Sun elevation threshold crossing (sunrise / sunset)."""
+
+    @property
+    def time_unix_us(self) -> int: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def elevation_deg(self) -> float: ...
     def __repr__(self) -> str: ...
 
 class MoonElevationCrossing:
@@ -21303,17 +21550,73 @@ class MoonTransit:
     def __repr__(self) -> str: ...
 
 def sun_az_el(
-    latitude_deg: float, longitude_deg: float, altitude_km: float, epoch_unix_us: int
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
 ) -> BodyAzEl: ...
 def moon_az_el(
-    latitude_deg: float, longitude_deg: float, altitude_km: float, epoch_unix_us: int
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
 ) -> BodyAzEl: ...
 def moon_illumination(
-    latitude_deg: float, longitude_deg: float, altitude_km: float, epoch_unix_us: int
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
 ) -> MoonIllumination: ...
+def sun_elevation_deg(
+    latitude_deg: float, longitude_deg: float, altitude_km: float, epoch_unix_us: int
+) -> float: ...
+def sun_elevation_deg_with_validity(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[float, str | None]: ...
 def moon_elevation_deg(
     latitude_deg: float, longitude_deg: float, altitude_km: float, epoch_unix_us: int
 ) -> float: ...
+def moon_elevation_deg_with_validity(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[float, str | None]: ...
+def find_sun_elevation_crossings(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    start_unix_us: int,
+    end_unix_us: int,
+    elevation_threshold_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
+) -> list[SunElevationCrossing]: ...
+def find_sun_elevation_crossings_with_validity(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    start_unix_us: int,
+    end_unix_us: int,
+    elevation_threshold_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[list[SunElevationCrossing], str | None]: ...
 def find_moon_elevation_crossings(
     latitude_deg: float,
     longitude_deg: float,
@@ -21324,6 +21627,18 @@ def find_moon_elevation_crossings(
     step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
 ) -> list[MoonElevationCrossing]: ...
+def find_moon_elevation_crossings_with_validity(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    start_unix_us: int,
+    end_unix_us: int,
+    elevation_threshold_deg: float = ...,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[list[MoonElevationCrossing], str | None]: ...
 def find_moon_transits(
     latitude_deg: float,
     longitude_deg: float,
@@ -21333,6 +21648,17 @@ def find_moon_transits(
     step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
 ) -> list[MoonTransit]: ...
+def find_moon_transits_with_validity(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    start_unix_us: int,
+    end_unix_us: int,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[list[MoonTransit], str | None]: ...
 
 # --- Phase B local-core surface -------------------------------------------
 
@@ -21494,6 +21820,8 @@ class PolarMotion:
     def xp_rad(self) -> float: ...
     @property
     def yp_rad(self) -> float: ...
+    @staticmethod
+    def from_arcseconds(xp_arcsec: float, yp_arcsec: float) -> PolarMotion: ...
     def __repr__(self) -> str: ...
 
 class Refraction:
@@ -21580,6 +21908,8 @@ class Observation:
     def ecliptic(self) -> Ecliptic: ...
     @property
     def reduced(self) -> bool: ...
+    @property
+    def ut1_degraded(self) -> str | None: ...
     def __repr__(self) -> str: ...
 
 def observe_body(
@@ -21589,6 +21919,18 @@ def observe_body(
     epoch_unix_us: int,
     target: Target,
     options: ObserveOptions | None = ...,
+    *,
+    validity: ValidityMode = ...,
+) -> Observation: ...
+def observe_body_at_time_scales(
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    epoch: Instant | ResolvedTimeScales,
+    target: Target,
+    options: ObserveOptions | None = ...,
+    *,
+    validity: ValidityMode = ...,
 ) -> Observation: ...
 def observe_spk_body(
     latitude_deg: float,
@@ -21597,6 +21939,8 @@ def observe_spk_body(
     epoch_unix_us: int,
     kernel: Spk,
     naif_id: int,
+    *,
+    validity: ValidityMode = ...,
 ) -> Observation: ...
 
 class SeasonKind:
@@ -21734,6 +22078,20 @@ def meridian_transits(
     time_tolerance_seconds: float = ...,
     spk: Spk | None = ...,
 ) -> list[CulminationEvent]: ...
+def meridian_transits_with_validity(
+    body: TransitBody,
+    latitude_deg: float,
+    longitude_deg: float,
+    altitude_km: float,
+    start_unix_us: int,
+    end_unix_us: int,
+    step_seconds: float = ...,
+    time_tolerance_seconds: float = ...,
+    spk: Spk | None = ...,
+    *,
+    validity: ValidityMode = ...,
+) -> tuple[list[CulminationEvent], str | None]: ...
+def moon_phase_deg(epoch_unix_us: int, *, spk: Spk | None = ...) -> float: ...
 def lunar_solar_eclipses(
     start_unix_us: int,
     end_unix_us: int,
@@ -27306,12 +27664,18 @@ def solve_kinematic_ppp(
     config: PppKinematicConfig,
 ) -> list[PppKinematicEpochSolution]: ...
 def sun_moon_gcrs(t_tt_centuries: float) -> tuple[list[float], list[float]]: ...
-def sun_moon_gcrs_at(instant: Instant) -> tuple[list[float], list[float]]: ...
+def sun_moon_gcrs_at(
+    instant: Instant | ResolvedTimeScales,
+) -> tuple[list[float], list[float]]: ...
 def sun_moon_gcrs_at_tdb_seconds(
     epoch_tdb_seconds: float,
 ) -> tuple[list[float], list[float]]: ...
-def gcrs_to_mean_of_date_matrix(instant: Instant) -> npt.NDArray[np.float64]: ...
-def mean_of_date_to_gcrs_matrix(instant: Instant) -> npt.NDArray[np.float64]: ...
+def gcrs_to_mean_of_date_matrix(
+    instant: Instant | ResolvedTimeScales,
+) -> npt.NDArray[np.float64]: ...
+def mean_of_date_to_gcrs_matrix(
+    instant: Instant | ResolvedTimeScales,
+) -> npt.NDArray[np.float64]: ...
 def tdb_minus_tt_seconds(tt_j2000_s: float) -> float: ...
 def tdb_from_tt_j2000_seconds(tt_j2000_s: float) -> float: ...
 def tt_from_tdb_j2000_seconds(tdb_j2000_s: float) -> float: ...
@@ -27342,6 +27706,11 @@ def shadow_fraction_with_model_and_moon(
     moon_position_km: Sequence[float],
     model: EarthShadowModel,
 ) -> float: ...
+def status_with_model(
+    satellite_position_km: Sequence[float],
+    sun_position_km: Sequence[float],
+    model: EarthShadowModel,
+) -> EclipseStatus: ...
 def status_with_moon(
     satellite_position_km: Sequence[float],
     sun_position_km: Sequence[float],
@@ -27657,6 +28026,27 @@ class Iers2010EopSample:
     def pole_rates_rad_s(self) -> list[float] | None: ...
 
 class EarthOrientation:
+    @staticmethod
+    def from_time_scales(
+        epoch: Instant | ResolvedTimeScales,
+        polar_motion: PolarMotion | None = None,
+        *,
+        validity: ValidityMode = ...,
+    ) -> EarthOrientation: ...
+    def time_scales(self) -> ResolvedTimeScales: ...
+    def polar_motion(self) -> PolarMotion: ...
+    def gcrf_to_itrf_position_km(
+        self, position_gcrf_km: Sequence[float]
+    ) -> list[float]: ...
+    def itrf_to_gcrf_position_km(
+        self, position_itrf_km: Sequence[float]
+    ) -> list[float]: ...
+    def gcrf_to_itrf_state_km(
+        self, position_gcrf_km: Sequence[float], velocity_gcrf_km_s: Sequence[float]
+    ) -> tuple[list[float], list[float]]: ...
+    def itrf_to_gcrf_state_km(
+        self, position_itrf_km: Sequence[float], velocity_itrf_km_s: Sequence[float]
+    ) -> tuple[list[float], list[float]]: ...
     def iers2010_quaternion(self) -> list[float] | None: ...
     def earth_rotation_vector_itrf_rad_s(self) -> list[float]: ...
     def ut1_degraded(self) -> str | None: ...
@@ -27684,16 +28074,46 @@ class Iers2010EarthOrientationProvider:
         self, epoch_tdb_seconds: float
     ) -> EarthOrientation: ...
 
+class TdbEarthOrientationProvider:
+    """Earth orientation from the built-in tables and one polar motion for all times."""
+
+    def __init__(
+        self,
+        polar_motion: PolarMotion | None = None,
+        *,
+        validity: ValidityMode = ...,
+    ) -> None: ...
+    @property
+    def polar_motion(self) -> PolarMotion: ...
+    def orientation_at_tdb_seconds(
+        self, epoch_tdb_seconds: float
+    ) -> EarthOrientation: ...
+
+class EarthOrientationFunctionProvider:
+    """Earth orientation from a function of TDB seconds since J2000."""
+
+    def __init__(
+        self,
+        orientation: Callable[[float], EarthOrientation],
+        *,
+        validity: ValidityMode = ...,
+    ) -> None: ...
+    @property
+    def orientation(self) -> Callable[[float], EarthOrientation]: ...
+    def orientation_at_tdb_seconds(
+        self, epoch_tdb_seconds: float
+    ) -> EarthOrientation: ...
+
 class PropagationContext:
     def __init__(self) -> None: ...
     def with_de_ephemeris(self, ephemeris: DeEphemeris) -> PropagationContext: ...
     def de_ephemeris(self) -> DeEphemeris | None: ...
     def with_body_fixed_frame_provider(
-        self, provider: Iers2010EarthOrientationProvider
+        self, provider: _OrientationProvider
     ) -> PropagationContext: ...
     def ut1_departure(self) -> str | None: ...
     def with_polar_motion_provider(
-        self, provider: PolarMotionSeriesEarthOrientationProvider
+        self, provider: _OrientationProvider
     ) -> PropagationContext: ...
 
 class AttitudeMode:
@@ -27895,19 +28315,19 @@ class OrbitAttitudeTrajectory:
     def from_sp3(
         product: Sp3,
         satellite: str,
-        orientation: Iers2010EarthOrientationProvider | None = None,
+        orientation: _OrientationProvider | None = None,
     ) -> OrbitAttitudeTrajectory: ...
     @staticmethod
     def from_broadcast(
         ephemeris: BroadcastEphemeris,
         satellite: str,
-        orientation: Iers2010EarthOrientationProvider | None = None,
+        orientation: _OrientationProvider | None = None,
     ) -> OrbitAttitudeTrajectory: ...
     @staticmethod
     def from_orbit_source(
         source: PredictedSp3 | BroadcastOrbit | OrbitTrajectory,
         satellite: str,
-        orientation: Iers2010EarthOrientationProvider | None = None,
+        orientation: _OrientationProvider | None = None,
     ) -> OrbitAttitudeTrajectory: ...
     @staticmethod
     def from_eckstein_hechler(
@@ -29187,14 +29607,14 @@ def fit_inertial_orbit_parameters_with_validity(
 def fit_sp3_ecef_orbit_parameters(
     product: Sp3,
     satellite: str,
-    orientation_provider: Iers2010EarthOrientationProvider,
+    orientation_provider: _OrientationProvider,
     initial_state: CartesianState | None,
     options: OrbitParameterFitOptions,
 ) -> OrbitParameterFit: ...
 def fit_sp3_ecef_orbit_parameters_with_validity(
     product: Sp3,
     satellite: str,
-    orientation_provider: Iers2010EarthOrientationProvider,
+    orientation_provider: _OrientationProvider,
     initial_state: CartesianState | None,
     options: OrbitParameterFitOptions,
     mode: ValidityMode,
@@ -29538,10 +29958,10 @@ def orekit_earth_moon_shadow_fraction_m(
     model: EarthShadowModel,
 ) -> float: ...
 def gcrs_to_mean_of_date_vector(
-    vector: Sequence[float], instant: Instant
+    vector: Sequence[float], instant: Instant | ResolvedTimeScales
 ) -> list[float]: ...
 def mean_of_date_to_gcrs_vector(
-    vector: Sequence[float], instant: Instant
+    vector: Sequence[float], instant: Instant | ResolvedTimeScales
 ) -> list[float]: ...
 def itrs_to_topocentric_skyfield(
     target_itrs_km: Sequence[float],
@@ -29695,14 +30115,14 @@ def fit_inertial_orbit_parameters_with_formal_covariance_and_validity(
 def fit_sp3_ecef_orbit_parameters_with_formal_covariance(
     product: Sp3,
     satellite: str,
-    orientation_provider: Iers2010EarthOrientationProvider,
+    orientation_provider: _OrientationProvider,
     initial_state: CartesianState | None,
     options: OrbitParameterFitOptions,
 ) -> FormalOrbitParameterFit: ...
 def fit_sp3_ecef_orbit_parameters_with_formal_covariance_and_validity(
     product: Sp3,
     satellite: str,
-    orientation_provider: Iers2010EarthOrientationProvider,
+    orientation_provider: _OrientationProvider,
     initial_state: CartesianState | None,
     options: OrbitParameterFitOptions,
     mode: ValidityMode,
@@ -30322,7 +30742,7 @@ def fit_sp3_ecef_precise_orbit_with_validity(
     options: OrbitFitOptions | None = ...,
     mode: ValidityMode = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> tuple[OrbitFitReport, str | None]: ...
 def fit_sp3_ecef_precise_orbits_with_validity(
     product: Sp3,
@@ -30330,14 +30750,14 @@ def fit_sp3_ecef_precise_orbits_with_validity(
     options: OrbitFitOptions | None = ...,
     mode: ValidityMode = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> tuple[OrbitFitReport, str | None]: ...
 def fit_all_sp3_ecef_precise_orbits_with_validity(
     product: Sp3,
     options: OrbitFitOptions | None = ...,
     mode: ValidityMode = ...,
     *,
-    orientation_provider: Iers2010EarthOrientationProvider | None = ...,
+    orientation_provider: _OrientationProvider | None = ...,
 ) -> tuple[OrbitFitReport, str | None]: ...
 def fit_precise_ephemeris_sample_orbit_with_validity(
     samples: Sequence[PreciseEphemerisSample],
@@ -32991,6 +33411,13 @@ class PolarMotionSeriesEarthOrientationProvider:
         self, epoch_tdb_seconds: float
     ) -> EarthOrientation: ...
 
+_OrientationProvider = (
+    Iers2010EarthOrientationProvider
+    | PolarMotionSeriesEarthOrientationProvider
+    | TdbEarthOrientationProvider
+    | EarthOrientationFunctionProvider
+)
+
 class TimeTables:
     def __init__(
         self, leap_seconds: Sequence[LeapSecondEntry], ut1_utc: Sequence[Ut1Entry]
@@ -33007,6 +33434,10 @@ class TimeTables:
         *,
         validity: ValidityMode = ...,
     ) -> ResolvedTimeScales: ...
+    @staticmethod
+    def embedded() -> TimeTables: ...
+    def leap_second_table(self) -> LeapSecondTable: ...
+    def ut1_coverage(self) -> Ut1Coverage: ...
 
 class ResolvedTimeScales:
     @staticmethod

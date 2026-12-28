@@ -40,15 +40,14 @@ use sidereon_core::orbit_determination::{
 };
 use sidereon_core::GnssSatelliteId;
 
-use crate::earth_orientation::{
-    PyEarthOrientation, PyIers2010EarthOrientationProvider, PyPropagationContext,
-};
+use crate::earth_orientation::{PyEarthOrientation, PyPropagationContext};
 use crate::ephemeris::{PyPreciseEphemerisSample, PyPreciseEphemerisStateSample, PySp3};
 use crate::forces::PyDragParameters;
 use crate::frames::PyTimeScale;
 use crate::geometry_quality::{PyGeometryQuality, PyGeometryQualityThresholds};
 use crate::gil::detached;
 use crate::marshal::{check_applies, rows_to_array, PyGnssSystem};
+use crate::orientation_provider::ProviderArgument;
 use crate::propagation::{PyForceModelKind, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
@@ -308,7 +307,7 @@ impl PyOrbitFitOptions {
             inner = inner.with_geometry_thresholds(thresholds.inner);
         }
         if let Some(context) = propagation_context {
-            inner = inner.with_propagation_context(context.inner.clone());
+            inner = inner.with_propagation_context(context.for_fit()?);
         }
         inner = inner.with_min_ledger_samples(min_ledger_samples);
         inner = inner.with_drag(drag.map(|value| value.borrow(py).inner()));
@@ -744,12 +743,12 @@ impl PyOrientedPreciseEphemerisStateSample {
 }
 
 fn with_orientation_provider<R>(
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
     mode: PyValidityMode,
     f: impl FnOnce(&dyn EarthOrientationProvider) -> PyResult<R>,
 ) -> PyResult<R> {
     match orientation_provider {
-        Some(provider) => f(provider.0.as_ref()),
+        Some(provider) => provider.raised(f(provider.provider.as_ref())),
         None => {
             let default_provider = TdbEarthOrientationProvider::new().with_validity(mode.into());
             f(&default_provider)
@@ -921,7 +920,7 @@ fn fit_sp3_ecef_precise_orbit(
     product: &PySp3,
     satellite: &str,
     options: Option<&PyOrbitFitOptions>,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<PyOrbitFitReport> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
@@ -940,7 +939,7 @@ fn fit_sp3_ecef_precise_orbit_with_validity(
     satellite: &str,
     options: Option<&PyOrbitFitOptions>,
     mode: PyValidityMode,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let satellite = parse_satellite(satellite)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
@@ -966,7 +965,7 @@ fn fit_sp3_ecef_precise_orbits(
     product: &PySp3,
     satellites: Vec<String>,
     options: Option<&PyOrbitFitOptions>,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<PyOrbitFitReport> {
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
@@ -987,7 +986,7 @@ fn fit_sp3_ecef_precise_orbits_with_validity(
     satellites: Vec<String>,
     options: Option<&PyOrbitFitOptions>,
     mode: PyValidityMode,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let satellites = parse_satellites(&satellites)?;
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
@@ -1012,7 +1011,7 @@ fn fit_sp3_ecef_precise_orbits_with_validity(
 fn fit_all_sp3_ecef_precise_orbits(
     product: &PySp3,
     options: Option<&PyOrbitFitOptions>,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<PyOrbitFitReport> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, PyValidityMode::STRICT, |provider| {
@@ -1029,7 +1028,7 @@ fn fit_all_sp3_ecef_precise_orbits_with_validity(
     product: &PySp3,
     options: Option<&PyOrbitFitOptions>,
     mode: PyValidityMode,
-    orientation_provider: Option<&PyIers2010EarthOrientationProvider>,
+    orientation_provider: Option<ProviderArgument>,
 ) -> PyResult<(PyOrbitFitReport, Option<&'static str>)> {
     let options = options.map(PyOrbitFitOptions::inner).unwrap_or_default();
     with_orientation_provider(orientation_provider, mode, |provider| {

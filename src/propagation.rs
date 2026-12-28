@@ -329,7 +329,6 @@ impl PyForceModel {
             force.acceleration(state.inner(), context)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate gravitational acceleration with replacement parameter values.
@@ -345,7 +344,6 @@ impl PyForceModel {
             force.acceleration_with_parameters(&parameters, state.inner(), context)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate the gravitational acceleration derivative blocks.
@@ -361,7 +359,6 @@ impl PyForceModel {
             force.acceleration_partials(&parameters, state.inner(), context)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one gravitational acceleration derivative per parameter.
@@ -377,7 +374,6 @@ impl PyForceModel {
             force.parameter_partials(&parameters, state.inner(), context)
         })
         .map(|values| values.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 
     /// Stable lowercase selector accepted as a string alias.
@@ -536,9 +532,7 @@ impl PySolarRadiationPressure {
         state: &PyCartesianState,
         context: Option<&PyPropagationContext>,
     ) -> PyResult<[f64; 3]> {
-        with_context(context, |ctx| self.inner.acceleration(state.inner(), ctx))
-            .map(Into::into)
-            .map_err(propagation_error)
+        with_context(context, |ctx| self.inner.acceleration(state.inner(), ctx)).map(Into::into)
     }
 
     /// Evaluate acceleration with replacement parameter values.
@@ -554,7 +548,6 @@ impl PySolarRadiationPressure {
                 .acceleration_with_parameters(&parameters, state.inner(), ctx)
         })
         .map(Into::into)
-        .map_err(propagation_error)
     }
 
     /// Evaluate position and velocity derivatives at the supplied parameter values.
@@ -570,7 +563,6 @@ impl PySolarRadiationPressure {
                 .acceleration_partials(&parameters, state.inner(), ctx)
         })
         .map(PyAccelerationPartials)
-        .map_err(propagation_error)
     }
 
     /// Evaluate one acceleration derivative per parameter in model order.
@@ -586,7 +578,6 @@ impl PySolarRadiationPressure {
                 .parameter_partials(&parameters, state.inner(), ctx)
         })
         .map(|partials| partials.into_iter().map(Into::into).collect())
-        .map_err(propagation_error)
     }
 
     /// Build SRP parameters from reflectivity coefficient and area-to-mass ratio.
@@ -3800,8 +3791,7 @@ fn propagate_state(
         with_context(None, |context| {
             propagator.ephemeris_with_additional_forces(&times_vec, &additional_forces, context)
         })
-    })
-    .map_err(propagation_error)?;
+    })?;
     Ok(PyEphemeris {
         times_s: times_vec,
         positions_km: states.iter().map(|s| s.position_array()).collect(),

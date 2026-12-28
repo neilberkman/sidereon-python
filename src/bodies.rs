@@ -13,9 +13,14 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
-use sidereon_core::astro::bodies::{self as core_bodies, SunMoon};
+use sidereon_core::astro::bodies::{self as core_bodies, SunMoon, SunMoonError};
+use sidereon_core::astro::frames::transforms::FrameTransformError;
+use sidereon_core::astro::time::Validated;
 
-use crate::marshal::{rows3_to_array, time_scales_from_unix_micros, EmptyPolicy};
+use crate::eop::PyTimeTables;
+use crate::frame_rotations::{at_epochs, epoch_scales, poles};
+use crate::marshal::rows3_to_array;
+use crate::PyValidityMode;
 
 /// A batch of Sun and Moon positions, one per epoch: `sun` and `moon` as numpy
 /// `float64` arrays of shape `(n, 3)`, in **metres**.
@@ -28,6 +33,7 @@ pub struct PySunMoon {
     sun: Vec<[f64; 3]>,
     moon: Vec<[f64; 3]>,
     frame: &'static str,
+    ut1_degraded: Option<&'static str>,
 }
 
 #[pymethods]
@@ -42,6 +48,13 @@ impl PySunMoon {
     #[getter]
     fn moon<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
         rows3_to_array(py, &self.moon)
+    }
+
+    /// `"before_coverage"` or `"after_coverage"` if an epoch lies outside the UT1 table and
+    /// `validity` let it through, otherwise `None`. `None` in the ECI frame.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
     }
 
     /// Number of epochs in the batch.
@@ -63,19 +76,29 @@ impl PySunMoon {
     }
 }
 
+/// `Ut1OutsideCoverageError` for an epoch outside the UT1 table, `ValueError` for a value
+/// that the ephemeris refuses.
+pub(crate) fn sun_moon_value_error(error: SunMoonError) -> PyErr {
+    match error {
+        SunMoonError::FrameTransform(FrameTransformError::Ut1OutsideCoverage { reason }) => {
+            crate::ut1_outside_coverage_err("Sun and Moon positions", reason)
+        }
+        other => PyValueError::new_err(other.to_string()),
+    }
+}
+
 impl PySunMoon {
-    fn collect<E: std::fmt::Display>(
-        scales: impl Iterator<Item = Result<SunMoon, E>>,
+    fn collect(
+        result: Result<Validated<Vec<SunMoon>>, SunMoonError>,
         frame: &'static str,
     ) -> PyResult<Self> {
-        let mut sun = Vec::new();
-        let mut moon = Vec::new();
-        for sm in scales {
-            let sm = sm.map_err(|err| PyValueError::new_err(err.to_string()))?;
-            sun.push(sm.sun);
-            moon.push(sm.moon);
-        }
-        Ok(Self { sun, moon, frame })
+        let Validated { value, degraded } = result.map_err(sun_moon_value_error)?;
+        Ok(Self {
+            sun: value.iter().map(|bodies| bodies.sun).collect(),
+            moon: value.iter().map(|bodies| bodies.moon).collect(),
+            frame,
+            ut1_degraded: degraded.map(crate::degrade_reason_label),
+        })
     }
 }
 
@@ -86,10 +109,24 @@ impl PySunMoon {
 /// a [`SunMoon`] whose `sun` / `moon` are numpy `(n, 3)` arrays in metres. The
 /// model is the low-precision analytic series (Montenbruck & Gill); precision is
 /// at the few-centimetre / sub-degree level. Raises `ValueError` on an empty grid.
+/// The series reads TT and no UT1. `tables` replaces the built-in leap seconds.
 #[pyfunction]
-fn sun_moon_eci(epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PySunMoon> {
-    let scales = time_scales_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
-    PySunMoon::collect(scales.iter().map(core_bodies::sun_moon_eci_at), "eci")
+#[pyo3(signature = (epochs_unix_us, *, tables=None))]
+fn sun_moon_eci(
+    epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    tables: Option<&PyTimeTables>,
+) -> PyResult<PySunMoon> {
+    let value = epoch_scales(&epochs_unix_us, tables)?
+        .iter()
+        .map(core_bodies::sun_moon_eci_at)
+        .collect::<Result<Vec<_>, _>>();
+    PySunMoon::collect(
+        value.map(|value| Validated {
+            value,
+            degraded: None,
+        }),
+        "eci",
+    )
 }
 
 /// Analytic Sun and Moon geocentric positions in the Earth-fixed ITRS (ECEF)
@@ -99,10 +136,27 @@ fn sun_moon_eci(epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PySunMoon
 /// a [`SunMoon`] whose `sun` / `moon` are numpy `(n, 3)` arrays in metres, rotated
 /// to ITRS with the crate's nutation + GAST (precession is implicit in the
 /// of-date series and not re-applied). Raises `ValueError` on an empty grid.
+///
+/// `polar_motion` is one `PolarMotion` for all epochs or a list with one for each, and
+/// zero when it is left out. `tables` replaces the built-in leap seconds and UT1.
+/// `validity` is the rule for an epoch outside the UT1 table; `SunMoon.ut1_degraded`
+/// says whether there was one.
 #[pyfunction]
-fn sun_moon_ecef(epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PySunMoon> {
-    let scales = time_scales_from_unix_micros(&epochs_unix_us, EmptyPolicy::Reject)?;
-    PySunMoon::collect(scales.iter().map(core_bodies::sun_moon_ecef), "ecef")
+#[pyo3(signature = (epochs_unix_us, *, polar_motion=None, tables=None, validity=PyValidityMode::default()))]
+fn sun_moon_ecef(
+    epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    polar_motion: Option<&Bound<'_, PyAny>>,
+    tables: Option<&PyTimeTables>,
+    validity: PyValidityMode,
+) -> PyResult<PySunMoon> {
+    let scales = epoch_scales(&epochs_unix_us, tables)?;
+    let poles = poles(polar_motion, scales.len())?;
+    PySunMoon::collect(
+        at_epochs(&scales, validity.into(), |index, scales| {
+            core_bodies::sun_moon::sun_moon_ecef_with_polar_motion(scales, poles[index])
+        }),
+        "ecef",
+    )
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
