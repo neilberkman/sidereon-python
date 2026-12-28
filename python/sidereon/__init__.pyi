@@ -16341,7 +16341,13 @@ def screen_tca_candidates(
     miss_distance_threshold_km: float,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
-) -> list[TcaScreeningHit]: ...
+) -> list[TcaScreeningHit]:
+    """Screen a primary TLE against a list of secondary TLEs.
+
+    A secondary that fails raises ``SolveError`` with its index in
+    ``detail["secondary_index"]``. ``screen_tca_catalog_serial`` keeps the others.
+    """
+
 def screen_tca_conjunctions(
     primary_line1: str,
     primary_line2: str,
@@ -16361,6 +16367,8 @@ def screen_tca_conjunctions(
     ``primary_covariance_km2`` and ``secondary_covariance_km2`` must be (3, 3)
     GCRS position covariances in km^2 (not TEME). Rotate TEME covariances into
     GCRS at the TCA epoch with :func:`teme_to_gcrs_position_covariance`.
+    A secondary that fails raises ``SolveError`` with its index in
+    ``detail["secondary_index"]``.
     """
 
 # --- RTCM 3.x differential-GNSS stream codec (sidereon_core::rtcm) ------------

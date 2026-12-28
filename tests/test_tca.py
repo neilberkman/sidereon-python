@@ -450,3 +450,64 @@ def test_tca_collision_covariances_belong_to_their_objects(argument, named):
             hard_body_radius_km=0.02,
             **{argument: np.diag([-1.0, 2.0, 3.0])},
         )
+
+
+def _screenings():
+    covariance = np.eye(6)
+    window = (WINDOW_START, WINDOW_END, 1.0e9)
+
+    def candidates(secondaries):
+        return sidereon.screen_tca_candidates(
+            PRIMARY_L1, PRIMARY_L2, secondaries, *window
+        )
+
+    def conjunctions(secondaries):
+        return sidereon.screen_tca_conjunctions(
+            PRIMARY_L1, PRIMARY_L2, secondaries, *window, hard_body_radius_km=0.02
+        )
+
+    def propagated(secondaries):
+        return sidereon.screen_tca_conjunctions_with_propagated_covariance(
+            PRIMARY_L1,
+            PRIMARY_L2,
+            covariance,
+            [(*lines, covariance) for lines in secondaries],
+            *window,
+            hard_body_radius_km=0.02,
+        )
+
+    return {
+        "candidates": candidates,
+        "conjunctions": conjunctions,
+        "propagated": propagated,
+    }
+
+
+@pytest.mark.parametrize("screen", _screenings().values(), ids=_screenings())
+@pytest.mark.parametrize("position", [0, 1, 2, 3, 4])
+def test_a_screening_names_the_secondary_that_fails(screen, position):
+    good = _secondary()
+    # The whole orbit lies inside the Earth.
+    decayed = (
+        PRIMARY_L1,
+        _fix_checksum(PRIMARY_L2[:52] + "17.90000000" + PRIMARY_L2[63:]),
+    )
+    not_a_tle = ("no line", "no line")
+    for failing, kind in ((decayed, "propagate"), (not_a_tle, "init")):
+        secondaries = [good] * position + [failing] + [good] * (4 - position)
+        with pytest.raises(
+            sidereon.SolveError, match=f"^secondary {position}: "
+        ) as error:
+            screen(secondaries)
+        assert error.value.detail["secondary_index"] == position
+        assert error.value.detail["object"] == "secondary"
+        assert error.value.detail["kind"] == kind
+
+
+def test_a_screening_with_a_bad_primary_names_no_secondary():
+    with pytest.raises(sidereon.SolveError) as error:
+        sidereon.screen_tca_candidates(
+            "no line", "no line", [_secondary()], WINDOW_START, WINDOW_END, 10.0
+        )
+    assert error.value.detail["object"] == "primary"
+    assert "secondary_index" not in error.value.detail

@@ -48,6 +48,11 @@ All notable changes to the Sidereon Python interface are documented here.
   reason and raises now as well. To keep the other satellites, call
   `Constellation.passes_detailed` or `Constellation.exact_passes_detailed`, which give each
   satellite its own error.
+- `screen_tca_candidates`, `screen_tca_conjunctions` and
+  `screen_tca_conjunctions_with_propagated_covariance` name the secondary that fails, in
+  the message of the `SolveError` and as `detail["secondary_index"]`. They said only that a
+  secondary failed. `screen_tca_catalog_serial` and `screen_tca_catalog_parallel` keep the
+  other satellites and list the errors.
 - A window that ends before it starts raises an error in every search and sampled series.
   `find_exact_passes`, its batch and `_with_validity` forms, `Constellation.exact_passes`,
   `Constellation.exact_passes_detailed`, `find_moon_elevation_crossings`,
