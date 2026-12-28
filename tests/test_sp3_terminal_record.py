@@ -137,6 +137,6 @@ def _catalog_fixture(date: dt.date) -> bytes:
     from _helpers import CORE_FIXTURES, sp3_bytes_for_date
 
     fixture = (
-        Path(CORE_FIXTURES) / "sp3" / "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+        Path(CORE_FIXTURES) / "sp3" / "made_up_day_20201770000_01D_05M.sp3"
     ).read_bytes()
     return sp3_bytes_for_date(fixture, date)

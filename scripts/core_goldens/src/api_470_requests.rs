@@ -824,14 +824,14 @@ fn imu_model() -> Value {
 }
 
 /// SP3 continuity with an explicit earth-fixed speed bound on the daily
-/// CODE MGEX product, residual check off. The bound is the fourth-largest
+/// made-up product, residual check off. The bound is the fourth-largest
 /// implied speed of any adjacent pair, so the gate flags the three fastest
 /// pairs, where the GNSS MEO class bound flags none and the window around the
 /// first flagged pair is accepted. Non-finite and negative bounds give the
 /// engine's `ContinuityOptionsError`.
 fn continuity_speed_bound(core: &Path) -> Value {
     let product = Sp3::parse(
-        &std::fs::read(core.join("sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"))
+        &std::fs::read(core.join("sp3/made_up_day_20201770000_01D_05M.sp3"))
             .expect("read SP3 fixture"),
     )
     .expect("parse SP3 fixture");

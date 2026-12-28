@@ -118,7 +118,7 @@ def _seed_exact_direct_ionex(cache_dir, product):
 
 
 def _sp3_payload():
-    with open(_core_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3"), "rb") as handle:
+    with open(_core_sp3("made_up_day_20201770000_01D_05M.sp3"), "rb") as handle:
         return handle.read()
 
 
@@ -912,9 +912,7 @@ def test_sp3_merge_input_identity_matches_all_surface_golden_contract():
 def test_sp3_merge_input_identity_changes_with_contributor_bytes(tmp_path):
     product = data.mgex_sp3("cod", SP3_DATE)
     original_payload = _sp3_payload()
-    changed_payload = original_payload.replace(
-        b"/* CODE MGEX orbits", b"/* C0DE MGEX orbits", 1
-    )
+    changed_payload = original_payload.replace(b"/* MADE-UP DAY", b"/* MADE-UP DAZ", 1)
     assert changed_payload != original_payload
     original = _seed_exact_direct_sp3(
         str(tmp_path / "original"), product, original_payload
@@ -2810,7 +2808,7 @@ def test_gfz_documented_cadence_overlap_falls_back_after_dated_absence(monkeypat
             raise distribution.ProductNotPublished(
                 404, product.archive_url(), "not published"
             )
-        path = _core_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+        path = _core_sp3("made_up_day_20201770000_01D_05M.sp3")
         provenance = _provenance_for_catalog_product(product)
         with open(path, "rb") as handle:
             digest = hashlib.sha256(handle.read()).hexdigest()
@@ -2882,7 +2880,7 @@ def test_fetch_merged_sp3_rejects_legacy_digest_only_cache(tmp_path):
     _seed(
         str(tmp_path),
         product,
-        _core_sp3("COD0MGXFIN_20201770000_01D_05M_ORB.SP3"),
+        _core_sp3("made_up_day_20201770000_01D_05M.sp3"),
     )
 
     with pytest.raises(data.NoProducts) as excinfo:

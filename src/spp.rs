@@ -1645,7 +1645,8 @@ impl PyRinexSppEpochSolution {
 pub enum PyAppliedIonosphere {
     /// The Klobuchar model with the GPS set.
     GPS_KLOBUCHAR,
-    /// The Klobuchar model with the BeiDou set, scaled from B1I.
+    /// The Klobuchar model of the BeiDou interface document with the BeiDou set, scaled
+    /// from B1I.
     BEIDOU_KLOBUCHAR,
     /// NeQuick-G with the Galileo coefficients.
     NEQUICK_G,

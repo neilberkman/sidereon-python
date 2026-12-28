@@ -296,7 +296,7 @@ def test_bias_error_instance_fields_match_stub():
 
 def _sp3_start_mismatch_inputs():
     fixture_path = (
-        pathlib.Path(CORE_FIXTURES) / "sp3" / "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+        pathlib.Path(CORE_FIXTURES) / "sp3" / "made_up_day_20201770000_01D_05M.sp3"
     )
     sp3_date = dt.date(2026, 6, 25)
     shifted = sp3_bytes_for_date(fixture_path.read_bytes(), sp3_date)

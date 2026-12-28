@@ -23,10 +23,12 @@ LOSSLESS = (
     "COD0OPSRAP_20262600000_first_epoch_excerpt.clk",
     "EMR0OPSRAP_20262600000_first_epoch_excerpt.clk",
     "ESA0OPSRAP_20262600000_first_epoch_excerpt.clk",
-    "GBM0MGXRAP_20262600000_first_epoch_excerpt.clk",
 )
 OTHER = (
     "synthetic_rinex_clock.clk",
+    "made_up_v200_300s.clk",
+    "made_up_v200_30s.clk",
+    "made_up_v300_five_systems.clk",
     "IGS0OPSFIN_20261330000_90M_30S_CLK.CLK",
 )
 EMR = "EMR0OPSRAP_20262600000_first_epoch_excerpt.clk"

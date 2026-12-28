@@ -17889,8 +17889,8 @@ def ionosphere_delay_klobuchar(
 ) -> float:
     """Ionosphere delay in metres at a civil epoch in ``time_scale``.
 
-    The model reads the time of day in that scale, without a conversion. It is
-    defined for GPS time: state it in ``GPST`` for an exact result."""
+    The epoch is converted to GPS time, in which the model reads the time of
+    day: state the scale the epoch is in and do not convert it first."""
 
 def ionosphere_delay_nequick(
     ai0: float,

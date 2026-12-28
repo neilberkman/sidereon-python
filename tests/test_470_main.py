@@ -1500,7 +1500,7 @@ def test_predict_batch_and_media_match_core_bits_and_all_sources():
         ),
     )
     sp3_nav = sidereon.load_sp3(
-        (FIXTURES / "sp3" / "COD0MGXFIN_20201770000_01D_05M_ORB.SP3").read_bytes()
+        (FIXTURES / "sp3" / "made_up_day_20201770000_01D_05M.sp3").read_bytes()
     )
     t_nav = float(sp3_nav.epochs_j2000_seconds[len(sp3_nav.epochs_j2000_seconds) // 2])
     rx_nav = np.array([[3_513_000.0, 778_000.0, 5_248_000.0]], dtype=np.float64)

@@ -22,7 +22,7 @@ import pytest
 import sidereon
 from _helpers import CORE_FIXTURES
 
-SP3 = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+SP3 = os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
 # Two maps at 646228800 s and 646236000 s J2000 (same UTC day, 2 h apart).
 IONEX = os.path.join(CORE_FIXTURES, "ionex", "synthetic_2map_7x7.20i")
 DAY_S = 86_400

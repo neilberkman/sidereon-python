@@ -730,7 +730,9 @@ fn eclipse_season_section() -> Value {
     let law_iif = GnssAttitudeLaw::for_block(GnssBlock::GpsIIF, None).expect("law iif");
     let law_iii = GnssAttitudeLaw::for_block(GnssBlock::GpsIII, None).expect("law iii");
     let fast_opts = SeasonOptions::default().with_shadow_passes(false);
-    let turns = gnss_turn_seasons(&law_iif, &traj0, start_s, end_s, &fast_opts).expect("turns");
+    // The search of the turns lists no shadow passes and refuses the option.
+    let turns = gnss_turn_seasons(&law_iif, &traj0, start_s, end_s, &SeasonOptions::default())
+        .expect("turns");
 
     let orbits = [orbit0, orbit1];
     let laws = [Some(law_iif), Some(law_iii), None];

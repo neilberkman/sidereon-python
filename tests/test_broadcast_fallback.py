@@ -28,7 +28,7 @@ from _helpers import CORE_FIXTURES
 
 NAV = os.path.join(CORE_FIXTURES, "nav", "ESBC00DNK_R_20201770000_01D_MN.rnx")
 OBS = os.path.join(CORE_FIXTURES, "obs", "ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx")
-COD_SP3 = os.path.join(CORE_FIXTURES, "sp3", "COD0MGXFIN_20201770000_01D_05M_ORB.SP3")
+DAY_SP3 = os.path.join(CORE_FIXTURES, "sp3", "made_up_day_20201770000_01D_05M.sp3")
 IGS_2026_SP3 = os.path.join(
     CORE_FIXTURES, "sp3", "IGS0OPSFIN_20261200945_02H30M_15M_ORB.SP3"
 )
@@ -127,7 +127,7 @@ def test_broadcast_fde_runs_real_broadcast_spp_path(store, config):
 
 def test_broadcast_vs_precise_within_labeled_bound(store, config):
     broadcast = sidereon.solve_broadcast(store, config)
-    with open(COD_SP3, "rb") as fh:
+    with open(DAY_SP3, "rb") as fh:
         cod = sidereon.load_sp3(fh.read())
 
     sourced = sidereon.solve_with_fallback([cod], store, config)
@@ -306,7 +306,7 @@ def test_direct_broadcast_failure_keeps_full_spp_cause(store):
 
 
 def test_fallback_surfaces_precise_spp_failure_with_full_cause(store):
-    with open(COD_SP3, "rb") as fh:
+    with open(DAY_SP3, "rb") as fh:
         precise = sidereon.load_sp3(fh.read())
     reference = _first_epoch_config(observation_limit=1)
     empty = sidereon.SppConfig(

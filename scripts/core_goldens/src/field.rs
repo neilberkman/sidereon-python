@@ -66,7 +66,7 @@ pub fn sections(core: &Path) -> Vec<(&'static str, Value)> {
 const WTZR_MARKER_M: [f64; 3] = [4075580.3111, 931854.0543, 4801568.2808];
 const WTZR_OBS: &str = "WTZR00DEU_R_20201770000_01D_30S_MO_120epoch.rnx";
 const WTZZ_OBS: &str = "WTZZ00DEU_R_20201770000_01D_30S_MO_120epoch.rnx";
-const WTZR_WTZZ_SP3: &str = "GBM0MGXRAP_20201770000_01D_05M_ORB_120epoch.sp3";
+const WTZR_WTZZ_SP3: &str = "made_up_day_20201770000_01D_05M.sp3";
 
 fn load_obs(path: &Path) -> RinexObs {
     RinexObs::parse(&std::fs::read_to_string(path).expect("read RINEX OBS"))

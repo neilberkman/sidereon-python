@@ -4,7 +4,7 @@ import pytest
 import sidereon
 from _helpers import CORE_FIXTURES, core_goldens, hex_to_f64
 
-_FIXTURE = "COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+_FIXTURE = "made_up_day_20201770000_01D_05M.sp3"
 
 
 def _daily_product():

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import sidereon as s
 from _helpers import CORE_FIXTURES
-from test_broadcast_fallback import COD_SP3, NAV, _first_epoch_config
+from test_broadcast_fallback import DAY_SP3, NAV, _first_epoch_config
 from test_ppp import _epochs, _float_config, _load_fixture, _load_sp3
 
 C_M_S = 299_792_458.0
@@ -23,7 +23,7 @@ def nav():
 
 @lru_cache(maxsize=None)
 def sp3():
-    return s.load_sp3(COD_SP3)
+    return s.load_sp3(DAY_SP3)
 
 
 @lru_cache(maxsize=None)

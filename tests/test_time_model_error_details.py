@@ -12,7 +12,7 @@ def _load_comparison_products():
         os.path.join(CORE_FIXTURES, "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     )
     precise_path = os.path.join(
-        CORE_FIXTURES, "sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+        CORE_FIXTURES, "sp3/made_up_day_20201770000_01D_05M.sp3"
     )
     with open(precise_path, "rb") as stream:
         precise = sidereon.load_sp3(stream.read())

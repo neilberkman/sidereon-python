@@ -260,7 +260,7 @@ def test_broadcast_score_statistics():
         for epoch in fx["epochs"]
     ]
     reference = s.load_sp3(
-        Path(CORE_FIXTURES) / "sp3/COD0MGXFIN_20201770000_01D_05M_ORB.SP3"
+        Path(CORE_FIXTURES) / "sp3/made_up_day_20201770000_01D_05M.sp3"
     )
     nav = s.load_rinex_nav(Path(FIXTURES) / "nav/ESBC00DNK_R_20201770000_01D_MN.rnx")
     source = s.BroadcastOrbit(nav, epochs[0])

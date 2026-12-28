@@ -34,7 +34,7 @@ const NAV: &str = "nav/ESBC00DNK_R_20201770000_01D_MN.rnx";
 const OBS: &str = "obs/ESBC00DNK_R_20201770000_01D_30S_MO_trim.rnx";
 /// Observations inside the SP3 product, 40 minutes after its first epoch.
 const OBS_SP3: &str = "obs/ESBC00DNK_R_20201770000_01D_30S_MO_120epoch.rnx";
-const SP3: &str = "COD0MGXFIN_20201770000_01D_05M_ORB.SP3";
+const SP3: &str = "made_up_day_20201770000_01D_05M.sp3";
 const SP3_EPOCH: usize = 80;
 /// The first Galileo coefficient as the navigation file writes it.
 const AI0: &str = "GAL    2.8250e+01";

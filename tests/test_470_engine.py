@@ -1666,7 +1666,7 @@ def test_plate_motion_catalog_velocities_and_epoch_transforms():
 
 def test_igs_erp_restoration_conversions_and_errors():
     jpl = sidereon.IgsErpFile.parse_bytes(
-        (FIXTURES / "igs_erp/jpl10007.erp").read_bytes()
+        (FIXTURES / "igs_erp/made_up_ut1r_10007.erp").read_bytes()
     )
     assert jpl.has_zonal_tides_removed
     assert jpl.header.ut1_convention == sidereon.ErpUt1Convention.UT1R_MINUS_UTC
