@@ -806,8 +806,12 @@ fn qc_fde(
     coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    let inputs = config.inputs_over(source)?;
-    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
+    let inputs = config.to_inputs();
+    crate::spp::check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        [crate::spp::IonosphereSwitch::of(&inputs)],
+    )?;
     let options = fde_spp_options(
         p_fa,
         max_exclusions,
@@ -1124,8 +1128,12 @@ fn solve_spp_robust_fde_impl(
     options: FdeSppOptions,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    let inputs = config.inputs_over(source)?;
-    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
+    let inputs = config.to_inputs();
+    crate::spp::check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        [crate::spp::IonosphereSwitch::of(&inputs)],
+    )?;
     if inputs.robust.is_some_and(|stated| stated != robust.inner()) {
         return Err(PyValueError::new_err(
             "the config states a robust other than the robust argument, which the solve uses",

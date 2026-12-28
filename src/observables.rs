@@ -2256,11 +2256,15 @@ fn solve_spp_with_doppler_velocity(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppDopplerSolution> {
-    let inputs = config.inputs_over(source)?;
-    crate::spp::check_nequick_g_arithmetic_over(nequick_g_arithmetic, source, [&inputs])?;
+    let inputs = config.to_inputs();
+    crate::spp::check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        source,
+        [crate::spp::IonosphereSwitch::of(&inputs)],
+    )?;
     let policy = crate::spp::solve_policy(coarse_search_seeds, validation)?;
     if doppler_observations.is_empty() {
-        let epoch = config.epoch_over(source)?;
+        let epoch = config.to_epoch();
         if epoch.receive_epoch.is_some() {
             let receiver = with_source(source, |source| {
                 epoch.solve(&source.solve(nequick_g_arithmetic), policy)

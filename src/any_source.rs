@@ -118,14 +118,6 @@ impl<'a> Source<'a> {
             .map(|source| with_sets(source, arithmetic, self.ionosphere))
     }
 
-    /// Whether a solve of a receive time finds NeQuick-G coefficients in the source.
-    pub(crate) fn has_galileo_set_at(&self, t_rx_j2000_s: f64) -> bool {
-        self.solve(PyNequickGArithmetic::default())
-            .broadcast_ionosphere_at_gpst_j2000_s(t_rx_j2000_s)
-            .galileo
-            .is_some()
-    }
-
     /// The source without coefficients of the caller, for calls that correct no
     /// ionosphere.
     pub(crate) fn plain(&self) -> &'a (dyn AnySource + 'a) {

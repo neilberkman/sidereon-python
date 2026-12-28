@@ -16,7 +16,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
 
-use sidereon::ephemeris::EphemerisSource;
 use sidereon_core::ephemeris::Sp3;
 use sidereon_core::positioning::{
     solve_with_fallback_with_options, solve_with_policy, BroadcastReason, FallbackOptions,
@@ -24,7 +23,7 @@ use sidereon_core::positioning::{
 };
 use sidereon_core::staleness::SelectionError;
 
-use crate::any_source::{with_borrowed_source, with_source};
+use crate::any_source::with_source;
 use crate::ephemeris::PySp3;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
@@ -423,10 +422,7 @@ fn solve_broadcast(
     crate::spp::check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[IonosphereSwitch::of(&inputs)],
-        |time| {
-            let sets = broadcast.inner.broadcast_ionosphere_at_gpst_j2000_s(time);
-            sets.galileo.is_some()
-        },
+        &*broadcast.inner,
     )?;
     let policy = solve_policy(coarse_search_seeds, validation)?;
     let store = Arc::clone(&broadcast.inner);
@@ -451,8 +447,10 @@ fn solve_broadcast(
 ///
 /// `precise` is the set of parsed SP3 products to try first through the
 /// product-staleness selection layer; `broadcast` is the fallback source, any
-/// ephemeris source, most often a `BroadcastEphemeris`. Over an `SbasCorrectedEphemeris`
-/// the fallback solve takes the ionosphere grid of the GEO as `solve_spp` does.
+/// ephemeris source, most often a `BroadcastEphemeris`. Both solves take its
+/// ionosphere coefficients where the config states none. Over an `SbasCorrectedEphemeris`
+/// the fallback solve takes the ionosphere grid of the GEO as `solve_spp` does; the
+/// precise solve takes no grid.
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
 /// may be before broadcast is preferred (default: a three-day cap).
 /// The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
@@ -490,18 +488,18 @@ fn solve_with_fallback(
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySourcedSolution> {
     let inputs = config.to_inputs();
-    let broadcast_inputs = broadcast_config.unwrap_or(config).inputs_over(broadcast)?;
-    if nequick_g_arithmetic != PyNequickGArithmetic::default() {
-        let switches = [
-            IonosphereSwitch::of(&inputs).over_precise_product(),
-            IonosphereSwitch::of(&broadcast_inputs),
-        ];
-        with_borrowed_source(broadcast, |source| {
-            crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, |time| {
-                source.has_galileo_set_at(time)
-            })
-        })??;
-    }
+    let broadcast_inputs = broadcast_config.unwrap_or(config).to_inputs();
+    // Both solves take the ionosphere coefficients of the navigation product. Without a
+    // product there is no precise solve.
+    let of_precise = (!precise.is_empty()).then(|| IonosphereSwitch::of(&inputs));
+    crate::spp::check_nequick_g_arithmetic_over(
+        nequick_g_arithmetic,
+        broadcast,
+        of_precise
+            .map(IonosphereSwitch::without_source_grid)
+            .into_iter()
+            .chain([IonosphereSwitch::of(&broadcast_inputs)]),
+    )?;
     let limits = solve_policy(coarse_search_seeds, validation)?;
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();
     let resolved = match policy {
