@@ -23,6 +23,7 @@ use sidereon_core::positioning::{
 };
 use sidereon_core::staleness::SelectionError;
 
+use crate::any_source::{has_navigation, with_source};
 use crate::ephemeris::PySp3;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
@@ -435,7 +436,8 @@ fn solve_broadcast(
 /// broadcast ephemeris, reporting which source was used and how stale it is.
 ///
 /// `precise` is the set of parsed SP3 products to try first through the
-/// product-staleness selection layer; `broadcast` is the fallback source;
+/// product-staleness selection layer; `broadcast` is the fallback source, any
+/// ephemeris source, most often a `BroadcastEphemeris`;
 /// `config` is the SPP input bundle; `policy` bounds how stale a precise product
 /// may be before broadcast is preferred (default: a three-day cap).
 /// The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
@@ -464,7 +466,7 @@ fn solve_broadcast(
 fn solve_with_fallback(
     py: Python<'_>,
     precise: Vec<PyRef<'_, PySp3>>,
-    broadcast: PyRef<'_, PyBroadcastEphemeris>,
+    broadcast: &Bound<'_, PyAny>,
     config: &PySppConfig,
     policy: Option<Py<PyStalenessPolicy>>,
     broadcast_config: Option<&PySppConfig>,
@@ -476,7 +478,11 @@ fn solve_with_fallback(
         .chain(broadcast_config)
         .map(PySppConfig::ionosphere_switch)
         .collect();
-    crate::spp::check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, true)?;
+    crate::spp::check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &switches,
+        has_navigation(broadcast),
+    )?;
     let limits = solve_policy(coarse_search_seeds, validation)?;
     let broadcast_inputs = broadcast_config.map(PySppConfig::to_inputs);
     let owned: Vec<Sp3> = precise.iter().map(|p| p.inner.clone()).collect();
@@ -485,13 +491,11 @@ fn solve_with_fallback(
         Some(policy) => policy.borrow(py).inner,
         None => sidereon_core::staleness::StalenessPolicy::default(),
     };
-    let store = Arc::clone(&broadcast.inner);
-    drop(broadcast);
     let of_broadcast = broadcast_config.unwrap_or(config).with_geodetic_flag();
-    let mut inner = detached(|| {
+    let mut inner = with_source(broadcast, |broadcast| {
         solve_with_fallback_with_options(
             &owned,
-            &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
+            &broadcast.solve(nequick_g_arithmetic),
             &inputs,
             FallbackOptions::default()
                 .with_staleness(resolved)
@@ -499,7 +503,7 @@ fn solve_with_fallback(
                 .with_policy(Some(limits))
                 .with_broadcast_inputs(broadcast_inputs.as_ref()),
         )
-    })
+    })?
     .map_err(|err| fallback_error(py, err))?;
     // Each source has the switch of its own config.
     let with_geodetic = match inner.source {

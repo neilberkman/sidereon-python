@@ -15,17 +15,21 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
 use rayon::prelude::*;
 
-use crate::gil::detached;
+use crate::any_source::{
+    has_navigation, is_navigation, with_borrowed_source, with_source, AnySource, AssemblyCall,
+};
+use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique, PySolverRecipe};
 use crate::qc::{resolve_validation_options, PySolutionValidationOptions};
 use sidereon::{
     GalileoIonosphereModel, RinexSppEpochInputs, RinexSppEpochSolution, RinexSppOptions,
 };
 use sidereon_core::astro::time::ExactEpoch;
+use sidereon_core::estimation::{EstimateError, EstimateInput, EstimateOutput};
 use sidereon_core::positioning::{
     residual_rms as core_residual_rms, solve_rtklib as core_solve_rtklib, AppliedIonosphere,
     Corrections, EphemerisSource, ExactSolveInputs, GalileoNequickCoeffs, KlobucharCoeffs,
-    NequickGArithmeticSource, Observation, PseudorangeCode, QzssClock, ReceiverSolution,
-    RejectedSat, RejectionReason, RinexSppSource, RobustConfig, RtklibFaultExclusion,
+    Observation, PseudorangeCode, QzssClock, ReceiverSolution, RejectedSat, RejectionReason,
+    RinexSppAssemblySource, RobustConfig, RtklibFaultExclusion,
     RtklibSppError as CoreRtklibSppError, RtklibSppOptions, RtklibSppSolution, SolveInputs,
     SolvePolicy, SurfaceMet, TroposphereModel,
 };
@@ -37,7 +41,7 @@ use crate::geometry_quality::PyGeometryQuality;
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexObs, PySignalPolicy};
-use crate::{binding_error, np_array, PySp3, SolveError};
+use crate::{binding_error, np_array, SolveError};
 use pyo3::IntoPyObjectExt;
 use sidereon_core::rinex::observations::SignalPolicy as CoreSignalPolicy;
 
@@ -261,14 +265,6 @@ pub(crate) struct IonosphereSwitch {
     pub(crate) galileo: GalileoDelay,
 }
 
-/// Whether `source` holds a navigation product, whose ionosphere coefficients a solve
-/// takes where the config states none.
-pub(crate) fn has_navigation(source: &Bound<'_, PyAny>) -> bool {
-    source.is_instance_of::<PyBroadcastEphemeris>()
-        || source.is_instance_of::<crate::sbas_ssr::PySbasCorrectedEphemeris>()
-        || source.is_instance_of::<crate::sbas_ssr::PySsrCorrectedEphemeris>()
-}
-
 /// Refuse a NeQuick-G arithmetic for solves that do not evaluate NeQuick-G,
 /// unless each of them states that the ionosphere correction is off.
 /// `has_navigation` says whether the source holds a navigation product.
@@ -301,7 +297,7 @@ pub(crate) fn check_nequick_g_arithmetic(
 #[pyclass(module = "sidereon._sidereon", name = "SppKlobucharCoeffs")]
 #[derive(Clone, Copy)]
 pub struct PySppKlobucharCoeffs {
-    inner: KlobucharCoeffs,
+    pub(crate) inner: KlobucharCoeffs,
 }
 
 #[pymethods]
@@ -347,7 +343,7 @@ impl PySppKlobucharCoeffs {
 
 impl PySppKlobucharCoeffs {
     /// The set, unless it is eight zeros.
-    fn stated(&self) -> Option<KlobucharCoeffs> {
+    pub(crate) fn stated(&self) -> Option<KlobucharCoeffs> {
         (self.inner != KlobucharCoeffs::UNSTATED).then_some(self.inner)
     }
 }
@@ -657,10 +653,28 @@ impl From<PseudorangeCode> for PyPseudorangeCode {
     get_all
 )]
 #[derive(Clone, Copy)]
-struct PyGalileoNequickCoeffs {
+pub(crate) struct PyGalileoNequickCoeffs {
     ai0: f64,
     ai1: f64,
     ai2: f64,
+}
+
+impl PyGalileoNequickCoeffs {
+    pub(crate) fn from_core(set: GalileoNequickCoeffs) -> Self {
+        Self {
+            ai0: set.ai0,
+            ai1: set.ai1,
+            ai2: set.ai2,
+        }
+    }
+
+    pub(crate) fn to_core(self) -> GalileoNequickCoeffs {
+        GalileoNequickCoeffs {
+            ai0: self.ai0,
+            ai1: self.ai1,
+            ai2: self.ai2,
+        }
+    }
 }
 
 #[pymethods]
@@ -682,11 +696,7 @@ impl GalileoNequickArg {
     /// `None` leaves the choice to the navigation product.
     fn to_core(&self) -> PyResult<Option<GalileoNequickCoeffs>> {
         match self {
-            Self::Coefficients(c) => Ok(Some(GalileoNequickCoeffs {
-                ai0: c.ai0,
-                ai1: c.ai1,
-                ai2: c.ai2,
-            })),
+            Self::Coefficients(c) => Ok(Some(c.to_core())),
             Self::Model(PyGalileoIonosphereModel::GPS_KLOBUCHAR) => {
                 Ok(Some(GalileoNequickCoeffs::USE_GPS_KLOBUCHAR))
             }
@@ -1076,7 +1086,7 @@ impl PySppConfig {
     }
 
     /// Whether the config has coefficients or a grid of its own.
-    fn states_ionosphere_model(&self) -> bool {
+    pub(crate) fn states_ionosphere_model(&self) -> bool {
         self.inputs.sbas_iono.is_some()
             || self.inputs.galileo_nequick.is_some()
             || self.inputs.beidou_klobuchar.is_some()
@@ -1091,12 +1101,41 @@ impl PySppConfig {
         self.inputs.clone()
     }
 
-    pub(crate) fn exact_inputs(&self) -> Option<ExactSolveInputs> {
-        self.receive_epoch.map(|receive_epoch| ExactSolveInputs {
-            inputs: self.to_inputs(),
-            receive_epoch,
-        })
+    /// The inputs of a solve over `source`: with the ionosphere grid of an
+    /// `SbasCorrectedEphemeris` where the config states neither coefficients nor a grid.
+    pub(crate) fn inputs_over(&self, source: &Bound<'_, PyAny>) -> SolveInputs {
+        let inputs = self.to_inputs();
+        if self.states_ionosphere_model() {
+            return inputs;
+        }
+        with_sbas_grid(inputs, self.stated.ionosphere, source)
     }
+
+    /// As [`Self::inputs_over`], with the exact receive epoch where the config has one.
+    pub(crate) fn epoch_over(&self, source: &Bound<'_, PyAny>) -> SppEpoch {
+        SppEpoch {
+            inputs: self.inputs_over(source),
+            receive_epoch: self.receive_epoch,
+            with_geodetic: self.with_geodetic,
+        }
+    }
+}
+
+/// `inputs` with the ionosphere grid of an `SbasCorrectedEphemeris`, where its store holds a
+/// usable one at the receive time. `stated` says whether the switch of the correction is the
+/// caller's, which then stays as it is.
+pub(crate) fn with_sbas_grid(
+    mut inputs: SolveInputs,
+    stated: bool,
+    source: &Bound<'_, PyAny>,
+) -> SolveInputs {
+    if let Ok(sbas) = source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>() {
+        let py = source.py();
+        let stated = stated.then_some(inputs.corrections.ionosphere);
+        sbas.source(&sbas.broadcast.borrow(py), &sbas.store.borrow(py))
+            .apply_ionosphere(&mut inputs, stated);
+    }
+    inputs
 }
 
 pub(crate) fn check_coarse_search_seeds(coarse_search_seeds: Option<usize>) -> PyResult<()> {
@@ -1410,6 +1449,15 @@ impl PyRinexSppEpochInputs {
     #[getter]
     fn epoch(&self) -> PyObsEpochTime {
         self.inner.epoch.into()
+    }
+
+    /// Whether `epoch` is the instant of the receive time of `inputs`. `time_scale`, a
+    /// `TimeScale`, is that of the ephemeris queries; `None` accepts every scale of the
+    /// observation files.
+    #[pyo3(signature = (time_scale))]
+    fn epoch_states_receive_time(&self, time_scale: Option<crate::frames::PyTimeScale>) -> bool {
+        self.inner
+            .epoch_states_receive_time(time_scale.map(Into::into))
     }
 
     /// Number of pseudorange observations assembled for this epoch.
@@ -1736,6 +1784,12 @@ impl PySppSolution {
         self.inner.residuals_m.clone()
     }
 
+    /// Root mean square of `residuals_m`, without weights.
+    #[getter]
+    fn residual_rms_m(&self) -> f64 {
+        self.inner.residual_rms_m()
+    }
+
     /// The pseudorange error variance of each used satellite, square metres,
     /// index-aligned to `used_sats`: the RTKLIB `rescode` variance the solve
     /// weighted the satellite by (ephemeris, code-bias, ionosphere, troposphere
@@ -1869,6 +1923,19 @@ impl PySppSolution {
         self.inner.metadata.iterations
     }
 
+    /// Reweighted solves beyond the first one; 0 for a solve without `robust`.
+    #[getter]
+    fn outer_iterations(&self) -> usize {
+        self.inner.metadata.outer_iterations
+    }
+
+    /// The robust scale of the last reweighting in metres, from the median absolute
+    /// deviation of the residuals. `None` for a solve without `robust`.
+    #[getter]
+    fn final_robust_scale_m(&self) -> Option<f64> {
+        self.inner.metadata.final_robust_scale_m
+    }
+
     /// Solution degrees of freedom, `used_count - (3 + systems)`.
     #[getter]
     fn redundancy(&self) -> isize {
@@ -1908,26 +1975,108 @@ fn spp_residual_rms_m(residuals_m: Vec<f64>) -> f64 {
     core_residual_rms(&residuals_m)
 }
 
-fn solve_spp_config(
-    ephemeris: &dyn EphemerisSource,
-    inputs: SolveInputs,
-    receive_epoch: Option<ExactEpoch>,
-    with_geodetic: bool,
-    policy: SolvePolicy,
-) -> sidereon::Result<ReceiverSolution> {
-    match receive_epoch {
-        Some(receive_epoch) => sidereon_core::positioning::solve_with_exact_epoch_and_policy(
+/// One epoch of a position solve.
+#[derive(Clone)]
+pub(crate) struct SppEpoch {
+    pub(crate) inputs: SolveInputs,
+    pub(crate) receive_epoch: Option<ExactEpoch>,
+    pub(crate) with_geodetic: bool,
+}
+
+impl SppEpoch {
+    pub(crate) fn solve(
+        self,
+        ephemeris: &dyn EphemerisSource,
+        policy: SolvePolicy,
+    ) -> sidereon::Result<ReceiverSolution> {
+        match self.receive_epoch {
+            Some(receive_epoch) => sidereon_core::positioning::solve_with_exact_epoch_and_policy(
+                ephemeris,
+                &ExactSolveInputs {
+                    inputs: self.inputs,
+                    receive_epoch,
+                },
+                self.with_geodetic,
+                policy,
+            )
+            .map_err(sidereon::Error::Spp),
+            None => sidereon::solve_spp(ephemeris, &self.inputs, self.with_geodetic, policy),
+        }
+    }
+
+    /// Solve with the trust region of `solver`, at the epoch in seconds.
+    fn solve_with(
+        self,
+        ephemeris: &dyn EphemerisSource,
+        policy: SolvePolicy,
+        solver: PySolverRecipe,
+    ) -> sidereon::Result<ReceiverSolution> {
+        sidereon_core::positioning::solve_with_solver_and_policy(
             ephemeris,
-            &ExactSolveInputs {
-                inputs,
-                receive_epoch,
-            },
-            with_geodetic,
+            &self.inputs,
+            self.with_geodetic,
+            solver.into(),
             policy,
         )
-        .map_err(sidereon::Error::Spp),
-        None => sidereon::solve_spp(ephemeris, &inputs, with_geodetic, policy),
+        .map_err(sidereon::Error::Spp)
     }
+
+    /// Solve with a strategy for single-point positions, at the epoch in seconds.
+    fn estimate(
+        self,
+        ephemeris: &dyn EphemerisSource,
+        policy: SolvePolicy,
+        strategy: PyEstimationStrategy,
+    ) -> sidereon::Result<ReceiverSolution> {
+        match strategy.estimate(EstimateInput::Spp {
+            eph: ephemeris,
+            inputs: &self.inputs,
+            with_geodetic: self.with_geodetic,
+            policy,
+        }) {
+            Ok(EstimateOutput::Spp(solution)) => Ok(*solution),
+            Err(EstimateError::Spp(error)) => Err(sidereon::Error::Spp(error)),
+            _ => unreachable!("the strategy is one for single-point positions"),
+        }
+    }
+}
+
+/// Solve every epoch over `source`, on several threads with `parallel`. A source that
+/// calls a function of the caller takes one thread.
+fn solve_epochs(
+    source: &Bound<'_, PyAny>,
+    epochs: Vec<SppEpoch>,
+    parallel: bool,
+    policy: SolvePolicy,
+    arithmetic: PyNequickGArithmetic,
+) -> PyResult<Vec<PySppSolution>> {
+    let results = with_source(source, |source| match source.solve_shared(arithmetic) {
+        Some(shared) if parallel => epochs
+            .into_par_iter()
+            .map(|epoch| epoch.solve(&shared, policy))
+            .collect::<Vec<_>>(),
+        _ => {
+            let source = source.solve(arithmetic);
+            epochs
+                .into_iter()
+                .map(|epoch| epoch.solve(&source, policy))
+                .collect()
+        }
+    })?;
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            result.map(PySppSolution::from_solution).map_err(|error| {
+                crate::spp_error_detail::facade_spp_error(
+                    source.py(),
+                    error,
+                    &format!("epoch {index}: "),
+                    Some(index),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Raw codes for satellite placement, keyed by satellite identifier.
@@ -2007,22 +2156,11 @@ fn solve_with_placement_pseudoranges(
     let mut options =
         sidereon_core::positioning::SppPlacementOptions::new(&placement.pseudoranges_m);
     options.beidou_if_bias_corrected = placement.beidou_if_bias_corrected;
-    let mut inputs = config.to_inputs();
-    if !config.states_ionosphere_model() {
-        if let Ok(sbas) = source.extract::<PyRef<'_, crate::sbas_ssr::PySbasCorrectedEphemeris>>() {
-            let stated = config
-                .stated
-                .ionosphere
-                .then_some(inputs.corrections.ionosphere);
-            sbas.source(&sbas.broadcast.borrow(py), &sbas.store.borrow(py))
-                .apply_ionosphere(&mut inputs, stated);
-        }
-    }
+    let inputs = config.inputs_over(source);
     let with_geodetic = config.with_geodetic;
-    crate::ephemeris::with_detached_ephemeris_source(py, source, |ephemeris| {
-        let ephemeris = NequickGArithmeticSource::new(ephemeris, nequick_g_arithmetic.into());
+    with_source(source, |source| {
         sidereon_core::positioning::solve_with_placement_pseudoranges_and_policy(
-            &ephemeris,
+            &source.solve(nequick_g_arithmetic),
             &inputs,
             options,
             with_geodetic,
@@ -2048,17 +2186,30 @@ fn solve_with_placement_pseudoranges(
 /// receiver); `validation` supplies all five gates as one
 /// `SolutionValidationOptions`; a gate given on its own as well has to state the same
 /// value, or `ValueError` is raised.
+///
+/// `source` is any ephemeris source: `Sp3`, `Sp3Selection`, `PreciseEphemerisSamples`,
+/// `PreciseEphemerisInterpolant`, `PreciseInterpolantArtifact`, `BroadcastEphemeris`,
+/// `SbasCorrectedEphemeris`, `SsrCorrectedEphemeris`, `EphemerisFunctionSource` or
+/// `IonosphereSetSource`. With an `SbasCorrectedEphemeris` and a config that has no
+/// ionosphere coefficients or grid, the ionosphere is corrected with the grid of the GEO
+/// where the store holds a usable one at the receive time, unless the config states that the
+/// correction is off.
+///
+/// `strategy`, an `EstimationStrategy` for `SPP`, or `solver`, a `SolverRecipe`, solves in
+/// another way; both together raise `ValueError`. These solves take the epoch of `config` in
+/// seconds; the exact epoch of an assembled RINEX config, less than a microsecond away, is
+/// not used.
+///
 /// `nequick_g_arithmetic`, a `NequickGArithmetic`, chooses how NeQuick-G is
 /// evaluated. `FAST` raises `ValueError` unless
 /// `config` corrects the ionosphere of Galileo satellites with NeQuick-G, by its
 /// `galileo_nequick` coefficients or by those of a navigation product in the source,
 /// or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (source, config, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default(), strategy=None, solver=None))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp(
-    py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
@@ -2068,8 +2219,22 @@ fn solve_spp(
     max_converged_residual_rms_m: Option<f64>,
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
+    strategy: Option<PyEstimationStrategy>,
+    solver: Option<PySolverRecipe>,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()], false)?;
+    if strategy.is_some() && solver.is_some() {
+        return Err(PyValueError::new_err(
+            "state strategy or solver, not both: a strategy has a solver of its own",
+        ));
+    }
+    if let Some(strategy) = strategy {
+        strategy.check_technique(PyEstimationTechnique::SPP)?;
+    }
+    check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        has_navigation(source),
+    )?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2079,17 +2244,17 @@ fn solve_spp(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let inner = detached(|| {
-        solve_spp_config(
-            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-            config.to_inputs(),
-            config.receive_epoch,
-            config.with_geodetic,
-            policy,
-        )
-    })
-    .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
-    Ok(PySppSolution { inner })
+    let epoch = config.epoch_over(source);
+    with_source(source, |source| {
+        let source = source.solve(nequick_g_arithmetic);
+        match (strategy, solver) {
+            (Some(strategy), _) => epoch.estimate(&source, policy, strategy),
+            (None, Some(solver)) => epoch.solve_with(&source, policy, solver),
+            (None, None) => epoch.solve(&source, policy),
+        }
+    })?
+    .map(PySppSolution::from_solution)
+    .map_err(|err| crate::spp_error_detail::facade_spp_error(source.py(), err, "", None))
 }
 
 /// Run single-point positioning at an exact receive epoch.
@@ -2104,11 +2269,10 @@ fn solve_spp(
 /// `galileo_nequick` coefficients or by those of a navigation product in the source,
 /// or states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (source, config, receive_epoch, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_exact(
-    py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     receive_epoch: &PyExactEpoch,
     max_pdop: Option<f64>,
@@ -2120,7 +2284,11 @@ fn solve_spp_exact(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PySppSolution> {
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &[config.ionosphere_switch()], false)?;
+    check_nequick_g_arithmetic(
+        nequick_g_arithmetic,
+        &[config.ionosphere_switch()],
+        has_navigation(source),
+    )?;
     let policy = build_policy(
         max_pdop,
         coarse_search_seeds,
@@ -2130,17 +2298,15 @@ fn solve_spp_exact(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let inner = detached(|| {
-        solve_spp_config(
-            &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-            config.to_inputs(),
-            Some(receive_epoch.inner),
-            config.with_geodetic,
-            policy,
-        )
-    })
-    .map_err(|err| crate::spp_error_detail::facade_spp_error(py, err, "", None))?;
-    Ok(PySppSolution { inner })
+    let epoch = SppEpoch {
+        receive_epoch: Some(receive_epoch.inner),
+        ..config.epoch_over(source)
+    };
+    with_source(source, |source| {
+        epoch.solve(&source.solve(nequick_g_arithmetic), policy)
+    })?
+    .map(PySppSolution::from_solution)
+    .map_err(|err| crate::spp_error_detail::facade_spp_error(source.py(), err, "", None))
 }
 
 /// Solve a batch of independent SPP epochs against a shared SP3 ephemeris,
@@ -2164,11 +2330,10 @@ fn solve_spp_exact(
 /// `galileo_nequick` coefficients or by those of a navigation product in the source,
 /// or every config states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, *, parallel=sidereon_core::DEFAULT_PARALLEL, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()), text_signature = "(sp3, configs, *, parallel=True, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
+#[pyo3(signature = (source, configs, *, parallel=sidereon_core::DEFAULT_PARALLEL, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()), text_signature = "(source, configs, *, parallel=True, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch(
-    py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     configs: Vec<PyRef<'_, PySppConfig>>,
     parallel: bool,
     max_pdop: Option<f64>,
@@ -2184,16 +2349,10 @@ fn solve_spp_batch(
         .iter()
         .map(|config| config.ionosphere_switch())
         .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, false)?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     let epochs: Vec<_> = configs
         .iter()
-        .map(|config| {
-            (
-                config.to_inputs(),
-                config.receive_epoch,
-                config.with_geodetic,
-            )
-        })
+        .map(|config| config.epoch_over(source))
         .collect();
     let policy = build_policy(
         max_pdop,
@@ -2204,37 +2363,7 @@ fn solve_spp_batch(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let eph = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
-
-    // GIL released for the whole batch: the closure owns plain Rust data (the
-    // marshalled epochs) and borrows only the immutable ephemeris.
-    let results = crate::gil::release(py, move || {
-        let solve = |(inputs, epoch, with_geodetic)| {
-            solve_spp_config(&eph, inputs, epoch, with_geodetic, policy)
-        };
-        if parallel {
-            epochs.into_par_iter().map(solve).collect::<Vec<_>>()
-        } else {
-            epochs.into_iter().map(solve).collect()
-        }
-    });
-
-    results
-        .into_iter()
-        .enumerate()
-        .map(|(idx, result)| {
-            result
-                .map(|inner| PySppSolution { inner })
-                .map_err(|error| {
-                    crate::spp_error_detail::facade_spp_error(
-                        py,
-                        error,
-                        &format!("epoch {idx}: "),
-                        Some(idx),
-                    )
-                })
-        })
-        .collect()
+    solve_epochs(source, epochs, parallel, policy, nequick_g_arithmetic)
 }
 
 /// Solve a batch of independent epochs, each at its exact receive epoch.
@@ -2249,13 +2378,13 @@ fn solve_spp_batch(
 /// `galileo_nequick` coefficients or by those of a navigation product in the source,
 /// or every config states that the correction is off.
 #[pyfunction]
-#[pyo3(signature = (sp3, configs, receive_epochs, *, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
+#[pyo3(signature = (source, configs, receive_epochs, *, parallel=sidereon_core::DEFAULT_PARALLEL, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=PyNequickGArithmetic::default()), text_signature = "(source, configs, receive_epochs, *, parallel=True, max_pdop=None, coarse_search_seeds=None, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_spp_batch_exact(
-    py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     configs: Vec<PyRef<'_, PySppConfig>>,
     receive_epochs: Vec<PyRef<'_, PyExactEpoch>>,
+    parallel: bool,
     max_pdop: Option<f64>,
     coarse_search_seeds: Option<usize>,
     max_gdop: Option<f64>,
@@ -2269,23 +2398,18 @@ fn solve_spp_batch_exact(
         .iter()
         .map(|config| config.ionosphere_switch())
         .collect();
-    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, false)?;
+    check_nequick_g_arithmetic(nequick_g_arithmetic, &switches, has_navigation(source))?;
     if configs.len() != receive_epochs.len() {
         return Err(PyValueError::new_err(
             "configs and receive_epochs must have equal lengths",
         ));
     }
-    let exact_inputs: Vec<_> = configs
+    let epochs: Vec<_> = configs
         .iter()
         .zip(receive_epochs.iter())
-        .map(|(config, epoch)| {
-            (
-                ExactSolveInputs {
-                    inputs: config.to_inputs(),
-                    receive_epoch: epoch.inner,
-                },
-                config.with_geodetic,
-            )
+        .map(|(config, epoch)| SppEpoch {
+            receive_epoch: Some(epoch.inner),
+            ..config.epoch_over(source)
         })
         .collect();
     let policy = build_policy(
@@ -2297,36 +2421,7 @@ fn solve_spp_batch_exact(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let ephemeris = NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into());
-    let results = crate::gil::release(py, move || {
-        exact_inputs
-            .iter()
-            .map(|(inputs, with_geodetic)| {
-                sidereon_core::positioning::solve_with_exact_epoch_and_policy(
-                    &ephemeris,
-                    inputs,
-                    *with_geodetic,
-                    policy,
-                )
-            })
-            .collect::<Vec<_>>()
-    });
-    results
-        .into_iter()
-        .enumerate()
-        .map(|(epoch_index, result)| {
-            result
-                .map(|inner| PySppSolution { inner })
-                .map_err(|error| {
-                    crate::spp_error_detail::facade_spp_error(
-                        py,
-                        sidereon::Error::Spp(error),
-                        &format!("epoch {epoch_index}: "),
-                        Some(epoch_index),
-                    )
-                })
-        })
-        .collect()
+    solve_epochs(source, epochs, parallel, policy, nequick_g_arithmetic)
 }
 
 fn default_or_supplied_rinex_options(
@@ -2351,26 +2446,61 @@ fn check_broadcast_context_is_read(stated: bool) -> PyResult<()> {
     Ok(())
 }
 
-fn with_source<T>(
+/// `source` for the assembly of observation files, with `broadcast_context`, which a
+/// source that is a navigation product refuses.
+fn assembly_context(
     source: &Bound<'_, PyAny>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
-    precise: impl FnOnce(&RinexSppSource<'_, sidereon_core::ephemeris::Sp3>) -> PyResult<T>,
-    broadcast: impl FnOnce(&sidereon_core::ephemeris::BroadcastEphemeris) -> PyResult<T>,
-) -> PyResult<T> {
-    if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        let delegated = match broadcast_context {
-            Some(broadcast) => RinexSppSource::with_broadcast_context(&sp3.inner, &broadcast.inner),
-            None => RinexSppSource::new(&sp3.inner),
-        };
-        return precise(&delegated);
+) -> PyResult<Option<Arc<sidereon_core::ephemeris::BroadcastEphemeris>>> {
+    check_broadcast_context_is_read(broadcast_context.is_some() && is_navigation(source))?;
+    Ok(broadcast_context.map(|broadcast| Arc::clone(&broadcast.inner)))
+}
+
+/// The time scale of the receive epochs of an assembly.
+struct ReceiveTimeScale;
+
+impl AssemblyCall for ReceiveTimeScale {
+    type Output = Option<sidereon_core::astro::time::TimeScale>;
+
+    fn run<S: AnySource + RinexSppAssemblySource>(self, source: &S) -> Self::Output {
+        source.rinex_spp_receive_time_scale()
     }
-    if let Ok(broadcast_source) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        check_broadcast_context_is_read(broadcast_context.is_some())?;
-        return broadcast(&broadcast_source.inner);
+}
+
+/// The inputs of the epochs of an observation file.
+struct RinexInputs<'a> {
+    obs: &'a sidereon_core::rinex::observations::RinexObs,
+    options: &'a RinexSppOptions,
+}
+
+impl AssemblyCall for RinexInputs<'_> {
+    type Output = Result<Vec<RinexSppEpochInputs>, sidereon::RinexSppError>;
+
+    fn run<S: AnySource + RinexSppAssemblySource>(self, source: &S) -> Self::Output {
+        sidereon::spp_inputs_from_rinex_obs(self.obs, source, self.options)
     }
-    Err(PyValueError::new_err(
-        "source must be a Sp3 or BroadcastEphemeris",
-    ))
+}
+
+/// The solutions of the epochs of an observation file.
+struct RinexSolve<'a> {
+    obs: &'a sidereon_core::rinex::observations::RinexObs,
+    options: &'a RinexSppOptions,
+    with_geodetic: bool,
+    policy: SolvePolicy,
+}
+
+impl AssemblyCall for RinexSolve<'_> {
+    type Output = Result<Vec<RinexSppEpochSolution>, sidereon::RinexSppError>;
+
+    fn run<S: AnySource + RinexSppAssemblySource>(self, source: &S) -> Self::Output {
+        sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
+            source,
+            self.obs,
+            self.options,
+            self.with_geodetic,
+            self.policy,
+        )
+    }
 }
 
 /// Time scale of the receive epochs RINEX SPP assembly gives the solve for `source`.
@@ -2380,14 +2510,15 @@ fn rinex_spp_receive_time_scale(
     source: &Bound<'_, PyAny>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
 ) -> PyResult<Option<crate::frames::PyTimeScale>> {
-    use sidereon_core::positioning::RinexSppAssemblySource;
-
-    with_source(
-        source,
-        broadcast_context,
-        |source| Ok(source.rinex_spp_receive_time_scale().map(Into::into)),
-        |source| Ok(source.rinex_spp_receive_time_scale().map(Into::into)),
-    )
+    let context = assembly_context(source, broadcast_context)?;
+    let scale = with_source(source, |source| {
+        source.assemble(
+            context.as_deref(),
+            PyNequickGArithmetic::default(),
+            ReceiveTimeScale,
+        )
+    })?;
+    Ok(scale.map(Into::into))
 }
 
 /// Assemble RINEX OBS epochs into SPP solve inputs.
@@ -2404,27 +2535,23 @@ fn spp_inputs_from_rinex_obs(
     broadcast_context: Option<&PyBroadcastEphemeris>,
 ) -> PyResult<Vec<PyRinexSppEpochInputs>> {
     let stated = options.map(|options| options.stated).unwrap_or_default();
-    let wrap = |epochs: Vec<RinexSppEpochInputs>| {
-        epochs
-            .into_iter()
-            .map(|inner| PyRinexSppEpochInputs { inner, stated })
-            .collect()
-    };
     let options = default_or_supplied_rinex_options(py, obs, options)?;
-    with_source(
-        source,
-        broadcast_context,
-        |source| {
-            sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
-                .map(wrap)
-                .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
-        },
-        |source| {
-            sidereon::spp_inputs_from_rinex_obs(obs.inner(), source, &options)
-                .map(wrap)
-                .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
-        },
-    )
+    let context = assembly_context(source, broadcast_context)?;
+    let epochs = with_source(source, |source| {
+        source.assemble(
+            context.as_deref(),
+            PyNequickGArithmetic::default(),
+            RinexInputs {
+                obs: obs.inner(),
+                options: &options,
+            },
+        )
+    })?
+    .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?;
+    Ok(epochs
+        .into_iter()
+        .map(|inner| PyRinexSppEpochInputs { inner, stated })
+        .collect())
 }
 
 /// One RTCM observation epoch with its stream index and complete solve inputs.
@@ -2443,6 +2570,14 @@ impl PyRtcmSppEpochInputs {
         self.0.epoch.into()
     }
 
+    /// Whether `epoch` is the instant of the receive time of `inputs`. `time_scale`, a
+    /// `TimeScale`, is that of the ephemeris queries; `None` accepts every scale of the
+    /// observation files.
+    #[pyo3(signature = (time_scale))]
+    fn epoch_states_receive_time(&self, time_scale: Option<crate::frames::PyTimeScale>) -> bool {
+        self.0.epoch_states_receive_time(time_scale.map(Into::into))
+    }
+
     #[getter]
     fn inputs(&self) -> PySppConfig {
         PySppConfig {
@@ -2451,6 +2586,54 @@ impl PyRtcmSppEpochInputs {
             stated: self.1,
             assembled: true,
             with_geodetic: sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
+        }
+    }
+}
+
+/// The inputs of the observation messages of a stream.
+struct RtcmInputs<'a> {
+    messages: &'a [sidereon_core::rtcm::MsmMessage],
+    options: &'a RinexSppOptions,
+    /// The function of the caller that dates a group.
+    map_epoch: &'a Py<PyAny>,
+}
+
+impl AssemblyCall for RtcmInputs<'_> {
+    type Output = PyResult<Result<Vec<sidereon::RtcmSppEpochInputs>, sidereon::RinexSppError>>;
+
+    fn run<S: AnySource + RinexSppAssemblySource>(self, source: &S) -> Self::Output {
+        let date = |system, time| {
+            Python::with_gil(|py| {
+                match self
+                    .map_epoch
+                    .call1(py, (PyGnssSystem::from(system), time))?
+                    .extract::<Option<(f64, PyObsEpochTime)>>(py)?
+                {
+                    Some((seconds, _)) if !seconds.is_finite() => {
+                        Err(PyValueError::new_err("expected finite J2000 seconds"))
+                    }
+                    dated => Ok(dated.map(|(seconds, epoch)| (seconds, epoch.inner))),
+                }
+            })
+        };
+        let mut failure = None;
+        let epochs = sidereon::spp_inputs_from_rtcm_msm(
+            self.messages,
+            source,
+            self.options,
+            |system, time| {
+                if failure.is_some() {
+                    return None;
+                }
+                date(system, time).unwrap_or_else(|error| {
+                    failure = Some(error);
+                    None
+                })
+            },
+        );
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(epochs),
         }
     }
 }
@@ -2470,43 +2653,25 @@ fn spp_inputs_from_rtcm_msm(
     map_epoch: &Bound<'_, PyAny>,
     broadcast_context: Option<&PyBroadcastEphemeris>,
 ) -> PyResult<Vec<PyRtcmSppEpochInputs>> {
-    use sidereon::{spp_inputs_from_rtcm_msm as assemble, RinexSppAssemblySource};
-
     let messages: Vec<_> = messages.into_iter().map(|m| m.inner).collect();
-    let run = |source: &dyn RinexSppAssemblySource| {
-        let mut failure = None;
-        let epochs = assemble(&messages, source, &options.inner, |system, time| {
-            if failure.is_some() {
-                return None;
-            }
-            match map_epoch
-                .call1((PyGnssSystem::from(system), time))
-                .and_then(|value| value.extract::<Option<(f64, PyObsEpochTime)>>())
-            {
-                Ok(Some((seconds, epoch))) if seconds.is_finite() => {
-                    return Some((seconds, epoch.inner));
-                }
-                Ok(Some(_)) => {
-                    failure = Some(PyValueError::new_err("expected finite J2000 seconds"))
-                }
-                Ok(None) => (),
-                Err(error) => failure = Some(error),
-            }
-            None
-        });
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        epochs
-            .map(|epochs| {
-                epochs
-                    .into_iter()
-                    .map(|inner| PyRtcmSppEpochInputs(inner, options.stated))
-                    .collect()
-            })
-            .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))
-    };
-    with_source(source, broadcast_context, |s| run(s), |s| run(s))
+    let context = assembly_context(source, broadcast_context)?;
+    let map_epoch = map_epoch.clone().unbind();
+    let epochs = with_borrowed_source(source, |source| {
+        source.assemble(
+            context.as_deref(),
+            PyNequickGArithmetic::default(),
+            RtcmInputs {
+                messages: &messages,
+                options: &options.inner,
+                map_epoch: &map_epoch,
+            },
+        )
+    })??
+    .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))?;
+    Ok(epochs
+        .into_iter()
+        .map(|inner| PyRtcmSppEpochInputs(inner, options.stated))
+        .collect())
 }
 
 /// Assemble RINEX OBS epochs and solve each epoch serially with SPP.
@@ -2571,40 +2736,19 @@ fn solve_spp_from_rinex_obs(
         max_converged_residual_rms_m,
         validation,
     )?;
-    let solved = if let Ok(sp3) = source.extract::<PyRef<'_, PySp3>>() {
-        let sp3 = &sp3.inner;
-        let context = broadcast_context.map(|broadcast| Arc::clone(&broadcast.inner));
-        detached(|| {
-            let source = match context.as_deref() {
-                Some(broadcast) => RinexSppSource::with_broadcast_context(sp3, broadcast),
-                None => RinexSppSource::new(sp3),
-            };
-            sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                &NequickGArithmeticSource::new(&source, nequick_g_arithmetic.into()),
-                obs.inner(),
-                &options,
+    let context = assembly_context(source, broadcast_context.as_deref())?;
+    let solved = with_source(source, |source| {
+        source.assemble(
+            context.as_deref(),
+            nequick_g_arithmetic,
+            RinexSolve {
+                obs: obs.inner(),
+                options: &options,
                 with_geodetic,
                 policy,
-            )
-        })
-    } else if let Ok(broadcast) = source.extract::<PyRef<'_, PyBroadcastEphemeris>>() {
-        check_broadcast_context_is_read(broadcast_context.is_some())?;
-        let store = Arc::clone(&broadcast.inner);
-        drop(broadcast);
-        detached(|| {
-            sidereon_core::positioning::solve_spp_from_rinex_obs_exact_with_policy(
-                &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
-                obs.inner(),
-                &options,
-                with_geodetic,
-                policy,
-            )
-        })
-    } else {
-        return Err(PyValueError::new_err(
-            "source must be a Sp3 or BroadcastEphemeris",
-        ));
-    };
+            },
+        )
+    })?;
     solved
         .map(|epochs| epochs.into_iter().map(Into::into).collect())
         .map_err(|err| crate::spp_error_detail::rinex_spp_error(py, err))

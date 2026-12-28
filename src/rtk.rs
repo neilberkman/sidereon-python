@@ -16,13 +16,14 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 use pyo3::IntoPyObjectExt;
 
+use sidereon_core::estimation::{EstimateError, EstimateInput, EstimateOutput};
 use sidereon_core::positioning::{
     solve_static_reference_station_rinex as core_solve_static_reference_station_rinex,
-    RinexSppOptions, StaticReferenceCarrierRinexOptions, StaticReferenceCarrierSolution,
-    StaticReferenceCodeSolution, StaticReferenceEpochDiagnostic, StaticReferenceFixStatus,
-    StaticReferenceModeError, StaticReferenceModeReport, StaticReferenceModeStatus,
-    StaticReferenceStationCovariance, StaticReferenceStationMode,
-    StaticReferenceStationRinexOptions, StaticReferenceStationSolution,
+    RinexSppAssemblySource, RinexSppOptions, StaticReferenceCarrierRinexOptions,
+    StaticReferenceCarrierSolution, StaticReferenceCodeSolution, StaticReferenceEpochDiagnostic,
+    StaticReferenceFixStatus, StaticReferenceModeError, StaticReferenceModeReport,
+    StaticReferenceModeStatus, StaticReferenceStationCovariance, StaticReferenceStationError,
+    StaticReferenceStationMode, StaticReferenceStationRinexOptions, StaticReferenceStationSolution,
 };
 use sidereon_core::rtk::{BaselineReferenceSelection, CycleSlipReceiver};
 use sidereon_core::rtk_filter::defaults::{
@@ -55,13 +56,16 @@ use sidereon_core::rtk_filter::{
     ValidatedFixedSolveOpts, WideLaneOptions,
 };
 
+use crate::any_source::{with_source, AnySource, AssemblyCall};
 use crate::ephemeris::with_observable_source;
+use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique};
 use crate::exact_time::PyExactEpoch;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::gil::detached;
+use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{check_applies, mat3_to_array, option_py_or_default, PyGnssSystem};
+use crate::np_array;
 use crate::rinex::PyRinexObs;
-use crate::{np_array, PySp3};
 
 // --- input value/config objects -------------------------------------------
 
@@ -1028,10 +1032,33 @@ impl PyRtkFixedSolution {
 // --- solve entry points ----------------------------------------------------
 
 #[pyfunction]
-#[pyo3(signature = (config))]
-fn solve_rtk_float(py: Python<'_>, config: &PyRtkFloatConfig) -> PyResult<PyRtkFloatSolution> {
-    let inner = detached(|| {
-        sidereon_core::rtk_filter::solve_float_baseline(
+#[pyo3(signature = (config, *, strategy=None))]
+/// Solve a float RTK baseline over static epochs.
+///
+/// `strategy`, an `EstimationStrategy` for `RTK`, solves in another operation order.
+fn solve_rtk_float(
+    py: Python<'_>,
+    config: &PyRtkFloatConfig,
+    strategy: Option<PyEstimationStrategy>,
+) -> PyResult<PyRtkFloatSolution> {
+    if let Some(strategy) = strategy {
+        strategy.check_technique(PyEstimationTechnique::RTK)?;
+    }
+    let inner = detached(|| match strategy {
+        Some(strategy) => match strategy.estimate(EstimateInput::RtkFloat {
+            epochs: &config.epochs,
+            base: config.base,
+            ambiguity_ids: &config.ambiguity_ids,
+            initial_baseline_m: config.initial_baseline_m,
+            model: &config.model,
+            opts: config.opts,
+            receiver_antenna_corrections: None,
+        }) {
+            Ok(EstimateOutput::RtkFloat(solution)) => Ok(*solution),
+            Err(EstimateError::RtkFloat(error)) => Err(error),
+            _ => unreachable!("the strategy is one for baselines"),
+        },
+        None => sidereon_core::rtk_filter::solve_float_baseline(
             &config.epochs,
             config.base,
             &config.ambiguity_ids,
@@ -1039,15 +1066,25 @@ fn solve_rtk_float(py: Python<'_>, config: &PyRtkFloatConfig) -> PyResult<PyRtkF
             &config.model,
             config.opts,
             None,
-        )
+        ),
     })
     .map_err(|error| crate::solve_error_detail::rtk_float_error(py, error))?;
     Ok(PyRtkFloatSolution { inner })
 }
 
 #[pyfunction]
-#[pyo3(signature = (config))]
-fn solve_rtk_fixed(py: Python<'_>, config: &PyRtkFixedConfig) -> PyResult<PyRtkFixedSolution> {
+#[pyo3(signature = (config, *, strategy=None))]
+/// Solve a fixed RTK baseline over static epochs, with the test of its residuals.
+///
+/// `strategy`, an `EstimationStrategy` for `RTK`, solves in another operation order.
+fn solve_rtk_fixed(
+    py: Python<'_>,
+    config: &PyRtkFixedConfig,
+    strategy: Option<PyEstimationStrategy>,
+) -> PyResult<PyRtkFixedSolution> {
+    if let Some(strategy) = strategy {
+        strategy.check_technique(PyEstimationTechnique::RTK)?;
+    }
     let ambiguities = AmbiguitySet {
         ids: &config.ambiguity_ids,
         satellites: &config.ambiguity_satellites,
@@ -1058,8 +1095,21 @@ fn solve_rtk_fixed(py: Python<'_>, config: &PyRtkFixedConfig) -> PyResult<PyRtkF
         float_only_systems: &config.float_only_systems,
     };
 
-    let inner = detached(|| {
-        sidereon_core::rtk_filter::solve_fixed_baseline_validated(
+    let inner = detached(|| match strategy {
+        Some(strategy) => match strategy.estimate(EstimateInput::RtkFixed {
+            epochs: &config.epochs,
+            base: config.base,
+            initial_ambiguities: ambiguities,
+            initial_baseline_m: config.initial_baseline_m,
+            model: &config.model,
+            opts: config.opts,
+            receiver_antenna_corrections: None,
+        }) {
+            Ok(EstimateOutput::RtkFixed(solution)) => Ok(*solution),
+            Err(EstimateError::RtkFixed(error)) => Err(error),
+            _ => unreachable!("the strategy is one for baselines"),
+        },
+        None => sidereon_core::rtk_filter::solve_fixed_baseline_validated(
             &config.epochs,
             config.base,
             ambiguities,
@@ -1067,7 +1117,7 @@ fn solve_rtk_fixed(py: Python<'_>, config: &PyRtkFixedConfig) -> PyResult<PyRtkF
             &config.model,
             config.opts,
             None,
-        )
+        ),
     })
     .map_err(|error| crate::solve_error_detail::rtk_fixed_error(py, error))?;
     Ok(PyRtkFixedSolution { inner })
@@ -4022,7 +4072,31 @@ impl PyStaticReferenceStationSolution {
     }
 }
 
+/// The solve of a station over any source.
+struct ReferenceStationSolve<'a> {
+    reference_obs: &'a sidereon_core::rinex::observations::RinexObs,
+    rover_obs: &'a sidereon_core::rinex::observations::RinexObs,
+    reference_position_m: [f64; 3],
+    options: &'a StaticReferenceStationRinexOptions,
+}
+
+impl AssemblyCall for ReferenceStationSolve<'_> {
+    type Output = Result<StaticReferenceStationSolution, StaticReferenceStationError>;
+
+    fn run<S: AnySource + RinexSppAssemblySource>(self, source: &S) -> Self::Output {
+        core_solve_static_reference_station_rinex(
+            source,
+            self.reference_obs,
+            self.rover_obs,
+            self.reference_position_m,
+            self.options,
+        )
+    }
+}
+
 /// Solve one static reference-station coordinate from paired RINEX observations.
+///
+/// `source` is any ephemeris source.
 ///
 /// A static solve takes `receiver_antenna_corrections` and `float_only_systems`
 /// of `update_options`; any other one that is not its default, and a prior sigma
@@ -4035,7 +4109,7 @@ impl PyStaticReferenceStationSolution {
 /// near the surface too. Without `enable_code_dgnss` they raise `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     reference_obs,
     rover_obs,
     reference_position_m,
@@ -4055,11 +4129,11 @@ impl PyStaticReferenceStationSolution {
     with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
     coarse_search_seeds=None,
     validation=None,
-), text_signature = "(sp3, reference_obs, rover_obs, reference_position_m, *, model=None, arc_options=None, preprocessing=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, enable_code_dgnss=True, enable_carrier_rtk=True, with_geodetic=True, coarse_search_seeds=None, validation=None)")]
+), text_signature = "(source, reference_obs, rover_obs, reference_position_m, *, model=None, arc_options=None, preprocessing=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, enable_code_dgnss=True, enable_carrier_rtk=True, with_geodetic=True, coarse_search_seeds=None, validation=None)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_static_reference_station_rinex(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     reference_obs: &PyRinexObs,
     rover_obs: &PyRinexObs,
     reference_position_m: [f64; 3],
@@ -4180,15 +4254,15 @@ fn solve_static_reference_station_rinex(
     options.code_options = code_options;
     options.carrier_options = carrier_options;
     options.with_geodetic = with_geodetic;
-    let inner = detached(|| {
-        core_solve_static_reference_station_rinex(
-            &sp3.inner,
-            reference_obs.inner(),
-            rover_obs.inner(),
-            reference_position_m,
-            &options,
-        )
-    })
+    let solve = ReferenceStationSolve {
+        reference_obs: reference_obs.inner(),
+        rover_obs: rover_obs.inner(),
+        reference_position_m,
+        options: &options,
+    };
+    let inner = with_source(source, |source| {
+        source.assemble(None, PyNequickGArithmetic::default(), solve)
+    })?
     .map_err(|error| PyValueError::new_err(error.to_string()))?;
     Ok(PyStaticReferenceStationSolution { inner })
 }

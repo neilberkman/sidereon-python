@@ -10,7 +10,6 @@
 //! here; the numbers are exactly what `sidereon-core` produces.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use numpy::PyArray1;
 use pyo3::exceptions::{PyDeprecationWarning, PyValueError};
@@ -18,9 +17,7 @@ use pyo3::ffi::c_str;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
 
-use sidereon_core::positioning::{
-    residual_rms as core_residual_rms, NequickGArithmeticSource, ReceiverSolution,
-};
+use sidereon_core::positioning::{residual_rms as core_residual_rms, ReceiverSolution};
 use sidereon_core::qc_obs::{
     observation_qc_with_options as core_observation_qc_with_options,
     render_html as core_observation_qc_render_html, render_text as core_observation_qc_render_text,
@@ -37,13 +34,14 @@ use sidereon_core::quality::{
     DEFAULT_FDE_MAX_EXCLUSION_RMS_M, DEFAULT_P_FA,
 };
 
-use crate::gil::{detached, detached_if, PyErrExt};
+use crate::any_source::{has_navigation, with_source};
+use crate::gil::{detached_if, PyErrExt};
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::PyGnssSystem;
 use crate::observables::PyRaimWeights;
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexLintSeverity, PyRinexObs};
 use crate::spp::{PySppConfig, PySppRobustConfig, PySppSolution};
-use crate::{np_array, quality_err, PySp3, SolveError};
+use crate::{np_array, quality_err, SolveError};
 
 /// The RAIM weighting a Python `weights` argument names.
 ///
@@ -737,7 +735,8 @@ fn fde_spp_options(
 
 /// Fault detection and exclusion over an SPP solve.
 ///
-/// `config` is the `SppConfig` to solve; its observation set is the starting
+/// `source` is any ephemeris source. `config` is the `SppConfig` to solve, with the grid of
+/// an `SbasCorrectedEphemeris` as in `solve_spp`; its observation set is the starting
 /// set. The solve is tested with residual chi-square RAIM at `p_fa` (default
 /// `1e-3`, RTKLIB demo5's `chisqr` alpha): by default the residuals over the
 /// variances the solve weighted them by (`SppSolution.pseudorange_variances_m2`),
@@ -767,7 +766,7 @@ fn fde_spp_options(
 /// and `ValueError` on malformed input or options.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     config,
     p_fa=DEFAULT_P_FA,
     max_exclusions=None,
@@ -783,11 +782,11 @@ fn fde_spp_options(
     validation=None,
     coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
+), text_signature = "(source, config, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 fn qc_fde(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     p_fa: f64,
     max_exclusions: Option<usize>,
@@ -806,7 +805,7 @@ fn qc_fde(
     crate::spp::check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[config.ionosphere_switch()],
-        false,
+        has_navigation(source),
     )?;
     let options = fde_spp_options(
         p_fa,
@@ -822,17 +821,17 @@ fn qc_fde(
         validation,
         coarse_search_seeds,
     )?;
-    fde_outcome(
-        py,
-        detached(|| {
-            fde_spp(
-                &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-                &config.to_inputs(),
-                config.with_geodetic_flag(),
-                &options,
-            )
-        }),
-    )
+    let inputs = config.inputs_over(source);
+    let with_geodetic = config.with_geodetic_flag();
+    let outcome = with_source(source, |source| {
+        fde_spp(
+            &source.solve(nequick_g_arithmetic),
+            &inputs,
+            with_geodetic,
+            &options,
+        )
+    })?;
+    fde_outcome(py, outcome)
 }
 
 /// Fault detection and exclusion over an SPP solve using broadcast ephemeris;
@@ -865,7 +864,7 @@ fn qc_fde(
 #[allow(clippy::too_many_arguments)]
 fn qc_fde_broadcast(
     py: Python<'_>,
-    broadcast: PyRef<'_, PyBroadcastEphemeris>,
+    broadcast: &Bound<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     p_fa: f64,
     max_exclusions: Option<usize>,
@@ -881,12 +880,10 @@ fn qc_fde_broadcast(
     coarse_search_seeds: Option<usize>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<PyFdeResult> {
-    crate::spp::check_nequick_g_arithmetic(
-        nequick_g_arithmetic,
-        &[config.ionosphere_switch()],
-        true,
-    )?;
-    let options = fde_spp_options(
+    qc_fde(
+        py,
+        broadcast.as_any(),
+        config,
         p_fa,
         max_exclusions,
         weights,
@@ -899,19 +896,7 @@ fn qc_fde_broadcast(
         max_converged_residual_rms_m,
         validation,
         coarse_search_seeds,
-    )?;
-    let store = Arc::clone(&broadcast.inner);
-    drop(broadcast);
-    fde_outcome(
-        py,
-        detached(|| {
-            fde_spp(
-                &NequickGArithmeticSource::new(&*store, nequick_g_arithmetic.into()),
-                &config.to_inputs(),
-                config.with_geodetic_flag(),
-                &options,
-            )
-        }),
+        nequick_g_arithmetic,
     )
 }
 
@@ -944,7 +929,7 @@ fn qc_fde_broadcast(
 #[allow(clippy::too_many_arguments)]
 fn fde_broadcast(
     py: Python<'_>,
-    broadcast: PyRef<'_, PyBroadcastEphemeris>,
+    broadcast: &Bound<'_, PyBroadcastEphemeris>,
     config: &PySppConfig,
     p_fa: f64,
     max_exclusions: Option<usize>,
@@ -987,7 +972,7 @@ fn fde_broadcast(
 /// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     config,
     robust,
     p_fa=DEFAULT_P_FA,
@@ -1004,7 +989,7 @@ fn fde_broadcast(
     validation=None,
     coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
+), text_signature = "(source, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Run robust SPP with RAIM fault detection and exclusion.
 ///
@@ -1015,7 +1000,7 @@ fn fde_broadcast(
 /// are those of `qc_fde`.
 fn solve_spp_robust_fde(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     robust: &PySppRobustConfig,
     p_fa: f64,
@@ -1034,7 +1019,7 @@ fn solve_spp_robust_fde(
 ) -> PyResult<PyFdeResult> {
     solve_spp_robust_fde_impl(
         py,
-        sp3,
+        source,
         config,
         robust,
         fde_spp_options(
@@ -1062,7 +1047,7 @@ fn solve_spp_robust_fde(
 /// or states that the correction is off.
 #[pyfunction]
 #[pyo3(signature = (
-    sp3,
+    source,
     config,
     robust,
     p_fa=DEFAULT_P_FA,
@@ -1079,12 +1064,12 @@ fn solve_spp_robust_fde(
     validation=None,
     coarse_search_seeds=None,
     nequick_g_arithmetic=PyNequickGArithmetic::default(),
-), text_signature = "(sp3, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
+), text_signature = "(source, config, robust, p_fa=1.0e-3, max_exclusions=None, weights=None, n_systems=None, max_pdop=None, *, max_exclusion_rms_m=100.0, max_gdop=None, min_plausible_radius_m=None, max_plausible_radius_m=None, max_converged_residual_rms_m=None, validation=None, coarse_search_seeds=None, nequick_g_arithmetic=...)")]
 #[allow(clippy::too_many_arguments)]
 /// Deprecated alias for `solve_spp_robust_fde`.
 fn spp_robust_fde_driver(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     robust: &PySppRobustConfig,
     p_fa: f64,
@@ -1110,7 +1095,7 @@ fn spp_robust_fde_driver(
     )?;
     solve_spp_robust_fde_impl(
         py,
-        sp3,
+        source,
         config,
         robust,
         fde_spp_options(
@@ -1133,7 +1118,7 @@ fn spp_robust_fde_driver(
 
 fn solve_spp_robust_fde_impl(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     config: &PySppConfig,
     robust: &PySppRobustConfig,
     options: FdeSppOptions,
@@ -1142,26 +1127,130 @@ fn solve_spp_robust_fde_impl(
     crate::spp::check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[config.ionosphere_switch()],
-        false,
+        has_navigation(source),
     )?;
-    let inputs = config.to_inputs();
+    let inputs = config.inputs_over(source);
     if inputs.robust.is_some_and(|stated| stated != robust.inner()) {
         return Err(PyValueError::new_err(
             "the config states a robust other than the robust argument, which the solve uses",
         ));
     }
-    fde_outcome(
-        py,
-        detached(|| {
-            quality::spp_robust_fde_driver(
-                &NequickGArithmeticSource::new(&sp3.inner, nequick_g_arithmetic.into()),
-                &inputs,
-                config.with_geodetic_flag(),
-                robust.inner(),
-                &options,
-            )
-        }),
-    )
+    let with_geodetic = config.with_geodetic_flag();
+    let robust = robust.inner();
+    let outcome = with_source(source, |source| {
+        quality::spp_robust_fde_driver(
+            &source.solve(nequick_g_arithmetic),
+            &inputs,
+            with_geodetic,
+            robust,
+            &options,
+        )
+    })?;
+    fde_outcome(py, outcome)
+}
+
+/// Statistics of post-fit residuals.
+#[pyclass(module = "sidereon._sidereon", name = "ResidualDiagnostics", frozen)]
+pub struct PyResidualDiagnostics {
+    inner: quality::ResidualDiagnostics,
+}
+
+#[pymethods]
+impl PyResidualDiagnostics {
+    #[getter]
+    fn n_residuals(&self) -> usize {
+        self.inner.n_residuals
+    }
+
+    #[getter]
+    fn n_parameters(&self) -> usize {
+        self.inner.n_parameters
+    }
+
+    /// `n_residuals - n_parameters`.
+    #[getter]
+    fn degrees_of_freedom(&self) -> isize {
+        self.inner.degrees_of_freedom
+    }
+
+    #[getter]
+    fn weighted_sum_squares(&self) -> f64 {
+        self.inner.weighted_sum_squares
+    }
+
+    /// Root mean square of the residuals in metres, without weights.
+    #[getter]
+    fn rms_m(&self) -> f64 {
+        self.inner.rms_m
+    }
+
+    /// Each residual times the square root of its weight.
+    #[getter]
+    fn normalized_residuals<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        np_array(py, &self.inner.normalized_residuals)
+    }
+
+    /// Index of the largest normalized residual by magnitude, `None` without residuals.
+    #[getter]
+    fn worst_index(&self) -> Option<usize> {
+        self.inner.worst_index
+    }
+
+    /// `weighted_sum_squares / degrees_of_freedom`, `None` without redundancy.
+    #[getter]
+    fn reduced_chi_square(&self) -> Option<f64> {
+        self.inner.reduced_chi_square
+    }
+
+    /// Limit of `weighted_sum_squares` at `p_fa`, `None` without `p_fa` or redundancy.
+    #[getter]
+    fn chi_square_threshold(&self) -> Option<f64> {
+        self.inner.chi_square_threshold
+    }
+
+    /// Whether `weighted_sum_squares` is within the limit, `None` without one.
+    #[getter]
+    fn chi_square_consistent(&self) -> Option<bool> {
+        self.inner.chi_square_consistent
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "ResidualDiagnostics(n_residuals={}, degrees_of_freedom={}, rms_m={:.6})",
+            self.inner.n_residuals, self.inner.degrees_of_freedom, self.inner.rms_m
+        )
+    }
+}
+
+/// Statistics of the post-fit residuals of a fit with `n_parameters` estimated parameters.
+///
+/// `weights` are inverse variances, one per residual, or 1 for each when left out. `p_fa` is
+/// the probability of a false alarm of the chi-square test, which is left out without it.
+/// Raises `ValueError` for no residuals, for `weights` of another length and for values that
+/// are not finite or not in range.
+#[pyfunction]
+#[pyo3(signature = (residuals_m, n_parameters, *, weights=None, p_fa=None))]
+fn residual_diagnostics(
+    residuals_m: Vec<f64>,
+    n_parameters: usize,
+    weights: Option<Vec<f64>>,
+    p_fa: Option<f64>,
+) -> PyResult<PyResidualDiagnostics> {
+    if residuals_m.is_empty() {
+        return Err(PyValueError::new_err("residuals_m must not be empty"));
+    }
+    if let Some(weights) = &weights {
+        if weights.len() != residuals_m.len() {
+            return Err(PyValueError::new_err(format!(
+                "weights has {} values for {} residuals",
+                weights.len(),
+                residuals_m.len()
+            )));
+        }
+    }
+    quality::residual_diagnostics(&residuals_m, weights.as_deref(), n_parameters, p_fa)
+        .map(|inner| PyResidualDiagnostics { inner })
+        .map_err(quality_err)
 }
 
 // --- generic range RAIM/FDE design over a linearized measurement set -------
@@ -2259,6 +2348,8 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(raim, m)?)?;
     m.add_function(wrap_pyfunction!(raim_for_solution, m)?)?;
     m.add_function(wrap_pyfunction!(validate_solution, m)?)?;
+    m.add_class::<PyResidualDiagnostics>()?;
+    m.add_function(wrap_pyfunction!(residual_diagnostics, m)?)?;
     m.add_function(wrap_pyfunction!(validate_solution_values_py, m)?)?;
     m.add_function(wrap_pyfunction!(qc_fde, m)?)?;
     m.add_function(wrap_pyfunction!(qc_fde_broadcast, m)?)?;

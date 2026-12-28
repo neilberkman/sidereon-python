@@ -20,9 +20,11 @@ use sidereon_core::dgnss::{
 };
 use sidereon_core::positioning::SolvePolicyError;
 
+use crate::any_source::with_source;
+use crate::ionex::PyNequickGArithmetic;
+use crate::np_array;
 use crate::qc::PySolutionValidationOptions;
-use crate::spp::PySppConfig;
-use crate::{np_array, PySp3};
+use crate::spp::{PySppConfig, PySppSolution};
 
 /// Result of applying base corrections to rover observations: the corrected
 /// `(token, pseudorange_m)` pairs in rover order, and the tokens dropped for want
@@ -42,7 +44,7 @@ fn to_code_observations(observations: &[(String, f64)]) -> Vec<CodeObservation> 
 
 /// Per-satellite pseudorange corrections (PRC) from a surveyed base station.
 ///
-/// `base_position_m` is the known base ECEF position (metres); `base_observations`
+/// `source` is any ephemeris source. `base_position_m` is the known base ECEF position (metres); `base_observations`
 /// is a list of `(satellite_token, pseudorange_m)` pairs; `t_rx_j2000_s` is the
 /// receive time as continuous seconds since J2000. Returns a dict mapping each
 /// correctable satellite token to its correction in metres. Satellites whose
@@ -51,17 +53,20 @@ fn to_code_observations(observations: &[(String, f64)]) -> Vec<CodeObservation> 
 #[pyfunction]
 fn dgnss_pseudorange_corrections(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     base_position_m: [f64; 3],
     base_observations: Vec<(String, f64)>,
     t_rx_j2000_s: f64,
 ) -> PyResult<BTreeMap<String, f64>> {
-    pseudorange_corrections(
-        &sp3.inner,
-        base_position_m,
-        &to_code_observations(&base_observations),
-        t_rx_j2000_s,
-    )
+    let base_observations = to_code_observations(&base_observations);
+    with_source(source, |source| {
+        pseudorange_corrections(
+            source.plain(),
+            base_position_m,
+            &base_observations,
+            t_rx_j2000_s,
+        )
+    })?
     .map_err(|err| to_py_err(py, err))
 }
 
@@ -96,6 +101,12 @@ pub struct PyDgnssSolution {
 
 #[pymethods]
 impl PyDgnssSolution {
+    /// The whole solution of the corrected rover pseudoranges.
+    #[getter]
+    fn solution(&self) -> PySppSolution {
+        PySppSolution::from_solution(self.inner.solution.clone())
+    }
+
     /// Corrected rover ECEF position as a numpy array `[x_m, y_m, z_m]`.
     #[getter]
     fn position<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
@@ -180,7 +191,7 @@ impl PyDgnssSolution {
 
 /// Compute DGNSS corrections, apply them to rover observations, and solve.
 ///
-/// `base_position_m` is the surveyed base ECEF position (metres);
+/// `source` is any ephemeris source. `base_position_m` is the surveyed base ECEF position (metres);
 /// `base_observations` and `rover_observations` are lists of
 /// `(satellite_token, pseudorange_m)`; `config` is an `SppConfig` supplying the
 /// receive-time scalars and the initial guess. DGNSS solves the corrected rover
@@ -196,11 +207,11 @@ impl PyDgnssSolution {
 /// `coarse_search_seeds` starts the solve from that many points near the surface
 /// too, for a config without a usable `initial_guess`.
 #[pyfunction]
-#[pyo3(signature = (sp3, base_position_m, base_observations, rover_observations, config, *, coarse_search_seeds=None, validation=None))]
+#[pyo3(signature = (source, base_position_m, base_observations, rover_observations, config, *, coarse_search_seeds=None, validation=None))]
 #[allow(clippy::too_many_arguments)]
 fn dgnss_solve(
     py: Python<'_>,
-    sp3: &PySp3,
+    source: &Bound<'_, PyAny>,
     base_position_m: [f64; 3],
     base_observations: Vec<(String, f64)>,
     rover_observations: Vec<(String, f64)>,
@@ -225,15 +236,21 @@ fn dgnss_solve(
             "config: its observations are not used: a DGNSS solve takes rover_observations",
         ));
     }
-    let inner = solve_position_with_policy(
-        &sp3.inner,
-        base_position_m,
-        &to_code_observations(&base_observations),
-        &to_code_observations(&rover_observations),
-        config.to_inputs(),
-        config.with_geodetic_flag(),
-        policy,
-    )
+    let base_observations = to_code_observations(&base_observations);
+    let rover_observations = to_code_observations(&rover_observations);
+    let inputs = config.to_inputs();
+    let with_geodetic = config.with_geodetic_flag();
+    let inner = with_source(source, |source| {
+        solve_position_with_policy(
+            &source.solve(PyNequickGArithmetic::default()),
+            base_position_m,
+            &base_observations,
+            &rover_observations,
+            inputs,
+            with_geodetic,
+            policy,
+        )
+    })?
     .map_err(|err| match err {
         DgnssPolicyError::Dgnss(err) => to_py_err(py, err),
         DgnssPolicyError::Rover(SolvePolicyError::Solve(err)) => {

@@ -17,9 +17,38 @@ All notable changes to the Sidereon Python interface are documented here.
   it; before, it raised `ValueError`.
 - `validate_solution` and `validate_solution_values` check a finished solution, or its
   values, against the limits of a `SolutionValidationOptions`.
+- Every position, velocity, differential and precise point solve, with fault exclusion or
+  without, and the solves over observation files take every ephemeris source: `Sp3`,
+  `Sp3Selection`, `PreciseEphemerisSamples`, `PreciseEphemerisInterpolant`,
+  `PreciseInterpolantArtifact`, `BroadcastEphemeris`, `SbasCorrectedEphemeris`,
+  `SsrCorrectedEphemeris` and two new ones. `solve_with_fallback` takes them as its second
+  source. With an `SbasCorrectedEphemeris`, a config without ionosphere coefficients or grid
+  takes the grid of the GEO.
+- `EphemerisFunctionSource`, a function of the caller that returns an
+  `EphemerisFunctionState` for a satellite and a time.
+- `IonosphereSetSource`, a source with the ionosphere coefficients of a
+  `BroadcastIonosphere`, among them the QZSS and NavIC sets.
+- `solve_spp`, `solve_rtk_float`, `solve_rtk_fixed`, `solve_ppp_float` and `solve_ppp_fixed`
+  take an `EstimationStrategy`, which describes its `EstimationRecipe`, its residual tests and
+  its `AmbiguityIdPolicy`. `solve_spp` also takes a `SolverRecipe` as `solver`.
+- `residual_diagnostics`, the statistics of post-fit residuals.
+- `SppSolution.residual_rms_m`, `outer_iterations` and `final_robust_scale_m`, and
+  `DgnssSolution.solution`, the whole solution of a differential solve.
+- `epoch_states_receive_time` of `RinexSppEpochInputs` and `RtcmSppEpochInputs`.
+- `solve_spp_batch_exact` has `parallel`, on by default as in `solve_spp_batch`.
 
 ### Changed
 
+- The first argument of `solve_spp`, `solve_spp_exact`, `solve_spp_batch`,
+  `solve_spp_batch_exact`, `solve_spp_with_doppler_velocity`, `solve_velocity`, `qc_fde`,
+  `solve_spp_robust_fde`, `spp_robust_fde_driver`, `dgnss_solve`,
+  `dgnss_pseudorange_corrections`, `solve_static_reference_station_rinex`,
+  `ppp_extrapolated_sats`, `solve_float_epoch`, `solve_ppp_float`, `solve_ppp_fixed` and the
+  `solve_ppp_auto_init` functions is called `source`, not `sp3`. Calls that state it by
+  position stay as they are; write `source=` for `sp3=`.
+- `solve_spp_from_rinex_obs`, `spp_inputs_from_rinex_obs`, `spp_inputs_from_rtcm_msm` and
+  `rinex_spp_receive_time_scale` raise `TypeError`, not `ValueError`, for an object that is
+  no ephemeris source.
 - `SppConfig` with `pseudorange_code=PseudorangeCode.IONOSPHERE_FREE` raises `ValueError`
   while the ionosphere is corrected, which is the default. It subtracted the Klobuchar
   delay from a combination that has none left. State `SppCorrections(ionosphere=False)`.
