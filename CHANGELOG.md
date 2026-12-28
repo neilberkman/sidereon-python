@@ -413,7 +413,8 @@ All notable changes to the Sidereon Python interface are documented here.
 - `BroadcastEphemeris` reads the message frame time of an SBAS record in a RINEX 2.10 file
   as a second of the day, as that version defines it, when it orders the records. It took
   it for a second of the week, so another record could be chosen around midnight. The
-  records give the stated number.
+  records give the stated number. `solve_rtklib` and
+  `BroadcastSelectionPolicy.RTKLIB_NEAREST_REFERENCE` keep the order of before.
 - `sbas_protection_levels` takes an Earth radius of 6378.1363 km for the slant of the
   ionosphere error, as the corrections of an `SbasIonoGrid` do. It took 6371 km. The slant
   factor changes from 3.03918 to 3.04064 at an elevation of 5 degrees. No option gives the
@@ -427,8 +428,24 @@ All notable changes to the Sidereon Python interface are documented here.
   `IonosphereSetSource`.
 - An ambiguity that is named twice in an epoch, a state or `ambiguity_ids` of an RTK solve
   raises an error with its name. One of the two was taken for both.
+- A satellite that is named twice raises an error where each one counts once. Give one row
+  for each.
+  - An epoch of a precise point solve, unless the two rows are two signals: an
+    `ambiguity_id` for each, and different `signals` or carrier frequencies. The solution
+    weighted the satellite twice. The same holds for an `ambiguity_id`.
+  - An epoch of `solve_rtk_arc`, `solve_static_rtk_arc`, `fix_wide_lane_rtk_arc` and
+    `prepare_ionosphere_free_rtk_arc`, at the base or at the rover. The arc solves took the
+    last observation.
+  - The rows of `solve_velocity_least_squares`, `qc_raim_fde_design` and
+    `reliability_design`, and the geometry of `reliability_araim` and
+    `sbas_protection_levels`, whose protection levels came out too small.
+  - `satellites` of `gnss_dop_at_epoch`, `gnss_dop_series` and `gnss_dop_series_uniform`.
+    It counted twice in the dilution of precision.
 - `gnss_dop_series` raises `ValueError` for a receiver at the center of the Earth. It
   returned a series without samples.
+- `InertialFilter.restore_snapshot` and `restore_encoded_state` leave the filter as it was
+  when they refuse a checkpoint. One with a refused clock or covariance of the tightly
+  coupled part had already replaced the navigation state.
 - The error of `ephemeris_sample` for a grid above the limit names `max_rows` as the
   `field` of its `detail`. It named `step_s`.
 - `encode_rinex_nav_modern` and `ModernBroadcastRecord.to_rinex` raise an error for a record

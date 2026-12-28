@@ -16083,7 +16083,12 @@ def solve_with_fallback(
 ) -> SourcedSolution:
     """Solve with precise products, or with broadcast ephemeris when none is usable.
 
-    `broadcast` is any ephemeris source, most often a `BroadcastEphemeris`.
+    `broadcast` is any ephemeris source, most often a `BroadcastEphemeris`. Over an
+    `SbasCorrectedEphemeris` the broadcast solve takes the ionosphere grid of the GEO,
+    the precise solve does not. The inputs of `spp_inputs_from_rinex_obs` and
+    `spp_inputs_from_rtcm_msm` over such a source state the grid, and then both take
+    it. To solve on precise orbits without it, give the inputs assembled over the
+    navigation product as `config` and those with the grid as `broadcast_config`.
 
     The solve takes the epoch of `config` in seconds; the exact epoch of an assembled
     RINEX config, less than a microsecond away, is not used.
@@ -16241,7 +16246,8 @@ def visible(
 
     ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
     all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
-    satellites, so ``satellites`` is required for it.
+    satellites, so ``satellites`` is required for it. A satellite that is named twice
+    raises an error.
     """
 
 def visibility_series(
@@ -16260,7 +16266,8 @@ def visibility_series(
 
     ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
     all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
-    satellites, so ``satellites`` is required for it.
+    satellites, so ``satellites`` is required for it. A satellite that is named twice
+    raises an error.
     """
 
 def passes(
@@ -16279,7 +16286,8 @@ def passes(
 
     ``source`` is any ephemeris source. ``None`` for ``systems`` or ``satellites`` takes
     all; an empty list raises ``ValueError``. An `EphemerisFunctionSource` lists no
-    satellites, so ``satellites`` is required for it.
+    satellites, so ``satellites`` is required for it. A satellite that is named twice
+    raises an error.
     """
 
 # --- Observable prediction + broadcast-source velocity -----------------------
@@ -23392,7 +23400,12 @@ def load_code_dcb_lossy(
     policy: BiasReadPolicy = ...,
 ) -> BiasParsed: ...
 def ionosphere_free_coefficients(f1_hz: float, f2_hz: float) -> tuple[float, float]: ...
-def write_bias_sinex(bias_set: BiasSet) -> str: ...
+def write_bias_sinex(bias_set: BiasSet) -> str:
+    """Write a bias set as Bias-SINEX text without changing its values.
+
+    A CODE DCB product whose receivers have a DOMES number raises `BiasError`: read it
+    from a text that names them by their four-character codes alone."""
+
 def write_bias_sinex_bytes(bias_set: BiasSet) -> bytes: ...
 def write_code_dcb(bias_set: BiasSet) -> str: ...
 def write_code_dcb_bytes(bias_set: BiasSet) -> bytes: ...
@@ -30448,8 +30461,10 @@ def solve_rtklib(
     ``with_geodetic`` raises ``ValueError``. A stated ``met``, ``robust`` or, with the
     ionosphere corrected, ``sbas_iono`` raises ``RtklibSppError``, and so do
     ``beidou_klobuchar``, ``galileo_nequick`` and ``glonass_channels`` that differ
-    from what ``source`` states. The time fields are not used: ``receive_epoch`` is
-    the time of the solve."""
+    from what ``source`` states. The inputs of an epoch assembled over an
+    `SbasCorrectedEphemeris` state a grid; assemble them over the navigation product
+    instead. The time fields are not used: ``receive_epoch`` is the time of the
+    solve."""
 
 class DopError(SolveError):
     detail: dict[str, Any]
@@ -34956,7 +34971,13 @@ class InterpolationComparison:
 
 def compare_position_series(
     source: _EphemerisSource, satellite: str, reference: Sequence[ReferenceState]
-) -> InterpolationComparison: ...
+) -> InterpolationComparison:
+    """Compare a source with a series of reference states.
+
+    An epoch without a state, or before the first or after the last record of the
+    satellite, raises `SolveError`. To compare there, give a source made with
+    `with_extrapolate(True)`."""
+
 def check_sample_continuity(
     samples: Sequence[PreciseEphemerisSample],
     orbit_class: str | None = ...,

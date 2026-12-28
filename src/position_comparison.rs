@@ -181,7 +181,9 @@ impl PyInterpolationComparison {
 /// Compare the positions and clocks of a satellite from any ephemeris source with a series of
 /// `ReferenceState`.
 ///
-/// An epoch at which the source has no state ends the call with a `SolveError`.
+/// An epoch at which the source has no state ends the call with a `SolveError`, and so does
+/// one before the first or after the last record of the satellite. To compare there, give a
+/// source made with `with_extrapolate(True)`.
 #[pyfunction]
 fn compare_position_series(
     source: &Bound<'_, PyAny>,

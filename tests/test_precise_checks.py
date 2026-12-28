@@ -85,6 +85,18 @@ def test_a_comparison_without_values_is_refused():
         s.compare_position_series("x", "G01", references(product, "G01"))
 
 
+def test_an_epoch_past_the_records_is_compared_where_the_source_extrapolates():
+    product = sp3()
+    last = references(product, "G01")[0]
+    late = s.ReferenceState(
+        float(product.epochs_j2000_seconds[-1]) + 60.0, last.position_ecef_m
+    )
+    with pytest.raises(s.SolveError):
+        s.compare_position_series(product, "G01", [late])
+    result = s.compare_position_series(product.with_extrapolate(True), "G01", [late])
+    assert len(result.per_epoch) == 1
+
+
 def test_loose_samples_are_checked_as_those_of_a_product():
     product = sp3()
     samples = product.precise_ephemeris_samples()
