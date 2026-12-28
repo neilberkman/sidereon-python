@@ -183,12 +183,13 @@ impl PyDgnssSolution {
 /// `base_position_m` is the surveyed base ECEF position (metres);
 /// `base_observations` and `rover_observations` are lists of
 /// `(satellite_token, pseudorange_m)`; `config` is an `SppConfig` supplying the
-/// receive-time scalars and the initial guess. Its own observations are ignored:
-/// DGNSS solves the corrected rover pseudoranges, without an ionosphere or
-/// troposphere correction. Returns a `DgnssSolution`. Raises `ValueError` on
-/// malformed input or on a config that switches on one of these corrections, and
-/// `SolveError` if the corrected solve fails. The `inputs` of an assembled RINEX or
-/// RTCM epoch are accepted whatever their corrections.
+/// receive-time scalars and the initial guess. DGNSS solves the corrected rover
+/// pseudoranges, without an ionosphere or troposphere correction. Returns a
+/// `DgnssSolution`. Raises `ValueError` on malformed input, on a config that states
+/// one of these corrections as on, and on a config with observations other than
+/// `rover_observations`, and `SolveError` if the corrected solve fails. The `inputs`
+/// of an assembled RINEX or RTCM epoch are accepted whatever their corrections and
+/// observations.
 ///
 /// `validation`, a `SolutionValidationOptions`, sets the limits the fix has to
 /// meet; those of `SolutionValidationOptions()` apply when it is left out.
@@ -218,6 +219,11 @@ fn dgnss_solve(
                 "config: a DGNSS solve does not apply SppCorrections({switch}=True)"
             )));
         }
+    }
+    if !config.is_assembled() && !config.observes_none_or(&rover_observations)? {
+        return Err(PyValueError::new_err(
+            "config: its observations are not used: a DGNSS solve takes rover_observations",
+        ));
     }
     let inner = solve_position_with_policy(
         &sp3.inner,

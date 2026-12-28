@@ -35,7 +35,7 @@ use crate::events::PyDop;
 use crate::exact_time::{PyExactEpoch, PyRtklibEpoch};
 use crate::geometry_quality::PyGeometryQuality;
 use crate::ionex::PyNequickGArithmetic;
-use crate::marshal::{check_switch_stated, mat3_to_array, option_py_or_default, PyGnssSystem};
+use crate::marshal::{mat3_to_array, option_py_or_default, PyGnssSystem};
 use crate::rinex::{PyBroadcastEphemeris, PyObsEpochTime, PyRinexObs, PySignalPolicy};
 use crate::{binding_error, np_array, PySp3, SolveError};
 
@@ -165,9 +165,10 @@ pub struct PySppCorrections {
 
 impl PySppCorrections {
     fn to_core(self) -> Corrections {
+        let default = Corrections::IONO_TROPO;
         Corrections {
-            ionosphere: self.ionosphere.unwrap_or(Corrections::NONE.ionosphere),
-            troposphere: self.troposphere.unwrap_or(Corrections::NONE.troposphere),
+            ionosphere: self.ionosphere.unwrap_or(default.ionosphere),
+            troposphere: self.troposphere.unwrap_or(default.troposphere),
         }
     }
 }
@@ -176,12 +177,11 @@ impl PySppCorrections {
 impl PySppCorrections {
     /// Create SPP correction switches.
     ///
-    /// A switch that is left out, or `None`, is off. The data and the model of a
+    /// A switch that is left out, or `None`, is on. The data and the model of a
     /// correction, such as Klobuchar coefficients or surface meteorology, may
-    /// stay in a config whose switch states `False`. With a switch left out they
-    /// raise `ValueError`.
+    /// stay in a config whose switch states `False` and are not used then.
     #[new]
-    #[pyo3(signature = (ionosphere=None, troposphere=None), text_signature = "(ionosphere=False, troposphere=False)")]
+    #[pyo3(signature = (ionosphere=None, troposphere=None), text_signature = "(ionosphere=True, troposphere=True)")]
     fn new(ionosphere: Option<bool>, troposphere: Option<bool>) -> Self {
         Self {
             ionosphere,
@@ -210,11 +210,6 @@ impl PySppCorrections {
     }
 }
 
-/// Refuse the data and models of a correction whose switch is left out.
-pub(crate) fn check_unused(switch: &str, given: &[(&str, bool)]) -> PyResult<()> {
-    check_switch_stated(switch, " of SppCorrections", given)
-}
-
 /// Refuse surface weather beside a stated troposphere model that does not read it.
 pub(crate) fn check_met_is_read(
     owner: &str,
@@ -237,7 +232,6 @@ pub(crate) fn check_met_is_read(
 #[derive(Clone, Copy)]
 pub(crate) struct IonosphereSwitch {
     pub(crate) on: bool,
-    pub(crate) stated: bool,
     /// Whether Galileo satellites are corrected with NeQuick-G when it is on.
     pub(crate) nequick_g: bool,
 }
@@ -248,18 +242,16 @@ pub(crate) fn check_nequick_g_arithmetic(
     arithmetic: PyNequickGArithmetic,
     switches: &[IonosphereSwitch],
 ) -> PyResult<()> {
-    if arithmetic == PyNequickGArithmetic::default()
-        || switches.iter().any(|switch| switch.on && switch.nequick_g)
+    let corrected = || switches.iter().filter(|switch| switch.on);
+    if arithmetic != PyNequickGArithmetic::default()
+        && corrected().next().is_some()
+        && !corrected().any(|switch| switch.nequick_g)
     {
-        return Ok(());
-    }
-    if switches.iter().any(|switch| switch.on) {
         return Err(PyValueError::new_err(
             "nequick_g_arithmetic is not used: nothing corrects the ionosphere with NeQuick-G",
         ));
     }
-    let left_out = switches.iter().any(|switch| !switch.stated);
-    check_unused("ionosphere", &[("nequick_g_arithmetic", left_out)])
+    Ok(())
 }
 
 /// GPS Klobuchar ionosphere coefficients.
@@ -642,6 +634,9 @@ pub(crate) struct StatedModels {
     pub(crate) nequick_g: bool,
     /// The GPS Klobuchar coefficients of a config.
     pub(crate) klobuchar: bool,
+    pub(crate) met: bool,
+    pub(crate) with_geodetic: bool,
+    pub(crate) glonass_channels: bool,
 }
 
 /// An argument that was given; its default is `None`.
@@ -666,12 +661,13 @@ impl PySppConfig {
     ///
     /// `klobuchar`, `beidou_klobuchar`, `galileo_nequick` and `sbas_iono` belong
     /// to the ionosphere correction, `met` and `troposphere_model` to the
-    /// troposphere correction. When `corrections` does not state that switch, a
-    /// value other than the default raises `ValueError`, as do Klobuchar
-    /// coefficients of zero, which are a statement too; with the switch stated
-    /// as `False` the values are kept and not used. With the correction on, the
-    /// coefficients of another model beside `sbas_iono`, and `met` beside a stated
-    /// `troposphere_model` of `RTKLIB`, raise `ValueError`: nothing reads them.
+    /// troposphere correction. Both corrections are on unless `corrections` states
+    /// them as off; with the switch stated as `False` the values are kept and not
+    /// used. With the correction on, the coefficients of another model beside
+    /// `sbas_iono`, and `met` beside a stated `troposphere_model` of `RTKLIB`, raise
+    /// `ValueError`: nothing reads them. An ionosphere-free `pseudorange_code` has no
+    /// ionosphere delay left to correct, so it raises `ValueError` until `corrections`
+    /// states the ionosphere switch.
     #[new]
     #[pyo3(signature = (
         observations,
@@ -683,7 +679,7 @@ impl PySppConfig {
         klobuchar=None,
         glonass_channels=None,
         met=None,
-        with_geodetic=sidereon_core::positioning::DEFAULT_WITH_GEODETIC,
+        with_geodetic=None,
         robust=None,
         pseudorange_code=PyPseudorangeCode::default(),
         qzss_clock=None,
@@ -704,7 +700,7 @@ impl PySppConfig {
         klobuchar: Option<Py<PySppKlobucharCoeffs>>,
         glonass_channels: Option<BTreeMap<u8, i8>>,
         met: Option<Py<PySppSurfaceMet>>,
-        with_geodetic: bool,
+        #[pyo3(from_py_with = given)] with_geodetic: Option<bool>,
         robust: Option<Py<PySppRobustConfig>>,
         pseudorange_code: PyPseudorangeCode,
         #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
@@ -722,7 +718,19 @@ impl PySppConfig {
             troposphere: switches.troposphere.is_some(),
             nequick_g: galileo_nequick.is_some(),
             klobuchar: klobuchar.is_some(),
+            met: met
+                .as_ref()
+                .is_some_and(|met| met.borrow(py).stated().is_some()),
+            with_geodetic: with_geodetic.is_some(),
+            glonass_channels: glonass_channels.is_some(),
         };
+        if pseudorange_code == PyPseudorangeCode::IONOSPHERE_FREE && !stated.ionosphere {
+            return Err(PyValueError::new_err(
+                "an ionosphere-free pseudorange_code needs a stated ionosphere switch: state \
+                 SppCorrections(ionosphere=False), because the combination has no ionosphere \
+                 delay left to correct",
+            ));
+        }
         let qzss_clock = qzss_clock.unwrap_or_default();
         let troposphere_model = troposphere_model.unwrap_or_default();
         let observations = observations
@@ -743,29 +751,6 @@ impl PySppConfig {
             |value| value.inner,
             || PySppSurfaceMet::default().inner,
         );
-        if switches.ionosphere.is_none() {
-            check_unused(
-                "ionosphere",
-                &[
-                    ("klobuchar", stated.klobuchar),
-                    ("galileo_nequick", galileo_nequick.is_some()),
-                    ("beidou_klobuchar", beidou_klobuchar.is_some()),
-                    ("sbas_iono", sbas_iono.is_some()),
-                ],
-            )?;
-        }
-        if switches.troposphere.is_none() {
-            check_unused(
-                "troposphere",
-                &[
-                    ("met", met != SurfaceMet::UNSTATED),
-                    (
-                        "troposphere_model",
-                        troposphere_model != PyTroposphereModel::default(),
-                    ),
-                ],
-            )?;
-        }
         if switches.to_core().ionosphere && sbas_iono.is_some() {
             for (name, given) in [
                 ("klobuchar", stated.klobuchar),
@@ -813,7 +798,8 @@ impl PySppConfig {
             receive_epoch: None,
             stated,
             assembled: false,
-            with_geodetic,
+            with_geodetic: with_geodetic
+                .unwrap_or(sidereon_core::positioning::DEFAULT_WITH_GEODETIC),
         })
     }
 
@@ -930,20 +916,68 @@ impl PySppConfig {
         self.with_geodetic
     }
 
-    /// The corrections the caller switched on in this config, none for one that
-    /// an observation assembly built.
+    /// The corrections the caller switched on in this config: none for one that
+    /// an observation assembly built, and not one that is on by default.
     pub(crate) fn requested_corrections(&self) -> Corrections {
-        if self.assembled {
-            Corrections::NONE
-        } else {
-            self.inputs.corrections
+        let stated = |switch: bool, on: bool| !self.assembled && switch && on;
+        Corrections {
+            ionosphere: stated(self.stated.ionosphere, self.inputs.corrections.ionosphere),
+            troposphere: stated(self.stated.troposphere, self.inputs.corrections.troposphere),
+        }
+    }
+
+    /// Whether the config has no observations or the given ones, in any order.
+    /// Raises `ValueError` for a row whose satellite cannot be read.
+    pub(crate) fn observes_none_or(&self, rows: &[(String, f64)]) -> PyResult<bool> {
+        let own = &self.inputs.observations;
+        if own.is_empty() {
+            return Ok(true);
+        }
+        let rows = rows
+            .iter()
+            .map(|(token, code)| Ok((parse_satellite_token(token)?, *code)))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(own.len() == rows.len()
+            && rows.iter().all(|(satellite, code)| {
+                own.iter()
+                    .any(|row| row.pseudorange_m == *code && row.satellite_id == *satellite)
+            }))
+    }
+
+    /// Whether an observation assembly built the config.
+    pub(crate) fn is_assembled(&self) -> bool {
+        self.assembled
+    }
+
+    /// Refuse the stated settings that `solve_rtklib` does not read. What an
+    /// assembly took from its files is not stated.
+    fn check_read_by_rtklib(&self) -> PyResult<()> {
+        let own = !self.assembled;
+        let unread = [
+            ("met", self.stated.met),
+            ("robust", self.inputs.robust.is_some()),
+            ("troposphere_model", self.stated.troposphere_model),
+            ("galileo_nequick", self.stated.nequick_g),
+            (
+                "beidou_klobuchar",
+                own && self.inputs.beidou_klobuchar.is_some(),
+            ),
+            ("sbas_iono", self.inputs.sbas_iono.is_some()),
+            ("qzss_clock", self.stated.qzss_clock),
+            ("glonass_channels", self.stated.glonass_channels),
+            ("with_geodetic", self.stated.with_geodetic),
+        ];
+        match unread.iter().find(|(_, stated)| *stated) {
+            Some((name, _)) => Err(PyValueError::new_err(format!(
+                "config: {name} is not used: solve_rtklib does not read it"
+            ))),
+            None => Ok(()),
         }
     }
 
     pub(crate) fn ionosphere_switch(&self) -> IonosphereSwitch {
         IonosphereSwitch {
             on: self.inputs.corrections.ionosphere,
-            stated: self.stated.ionosphere,
             nequick_g: self.stated.nequick_g && self.inputs.sbas_iono.is_none(),
         }
     }
@@ -1108,13 +1142,6 @@ enum PyGalileoIonosphereModel {
 
 crate::engine_default!(PyGalileoIonosphereModel: sidereon_core::positioning::GalileoIonosphereModel = sidereon_core::positioning::GalileoIonosphereModel::default(), [GPS_KLOBUCHAR, NEQUICK_G]);
 
-impl PyGalileoIonosphereModel {
-    /// The option name and whether the value is other than the default.
-    fn given(self) -> (&'static str, bool) {
-        ("galileo_ionosphere", self != Self::default())
-    }
-}
-
 impl From<PyGalileoIonosphereModel> for GalileoIonosphereModel {
     fn from(value: PyGalileoIonosphereModel) -> Self {
         match value {
@@ -1138,10 +1165,9 @@ impl PyRinexSppOptions {
     /// If `signal_policy` is omitted, the default policy for the observation
     /// file's RINEX version is used. If `initial_guess` is omitted, the RINEX
     /// header `APPROX POSITION XYZ` value seeds the receiver position. If
-    /// `corrections` is omitted, both corrections are applied. When it does not
-    /// state a switch, `galileo_ionosphere` (ionosphere), `met` and
-    /// `troposphere_model` (troposphere) raise `ValueError` unless they are the
-    /// default; with the switch stated as `False` they are kept and not used.
+    /// `corrections`, or a switch of it, is omitted, the correction is applied. With
+    /// a switch stated as `False`, `galileo_ionosphere` (ionosphere), `met` and
+    /// `troposphere_model` (troposphere) are kept and not used.
     #[new]
     #[pyo3(signature = (
         obs=None,
@@ -1169,41 +1195,22 @@ impl PyRinexSppOptions {
         #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
         galileo_ionosphere: PyGalileoIonosphereModel,
     ) -> PyResult<Self> {
-        // Without `corrections` the options correct both.
-        let left_out = |switch: fn(&PySppCorrections) -> Option<bool>| {
-            corrections.is_some_and(|corrections| switch(corrections).is_none())
-        };
-        let ionosphere_left_out = left_out(|corrections| corrections.ionosphere);
-        let troposphere_left_out = left_out(|corrections| corrections.troposphere);
+        let switches = corrections.copied().unwrap_or_default();
         let stated = StatedModels {
             qzss_clock: qzss_clock.is_some(),
             troposphere_model: troposphere_model.is_some(),
-            ionosphere: !ionosphere_left_out,
-            troposphere: !troposphere_left_out,
+            ionosphere: switches.ionosphere.is_some(),
+            troposphere: switches.troposphere.is_some(),
             nequick_g: galileo_ionosphere == PyGalileoIonosphereModel::NEQUICK_G,
-            klobuchar: false,
+            met: met.is_some_and(|met| met.stated().is_some()),
+            ..StatedModels::default()
         };
         let qzss_clock = qzss_clock.unwrap_or_default();
         let troposphere_model = troposphere_model.unwrap_or_default();
-        if ionosphere_left_out {
-            check_unused("ionosphere", &[galileo_ionosphere.given()])?;
-        }
-        if troposphere_left_out {
-            check_unused(
-                "troposphere",
-                &[
-                    ("met", met.is_some_and(|met| met.stated().is_some())),
-                    (
-                        "troposphere_model",
-                        troposphere_model != PyTroposphereModel::default(),
-                    ),
-                ],
-            )?;
-        }
         if let Some(met) = met {
             check_met_is_read(
                 "",
-                corrections.map_or(Corrections::IONO_TROPO, |corrections| corrections.to_core()),
+                switches.to_core(),
                 met.inner,
                 stated.troposphere_model.then(|| troposphere_model.into()),
             )?;
@@ -1227,17 +1234,14 @@ impl PyRinexSppOptions {
     }
 
     /// Return a copy with the specified Galileo ionosphere model.
-    fn with_galileo_ionosphere(&self, model: PyGalileoIonosphereModel) -> PyResult<Self> {
-        if !self.stated.ionosphere {
-            check_unused("ionosphere", &[model.given()])?;
-        }
-        Ok(Self {
+    fn with_galileo_ionosphere(&self, model: PyGalileoIonosphereModel) -> Self {
+        Self {
             stated: StatedModels {
                 nequick_g: model == PyGalileoIonosphereModel::NEQUICK_G,
                 ..self.stated
             },
             inner: self.inner().with_galileo_ionosphere(model.into()),
-        })
+        }
     }
 
     #[getter]
@@ -2339,13 +2343,11 @@ fn solve_spp_from_rinex_obs(
     validation: Option<&PySolutionValidationOptions>,
     nequick_g_arithmetic: PyNequickGArithmetic,
 ) -> PyResult<Vec<PyRinexSppEpochSolution>> {
-    let stated = options.is_none_or(|options| options.stated.ionosphere);
     let mut options = default_or_supplied_rinex_options(py, obs, options)?;
     check_nequick_g_arithmetic(
         nequick_g_arithmetic,
         &[IonosphereSwitch {
             on: options.corrections.ionosphere,
-            stated,
             nequick_g: options.galileo_ionosphere == GalileoIonosphereModel::NequickG,
         }],
     )?;
@@ -2618,7 +2620,11 @@ impl PyRtklibSppSolution {
 /// `receive_epoch` in GPST supplies reception time for ephemeris selection, light time
 /// and ionosphere corrections. From `config`, this solver reads `observations`,
 /// `initial_guess[:3]`, `pseudorange_code` (must be `SINGLE_FREQUENCY`), `corrections`,
-/// and `klobuchar`.
+/// and `klobuchar`. Any other setting that the caller stated raises `ValueError`:
+/// `met`, `robust`, `troposphere_model`, `galileo_nequick`, `beidou_klobuchar`,
+/// `sbas_iono`, `qzss_clock`, `glonass_channels` and `with_geodetic`. For the `inputs`
+/// of an assembled epoch that means the settings of its options, not what the
+/// assembly took from the files. The time fields of `config` are not used.
 #[pyfunction]
 #[pyo3(signature = (source, config, receive_epoch, options=None))]
 fn solve_rtklib(
@@ -2627,6 +2633,7 @@ fn solve_rtklib(
     receive_epoch: &PyRtklibEpoch,
     options: Option<&PyRtklibSppOptions>,
 ) -> PyResult<PyRtklibSppSolution> {
+    config.check_read_by_rtklib()?;
     let inputs = config.to_inputs();
     let options = options.map(|opt| opt.inner).unwrap_or_default();
     core_solve_rtklib(&source.inner, &inputs, receive_epoch.inner, options)

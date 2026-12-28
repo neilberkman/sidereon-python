@@ -28,7 +28,7 @@ use crate::marshal::{mat3_to_array, PyGnssSystem};
 use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
 use crate::spp::{
-    check_met_is_read, check_nequick_g_arithmetic, check_unused, given, rejected_rows,
+    check_met_is_read, check_nequick_g_arithmetic, given, rejected_rows,
     rejected_rows_with_details, solve_policy, IonosphereSwitch, PyQzssClock, PySppConfig,
     PySppRobustConfig, PyTroposphereModel, StatedModels,
 };
@@ -147,6 +147,12 @@ impl PyStaticEpoch {
         self.config.robust
     }
 
+    fn stated_with_geodetic(&self) -> Option<bool> {
+        self.stated
+            .with_geodetic
+            .then_some(self.config.with_geodetic)
+    }
+
     /// The clock of an epoch without a QZSS pseudorange is not used and not compared.
     fn stated_qzss_clock(&self) -> Option<QzssClock> {
         let used = self
@@ -201,9 +207,9 @@ impl PyStaticEpoch {
     ///
     /// The observations, the times, the initial clock and the measurement model
     /// are taken from the config. All epochs share one position and one set of
-    /// `StaticSolveOptions`, so the initial position and `with_geodetic` are read
-    /// there. A `robust`, `qzss_clock` or `troposphere_model` that the config
-    /// states is taken for the solve when the options do not state it;
+    /// `StaticSolveOptions`, so the initial position is read there. A `robust`,
+    /// `with_geodetic`, `qzss_clock` or `troposphere_model` that the config states
+    /// is taken for the solve when the options do not state it;
     /// `solve_static` refuses epochs that state different ones.
     #[new]
     #[pyo3(signature = (config, weights=None))]
@@ -304,14 +310,12 @@ impl PyStaticSolveOptions {
             epochs,
             PyStaticEpoch::stated_troposphere_model,
         )?;
-        if self.inner.troposphere_model != TroposphereModel::default()
-            && !epochs
-                .iter()
-                .any(|epoch| epoch.inner.corrections.troposphere)
-        {
-            let left_out = epochs.iter().any(|epoch| !epoch.stated.troposphere);
-            check_unused("troposphere", &[("troposphere_model", left_out)])?;
-        }
+        let with_geodetic = shared_setting(
+            "with_geodetic",
+            self.stated.with_geodetic.then_some(options.with_geodetic),
+            epochs,
+            PyStaticEpoch::stated_with_geodetic,
+        )?;
         for (index, epoch) in epochs.iter().enumerate() {
             check_met_is_read(
                 &format!("epoch {index}: "),
@@ -320,6 +324,7 @@ impl PyStaticSolveOptions {
                 troposphere_model,
             )?;
         }
+        options.with_geodetic = with_geodetic.unwrap_or(options.with_geodetic);
         options.qzss_clock = qzss_clock.unwrap_or(options.qzss_clock);
         options.troposphere_model = troposphere_model.unwrap_or(options.troposphere_model);
         Ok(options)
@@ -339,7 +344,7 @@ impl PyStaticSolveOptions {
     #[new]
     #[pyo3(signature = (
         initial_position_m=[0.0; 3],
-        with_geodetic=sidereon_core::static_positioning::StaticSolveOptions::default().with_geodetic,
+        with_geodetic=None,
         robust=None,
         qzss_clock=None,
         troposphere_model=None,
@@ -351,7 +356,7 @@ impl PyStaticSolveOptions {
     #[allow(clippy::too_many_arguments)]
     fn new(
         initial_position_m: [f64; 3],
-        with_geodetic: bool,
+        #[pyo3(from_py_with = given)] with_geodetic: Option<bool>,
         robust: Option<&PySppRobustConfig>,
         #[pyo3(from_py_with = given)] qzss_clock: Option<PyQzssClock>,
         #[pyo3(from_py_with = given)] troposphere_model: Option<PyTroposphereModel>,
@@ -363,6 +368,7 @@ impl PyStaticSolveOptions {
         let stated = StatedModels {
             qzss_clock: qzss_clock.is_some(),
             troposphere_model: troposphere_model.is_some(),
+            with_geodetic: with_geodetic.is_some(),
             ..StatedModels::default()
         };
         let mut inner = StaticSolveOptions::default()
@@ -370,7 +376,7 @@ impl PyStaticSolveOptions {
             .with_coarse_search_seeds(policy.coarse_search_seeds)
             .with_subproblem(subproblem.into());
         inner.initial_position_m = initial_position_m;
-        inner.with_geodetic = with_geodetic;
+        inner.with_geodetic = with_geodetic.unwrap_or(inner.with_geodetic);
         inner.robust = robust.map(PySppRobustConfig::inner);
         inner.qzss_clock = qzss_clock.unwrap_or_default().into();
         inner.troposphere_model = troposphere_model.unwrap_or_default().into();
@@ -774,12 +780,11 @@ impl PyStaticSolution {
 /// the ionosphere of Galileo satellites with `galileo_nequick` coefficients and
 /// has no `sbas_iono` grid, or every config states that the correction is off.
 ///
-/// A `robust`, `qzss_clock` or `troposphere_model` that `options` does not state
-/// is the one the configs of the epochs state. Raises `ValueError` when configs
-/// state different ones or another one than `options`. The model of an epoch
-/// without the troposphere correction and the clock of an epoch without a QZSS
-/// pseudorange do not count. A model in `options` other than the default raises it
-/// when no epoch corrects the troposphere, unless each states that it does not.
+/// A `robust`, `with_geodetic`, `qzss_clock` or `troposphere_model` that `options`
+/// does not state is the one the configs of the epochs state. Raises `ValueError`
+/// when configs state different ones or another one than `options`. The model of an
+/// epoch without the troposphere correction and the clock of an epoch without a QZSS
+/// pseudorange do not count.
 #[pyfunction]
 #[pyo3(signature = (source, epochs, options=None, *, nequick_g_arithmetic=PyNequickGArithmetic::default()))]
 fn solve_static(
@@ -796,7 +801,6 @@ fn solve_static(
         .iter()
         .map(|epoch| IonosphereSwitch {
             on: epoch.inner.corrections.ionosphere,
-            stated: epoch.stated.ionosphere,
             nequick_g: epoch.stated.nequick_g && epoch.inner.sbas_iono.is_none(),
         })
         .collect();
