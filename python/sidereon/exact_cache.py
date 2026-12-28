@@ -19,6 +19,7 @@ from typing import Iterator, Optional, Union
 from ._exact_cache import (
     CONTROL_DIRECTORY,
     LOCK_TIMEOUT_S,
+    CacheCommit,
     CacheFiles,
     CacheFormatError,
     CacheLockTimeout,
@@ -30,8 +31,11 @@ from ._exact_cache import (
     PruneReport,
     PruneUntouched,
     SingleFlightOptions,
+    build_commit_record,
     committed_files,
+    identity_sha256,
     prune,
+    verify_commit_record,
 )
 from ._exact_cache import (
     ExactCache as _ExactCache,
@@ -81,6 +85,7 @@ def read(path: Path, identity, source) -> Optional[CacheFiles]:
 
 __all__ = [
     "CONTROL_DIRECTORY",
+    "CacheCommit",
     "CacheFiles",
     "CacheFormatError",
     "CacheLockTimeout",
@@ -93,8 +98,11 @@ __all__ = [
     "PruneReport",
     "PruneUntouched",
     "SingleFlightOptions",
+    "build_commit_record",
     "entry_lock",
+    "identity_sha256",
     "open_single_flight",
     "prune",
     "read",
+    "verify_commit_record",
 ]

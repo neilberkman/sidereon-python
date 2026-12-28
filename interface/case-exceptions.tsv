@@ -1,5 +1,4 @@
 case	what	reason
 elements.from_state_ellipse	call	rv2coe takes the gravitational parameter as a required argument.
 elements.to_state_ellipse	call	coe2rv takes the gravitational parameter as a required argument.
-nmea.write_gga_west	call	Not available yet: a GGA sentence with a stated geoid separation; write_gga takes it from the geoid.
 relative.state_zero_chief	field	The message names the zero position vector and not whose it is.

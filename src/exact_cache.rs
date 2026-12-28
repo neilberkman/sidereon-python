@@ -10,13 +10,16 @@ use sidereon_core::data::{
     ProductPublisher, ProductType, SolutionClass,
 };
 use sidereon_core::exact_cache::{
-    prune_exact_cache, ExactCacheError, ExactCacheFlight, ExactCacheFlightRequest,
+    build_commit_record, identity_sha256 as core_identity_sha256, prune_exact_cache,
+    verify_commit_record, ExactCacheError, ExactCacheFlight, ExactCacheFlightRequest,
     ExactCacheFlightStep, ExactCacheGuard, ExactCacheOpen, ExactCacheOwner, ExactCachePruneAction,
     ExactCachePruneError, ExactCachePruneOptions, ExactCachePruneReason,
     ExactCacheSingleFlightOptions, ExactProductCache, EXACT_CACHE_CONTROL_DIRECTORY,
 };
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
+
+use crate::gil::detached_if;
 
 #[derive(Deserialize)]
 struct IdentityInput {
@@ -398,6 +401,67 @@ fn data_exact_cache_prune(
 }
 
 #[pyfunction]
+fn _exact_cache_identity_sha256(identity_json: &str) -> PyResult<String> {
+    core_identity_sha256(&identity(identity_json)?).map_err(cache_error)
+}
+
+/// Bytes whose digest takes about a millisecond.
+const LONG_DIGEST_BYTES: usize = 300_000;
+
+#[pyfunction]
+fn _exact_cache_build_commit_record<'py>(
+    py: Python<'py>,
+    identity_json: &str,
+    distribution_source: &str,
+    entry_id: &str,
+    product: &[u8],
+    archive: &[u8],
+    provenance: &[u8],
+) -> PyResult<Bound<'py, PyBytes>> {
+    let identity = identity(identity_json)?;
+    let source = source(distribution_source)?;
+    let long = product.len() + archive.len() + provenance.len() > LONG_DIGEST_BYTES;
+    detached_if(long, || {
+        build_commit_record(&identity, source, entry_id, product, archive, provenance)
+    })
+    .map(|record| PyBytes::new(py, &record))
+    .map_err(value_error)
+}
+
+/// Entry, identity digest and source, and digest and length of product, archive and
+/// provenance.
+type Commit = (String, String, String, [(String, u64); 3]);
+
+#[pyfunction]
+fn _exact_cache_verify_commit_record(
+    identity_json: &str,
+    distribution_source: &str,
+    marker: &[u8],
+    product: &[u8],
+    archive: &[u8],
+    provenance: &[u8],
+) -> PyResult<Commit> {
+    let identity = identity(identity_json)?;
+    let source = source(distribution_source)?;
+    let long = product.len() + archive.len() + provenance.len() > LONG_DIGEST_BYTES;
+    let commit = detached_if(long, || {
+        verify_commit_record(&identity, source, marker, product, archive, provenance)
+    })
+    .map_err(cache_error)?;
+    let digests = commit.digests;
+    Ok((
+        commit.entry_id,
+        digests.identity_sha256,
+        digests.distribution_source,
+        [
+            (digests.product_sha256, digests.product_byte_length),
+            (digests.archive_sha256, digests.archive_byte_length),
+            (digests.provenance_sha256, digests.provenance_byte_length),
+        ],
+    ))
+}
+
+#[pyfunction]
 fn data_validate_product_identity(identity_json: &str) -> PyResult<()> {
     identity(identity_json).map(|_| ())
 }
@@ -516,6 +580,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(data_exact_cache_read, m)?)?;
     m.add_function(wrap_pyfunction!(data_exact_cache_open_single_flight, m)?)?;
     m.add_function(wrap_pyfunction!(data_validate_product_identity, m)?)?;
+    m.add_function(wrap_pyfunction!(_exact_cache_identity_sha256, m)?)?;
+    m.add_function(wrap_pyfunction!(_exact_cache_build_commit_record, m)?)?;
+    m.add_function(wrap_pyfunction!(_exact_cache_verify_commit_record, m)?)?;
     m.add(
         "_EXACT_CACHE_CONTROL_DIRECTORY",
         EXACT_CACHE_CONTROL_DIRECTORY,

@@ -190,6 +190,42 @@ All notable changes to the Sidereon Python interface are documented here.
 - `PolarMotion.from_arcseconds`.
 - `status_with_model`, the eclipse status with a stated Earth figure and without the Moon.
 - `spk_segment_state`, the state of one segment of an SPK kernel by itself.
+- `sidereon.acquisition`, the decisions of a product download for callers with an HTTP client
+  of their own. `request_target` and `redirect_target` check an address and say in a
+  `CredentialScope` which credentials a request may carry. `failure_from_status`,
+  `failure_outcome` and `is_retryable_status` say what a failure means.
+  `candidate_walk_step`, `catalog_source_continues` and `deciding_catalog_attempt` give the
+  next source or candidate, and `CommonIssuePlan` the newest issue that several centers have.
+- `data.ultra_issue_candidates`, `data.ultra_sp3_candidates` and `data.gim_date_candidates`,
+  the issues, files and dates to try for a product, newest first, and
+  `data.station_observations`, the file name and address of the observations of a station.
+- `exact_cache.build_commit_record`, `verify_commit_record` and `identity_sha256`, the record
+  that ties stored bytes to a product, for a store of the caller.
+- `EventFinder` finds the times at which a function of the caller passes a threshold, has a
+  maximum or minimum, or changes between true and false. `bisect_crossing`,
+  `bisect_crossing_by_iterations` and `sign_change_bracketed` refine a single zero.
+- `ZonalGravity`, `ThirdBodyGravity`, `SchwarzschildRelativity`, `SolidEarthTideGravity` and
+  `SolidEarthPoleTideGravity`, single forces with stated constants, degrees and bodies, for
+  the `with_` methods of `ForceModelComponents`, for a `CompositeForceModel` and as
+  additional forces. The two tides also give their corrections of the gravity coefficients.
+- `state_derivative`, the derivative of a whole state under a force, and
+  `difference_quotient_partials`, the derivatives of an acceleration of a force or of a
+  function of the caller. Both take a `ForceModelKind` too.
+- `context` of `propagate_state`, the orientation of the Earth and the ephemeris of the Sun
+  and the Moon. With it, `propagate_state` takes spherical harmonics with an order above 0
+  and the tides of the Earth, for which only `StatePropagator` had a context.
+- `EarthRadiationPressure.albedo_emissivity`, the values at a latitude.
+- `propagate_covariance6_with_stm`, a covariance carried by a given transition matrix.
+- `nrlmsise00`, the atmosphere model with its composition, its exospheric temperature and its
+  switches, as an `AtmosphereComposition`, and `local_solar_time`.
+- `SpaceWeatherTable.days`, `monthly` and `day`, the rows of a table as `SpaceWeatherDay`.
+- `SignalModulation.cboc_6_1_1_over_11`, the modulation of Galileo E1, and `weighted`, a sum
+  of `WeightedComponent` spectra.
+- `Geofence.distance_to_boundary_planar_fast`, the fast distance for a small fence.
+- `galileo_effective_ionisation_level`, the Az that the Galileo coefficients give.
+- `NmeaGga` can be built, and `write_gga_fields` writes it: with a geoid separation, an age
+  and station of the corrections, and a stated number of decimals of the minutes.
+- `start_date` of `NmeaAccumulator`, the date before the first sentence with one.
 
 ### Changed
 
@@ -389,6 +425,8 @@ All notable changes to the Sidereon Python interface are documented here.
   as the other searches do. They raised a plain `ValueError`, which the new error is too.
   State `validity=ValidityMode.PERMISSIVE`, or take the `_with_validity` function, for a
   result with the long-term UT1.
+- `NmeaAccumulator(max_sentences_per_epoch=...)` below 16 raises `ValueError`. It took 16
+  instead without a word. State 16 for the old result.
 
 ## [4.15.0] - 2026-12-28
 

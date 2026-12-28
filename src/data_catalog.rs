@@ -1086,6 +1086,30 @@ fn data_gim_date_candidates(
         .map_err(data_catalog_err)
 }
 
+/// Station, sampling, file name, address and protocol of the daily observations.
+type StationObservations = (String, String, String, String, &'static str);
+
+#[pyfunction]
+fn data_station_observations(
+    station: &str,
+    year: i32,
+    month: u8,
+    day: u8,
+    sample: Option<&str>,
+) -> PyResult<StationObservations> {
+    let spec =
+        core::station_obs(station, date(year, month, day)?, sample).map_err(data_catalog_err)?;
+    let filename = spec.canonical_filename().map_err(data_catalog_err)?;
+    let url = spec.archive_url().map_err(data_catalog_err)?;
+    Ok((
+        spec.station,
+        spec.sample,
+        filename,
+        url,
+        core::station_obs_protocol().as_str(),
+    ))
+}
+
 /// Native TLE payload of a GP record.
 #[pyclass(module = "sidereon._sidereon", name = "CelestrakTleRecord")]
 #[derive(Clone)]
@@ -1384,6 +1408,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(data_published_issue_age_minutes, m)?)?;
     m.add_function(wrap_pyfunction!(data_next_issue_due, m)?)?;
     m.add_function(wrap_pyfunction!(data_resolve_first_published, m)?)?;
+    m.add_function(wrap_pyfunction!(data_station_observations, m)?)?;
     m.add_function(wrap_pyfunction!(data_earth_orientation_filename, m)?)?;
     m.add_function(wrap_pyfunction!(data_earth_orientation_archive_url, m)?)?;
     m.add_function(wrap_pyfunction!(data_earth_orientation_cache_relpath, m)?)?;

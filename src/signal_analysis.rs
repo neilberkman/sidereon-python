@@ -18,9 +18,10 @@ use sidereon_core::signal::analysis::{
     rms_bandwidth_hz as core_rms_bandwidth_hz,
     spectral_separation_coefficient_db_hz as core_spectral_separation_coefficient_db_hz,
     spectral_separation_coefficient_hz as core_spectral_separation_coefficient_hz,
-    white_noise_spectral_separation_hz as core_white_noise_spectral_separation_hz, Cn0Degradation,
-    DllJitter, DllProcessing, DllTrackingOptions, InterferenceTerm, MultipathEnvelopePoint,
-    MultipathOptions, SignalModulation, BETZ_L1_RECEIVER_BANDWIDTH_HZ, REFERENCE_CHIP_RATE_HZ,
+    white_noise_spectral_separation_hz as core_white_noise_spectral_separation_hz, CbocSign,
+    Cn0Degradation, DllJitter, DllProcessing, DllTrackingOptions, InterferenceTerm,
+    MultipathEnvelopePoint, MultipathOptions, SignalModulation, WeightedComponent,
+    BETZ_L1_RECEIVER_BANDWIDTH_HZ, REFERENCE_CHIP_RATE_HZ,
 };
 
 use crate::gil::detached;
@@ -28,6 +29,61 @@ use crate::np_array;
 
 fn analysis_err(err: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(err.to_string())
+}
+
+/// The sign of the BOC(6,1) part of a CBOC(6,1,1/11) signal.
+#[pyclass(module = "sidereon._sidereon", name = "CbocSign", eq, eq_int)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::upper_case_acronyms)]
+pub enum PyCbocSign {
+    /// The part is added, as in the data component E1-B.
+    PLUS,
+    /// The part is subtracted, as in the pilot component E1-C.
+    MINUS,
+}
+
+#[pymethods]
+impl PyCbocSign {
+    /// Stable lowercase name.
+    #[getter]
+    fn label(&self) -> &'static str {
+        match self {
+            Self::PLUS => "plus",
+            Self::MINUS => "minus",
+        }
+    }
+
+    /// Hash as the integer that the member equals.
+    fn __hash__(&self) -> isize {
+        *self as isize
+    }
+}
+
+/// A modulation and its share of the power, for `SignalModulation.weighted`.
+#[pyclass(module = "sidereon._sidereon", name = "WeightedComponent", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PyWeightedComponent(WeightedComponent);
+
+#[pymethods]
+impl PyWeightedComponent {
+    #[new]
+    fn new(weight: f64, modulation: &PySignalModulation) -> Self {
+        Self(WeightedComponent::new(weight, modulation.inner.clone()))
+    }
+
+    /// Share of the power.
+    #[getter]
+    fn weight(&self) -> f64 {
+        self.0.weight
+    }
+
+    /// The modulation.
+    #[getter]
+    fn modulation(&self) -> PySignalModulation {
+        PySignalModulation {
+            inner: self.0.modulation.clone(),
+        }
+    }
 }
 
 /// Navigation modulation model used by spectrum-domain metrics.
@@ -91,6 +147,29 @@ impl PySignalModulation {
         Self {
             inner: SignalModulation::tmboc_6_1_4_over_33(),
         }
+    }
+
+    /// Construct the CBOC(6,1,1/11) pulse of Galileo E1, whose parts add coherently.
+    #[staticmethod]
+    fn cboc_6_1_1_over_11(sign: PyCbocSign) -> Self {
+        Self {
+            inner: SignalModulation::cboc_6_1_1_over_11(match sign {
+                PyCbocSign::PLUS => CbocSign::Plus,
+                PyCbocSign::MINUS => CbocSign::Minus,
+            }),
+        }
+    }
+
+    /// Construct the weighted sum of the spectra of several modulations, as of a signal
+    /// that sends them in turn.
+    ///
+    /// Raises `ValueError` without a component, for a negative weight and for weights whose
+    /// sum is not 1.
+    #[staticmethod]
+    fn weighted(components: Vec<PyWeightedComponent>) -> PyResult<Self> {
+        SignalModulation::weighted(components.into_iter().map(|part| part.0).collect())
+            .map(|inner| Self { inner })
+            .map_err(analysis_err)
     }
 
     /// Return the normalized PSD at offset frequency `offset_hz`.
@@ -693,7 +772,9 @@ fn signal_multipath_error_envelope(
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyCbocSign>()?;
     m.add_class::<PySignalModulation>()?;
+    m.add_class::<PyWeightedComponent>()?;
     m.add_class::<PyInterferenceTerm>()?;
     m.add_class::<PyCn0Degradation>()?;
     m.add_class::<PyDllProcessing>()?;

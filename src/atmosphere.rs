@@ -19,7 +19,8 @@ use pyo3::types::{
 use pyo3::Bound;
 
 use sidereon_core::astro::atmosphere::{
-    gtd7d, local_solar_time, nrlmsise00_with_lst, ApArray, AtmosphereError, Flags, NrlmsiseInput,
+    gtd7, gtd7d, local_solar_time, nrlmsise00_with_lst, ApArray, AtmosphereError, Flags,
+    NrlmsiseInput, NrlmsiseOutput,
 };
 
 use crate::gil::PyErrExt;
@@ -242,8 +243,214 @@ fn atmosphere_density(
     })
 }
 
+/// The local apparent solar time in hours, 0 to 24, at UT seconds of the day and a longitude.
+///
+/// It is the value that `atmosphere_density` and `nrlmsise00` take without a stated one.
+/// Raises `ValueError` for a value that is not finite.
+#[pyfunction(name = "local_solar_time")]
+fn py_local_solar_time(sec: f64, g_long_deg: f64) -> PyResult<f64> {
+    if !(sec.is_finite() && g_long_deg.is_finite()) {
+        return Err(PyValueError::new_err("sec and g_long_deg must be finite"));
+    }
+    Ok(local_solar_time(sec, g_long_deg))
+}
+
+/// All values of NRLMSISE-00 for a place and a time.
+///
+/// Number densities are per cubic metre and the mass density in kg/m^3, or per cubic
+/// centimetre and in g/cm^3 where `metric` is false.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "AtmosphereComposition",
+    eq,
+    frozen
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyAtmosphereComposition {
+    output: NrlmsiseOutput,
+    metric: bool,
+}
+
+#[pymethods]
+impl PyAtmosphereComposition {
+    /// Number density of helium.
+    #[getter]
+    fn helium(&self) -> f64 {
+        self.output.d[0]
+    }
+
+    /// Number density of atomic oxygen.
+    #[getter]
+    fn oxygen(&self) -> f64 {
+        self.output.d[1]
+    }
+
+    /// Number density of molecular nitrogen.
+    #[getter]
+    fn nitrogen_molecules(&self) -> f64 {
+        self.output.d[2]
+    }
+
+    /// Number density of molecular oxygen.
+    #[getter]
+    fn oxygen_molecules(&self) -> f64 {
+        self.output.d[3]
+    }
+
+    /// Number density of argon.
+    #[getter]
+    fn argon(&self) -> f64 {
+        self.output.d[4]
+    }
+
+    /// Number density of hydrogen.
+    #[getter]
+    fn hydrogen(&self) -> f64 {
+        self.output.d[6]
+    }
+
+    /// Number density of atomic nitrogen.
+    #[getter]
+    fn nitrogen(&self) -> f64 {
+        self.output.d[7]
+    }
+
+    /// Number density of anomalous oxygen.
+    #[getter]
+    fn anomalous_oxygen(&self) -> f64 {
+        self.output.d[8]
+    }
+
+    /// Total mass density.
+    #[getter]
+    fn mass_density(&self) -> f64 {
+        self.output.density()
+    }
+
+    /// Exospheric temperature, kelvin.
+    #[getter]
+    fn exospheric_temperature_k(&self) -> f64 {
+        self.output.temperature_exo()
+    }
+
+    /// Temperature at the altitude, kelvin.
+    #[getter]
+    fn temperature_k(&self) -> f64 {
+        self.output.temperature_alt()
+    }
+
+    /// Whether the densities are in metres and kilograms.
+    #[getter]
+    fn metric(&self) -> bool {
+        self.metric
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "AtmosphereComposition(mass_density={:.6e}, temperature_k={:.3}, exospheric_temperature_k={:.3})",
+            self.mass_density(),
+            self.temperature_k(),
+            self.exospheric_temperature_k()
+        )
+    }
+}
+
+/// The switches of a call: those stated, or the metric ones for the Ap mode of the input.
+fn model_flags(switches: Option<[i32; 24]>, history: bool) -> PyResult<Flags> {
+    let Some(switches) = switches else {
+        let mut switches = Flags::metric().switches;
+        if history {
+            switches[9] = -1;
+        }
+        return Ok(Flags::new(switches));
+    };
+    if !matches!(switches[0], 0 | 1) {
+        return Err(PyValueError::new_err("switches[0] must be 0 or 1"));
+    }
+    for (index, value) in switches.iter().enumerate().skip(1) {
+        if !(matches!(value, 0..=2) || index == 9 && *value == -1) {
+            return Err(PyValueError::new_err(format!(
+                "switches[{index}] must be 0, 1 or 2, and switches[9] can be -1"
+            )));
+        }
+    }
+    if history && switches[9] != -1 {
+        return Err(PyValueError::new_err(
+            "ap_array has no effect unless switches[9] is -1",
+        ));
+    }
+    Ok(Flags::new(switches))
+}
+
+/// Evaluate NRLMSISE-00 with all its values and switches.
+///
+/// The inputs are those of `atmosphere_density`, without the year, which the model does not
+/// use. `switches` has 24 numbers. The first is 1 for metres and kilograms and 0 for
+/// centimetres and grams. The others turn a variation off with 0 and on with 1; 2 keeps only
+/// its cross terms. In their order: F10.7, time independent, symmetrical annual, symmetrical
+/// semiannual, asymmetrical annual, asymmetrical semiannual, diurnal, semidiurnal, daily Ap,
+/// all UT and longitude effects, longitudinal, UT and mixed UT with longitude, mixed Ap with
+/// UT and longitude, terdiurnal, departures from diffusive equilibrium, and the
+/// temperatures and densities TINF, TLB, TN1, S, TN2, NLB, TN3 and the turbopause. The ninth
+/// variation is -1 for `ap_array`. Without `switches`, everything is on in metres and
+/// kilograms.
+///
+/// `anomalous_oxygen_in_total` adds the anomalous oxygen to the mass density, as
+/// `atmosphere_density` does; it counts for the drag above 500 km. Raises `ValueError` for
+/// switches that the model does not know and for an `ap_array` that they turn off, and
+/// `SolveError` as `atmosphere_density`.
+#[pyfunction]
+#[pyo3(signature = (g_lat_deg, g_long_deg, alt_km, *, doy, sec, f107, f107a, ap, lst=None, ap_array=None, switches=None, anomalous_oxygen_in_total=true))]
+#[allow(clippy::too_many_arguments)]
+fn nrlmsise00(
+    py: Python<'_>,
+    g_lat_deg: f64,
+    g_long_deg: f64,
+    alt_km: f64,
+    doy: i32,
+    sec: f64,
+    f107: f64,
+    f107a: f64,
+    ap: f64,
+    lst: Option<f64>,
+    ap_array: Option<&Bound<'_, PyAny>>,
+    switches: Option<[i32; 24]>,
+    anomalous_oxygen_in_total: bool,
+) -> PyResult<PyAtmosphereComposition> {
+    let ap_array = ap_array.map(extract_ap_array).transpose()?;
+    let flags = model_flags(switches, ap_array.is_some())?;
+    let input = NrlmsiseInput {
+        // The model does not read the year.
+        year: 0,
+        doy,
+        sec,
+        alt: alt_km,
+        g_lat: g_lat_deg,
+        g_long: g_long_deg,
+        lst: lst.unwrap_or_else(|| local_solar_time(sec, g_long_deg)),
+        f107a,
+        f107,
+        ap,
+        ap_array,
+    };
+    let evaluate = if anomalous_oxygen_in_total {
+        gtd7d
+    } else {
+        gtd7
+    };
+    evaluate(&input, &flags)
+        .map(|output| PyAtmosphereComposition {
+            output,
+            metric: flags.switches[0] != 0,
+        })
+        .map_err(|error| to_atmosphere_err(py, error))
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyNeutralDensity>()?;
+    m.add_class::<PyAtmosphereComposition>()?;
+    m.add_function(wrap_pyfunction!(py_local_solar_time, m)?)?;
+    m.add_function(wrap_pyfunction!(nrlmsise00, m)?)?;
     m.add_function(wrap_pyfunction!(atmosphere_density, m)?)?;
     Ok(())
 }

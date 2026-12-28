@@ -1,7 +1,7 @@
 """Adapters of the shared cases for messages and files."""
 
 import sidereon as s
-from _interface_calls import Unavailable, call, given_file, refusal
+from _interface_calls import call, given_file, refusal
 from _interface_calls_geometry import clock_instant
 from _interface_cases import CaseError
 
@@ -30,19 +30,24 @@ def nmea_read(given, options, folder):
 
 @call("nmea.write_gga")
 def nmea_write_gga(given, options, folder):
+    minutes, seconds = divmod(int(given["second_of_day"]), 60)
+    fraction = given["second_of_day"] % 1.0
     try:
-        s.write_gga(
-            given["latitude_deg"],
-            given["longitude_deg"],
-            given["altitude_m"] + given["geoid_separation_m"],
-            given["second_of_day"],
-            num_satellites=given["satellites_used"],
+        fields = s.NmeaGga(
+            time=(*divmod(minutes, 60), seconds, round(fraction * 100) * 10_000_000, 2),
+            lat_deg=given["latitude_deg"],
+            lon_deg=given["longitude_deg"],
+            quality=1,
+            satellites_used=given["satellites_used"],
             hdop=given["hdop"],
-            talker=given["talker"],
+            altitude_msl_m=given["altitude_m"],
+            geoid_separation_m=given["geoid_separation_m"],
+            minute_decimals=4,
         )
+        sentence = s.write_gga_fields(fields, talker=given["talker"])
     except Exception as error:
         raise refusal(error, "no_solution") from error
-    raise Unavailable("a GGA sentence with a stated geoid separation")
+    return {"sentence": sentence.rstrip("\r\n")}
 
 
 @call("rtcm.decode_station")

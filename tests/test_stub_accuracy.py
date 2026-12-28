@@ -18,7 +18,15 @@ from _helpers import CORE_FIXTURES, sp3_bytes_for_date
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STUB = ROOT / "python" / "sidereon" / "__init__.pyi"
-STUB_MODULES = ("", "data", "distribution", "exact_cache", "exact_sp3", "ntrip")
+STUB_MODULES = (
+    "",
+    "acquisition",
+    "data",
+    "distribution",
+    "exact_cache",
+    "exact_sp3",
+    "ntrip",
+)
 INSTANCE_ONLY_STUB_ATTRIBUTES = {
     "AlmanacError": {"detail"},
     "EopFileError": {"detail"},

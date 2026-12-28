@@ -550,6 +550,26 @@ def predicted_ionex(
 def predicted_ionex_line_candidates(
     map_date: _dt.date, *, sample: Optional[str] = ...
 ) -> list[Product]: ...
+def ultra_issue_candidates(
+    center: str, target: _dt.datetime
+) -> list[tuple[_dt.date, str]]: ...
+def ultra_sp3_candidates(center: str, date: _dt.date, issue: str) -> list[Product]: ...
+def gim_date_candidates(
+    center: str, target: Union[_dt.date, _dt.datetime], lookback: int
+) -> list[_dt.date]: ...
+
+@dataclass(frozen=True)
+class StationObservations:
+    station: str
+    date: _dt.date
+    sample: str
+    filename: str
+    url: str
+    protocol: str
+
+def station_observations(
+    station: str, date: _dt.date, *, sample: Optional[str] = ...
+) -> StationObservations: ...
 
 @dataclass(frozen=True)
 class NominalIssue:

@@ -36,7 +36,10 @@ use sidereon_core::dop::HorizontalErrorEllipse;
 use sidereon_core::geometry::{error_ellipse_2x2 as core_error_ellipse_2x2, DopError};
 
 use crate::forces::PyDragParameters;
-use crate::marshal::{covariance6_from_array, covariance6_to_array, option_py_or_default};
+use crate::marshal::{
+    covariance6_error, covariance6_from_array, covariance6_to_array, matrix6_from_array,
+    option_py_or_default, FinitePolicy,
+};
 use crate::propagation::{PyForceModel, PyIntegrator};
 use crate::relative::PyCartesianState;
 use crate::space_weather::PySpaceWeatherTable;
@@ -584,6 +587,24 @@ fn covariance6_km_to_m<'py>(
     Ok(covariance6_to_array(py, &converted))
 }
 
+/// Carry a 6x6 state covariance over an arc with its state transition matrix `stm`.
+///
+/// The result is `stm @ covariance @ stm.T`. Raises `ValueError` for a matrix that is not a
+/// covariance, and for a result that is not finite.
+#[pyfunction]
+fn propagate_covariance6_with_stm<'py>(
+    py: Python<'py>,
+    covariance: PyReadonlyArray2<'_, f64>,
+    stm: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let covariance = covariance6_from_array(&covariance, "covariance")?;
+    let stm = matrix6_from_array(&stm, "stm", FinitePolicy::RequireFinite)?;
+    covariance
+        .propagate_with_stm(&stm)
+        .map(|propagated| covariance6_to_array(py, &propagated))
+        .map_err(|error| covariance6_error("the propagated covariance", error))
+}
+
 /// Convert an m-based 6x6 state covariance to km-based units.
 #[pyfunction]
 fn covariance6_m_to_km<'py>(
@@ -759,6 +780,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(error_ellipse_2x2, m)?)?;
     m.add_function(wrap_pyfunction!(covariance6_km_to_m, m)?)?;
     m.add_function(wrap_pyfunction!(covariance6_m_to_km, m)?)?;
+    m.add_function(wrap_pyfunction!(propagate_covariance6_with_stm, m)?)?;
     m.add_function(wrap_pyfunction!(interpolate_covariance6, m)?)?;
     m.add_function(wrap_pyfunction!(eci_to_rtn_covariance6, m)?)?;
     m.add_function(wrap_pyfunction!(rtn_to_eci_covariance6, m)?)?;

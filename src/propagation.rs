@@ -77,6 +77,10 @@ use crate::marshal::{
     scalar_rows_to_array2, unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
 };
 use crate::omm::PyOmm;
+use crate::perturbations::{
+    PySchwarzschildRelativity, PySolidEarthPoleTideGravity, PySolidEarthTideGravity,
+    PyThirdBodyGravity, PyZonalGravity,
+};
 use crate::relative::PyCartesianState;
 use crate::rinex_clock::PyClockInstant;
 use crate::satellites::{satellites_of, satellites_or_lines, SatelliteArgument};
@@ -745,6 +749,45 @@ impl PyForceModelComponents {
     fn with_earth_radiation_pressure(&self, pressure: &PyEarthRadiationPressure) -> Self {
         Self {
             inner: self.inner.with_earth_radiation_pressure(pressure.0),
+        }
+    }
+
+    /// Add zonal gravity, in place of one that is there.
+    ///
+    /// A propagation refuses it together with spherical harmonics.
+    fn with_zonal(&self, zonal: &PyZonalGravity) -> Self {
+        Self {
+            inner: self.inner.with_zonal(zonal.0),
+        }
+    }
+
+    /// Add the gravity of the Sun, the Moon or both, in place of one that is there.
+    fn with_third_body(&self, third_body: &PyThirdBodyGravity) -> Self {
+        Self {
+            inner: self.inner.with_third_body(third_body.0),
+        }
+    }
+
+    /// Add the solid tide of the Earth, in place of one that is there.
+    ///
+    /// A propagation refuses a tide system other than that of the gravity field.
+    fn with_solid_earth_tide(&self, tide: &PySolidEarthTideGravity) -> Self {
+        Self {
+            inner: self.inner.with_solid_earth_tide(tide.0),
+        }
+    }
+
+    /// Add the pole tide of the Earth, in place of one that is there.
+    fn with_solid_earth_pole_tide(&self, tide: &PySolidEarthPoleTideGravity) -> Self {
+        Self {
+            inner: self.inner.with_solid_earth_pole_tide(tide.0),
+        }
+    }
+
+    /// Add the relativistic correction, in place of one that is there.
+    fn with_relativity(&self, relativity: &PySchwarzschildRelativity) -> Self {
+        Self {
+            inner: self.inner.with_relativity(relativity.0),
         }
     }
 
@@ -3702,6 +3745,10 @@ impl PyEphemeris {
 /// `mu_km3_s2` sets the gravitational parameter of `ForceModel.TWO_BODY` and
 /// `ForceModel.TWO_BODY_J2`. A `ForceModelKind` and the label `"earth_phase_a"`
 /// have their own, and a `mu_km3_s2` given beside them raises `ValueError`.
+/// `context`, a `PropagationContext`, states the orientation of the Earth, which spherical
+/// harmonics with an order above 0 and the tides of the Earth take, and a DE ephemeris for
+/// the Sun and the Moon. Its `ut1_departure` tells after the call whether the orientation
+/// left the UT1 table.
 /// The tolerance and step keywords are forwarded to the integrator. Bad input
 /// (wrong array length, unknown selector, non-positive step) raises
 /// `ValueError`; a propagation failure raises `SidereonError`.
@@ -3725,7 +3772,8 @@ impl PyEphemeris {
     drag = None,
     space_weather_table = None,
     additional_forces = Vec::new(),
-), text_signature = "(epoch_s, position_km, velocity_km_s, times_s, *, force_model=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, drag=None, space_weather_table=None, additional_forces=...)")]
+    context = None,
+), text_signature = "(epoch_s, position_km, velocity_km_s, times_s, *, force_model=None, integrator=None, method=..., abs_tol=1.0e-9, rel_tol=1.0e-12, initial_step_s=60.0, min_step_s=1.0e-6, max_step_s=3600.0, max_steps=1000000, mu_km3_s2=None, drag=None, space_weather_table=None, additional_forces=..., context=None)")]
 #[allow(clippy::too_many_arguments)]
 fn propagate_state(
     py: Python<'_>,
@@ -3746,6 +3794,7 @@ fn propagate_state(
     drag: Option<Py<PyDragParameters>>,
     space_weather_table: Option<Py<PySpaceWeatherTable>>,
     additional_forces: Vec<Py<PyAny>>,
+    context: Option<PyPropagationContext>,
 ) -> PyResult<PyEphemeris> {
     let position = fixed_array::<3>("position_km", &position_km, FinitePolicy::AllowNonFinite)?;
     let velocity = fixed_array::<3>(
@@ -3788,7 +3837,7 @@ fn propagate_state(
         .map(|force| force_object(force.bind(py)))
         .collect::<PyResult<_>>()?;
     let states = crate::gil::release(py, || {
-        with_context(None, |context| {
+        with_context(context.as_ref(), |context| {
             propagator.ephemeris_with_additional_forces(&times_vec, &additional_forces, context)
         })
     })?;

@@ -518,7 +518,7 @@ impl PyIcgemTimeVariableTerm {
     frozen
 )]
 #[derive(Clone, PartialEq)]
-pub struct PySphericalHarmonicCoefficient(forces::SphericalHarmonicCoefficient);
+pub struct PySphericalHarmonicCoefficient(pub(crate) forces::SphericalHarmonicCoefficient);
 
 #[pymethods]
 impl PySphericalHarmonicCoefficient {

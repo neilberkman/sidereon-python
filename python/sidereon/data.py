@@ -257,6 +257,9 @@ from sidereon._sidereon import (
     data_space_weather_source_entry as _core_data_space_weather_source_entry,
 )
 from sidereon._sidereon import (
+    data_station_observations as _core_data_station_observations,
+)
+from sidereon._sidereon import (
     data_supported_samples as _core_data_supported_samples,
 )
 from sidereon._sidereon import (
@@ -367,6 +370,11 @@ __all__ = [
     "rapid_ionex",
     "predicted_ionex",
     "predicted_ionex_line_candidates",
+    "ultra_issue_candidates",
+    "ultra_sp3_candidates",
+    "gim_date_candidates",
+    "StationObservations",
+    "station_observations",
     "PublishedObject",
     "PublishedProduct",
     "NominalIssue",
@@ -1712,6 +1720,69 @@ def _latest_ultra_issue(
         if cand in available_set:
             return cand
     raise UnsupportedProduct(f"no available ultra issue at or before {target}")
+
+
+def ultra_issue_candidates(
+    center: str, target: _dt.datetime
+) -> list[tuple[_dt.date, str]]:
+    """The issues of a center at or before ``target``, newest first, as date and
+    ``HHMM``: those of the target day and the day before.
+
+    A timezone-aware ``datetime`` is converted to UTC; a naive one is UTC. A center
+    without separate issues raises ``UnsupportedProduct``.
+    """
+    if not isinstance(target, _dt.datetime):
+        raise TypeError("target must be a datetime")
+    return _ultra_issue_candidates(center, _as_naive_datetime(target))
+
+
+def ultra_sp3_candidates(center: str, date: _dt.date, issue: str) -> list["Product"]:
+    """The SP3 products that a center can have for one issue, in the order to try them.
+
+    An issue can have several file names, such as that of an earlier span or sampling.
+    """
+    return _sp3_products_for_issue(center, _normalize_date(date), issue, None)
+
+
+def gim_date_candidates(
+    center: str, target: Union[_dt.date, _dt.datetime], lookback: int
+) -> list[_dt.date]:
+    """The dates to try for an ionosphere map, newest first: that of ``target`` and the
+    ``lookback`` days before it."""
+    return _gim_date_candidates(center, target, lookback)
+
+
+@dataclass(frozen=True)
+class StationObservations:
+    """File name and address of the daily observations of a station.
+
+    ``filename`` is without the compression of the archive, ``url`` with it.
+    """
+
+    station: str
+    date: _dt.date
+    sample: str
+    filename: str
+    url: str
+    protocol: str
+
+
+def station_observations(
+    station: str, date: _dt.date, *, sample: Optional[str] = None
+) -> StationObservations:
+    """The daily RINEX 3 observations of a station of the IGS network.
+
+    ``station`` is the identifier of nine characters, such as ``"WTZR00DEU"``, and
+    ``sample`` the sampling in the file name, 30 seconds (``"30S"``) if it is left out.
+    """
+    date = _normalize_date(date)
+    try:
+        name, sampling, filename, url, protocol = _core_data_station_observations(
+            station, date.year, date.month, date.day, sample
+        )
+    except ValueError as exc:
+        raise _catalog_error(exc) from None
+    return StationObservations(name, date, sampling, filename, url, protocol)
 
 
 def canonical_filename(
