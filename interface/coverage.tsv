@@ -1,0 +1,644 @@
+feature	digest	status	names	reason
+almanac.eclipses	577f28bf37b6	full	lunar_solar_eclipses lunar_solar_eclipses_jd AlmanacTimeScale EclipseEvent EclipseEventJd EclipseKind	
+almanac.ecliptic_position	e6574a2672ea	full	observe_body Observation.ecliptic Ecliptic	
+almanac.meridian_transits	6185769e5901	partial	meridian_transits CulminationEvent TransitBody	Not available yet: a stated rule for instants outside the UT1 table.
+almanac.moon_phase_angle	7023c9d6c739	partial	moon_phase_deg_jd	Not available yet: a UTC instant in microseconds; the call takes a split Julian date.
+almanac.moon_phases	767db3e2e239	full	moon_phases moon_phases_jd MoonPhaseEvent MoonPhaseEventJd MoonPhaseKind	
+almanac.planetary_events	b0555ed72fac	full	planetary_events Planet PlanetaryEvent PlanetaryEventKind	
+almanac.seasons	ccdb3df11497	full	seasons seasons_jd SeasonEvent SeasonEventJd SeasonKind	
+ambiguity.bounded_search	ad8107e92f13	full	bounded_ils_search IlsResult	
+ambiguity.lambda_search	4be1e0b39b3f	full	lambda_ils_search lambda_ils_search_with_options LambdaSearchOptions	
+antex.find_antenna	36a1e2e0c9a3	full	Antex.antenna Antex.antenna_at Antex.antenna_blocks Antex.antenna_intervals Antex.satellite_antenna	
+antex.phase_center	b2650de9385e	full	Antenna.pco Antenna.pcv AntexCalibration AntexFrequency AntexDateTime	
+antex.read	0cb788e17bed	full	load_antex Antex AntexHeader Antex.skipped_records	
+antex.write	09ea4f7ef809	full	Antex.to_antex_string	
+araim.fault_modes	cc15d6419f58	full	enumerate_fault_modes FaultHypothesis	
+araim.protection_levels	b7a84f48f589	full	araim araim_detailed araim_with_algorithm AraimGeometry AraimRow AraimAlgorithm AraimDetailedResult AraimResult	
+artifact.map_file	473f50598bed	partial	MmapTerrain.from_path PreciseInterpolantArtifact.from_path	The classes that read a store map its file themselves; Python has its own module mmap for other files.
+attitude.dyb_axes	d8dcbda7293e	full	dyb_axes DybAxes	
+attitude.gnss	e6d57dced576	full	gnss_attitude gnss_attitude_batch gnss_attitude_batch_with_turn_timing gnss_attitude_with_turn_timing AttitudeMode AttitudeSample BeidouManufacturer BeidouOrbitClass CosineTurnParameters GnssAttitudeProvider.attitude GnssAttitudeProvider.attitude_batch	
+attitude.gps_iia_yaw_rate	6e2fdebe4d87	full	gps_iia_default_yaw_rate_rad_s	
+attitude.nominal_yaw	cb49de7c96aa	full	nominal_yaw NominalYaw	
+bias.clock_reference	a6c8fbe4eda4	full	BiasSet.clock_reference	
+bias.code_bias_model	8be93fa604dd	full	BiasSet.code_bias_model_m	
+bias.code_dcb	a3774d15d126	full	BiasSet.code_dsb_seconds	
+bias.code_osb	6a3f38ed3728	full	BiasSet.code_osb_seconds	
+bias.edit_header	b027d2ce9579	absent		Not available yet: setting the header of a bias product.
+bias.header	fc980dc8d956	partial	BiasSet.mode BiasSet.clock_reference BiasSet.time_system_label	Not available yet: the other header fields of a bias product.
+bias.ionosphere_free_coefficients	7a0b3aabf4f3	absent		Not available yet: the two coefficients on their own.
+bias.phase_osb	01f70619692b	full	BiasSet.phase_osb_cycles	
+bias.read_dcb	23451481c0da	full	parse_code_dcb parse_code_dcb_lossy load_code_dcb load_code_dcb_lossy CodeDcbOptions	
+bias.read_sinex	0546a1f2a64e	full	parse_bias_sinex parse_bias_sinex_lossy load_bias_sinex BiasReadPolicy	
+bias.receiver_code_bias	83029ec90fcd	partial	BiasSet.records	Not available yet: a lookup by receiver; the records have to be searched.
+bias.report	4faaa3dd2325	partial	BiasSet.skipped_records BiasSet.notices BiasSet.notice_details	Not available yet: the line counts and the source lines of a bias product.
+bias.set	d28cadb1e89a	full	BiasSet BiasRecord BiasSet.records BiasSet.mode	
+bias.write_dcb	4f193cd1408b	full	write_code_dcb write_code_dcb_bytes	
+bias.write_sinex	61b9ecb9a259	full	write_bias_sinex write_bias_sinex_bytes	
+bodies.apparent_geocentric	1f65775bfb17	full	observe_body Observation.apparent Observation.apparent_icrs	
+bodies.apparent_topocentric	f2a42d996a96	full	observe_body Observation.apparent Observation.hour_angle_deg Observation.horizontal	
+bodies.moon_illumination	6fae0f15c326	partial	moon_illumination MoonIllumination	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.moon_look_angle	236584af448d	partial	moon_az_el moon_elevation_deg BodyAzEl	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.moon_rise_set	f646baa5b43e	partial	find_moon_elevation_crossings MoonElevationCrossing	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.moon_transits	6379b519a00f	partial	find_moon_transits MoonTransit	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.observe	d22a38c5e43b	partial	observe_body Observation Target ObserveOptions	Not available yet: a stated rule for instants outside the UT1 table and observation at given time scales.
+bodies.observe_spk_body	d4b1ae18f58f	partial	observe_spk_body observe_body Target.spk	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.sun_look_angle	0c97e8a43193	partial	sun_az_el BodyAzEl	Not available yet: a stated rule for instants outside the UT1 table.
+bodies.sun_moon_earth_fixed	1dadde3fa651	partial	sun_moon_ecef SunMoon	Not available yet: stated polar motion.
+bodies.sun_moon_gcrs	3efd2524b4e9	full	sun_moon_gcrs sun_moon_gcrs_at sun_moon_gcrs_at_tdb_seconds	
+bodies.sun_moon_mean_of_date	0a99f345b26b	full	sun_moon_eci	
+bodies.sun_rise_set	67a411b1c7c0	absent		Not available yet: a search for the crossings of an elevation by the Sun.
+body_frames.ellipsoid	6f316be584bb	full	BodyEllipsoid BodyEllipsoid.from_iau_body BodySurfaceObserver.surface_normal	
+body_frames.iau_orientation	5ae0cf98996e	full	iau_orientation iau_orientation_angles iau_orientation_by_naif_id BodyInertialPositionKm BodyInertialStateKm BodyOrientation IauBody IauOrientationAngles BodyOrientation.body_fixed_to_icrf_position BodyOrientation.body_fixed_to_icrf_state BodyOrientation.icrf_to_body_fixed_position BodyOrientation.icrf_to_body_fixed_state PckTransform.state_transform_6x6 IauBody.iau_frame_name	
+body_frames.illumination	75482f46e2b8	full	surface_illumination_angles IlluminationAngles	
+body_frames.moon_me_pa	a2b0920c7666	full	moon_me_to_pa_matrix moon_me_to_pa_orientation moon_me_to_pa_position moon_me_to_pa_state moon_pa_to_me_matrix moon_pa_to_me_orientation BodyFixedPositionKm BodyFixedStateKm	
+body_frames.moon_orientation	74df664a2056	full	moon_me_orientation_from_kernels moon_me_orientation_from_pck moon_pa_orientation_from_kernels moon_pa_orientation_from_pck BodyFixedFrame MoonFrameSeries BodyFixedFrame.center_body_id MoonFrameSeries.me_frame	
+body_frames.observe_from_surface	56363e9c88fb	full	observe_from_body_surface BodySurfaceLookAngle BodySurfaceObservation BodySurfaceObserver LocalEnuBasis BodySurfaceObserver.from_body_fixed BodySurfaceObserver.look_angle_from_body_fixed BodySurfaceObserver.surface_normal	
+body_frames.pck	24bfea317e63	full	parse_daf_pck BinaryPck BinaryPckKernels DafPck PckSegmentDescriptor PckTransform BinaryPckKernels.kernels PckTransform.state_transform_6x6	
+body_frames.planetocentric	c3c541dccd4b	full	body_fixed_to_planetocentric planetocentric_surface_to_body_fixed planetocentric_to_body_fixed PlanetocentricPosition	
+body_frames.planetographic	a199f5e2147f	full	body_fixed_to_planetographic planetographic_to_body_fixed PlanetographicPosition PositiveLongitudeSense	
+body_frames.sub_observer_point	c420ca6e6e1c	full	sub_observer_point_on_body SubPointMethod SubPointResult	
+broadcast.evaluate_clock	2567f93c26e1	full	BroadcastRecord.evaluate ClockPolynomial	
+broadcast.evaluate_orbit	4f3ed309fccc	full	BroadcastRecord.evaluate KeplerianElements	
+broadcast.glonass	61ff5d24dca7	full	GlonassRecord BroadcastEphemeris.glonass_records parse_rinex_glonass_records	
+broadcast.group_delays	57aefbf5a69d	full	BroadcastGroupDelays BroadcastRecord.group_delays BroadcastRecord.group_delay_s BroadcastRecord.cnav_single_frequency_correction_s	
+broadcast.ionosphere	2e1fab3d90f7	partial	BroadcastEphemeris.iono_corrections IonoCorrections	Not available yet: the Galileo coefficients and the coefficients that hold at an instant.
+broadcast.is_beidou_geo	75eaeb4e00f8	absent		Not available yet: the test whether a BeiDou satellite is geostationary.
+broadcast.modern_records	48e0c9bb832a	full	BroadcastEphemeris.modern_records BroadcastEphemeris.extend_modern_records BeidouCnavFields parse_rinex_nav_modern	
+broadcast.position	fedf065d5d43	partial	BroadcastEphemeris.selected_state_at_epoch_query BroadcastEphemeris.transmit_epoch_clock_at_epoch_query observe_broadcast	Not available yet: the position from a record chosen by its issue.
+broadcast.read	a4eac85fdd1d	partial	load_rinex_nav parse_rinex_nav BroadcastEphemeris BroadcastEphemeris.records	Not available yet: the Galileo ionosphere coefficients of the header; the solves use them.
+broadcast.record	1261778370ef	full	BroadcastRecord BroadcastEphemeris.records parse_rinex_nav_records	
+broadcast.report	b953866550fd	full	BroadcastEphemeris.skipped BroadcastEphemeris.departures	
+broadcast.retain	607300b14911	partial	BroadcastEphemeris.from_records BroadcastEphemeris.records	Not available yet: selection inside a store; a new store can be built from the records that are to stay.
+broadcast.sbas	9471ec1938a8	full	SbasRecord BroadcastEphemeris.sbas_records	
+broadcast.select_record	1ceea614c0a6	partial	BroadcastEphemeris.select_modern_record_at BroadcastEphemeris.select_modern_by_issue_at	Not available yet: the selected GPS, Galileo, BeiDou or QZSS record of the older messages.
+broadcast.selection_policy	75bbab16e28a	full	BroadcastEphemeris.selection_policy BroadcastEphemeris.set_selection_policy BroadcastEphemeris.message_preference BroadcastEphemeris.set_message_preference BroadcastEphemeris.set_beidou_spp_signals	
+broadcast.single_frequency_group_delay	34aedc59747c	full	BroadcastEphemeris.single_frequency_group_delay_s	
+broadcast.ura	3d6c857d3bb1	full	cnav_ura_ned_m cnav_ura_nominal_m	
+broadcast_comparison.compare	0cc61b5ece25	full	broadcast_comparison BroadcastCompareReport BroadcastCompareStats	
+broadcast_comparison.compare_window	0fcf801933b8	full	broadcast_comparison_window BroadcastCompareReport	
+broadcast_fit.accuracy	19240c51dc17	full	broadcast_record_fit_accuracy BroadcastFitAccuracy	
+broadcast_fit.fit	a1ba43cbf5d0	full	fit_broadcast_ephemeris BroadcastFit BroadcastFitMessage BroadcastFitSolution BroadcastFitMessage.nav_message BroadcastFitMessage.nominal_fit_interval_s BroadcastFitOptions	
+broadcast_fit.quantize	f75d63564a86	full	quantize_broadcast_record	
+cache.commit_record	0792fe98721b	partial	exact_cache.ExactProductCache exact_cache.read	The cache builds and verifies the record itself, so that a caller cannot publish bytes under another identity.
+cache.prune	050eac909959	full	exact_cache.prune exact_cache.PruneReport exact_cache.PruneItem	
+cache.store	bb69e0818b56	full	exact_cache.ExactProductCache exact_cache.ExactCacheFlight exact_cache.ExactCacheOwner exact_cache.open_single_flight exact_cache.read	
+carrier_phase.code_minus_carrier	60da4232bc88	full	code_minus_carrier	
+carrier_phase.detect_cycle_slips	7a6c23643acc	full	detect_cycle_slips ArcEpoch SlipResult CycleSlipOptions SlipReason	
+carrier_phase.geometry_free	1bdfc8f76f08	full	geometry_free	
+carrier_phase.melbourne_wubbena	0027ec6c741f	full	melbourne_wubbena	
+carrier_phase.narrow_lane_code	c8253e48f076	full	narrow_lane_code	
+carrier_phase.phase_meters	4e2529cf8ce1	full	phase_meters	
+carrier_phase.smooth_code	8abc33da0378	full	smooth_code SmoothCodeResult	
+carrier_phase.smooth_code_ionosphere_free	64eb9febe2e5	full	smooth_iono_free_code IonoFreeSmoothResult	
+carrier_phase.wide_lane	15e3604a2e36	full	wide_lane_cycles wide_lane_wavelength	
+cdm.read	5bd9eb4ef2b6	full	parse_cdm_kvn parse_cdm_xml CdmAdditionalParameters Cdm CdmObject CdmOdParameters	
+cdm.write	f3ceda5ace8a	full	Cdm.to_kvn_string Cdm.to_xml_string	
+clock_stability.allan	49ba1bcc9396	full	allan_deviation overlapping_adev AllanResult AllanSeries	
+clock_stability.deviations	fa33f344ea5b	full	compute_allan_deviations AllanDeviationCurves AllanEstimator AllanEstimatorSet TauGrid AllanOptions GapPolicy	
+clock_stability.hadamard	eed3b330dcc0	full	hadamard_deviation	
+clock_stability.modified_allan	db36531e191e	full	modified_adev	
+clock_stability.power_law_noise	ea87f120fcac	full	fit_power_law_noise PowerLawNoiseFit PowerLawNoiseRegion PowerLawOctave PowerLawOctaveDominance PowerLawOctaveFlag PowerLawNoiseOptions	
+clock_stability.power_law_slopes	58a1302b35e3	full	allan_deviation_power_law_slope allan_variance_power_law_tau_exponent modified_allan_deviation_power_law_slope PowerLawNoiseType	
+clock_stability.receiver_clock	c6d4e5caf5c8	partial	AllanSeries.phase_seconds_with_gaps ObsEpoch	Not available yet: the series in one call; the clock offsets of the epochs can be passed as phase values.
+clock_stability.time_deviation	7cf4db350a0f	full	time_deviation	
+combinations.carrier_frequency	fa794fbdc9c8	full	carrier_frequency_hz default_pair	
+combinations.ionosphere_free	056524a49f3e	full	gamma ionosphere_free ionosphere_free_phase_cycles ionosphere_free_phase_m	
+combinations.ionosphere_free_pseudoranges	103c68321a29	full	ionosphere_free_pseudoranges PseudorangeDropReason	
+combinations.noise_amplification	a2c0fabcc759	full	noise_amplification	
+conjunction.collision_probability	2293197f4c8c	full	collision_probability CollisionProbability ConjunctionState PcMethod	
+conjunction.encounter_frame	92088516c6dd	full	encounter_frame encounter_plane_covariance EncounterFrame	
+constellation.diff	93416e67d733	full	changed diff Diff FieldChange	
+constellation.from_celestrak	be4de99903df	full	from_celestrak_json from_celestrak_omm_lenient Catalog SkippedOmm	
+constellation.from_sat_metadata	9db69b4cd94f	full	dated_records from_sat_metadata_at merge_sat_metadata_at CelestrakSource DatedCatalog DatedRecord NavcenSource Record	
+constellation.galileo_prn	c8a38f77416b	full	galileo_prn_for_gsat	
+constellation.glonass_slot	200bec538087	full	glonass_fdma_channel glonass_slot_for_number	
+constellation.navcen	cae5fd58a880	full	merge_navcen merge_navcen_at parse_navcen parse_navcen_at NavcenAssessment NavcenStatus	
+constellation.satellite_token	7b0dd28feff3	full	gnss_sp3_id gps_sp3_id	
+constellation.to_csv	9d36b42733e6	full	to_csv	
+constellation.validate	e4aff43886c4	full	validate validate_against_sp3_ids validate_against_sp3_ids_strict is_valid Validation	
+covariance.interpolate	7118a193c4f1	full	interpolate_covariance6	
+covariance.rtn_rotation	66ad2956eeed	full	eci_to_rtn_covariance6 rtn_to_eci_covariance rtn_to_eci_covariance6 rtn_to_inertial_rotation	
+covariance.state	677bb777933b	partial	covariance6_km_to_m covariance6_m_to_km covariance_is_positive_semidefinite covariance_is_symmetric CovarianceNode	Not available yet: applying a given state transition matrix to a covariance.
+coverage.look_angles	feb00255985c	partial	coverage_look_angles CoverageGrid	Not available yet: a stated rule for instants outside the UT1 table.
+coverage.visibility	47065ab9106b	full	CoverageGrid.visible_mask CoverageGrid.access_counts CoverageGrid.max_elevation	
+crinex.decode	3aa14b28b125	full	decode_crinex decode_crinex_lines load_crinex	
+crinex.encode	92eaf0cfbbcc	full	encode_crinex	
+crinex.stream	8d8ce1c0df39	partial	decode_crinex_lines	Not available yet: the sequence of typed records of a Hatanaka file.
+de.read	a4cb287ebb3c	full	DeBody DeEphemeris DeState DeSunMoon	
+de.sun_moon	ac4cd82c1a13	full	DeEphemeris.sun_moon_at_tdb_seconds DeEphemeris.sun_moon_positions_at_tdb_seconds	
+density.local_solar_time	95f05b2fab05	partial	atmosphere_density	Not available yet: the local solar time as a value of its own; atmosphere_density computes it when none is stated.
+density.nrlmsise00	2966f25ef182	partial	atmosphere_density NeutralDensity	Not available yet: the composition, the exospheric temperature and the switches of the model.
+dgnss.apply	43e6b4b41ad5	full	dgnss_apply_corrections	
+dgnss.corrections	1900783e1598	partial	dgnss_pseudorange_corrections	Not available yet: other ephemeris sources than an SP3 product.
+dgnss.solve	d267793dd9ed	partial	dgnss_solve DgnssSolution	Not available yet: the dilution of precision, the covariance, the rejected and the extrapolated satellites of the solution, and other ephemeris sources than an SP3 product.
+dop.error_ellipse	b4b7b17ff2b1	partial	error_ellipse_2x2 error_ellipse_2x2_unit error_ellipse_from_enu_m2 ErrorEllipse2	Not available yet: the ellipse straight from a geometry.
+dop.from_line_of_sight	d49f86812900	full	gnss_dop gnss_dop_with_convention Dop EnuConvention	
+dop.geometry_cofactor	b49758daa6f0	absent		Not available yet: the cofactor matrix of a geometry.
+dop.line_of_sight	46dd62e60fba	partial	Dop.from_az_el	Not available yet: the line of sight itself; the dilution of precision takes azimuth and elevation.
+dop.position_covariance	3cdf55561c5f	partial	SppSolution.position_covariance_ecef_m2 SppSolution.position_covariance_enu_m2 PositionCovariance	Not available yet: the covariance of a geometry without a solve.
+dop.rtklib	e88e3e7e7d34	full	dop_rtklib try_dop_rtklib	
+doppler.range_rate	e86f559ad98d	full	doppler_shift range_rate_and_ratio DopplerShift	
+download.candidate_walk	0e92c571a2e6	partial	data.fetch_ionex data.fetch_merged_sp3 distribution.acquire data.resolve_first_published	The download functions take these steps themselves; a single step is not offered.
+download.catalog_sources	b90964d1627f	partial	data.fetch_celestrak_gp data.fetch_navcen_constellation_status data.fetch_space_weather data.fetch_dted	The download functions take these steps themselves; a single step is not offered.
+download.common_issue	a2747c3bd64c	partial	data.fetch_merged_sp3 data.fetch_merged_sp3_file data.AbsentCenter data.NoCommonIssue	The download functions take these steps themselves; a single step is not offered.
+download.failures	7eb7036481f8	partial	distribution.describe_failure distribution.FailureDescription distribution.SourceFailure	The download functions decide about another attempt themselves; the decision alone is not offered.
+download.redirects	03b334a331fd	partial	distribution.acquire distribution.RedirectPolicyFailure data.RedirectNotAllowed	The download functions check each address themselves; the check alone is not offered.
+elements.anomalies	0567e6c953ab	full	eccentric_to_mean eccentric_to_true mean_to_eccentric mean_to_true true_to_eccentric true_to_mean	
+elements.classical	7f953ea2c896	full	coe2rv rv2coe ClassicalElements OrbitType	
+elements.equinoctial	e28ec9295c90	full	coe2eq eq2coe eq2rv rv2eq EquinoctialElements RetrogradeFactor	
+elements.modified_equinoctial	54891bc8446f	full	coe2mee mee2coe mee2rv rv2mee ModifiedEquinoctialElements	
+elements.propagate_kepler	793169c861da	full	propagate_kepler	
+elements.solve_kepler	104e99f97633	full	solve_kepler KeplerSolution	
+eop.c04	2e68f125cd76	full	parse_eop_14_c04 parse_eop_20_c04 C04Row C04Series C04Table C04ConversionOptions	
+eop.finals	13b3e97f6867	full	parse_finals2000a parse_finals_iau1980 EopFlag FinalsRow FinalsTable FinalsValueSource CelestialPoleConvention FinalsConversionOptions	
+eop.leap_seconds	428176b8a6b9	full	parse_iers_leap_second_dat parse_leap_seconds_list parse_tai_utc_dat LeapSecondTable LeapSecondFile LeapSecondFileEntry LeapSecondFileFormat LeapSecondFile.leap_second_table LeapSecondFile.to_leap_second_entries	
+eop.providers	d3159a6538b5	full	PolarMotionSeriesEarthOrientationProvider Iers2010EarthOrientationProvider PolarMotionSample FinalsTable.to_iers2010_provider FinalsTable.to_polar_motion_provider	
+eop.ut1_entries	3ffe1328ec37	full	Ut1Entry FinalsTable	
+eop.ut1_validity	fd49506fee72	partial	ValidityMode ut1_coverage_info time_scales_from_tt_split_validated ResolvedTimeScales.ut1_degraded	Not available yet: the check of an instant alone.
+ephemeris.sample	b358fb0dbdd8	partial	ephemeris_sample EphemerisSampleRow EphemerisSampleStatus	Not available yet: SBAS-corrected and SSR-corrected sources.
+erp.evaluate	b0224af775ec	full	IgsErpFile ErpEvalOptions ErpValue	
+erp.providers	f3d7c0550156	full	IgsErpFile.to_iers2010_provider MissingFieldPolicy	
+erp.read	a902b378ac7c	full	IgsErpFile.parse IgsErpFile.parse_bytes IgsErpRecord IgsErpHeader	
+erp.zonal_tides	e9b171f40ef3	full	lunisolar_fundamental_arguments zonal_tide_ut1r_correction zonal_tide_ut1s_correction ZonalTideCorrection	
+error_metrics.ellipse	fee8d2f3abbe	full	error_ellipse_from_enu_m2 ErrorEllipse	
+error_metrics.from_covariance	e4d63d2079f7	full	metrics_from_ecef_covariance_m2 metrics_from_enu_covariance_m2 metrics_from_position_covariance PositionErrorMetrics	
+error_metrics.from_kinematic_solution	a749b485f2aa	full	metrics_from_kinematic_solution	
+error_metrics.percentile_radius	c763c65dea35	full	horizontal_radius_at spherical_radius_at vertical_radius_at PercentileRadius	
+estimation.strategies	436ed535296c	absent		Not available yet: a solve under a named estimation strategy and the description of its recipe.
+events.bisect	3cd6ffcd8c6c	absent		Not available yet: refining a zero crossing of a function of the caller.
+events.constellation_seasons	da5db30cb1bd	full	constellation_seasons_parallel constellation_seasons_serial SatelliteSeasons	
+events.eclipse_seasons	7bcdec985853	full	eclipse_seasons season_geometry EclipseSeason EclipseSeasonLimit SeasonGeometry SeasonSpan ShadowPass SeasonOptions	
+events.eclipse_status	63f6ef740d1d	partial	eclipse_status status_with_moon status_with_model_and_moon EclipseStatus	Not available yet: the status with a stated shadow model and without the Moon.
+events.finder	c91b14689f4e	absent		Not available yet: a search for the events of a function of the caller.
+events.lighting_ratio	1556812ef7b1	full	orekit_earth_lighting_ratio_m orekit_earth_moon_lighting_ratio_m orekit_earth_moon_shadow_fraction_m orekit_moon_lighting_ratio_m EarthShadowModel	
+events.shadow	7548181b3320	full	moon_shadow_fraction shadow_fraction shadow_fraction_with_gradient shadow_fraction_with_model shadow_fraction_with_model_and_gradient shadow_fraction_with_model_and_moon	
+events.yaw_turn_seasons	dddd3d944378	full	gnss_turn_limits gnss_turn_seasons yaw_rate_beta_limit_rad BetaLimit GnssTurnLimits GnssTurnSeasons TurnLimit YawTurnSeason	
+fde.linearized	f3163f05cb8b	full	qc_raim_fde_design RangeChiSquareTest RangeFdeResult RangeFdeRow RangeMeasurementDiagnostic	
+fde.robust	b0d287c1b624	partial	spp_robust_fde_driver solve_spp_robust_fde	Not available yet: other ephemeris sources than an SP3 product.
+fde.solve_rows	71675ee3347b	partial	qc_fde qc_fde_broadcast FdeResult	Not available yet: SBAS-corrected, SSR-corrected and interpolated sources.
+filter.alpha_beta	e52582c288fa	full	alpha_beta_apply_measurement alpha_beta_filter_step alpha_beta_predict AlphaBetaState AlphaBetaStep	
+filter.alpha_beta_gains	489437fa3f39	full	alpha_beta_steady_state_gains kalman_cv_steady_state_gains AlphaBetaGains ScalarKalmanGains	
+filter.cfar	e779b5861305	full	cfar_ca_false_alarm_probability cfar_ca_multiplier_from_pfa cfar_ca_pfa_from_multiplier cfar_ca_threshold	
+filter.ewma	e10655837c28	full	ewma_update ewma_update_power_of_two	
+filter.innovation_gate	087afdc7999e	full	nis_expected_value nis_gate_test nis_gate_threshold nis_statistic normalized_innovation NisGate	
+filter.mad_spread	09ee048c5708	full	mad_spread	
+forces.composite	aa612cc8a665	full	CompositeForceModel ForceParameter force_j2_acceleration force_twobody_acceleration	
+forces.drag	7efb3b3141b0	full	DragParameters DragForce SourcedDragForce	
+forces.earth_radiation_pressure	7650ebe2d3c6	partial	EarthRadiationPressure ForceModelComponents.with_earth_radiation_pressure	Not available yet: the albedo and the emissivity that the model assumes at a latitude.
+forces.ecom1	8a2595ea8a67	full	Ecom1Coefficients Ecom1SolarRadiationPressure	
+forces.ecom2	4012b3fc0eab	full	Ecom2D2b1Coefficients Ecom2D4b1Coefficients Ecom2SolarRadiationPressure	
+forces.ecom_geometry	7d67a9c8f91e	full	ecom_geometry ecom_geometry_with_shadow EcomGeometry ShadowFunction	
+forces.empirical_rtn	0ddcf201317e	full	EmpiricalHarmonic EmpiricalRtnAcceleration RtnAxis	
+forces.partials	429baba58c59	partial	ForceModel.acceleration_partials ForceModel.parameter_partials AccelerationPartials	Not available yet: difference quotients of a function of the caller.
+forces.read_icgem	7ab8a930b7f6	full	IcgemErrors IcgemFormat IcgemGravityField IcgemHeader IcgemNormalization IcgemGravityField.gravity IcgemGravityField.gravity_in_tide_system IcgemTermKind	
+forces.solar_radiation_pressure	3cac1269d966	full	SolarRadiationPressure SolarRadiationPressure.pressure_n_m2 SolarRadiationPressure.with_pressure SolarRadiationPressure.with_pressure_and_spacecraft	
+forces.solid_earth_tides	03e02e5ec48b	partial	ForceModelComponents StatePropagator PropagationContext TideSystem	Not available yet: the corrections of the coefficients on their own.
+forces.spherical_harmonics	628ffea0a1e0	full	SphericalHarmonicGravity SphericalHarmonicCoefficient SphericalHarmonicGravity.body_fixed_acceleration_km_s2	
+frame_catalog.catalog	d1fb32531acc	full	frame_catalog frame_catalog_entry HelmertParameters HelmertTransform	
+frame_catalog.plate_model	d9fe8b5f11a0	full	plate_motion_poles plate_rotation_pole plate_motion_origin_rate_bias PlateMotionModel PlateRotationPole	
+frame_catalog.plate_velocity	39c96a57e214	full	plate_displacement plate_velocity plate_velocity_enu TectonicPlate	
+frame_catalog.propagate_position	93819b36cadf	full	frame_catalog_propagate_position propagate_position_on_plate	
+frame_catalog.transform	7a9ffebbef72	full	frame_catalog_transform transform_between_epochs frame_catalog_transform_from_epoch TerrestrialState	
+frames.earth_orientation	c539b14acd34	full	EarthOrientation EarthOrientation.gcrf_to_itrf_matrix EarthOrientation.itrf_to_gcrf_matrix EarthOrientation.gcrf_to_itrf_rotation_rate_matrix EarthOrientation.earth_rotation_vector_itrf_rad_s	
+frames.earth_orientation_provider	be033ccbd5f7	partial	Iers2010EarthOrientationProvider PolarMotionSeriesEarthOrientationProvider PropagationContext.with_body_fixed_frame_provider PropagationContext.with_polar_motion_provider	Not available yet: a provider written by the caller and constant polar motion.
+frames.gcrs_to_itrs	1279f6e5224e	partial	gcrs_to_itrs EarthOrientation.gcrf_to_itrf_matrix	Not available yet: the conversion with time tables of the caller and beyond the UT1 table.
+frames.gcrs_to_teme	beec2358b860	partial	teme_to_gcrs_matrix Instant.teme_to_gcrs_matrix	Not available yet: the conversion itself; the transposed matrix gives the rotation.
+frames.geodetic	c8d189171f55	full	geodetic_to_ecef ecef_to_geodetic	
+frames.iau2006_rotation	603463d00bc3	full	Iau2006Rotation Iau2006Rotation.from_utc Iau2006Rotation.from_utc_with_leap_seconds Iers2010EopSample	
+frames.itrs_to_gcrs	1eebdcba3097	partial	itrs_to_gcrs EarthOrientation.itrf_to_gcrf_matrix EarthOrientation.itrf_to_gcrf_position_m	Not available yet: the conversion with time tables of the caller and beyond the UT1 table.
+frames.mean_of_date	4cfad483665d	partial	gcrs_to_mean_of_date_matrix gcrs_to_mean_of_date_vector mean_of_date_to_gcrs_matrix mean_of_date_to_gcrs_vector	Not available yet: the rotation from the mean equator of date to the ITRS.
+frames.sidereal_time	fa57125ca474	full	Instant.gmst_radians Instant.gast_radians ResolvedTimeScales.gmst_radians ResolvedTimeScales.gast_radians	
+frames.teme_to_gcrs	3e93dc409b25	full	teme_to_gcrs teme_to_gcrs_matrix	
+frames.topocentric	3ff3dba2b863	partial	itrs_to_topocentric_skyfield	Not available yet: the direction to a position in the GCRS.
+frames.true_of_date	c334a0481598	partial	Instant.precession_matrix Instant.nutation_matrix	Not available yet: the combined matrix.
+frames.ut1_validity	5658f3eec301	partial	time_scales_from_tt_split_validated TimeTables.from_scale look_angle_at_instant_with_validity	Not available yet: a stated rule for the frame conversions and for the calls that take UTC microseconds.
+frequencies.carrier	f26403e4a837	full	carrier_frequency_hz wavelength_m glonass_fdma_channel	
+frequencies.default_pair	8092d36809c3	full	default_pair CarrierPair	
+frequencies.default_spp_carrier	3d971b291853	absent		Not available yet: the assumed carrier of a system on its own.
+frequencies.rinex_code	50eb1301e7df	full	rinex_band_frequency_hz rinex_band_wavelength_m rinex_observation_frequency_hz rinex_observation_wavelength_m	
+fusion.adaptive_weighting	2efb9d45fb12	full	GnssFixStatusWeighting IggIiiMeasurementReweighting YangPredictionAdaptiveFactor	
+fusion.covariance_checks	6e1f05839dee	partial	covariance_is_positive_semidefinite covariance_is_symmetric	Not available yet: making a filter covariance positive semidefinite.
+fusion.ekf_update	3da49b955edb	partial	InertialFilter.update_loose InertialFilter.update_tight EkfUpdateOptions UkfUpdateOptions InnovationGate EkfCorrectionReport	Not available yet: an update with rows of the caller; the updates of the filter use these options.
+fusion.error_state	87ad16b99822	partial	ErrorStateLayout InsFilterState InsFilterState.from_diagonal InsFilterState.from_covariance	Not available yet: the system, transition and process noise matrices of the model.
+fusion.filter	9bbfff10a2ac	full	InertialFilter InertialFilter.propagate InertialFilter.state ImuErrorModel FusionUpdate	
+fusion.loose_update	a6fd60122661	full	InertialFilter.update_loose GnssFixMeasurement GnssFixStatus	
+fusion.motion_constraints	8a4363ca85a1	full	InertialFilter.update_stationary InertialFilter.update_non_holonomic NonHolonomicConstraintConfig StationaryUpdateConfig StationaryDetectorConfig	
+fusion.outage	159c5c96a6c3	full	velocity_match_outage VelocityMatchedTrajectory VelocityMatchState VelocityMatchingConfig	
+fusion.smooth	2835519eb510	partial	smooth_fusion_rts FusionRtsHistoryBuilder FusionRtsHistory InertialFilter.propagate_recorded InertialFilter.update_loose_recorded InertialFilter.update_tight_recorded	Not available yet: SBAS-corrected and SSR-corrected sources in the tightly coupled update.
+fusion.snapshot	ad26235a1ad8	full	InertialFilter.snapshot InertialFilter.restore_snapshot InertialFilter.encode_state InertialFilter.restore_encoded_state InertialFilterSnapshot	
+fusion.tight_update	8fe370b5fe7f	partial	InertialFilter.update_tight InertialFilter.tight_clock_state TightCouplingConfig TightCarrierPhaseObservation	Not available yet: SBAS-corrected and SSR-corrected sources.
+fusion.time_sync	f79a549a2020	partial	InertialFilter.configure_time_sync_history InertialFilter.update_loose_time_sync InertialFilter.update_tight_time_sync InertialFilter.time_sync_history_status	Not available yet: SBAS-corrected and SSR-corrected sources in the tightly coupled update.
+geodesic.direct	5eb487bab1b5	full	geodesic_direct geodesic_direct_detailed GeodesicDirectResult	
+geodesic.ellipsoid	f1e29a79f0a5	full	GeodesicEllipsoid	
+geodesic.inverse	1b9410e52796	full	geodesic_inverse geodesic_inverse_detailed GeodesicInverseResult	
+geodesic.polygon	0e78d576bff8	full	GeodesicEllipsoid.polygon GeodesicEllipsoid.polyline GeodesicPolygon GeodesicPolygon.add_point GeodesicPolygon.compute	
+geodesic.polygon_area	bd4548422703	full	geodesic_polygon_area_perimeter geodesic_polygon_with_holes_area_perimeter GeodesicEllipsoid.polygon_area_perimeter	
+geodesic.polyline_length	bad73174055f	full	geodesic_polyline_length	
+geodetic.from_itrf	33fe9b855ce2	full	itrf_to_geodetic	
+geodetic.geocentric_axes	225670a30e86	full	geocentric_east geocentric_neu_basis geocentric_up	
+geodetic.to_itrf	f393a3262b5f	full	geodetic_to_itrf ItrfPositionM	
+geofence.contains	bec7ab4235bd	partial	Geofence Geofence.contains	Not available yet: the fast planar distance; Geofence.distance_to_boundary gives the geodesic one.
+geofence.contains_probability	9085dd6dac7e	full	Geofence.containment_probability GeofencePositionUncertainty GeofenceProbabilityOptions	
+geofence.crossings	04ee762954d2	full	Geofence.crossing GeofenceCrossingEvent GeofenceCrossingKind	
+geofence.crossings_probability	66582fed6ef1	full	Geofence.crossing_probability GeofencePositionEstimate GeofenceProbabilityHysteresis	
+geofence.distance	31e608c8b9ef	full	Geofence.distance_to_boundary	
+geoid.coarse	ad37f67820b8	full	coarse_ellipsoidal_height_m coarse_geoid_undulation coarse_geoid_undulations_deg coarse_geoid_undulations_rad coarse_orthometric_height_m	
+geoid.egm96_15_minute	9714cbe85835	full	Egm96FifteenMinuteGeoid	
+geoid.grid	62f73d45a0e5	full	GeoidGrid GeoidGridSpec GeoidInterpolation GeoidLengthUnit GridRegistration	
+geoid.grid_height	46e296530eb9	full	ellipsoidal_height_m orthometric_height_m GeoidGrid	
+geoid.grid_undulation	fc4fca8f4e5d	full	GeoidGrid.undulation_deg GeoidGrid.undulation_rad	
+geoid.height	18f1b45f525c	full	ellipsoidal_height_m egm96_ellipsoidal_height_m egm96_orthometric_height_m orthometric_height_m	
+geoid.read_grid	fe1427e33808	full	GeoidGrid.from_ngs_bin Egm2008RasterWindow Egm2008GridSpacing GeoidGrid	
+geoid.reference	48ead7d6fe0a	full	GeoidReference GeoidGrid.reference GeoidGrid.with_reference GeoidGrid.check_frame_compatibility	
+geoid.undulation	8deb3951955e	full	geoid_undulation geoid_undulations_deg geoid_undulations_rad egm96_undulation egm96_undulations_deg egm96_undulations_rad	
+geometry.azimuth_elevation	ab3a8f9ad07f	full	azimuth_elevation_rtklib try_azimuth_elevation_rtklib	
+geometry.dop	72cacf90d805	partial	gnss_dop_at_epoch gnss_dop_series gnss_dop_series_uniform DopSeriesPoint DopWeighting	Not available yet: other ephemeris sources than an SP3 product.
+geometry.earth_rotation	7d50de8594dd	absent		Not available yet: the correction on its own; the solves and predictions apply it.
+geometry.passes	1b295f911a6c	partial	passes VisibilityPass	Not available yet: other ephemeris sources than an SP3 product.
+geometry.visibility_series	dae44e43b5f7	partial	visibility_series VisibilitySeriesPoint	Not available yet: other ephemeris sources than an SP3 product.
+geometry.visible	6c65ffcdc8cd	partial	visible VisibleSatellite	Not available yet: other ephemeris sources than an SP3 product.
+geometry_quality.classify	c4593ce53da1	full	classify_geometry_quality GeometryQuality GeometryQualityThresholds ObservabilityTier	
+gnss_almanac.health	c20e42186d59	full	GpsAlmanacHealth QzssAlmanacHealth AlmanacHealth	
+gnss_almanac.position	78c133f8dfc3	full	AlmanacRecord.satellite_state_at AlmanacRecord.position_ecef_at AlmanacState	
+gnss_almanac.read	41256764e434	full	GnssAlmanac.parse_yuma GnssAlmanac.parse_sem AlmanacRecord AlmanacParseOptions resolve_week_rollover	
+gnss_almanac.write	a558dd5e7fc3	full	GnssAlmanac.to_yuma GnssAlmanac.to_sem AlmanacWriteOptions	
+has.epoch	1428c86d500e	full	has_mt1_reference_j2000_s has_validity_interval_s	
+has.mt1_message	18617edfc9f4	full	HasMt1Message HasClockBlock HasCodeBiasBlock HasPhaseBiasBlock HasClockCorrection	
+horizon.compute	0403c327c1cb	full	horizon_mask DtedInterpolation HorizonLimitingPoint HorizonMask HorizonSector HorizonStation HorizonCoveragePolicy HorizonMaskOptions	
+inertial.attitude	a76d516338f5	full	attitude_yaw_pitch_roll_rad dcm_to_quaternion quaternion_to_dcm reorthonormalize_dcm rodrigues_delta_dcm AttitudeQuaternion	
+inertial.bias_model	581dfcb574f1	full	gauss_markov_bias_decay gauss_markov_bias_variance_increment	
+inertial.gravity	a25ac1028889	full	gravity_ecef_mps2 normal_gravity_mps2	
+inertial.imu_spec	c39ab6e14036	full	ImuSpec ImuGrade	
+inertial.mechanize	b30a15ea5fcb	full	mechanize_ecef ConingCorrection MechanizationConfig NavState StrapdownMechanizer	
+inertial.simulate	648cd539d8b3	full	simulate_imu_samples simulate_imu_samples_from_increments true_imu_increment_between CorrectedImuIncrement ImuBias ImuCalibration ImuRateRandomWalk ImuSample	
+integrity.position_sigma	77c92434ae8e	full	metric_cross metric_sigma	
+iod.gauss	70a20ea131e8	full	gauss_angles	
+iod.gibbs	1981fdb1de4f	full	gibbs hgibbs	
+ionex.from_samples	3d09e89db26d	full	Ionex.from_samples Ionex.from_node_samples	
+ionex.read	85e4bd4df7a1	full	Ionex.parse Ionex.parse_with_warnings load_ionex load_ionex_with_warnings Ionex.header Ionex.tec_maps	
+ionex.slant_delay	bb563189a226	full	Ionex.slant_delay Ionex.slant_delay_with_policy Ionex.slant_delays_batch_results ionex_slant_delay ionex_slant_delay_results	
+ionex.write	c9e3a059f0b2	full	Ionex.to_ionex_string	
+ionosphere.broadcast_delay	9bc4cbaf3d3f	full	ionosphere_delay_klobuchar ionosphere_delay_nequick	
+ionosphere.galileo_nequick_delay	709fedb9c17d	partial	ionosphere_delay_nequick galileo_nequick_g_native	Not available yet: the effective ionisation level as a value of its own.
+ionosphere.klobuchar_delay	ab47498a6d5b	full	ionosphere_delay_klobuchar klobuchar_native	
+ionosphere.nequick_g	d38adaa25de3	full	nequick_g_delay_m nequick_g_stec_tecu NequickGArithmetic	
+lambert.solve	b5d6b539ee24	full	lambert_battin DirectionOfEnergy DirectionOfMotion	
+link.antenna_gain	9e0be4ffee08	full	dish_gain	
+link.budget	1e8e0d84efc9	full	link_margin LinkBudget	
+link.carrier_to_noise	f3f071aa2eb1	full	cn0	
+link.path_loss	cec3bc88f026	full	fspl	
+link.radiated_power	bef964a0d57b	full	eirp	
+link.wavelength	96d88c2737dc	full	wavelength	
+lnav.decode	8844e5db6a7e	full	lnav_decode LnavDecoded	
+lnav.encode	d03c0b9e94b7	full	lnav_encode	
+lnav.words	24c1b09e903a	full	lnav_parity lnav_parity_valid lnav_subframe_id lnav_tow	
+localization.accuracy	21ac4409b143	full	source_crlb source_dop SourceCrlb	
+localization.initial_guess	e7745e43f202	full	chan_ho_initial_guess closed_form_initial_guess Sensor SourceInitialGuess SourceSolveMode	
+localization.locate	6fb42a49932c	full	locate_source SourceCovariance SourceResidual SourceSensorInfluence SourceSolution SourceLocateOptions	
+look_angles.beta	d0fb7f5fe2aa	full	beta_angle beta_angle_from_state	
+look_angles.earth_radius	db3737762962	full	earth_angular_radius	
+look_angles.phase	38dc8f0ab1e4	full	phase_angle	
+look_angles.position_angle	80d42cfc3519	full	position_angle	
+look_angles.separation	7c2f05096843	full	angular_separation angular_separation_coords	
+look_angles.sun_moon	48b653f5190f	full	moon_angle sun_angle sun_elevation	
+nmea.accumulate	e07961e17bfc	full	NmeaAccumulator NmeaAccumulator.push_bytes NmeaAccumulator.finish NmeaChunkOutput	
+nmea.accumulate_limits	e4f06d27e1c9	partial	NmeaAccumulator	Not available yet: a start date for a stream without a date sentence.
+nmea.epochs	f8542ae28b46	full	NmeaLog.group_epochs NmeaEpochSnapshot	
+nmea.read	f73238780d93	full	parse_nmea parse_nmea_sentence NmeaLog NmeaSentence	
+nmea.read_messages	4a46f7874dc3	full	parse_nmea_messages parse_nmea_message NmeaMessage NmeaMessageLog NmeaParseOptions	
+nmea.write_gga	7f5c0fa9e7d9	partial	write_gga format_gga	Not available yet: a stated geoid separation, station identifier and number of digits of the minutes.
+nmea.write_gns	18a7bdbd2f75	full	write_gns NmeaGns	
+nmea.write_gst	64f6b8c25158	full	write_gst NmeaGst	
+nmea.write_heading	72f291274da7	full	write_hdt write_ths NmeaHdt NmeaThs	
+nmea.write_proprietary	11489a765f37	full	write_proprietary	
+nmea.write_rot	08a9781030e8	full	write_rot NmeaRot	
+nmea.write_vtg	86becc96d694	full	write_vtg NmeaVtg	
+ntrip.client	d13eba3558be	full	ntrip.NtripClient NtripClientMachine NtripConfig NtripEvent	
+ntrip.gga	968cbb6fc6dc	full	format_gga GgaPosition	
+ntrip.sourcetable	9dda7a327efb	full	parse_sourcetable CasRecord NetRecord OtherRecord Sourcetable SourcetableRecord	
+observables.emission_media	42101ec10897	partial	emission_media_batch_at_j2000_s EmissionMediaBatch EmissionMediaStatus	Not available yet: SBAS-corrected and SSR-corrected sources.
+observables.media_corrections	d4f89790fe6a	partial	predict_with_media emission_media_batch_at_j2000_s AppliedMediaCorrections	Not available yet: the corrections for a stated direction without a satellite.
+observables.predict	3ec1237b3919	full	observe observe_batch observe_broadcast predict_batch predict_batch_with_media predict_with_media PredictedObservables	
+observables.predict_ranges	cc7ca1af16ac	partial	predict_ranges RangePrediction RangePredictionRequest	Not available yet: other ephemeris sources than an SP3 product and samples, and the ranges with ionosphere and troposphere delays.
+observables.pseudorange_transmit_state	666650c0962e	partial	Sp3.transmit_state_rtklib	Not available yet: the transmission epoch and the state for the sources other than SP3.
+observables.states	36099d731c57	partial	observable_states_at_j2000_s observable_states_at_shared_j2000_s ObservableStateBatch	Not available yet: SBAS-corrected and SSR-corrected sources.
+observables.transmit_state	bd9c1593f755	partial	observe observe_broadcast PredictedObservables.transmit_time_j2000_s PredictedObservables.sat_pos_ecef_m PredictedObservables.sat_velocity_m_s	Not available yet: the state of the satellite without the other predicted values.
+observation.parallactic_angle	bc1ef3df8f19	full	parallactic_angle_deg	
+observation.sub_observer_point	5e1ef944755a	full	sub_observer_point SurfacePoint	
+observation.sub_solar_point	3df409cddc38	full	sub_solar_point terminator_latitude_deg	
+observation.visual_magnitude	1f9a23002531	full	satellite_visual_magnitude	
+observation_qc.clock_jumps	eb1bd2d570bf	partial	observation_qc ObservationQcReport.clock_jumps ClockJump	Not available yet: a stated threshold of a jump.
+observation_qc.cycle_slips	3dfb7df6f4fe	full	observation_qc CycleSlipQc SystemCycleSlipQc	
+observation_qc.multipath	4249f19a7514	partial	observation_qc MultipathReport MpStats SatelliteMultipathQc SystemMultipathQc	Not available yet: the statistics of a series of the caller; the report takes an observation file.
+observation_qc.render	3a7094654239	full	ObservationQcReport.render_text ObservationQcReport.render_html ObservationQcReport.to_json	
+observation_qc.report	198187ce3c1a	partial	observation_qc ObservationQcReport ObservationDataGap ObservationQcFinding	Not available yet: a stated threshold of a clock jump.
+oem.read	8be92ac3c1a1	full	parse_oem_kvn parse_oem_xml Oem OemSegment OemCovariance OemMetadata OemSkippedState	
+oem.write	2b98a30e7f05	full	Oem.to_kvn_string Oem.to_xml_string	
+omm.read	eeb379c64821	full	parse_omm_csv parse_omm_epoch parse_omm_json parse_omm_kvn parse_omm_xml Omm OmmComments OmmCovariance OmmEpoch OmmSpacecraft	
+omm.read_array	5ca02ec2c023	full	parse_omm_csv_array parse_omm_json_array parse_omm_xml_all OmmArray OmmSkippedRecord	
+omm.write	1ea87c649ae5	full	Omm.to_kvn_string Omm.to_xml_string Omm.to_json_string Omm.encode_kvn_lenient Omm.encode_xml_lenient	
+omm.write_array	2d68cea06f56	full	encode_omm_csv encode_omm_csv_discarding_comments encode_omm_json_array encode_omm_json_array_discarding_comments	
+opm.read	bc5627b50537	full	parse_opm_kvn parse_opm_xml Opm OpmKeplerian OpmCovariance OpmManeuver OpmMetadata	
+opm.write	776c633d697f	full	Opm.to_kvn_string Opm.to_xml_string	
+orbit_determination.fit_parameters	914735c7a179	full	fit_inertial_orbit_parameters fit_inertial_orbit_parameters_with_validity fit_sp3_ecef_orbit_parameters fit_sp3_ecef_orbit_parameters_with_validity fit_inertial_orbit_parameters_with_formal_covariance fit_inertial_orbit_parameters_with_formal_covariance_and_validity EstimatedForceParameter InertialPositionSample OrbitParameterCovariance OrbitParameterFit OrbitResidualStats OrbitParameterFit.force_parameter	
+orbit_determination.fit_samples	8b5f313396c7	full	fit_precise_ephemeris_sample_orbit fit_precise_ephemeris_sample_orbit_with_initial_state fit_precise_ephemeris_sample_orbit_with_initial_state_with_validity fit_precise_ephemeris_sample_orbit_with_validity fit_precise_ephemeris_sample_orbits fit_precise_ephemeris_sample_orbits_with_validity OrientedPreciseEphemerisStateSample	
+orbit_determination.fit_sp3	f05a1f733105	full	fit_all_sp3_ecef_precise_orbits fit_all_sp3_ecef_precise_orbits_with_validity fit_all_sp3_precise_orbits fit_all_sp3_precise_orbits_with_validity fit_sp3_ecef_precise_orbit fit_sp3_ecef_precise_orbit_with_validity OrbitArcSpan OrbitFitCovariance OrbitFitReport OrbitFitSolution OrbitResidualLedger	
+orbit_scoring.components	808aad1705ae	full	rtn_components tnw_components RtnComponents	
+orbit_scoring.inertial_velocity	49af2fd302f5	full	inertial_velocity_from_earth_fixed	
+orbit_scoring.score	5c1fef9ad3ea	full	score_orbit score_orbit_with_earth_orientation score_orbit_with_hermite_reference ClockDatum FrameAgreement HorizonBinStats OrbitFrame OrbitScoreReferencePoint	
+orbit_scoring.sisre_weights	349f23f78239	full	OrbitRegime SisreWeights	
+orbit_scoring.sources	21da8de21532	full	BroadcastOrbit OrbitTrajectory PredictedSp3 TrajectorySample	
+passes.find	bfe42323f54d	full	Tle.find_passes find_exact_passes find_exact_passes_with_validity SatellitePass ExactSatellitePass GroundStation	
+passes.find_batch	225b9ac1634e	full	Constellation.passes Constellation.passes_detailed find_exact_passes_batch find_exact_passes_batch_with_validity	
+passes.find_elements	0d831f399abf	full	find_exact_passes find_exact_passes_with_validity ElementSet Omm.to_satellite	
+passes.ground_track	b494fd913df5	partial	Tle.ground_track ground_tracks_batch Constellation.ground_tracks	Not available yet: a stated rule for instants outside the UT1 table and satellites that were read from an OMM.
+passes.look_angle	160c336ef5bd	full	Tle.look_angles look_angle_at_instant look_angle_at_instant_with_validity LookAngle	
+passes.look_angle_series	a18b71e9426e	partial	Tle.look_angles look_angles_batch look_angle_arc_at_instants look_angle_arc_at_instants_with_validity look_angles_batch_at_instants look_angles_batch_at_instants_with_validity	Not available yet: satellites that were read from an OMM; look_angle_at_instant takes their elements at one instant.
+passes.visible	d0924a4bb0e1	partial	visible_from_satellites Constellation.visible VisibleSatellite	Not available yet: a stated rule for instants outside the UT1 table and satellites that were read from an OMM.
+ppp.auto_init	d3793fc879d8	full	solve_ppp_auto_init_fixed solve_ppp_auto_init_float solve_ppp_auto_init_fixed_with_strategy solve_ppp_auto_init_float_with_strategy PppAutoInitOptions	
+ppp.cycle_slips	3916e9b35b89	full	ppp_detect_cycle_slips melbourne_wubbena_cycles update_geometry_free update_melbourne_wubbena PppCycleSlipConfig	
+ppp.prepare_wide_lane	c05dd5f9c0d9	full	prepare_widelane_fixed_epochs PppSplitArc PppPreparedFloatEpoch PppPreparedFloatObservation PppWideLanePrepResult PppWideLanePrepOptions	
+ppp.raim	a0f4d6012379	partial	fde_float_epoch global_test global_test_with_geometry per_satellite_statistics PppEpoch PppObservation PppFloatResidual PppFloatState PppRaimFdeResult	Not available yet: other ephemeris sources than an SP3 product.
+ppp.receiver_antenna	b54f90cac633	full	PppPcvSample PppReceiverAntennaFrequency PppReceiverAntennaOptions	
+ppp.solve_fixed	cc2f32344bb5	partial	solve_ppp_fixed PppAmbiguitySearch PppFixedSolution PppFixedConfig PppFixedAmbiguityOptions IntegerStatus	Not available yet: other ephemeris sources than an SP3 product; solve_ppp_auto_init_fixed takes them.
+ppp.solve_float	d5de076834c1	partial	ppp_extrapolated_sats solve_float_epoch solve_float_epoch_with_raim solve_ppp_float PppFloatSolution PppFloatConfig PppMeasurementWeights PppRangeCorrections PppSatelliteClockCorrections	Not available yet: other ephemeris sources than an SP3 product; solve_ppp_auto_init_float takes them.
+ppp.solve_kinematic	2ec0512c4439	partial	correct_kinematic_state ppp_filter_update predict_kinematic_state solve_kinematic_ppp PppKinematicConfig PppKinematicEpochSolution PppKinematicMotionModel PppKinematicPositionProcessNoise PppKinematicProcessNoise	Not available yet: other ephemeris sources than an SP3 product.
+ppp.split_arcs	1c571743cdf9	full	split_float_cycle_slip_epochs try_split_float_cycle_slip_epochs PppFloatCycleSlipEpoch PppFloatCycleSlipObservation PppFloatCycleSlipTaggedEpoch PppFloatCycleSlipTaggedObservation	
+ppp.ssr_biases	7ede79472a4b	full	build_ppp_lookup build_ppp_lookup_with_validity PppCorrectionLookup PppSsrObservationApplication	
+ppp.troposphere	c5cfba940737	full	PppTroposphereOptions PppFloatConfig PppFixedConfig	
+ppp_corrections.build	6841c2f2b5ee	full	ppp_corrections ppp_corrections_with_validity_and_tide_constants PppCorrectionObservation PppCorrections SatelliteAntenna SatelliteAntennaFrequency PppCodeBiasOptions PoleTideOptions	
+prediction_quality.assess	77c4311e8bb5	full	assess_prediction ErrorStats ComparedSource LineOfSightErrorStats PredictionCoverage PredictionEpochQuality ReceiverGrid.receiver_count PredictionQualityOptions	
+prediction_quality.continuity	376da985e7f3	full	prediction_continuity PredictionContinuity PredictionContinuityReport	
+products.candidates	5b4ea20ad01e	partial	data.fetch_ionex data.fetch_merged_sp3 data.predicted_day_offset data.predicted_ionex_line_candidates	The download functions go through these lists themselves; a list alone is not offered.
+products.catalog	b43e8c44fad3	full	data.centers data.content_types data.supported_samples data.default_sample_for_date data.allowed_hosts data.product_solution_class data.sp3_content_start_convention	
+products.celestrak	6362405e65dd	full	data.fetch_celestrak_gp data.parse_celestrak_gp_response data.celestrak_gp_url data.CelestrakGpQuery data.CelestrakGpResponse	
+products.distribution	b248be71f93b	full	distribution.Distribution distribution.request distribution.cddis_url data.archive_url	
+products.earth_orientation	215cf7f63e04	full	data.earth_orientation_archive_url data.earth_orientation_cache_relpath data.earth_orientation_filename data.EarthOrientationProduct	
+products.hgt_to_dted	36fe16a91e40	full	data.hgt_to_dted	
+products.identity	bdfdb74fe80c	full	distribution.ProductIdentity distribution.identity distribution.ProductRequest distribution.validate_exact_product_set	
+products.navcen	4b18bd351127	full	data.fetch_navcen_constellation_status data.navcen_constellation_url data.navcen_source_entry	
+products.next_issue	edd85c501a00	full	data.next_issue_due data.NominalIssue	
+products.published	f411da90df59	full	data.newest_published_product data.parse_archive_listing data.publication_listing_urls data.published_issue_age data.resolve_first_published data.PublishedProduct	
+products.space_weather	e835c8a0a15d	full	data.fetch_space_weather data.space_weather_archive_url data.space_weather_filename data.space_weather_source_entry	
+products.spec	ca40e09c50bc	full	data.Product data.product data.archive_url data.canonical_filename data.mgex_sp3 data.ops_ultra_sp3 data.mgex_ionex	
+products.station_observations	615552a565aa	absent		Not available yet: the file name and the address of the observations of a station.
+products.terrain	b61b4be1e9ed	full	data.fetch_dted data.prefetch_dted_bbox data.skadi_archive_url data.dted_tile_filename data.TerrainSourceEntry	
+propagation.brouwer_lyddane	b61629cec3cf	full	BrouwerLyddanePropagator brouwer_lyddane_mean_elements brouwer_lyddane_osculating_elements brouwer_lyddane_mean_elements_with_orekit_terms brouwer_lyddane_osculating_elements_with_orekit_terms ZonalHarmonics	
+propagation.context	90a64e0fc343	full	PropagationContext PropagationContext.with_de_ephemeris PropagationContext.with_body_fixed_frame_provider PropagationContext.with_polar_motion_provider	
+propagation.covariance	37b947af59d5	full	propagate_covariance CovarianceEphemeris StatePropagator.propagate_covariance_with_context StatePropagator.propagate_state_with_covariance_with_context	
+propagation.decay	063f35dbf0fb	full	estimate_decay estimate_decay_with_context estimate_decay_with_source_and_context DecayEstimate	
+propagation.dense_output	890652b25c49	full	DenseOutput DenseOutput.eval PropagationResult.dense	
+propagation.eckstein_hechler	f6b6873d7d0e	full	EcksteinHechlerPropagator eckstein_hechler_mean_elements eckstein_hechler_osculating_elements eckstein_hechler_mean_elements_with_terms eckstein_hechler_osculating_elements_with_terms EcksteinHechlerTerms	
+propagation.ephemeris	da5ce4782db9	full	StatePropagator.ephemeris_with_context propagate_state	
+propagation.equations_of_motion	520a44c2d3ca	partial	ForceModel.acceleration	Not available yet: the derivative of the whole state.
+propagation.force_model	49fba9f02ea5	partial	ForceModelKind ForceModelComponents StatePropagator PropagationContext propagate_state	Not available yet: tesseral gravity terms and tides in propagate_state; StatePropagator takes them with a PropagationContext.
+propagation.integrators	c563d8e7e418	full	Integrator IntegrationMethod IntegratorOptions	
+propagation.state	b041e33244a8	full	propagate_state StatePropagator StatePropagator.propagate_to CartesianState PropagationResult	
+propagation.transition_matrix	ca05a6aa2790	full	StatePropagator.state_transition_matrix_to_with_context propagate_variational VariationalState	
+quality.normality	69415e23ef17	full	jarque_bera kurtosis moments shapiro_wilk skewness MomentStats	
+quality.residual_diagnostics	9a4139ab7951	absent		Not available yet: the diagnostics of post-fit residuals.
+quality.validate_solution	5269fbc011fa	partial	SolutionValidationOptions solve_spp solve_broadcast	Not available yet: a check of a finished solution; the solves apply the limits.
+quality.weights	ced4c40f2524	full	pseudorange_variance sigmas weight_vector PseudorangeVarianceModel WeightEntry PseudorangeVarianceOptions	
+raim.check	7fc09656c855	full	qc_raim raim raim_for_solution RaimInput RaimResult RaimWeights	
+raim.chi2_inv	c75cdc44141e	full	chi2_inv chi2_inv_accurate chi2_inv_cephes chi2_isf chi2_isf_accurate chi2_isf_cephes	
+raim.protection_levels	1e4a3eebfaf8	full	protection_levels protection_levels_with_weights fault_free_accuracy_bounds PppProtectionLevels	
+reduced_orbit.drift	27cd0d663f22	partial	ReducedOrbit.drift reduced_orbit_drift_sp3_source	Not available yet: a two-line element set as the source.
+reduced_orbit.fit	2da3b7315184	full	reduced_orbit_fit ReducedOrbit ReducedOrbitModel	
+reduced_orbit.fit_source	fc2d167755e2	partial	reduced_orbit_fit_sp3_source ReducedOrbitSourceFit	Not available yet: a two-line element set as the source.
+reduced_orbit.piecewise_drift	50f6ebc7ec81	partial	PiecewiseOrbit.drift	Not available yet: an SP3 product or a two-line element set as the source.
+reduced_orbit.piecewise_fit	d128064fa54e	full	reduced_orbit_fit_piecewise CalendarEpoch PiecewiseOrbit	
+reduced_orbit.piecewise_fit_source	e689a6b89b48	absent		Not available yet: the fit to an SP3 product or a two-line element set; reduced_orbit_fit_piecewise takes samples.
+reduced_orbit.piecewise_position	2bd32d2566f6	full	PiecewiseOrbit PiecewiseSegment	
+reduced_orbit.position	2a2e2693141a	full	ReducedOrbit.position ReducedOrbit.position_velocity	
+reference_station.solve	7e408847b2f3	partial	solve_static_reference_station_rinex StaticReferenceCodeSolution StaticReferenceCarrierSolution StaticReferenceModeReport	Not available yet: other ephemeris sources than an SP3 product.
+relative.axes	bd0dbd474963	full	lvlh_to_inertial_rotation ric_to_inertial_rotation rsw_to_inertial_rotation rtn_to_inertial_rotation	
+relative.clohessy_wiltshire	cd21137819cc	full	cw_propagate cw_stm	
+relative.mean_motion	a54728f3f50e	full	mean_motion_circular mean_motion_from_state	
+relative.state	190c16a4831e	full	absolute_from_relative relative_state	
+reliability.from_ism	14bfc35c9d90	full	reliability_araim ObservationReliability ReliabilityReport ReliabilitySummary ReliabilityOptions	
+reliability.from_ranges	e0dfc980f75d	full	reliability_design RangeReliabilityRow	
+reliability.noncentrality	46f14550fdad	full	wtest_noncentrality	
+rinex_clock.edit	0c1ca896142a	full	RinexClock.from_clock_points RinexClock.header_records	
+rinex_clock.read	b3735da60703	full	load_rinex_clock load_rinex_clock_lossy parse_rinex_clock parse_rinex_clock_lossy RinexClock	
+rinex_clock.records	388b1245a549	full	ClockRecord ClockHeaderRecord ClockHeaderField ClockEpoch	
+rinex_clock.series	edd611d13f61	full	RinexClock.from_clock_points	
+rinex_clock.value	eb4830036ce5	full	RinexClock.clock_s RinexClock.clock_s_at_gps_seconds RinexClock.clock_s_at_instant	
+rinex_clock.write	3fe5ed005e7a	full	ClockWriteDeparture ClockWriteLeniency RinexClock.to_rinex_string RinexClock.to_rinex_string_with_policy ClockWritePolicy	
+rinex_nav.ionosphere	9d8ec0a0a6f6	partial	parse_rinex_iono_corrections IonoCorrections KlobucharAlphaBeta	Not available yet: the Galileo coefficients.
+rinex_nav.leap_seconds	2c07106e0157	full	parse_rinex_leap_seconds	
+rinex_nav.read_file	4f924b83d55f	partial	parse_rinex_nav_frames parse_rinex_nav parse_rinex_nav_modern	Not available yet: the file as one object with every header line and block.
+rinex_nav.read_records	c4a5e9efd64d	full	parse_rinex_nav_records parse_rinex_nav_lenient parse_rinex_glonass_records RinexNavParse SkippedNavBlock	
+rinex_nav.time_and_earth_orientation	2ca1dfff43ce	full	RinexNavEarthOrientation SystemTimeOffset SystemTimeOffset.known_transmission_time_sow	
+rinex_nav.write_file	c15c68c465d0	partial	encode_rinex_nav encode_rinex_nav_modern	Not available yet: writing a whole file that was read, with its header lines.
+rinex_obs.carrier_phases	8833c299d5b0	full	RinexObs.carrier_phase_rows ObservationFilter	
+rinex_obs.pseudoranges	db5a2c6b9691	full	RinexObs.pseudoranges SignalPolicy	
+rinex_obs.read	f8baf1bc7e2e	full	load_rinex_obs parse_rinex_obs RinexObs ObsEpoch ObsHeader	
+rinex_obs.values	8fa858ef5f39	full	RinexObs.observation_values ObservationFilter ObservationKind	
+rinex_obs.write	4bba3bccc6e0	full	downgrade_to_rinex2 RinexObs.to_rinex_string	
+rinex_qc.edit_header	b889edf971df	absent		Not available yet: changing the header of an observation file.
+rinex_qc.lint	cfc52b9385f0	full	lint_rinex_obs lint_rinex_nav RinexLintFinding	
+rinex_qc.repair	bc441ac07f05	full	repair_rinex_obs repair_rinex_nav RinexObsRepair RinexNavRepair RinexRepairOptions	
+rtcm.antenna_descriptor	9c8d27e6523f	full	RtcmAntennaDescriptor RtcmMessage.antenna_descriptor RtcmMessage.from_antenna_descriptor	
+rtcm.beidou_ephemeris	a7bd460cd01b	partial	RtcmMessage.beidou_ephemeris RtcmMessage.from_beidou_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.decode_chunks	2c892dd5eb42	full	SsrStreamAssembler	
+rtcm.decode_message	f3e7da2110b2	full	decode_rtcm_message decode_rtcm_message_with_policy RtcmMessage RtcmMessage.encode RtcmPolicy	
+rtcm.decode_stream	a96892d5050d	full	decode_rtcm decode_rtcm_stream RtcmStream	
+rtcm.frame	2210ddc5b0fe	full	encode_rtcm_frame RtcmMessage.to_frame decode_rtcm_stream	
+rtcm.galileo_ephemeris	899bb8e3acfb	partial	RtcmMessage.galileo_fnav_ephemeris RtcmMessage.galileo_inav_ephemeris RtcmMessage.from_galileo_fnav_ephemeris RtcmMessage.from_galileo_inav_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.glonass_code_phase_biases	a0cf44a63457	full	RtcmGlonassCodePhaseBiases RtcmMessage.glonass_code_phase_biases RtcmMessage.from_glonass_code_phase_biases	
+rtcm.glonass_ephemeris	dc9164dcd71a	full	RtcmGlonassEphemeris RtcmGlonassEphemeris.to_broadcast_record RtcmMessage.glonass_ephemeris RtcmMessage.from_glonass_ephemeris	
+rtcm.gps_ephemeris	f5d0cc90e0af	partial	RtcmGpsEphemeris RtcmMessage.gps_ephemeris RtcmMessage.qzss_ephemeris RtcmMessage.from_gps_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.legacy_observations	e2eb5175a98a	full	RtcmLegacyObservations RtcmLegacySatellite RtcmMessage.legacy_observations RtcmMessage.from_legacy_observations	
+rtcm.lock_time	91886003b528	full	rtcm_derive_lli rtcm_minimum_lock_time_ms RtcmCellLli RtcmLockTimeTracker	
+rtcm.msm	96d61ba1c2be	full	RtcmMsmMessage RtcmMsmHeader RtcmMsmSatellite RtcmMsmSignal RtcmMessage.msm RtcmMessage.from_msm	
+rtcm.navic_ephemeris	f7d5fdaee8f3	partial	RtcmNavicEphemeris RtcmMessage.navic_ephemeris RtcmMessage.from_navic_ephemeris	Not available yet: the conversion to a broadcast record.
+rtcm.network_rtk	82f6808ade4d	full	RtcmNetworkAuxiliaryStation RtcmNetworkCorrectionDifferences RtcmNetworkResiduals RtcmFkpGradients	
+rtcm.ssr	d2889b849175	full	decode_ssr decode_ssr_message SsrMessage RtcmMessage.ssr	
+rtcm.ssr_vtec	1fa92518ff48	full	RtcmSsrVtecMessage RtcmSsrVtecLayer RtcmSsrVtecEvaluation RtcmMessage.ssr_vtec	
+rtcm.station	238048078c9a	full	RtcmStationCoordinates RtcmPhysicalReferenceStation RtcmMessage.station_coordinates RtcmMessage.physical_reference_station	
+rtcm.stream_report	5e21adcb6bc8	full	RtcmFrameSkip RtcmStream	
+rtcm.system_parameters	d7253d5ca7f5	full	RtcmSystemParameters RtcmMessageAnnouncement RtcmMessage.system_parameters	
+rtcm.text	600740c1f434	full	RtcmTextMessage RtcmMessage.text_message RtcmMessage.from_text_message	
+rtcm.transformation	f345c3a923f2	full	RtcmHelmertTransformation RtcmResidualGrid RtcmMessage.projection RtcmMessage.helmert_transformation RtcmMessage.residual_grid	
+rtk.cycle_slips	ac03492104b4	partial	RtkArcPreprocessing RtkArcConfig	Not available yet: the step as a call of its own; the arc solves do it when their preprocessing states it.
+rtk.double_differences	9d6b3b458256	absent		Not available yet: the double differences on their own; the baseline solves form them.
+rtk.elevation_mask	3ea519334496	partial	RtkArcPreprocessing RtkArcPreprocessing.elevation_mask_deg	Not available yet: the step as a call of its own; the arc solves do it when their preprocessing states it.
+rtk.filter	f64eb51a0d0b	full	update_rtk_epoch RtkFilterState RtkEpochUpdate RtkSatMeasurement RtkArcUpdateOptions	
+rtk.from_rinex	29507818cf13	partial	build_dual_frequency_rinex_rtk_arc build_rinex_rtk_arc RinexRtkArc RinexDualFrequencyRtkArc RtkRinexDualSignalPair RtkRinexReceiver RtkRinexSignalPair RtkRinexArcOptions	Not available yet: SBAS-corrected and SSR-corrected sources.
+rtk.ionosphere_free	c7efce92f3ed	full	prepare_ionosphere_free_rtk_arc RtkIonosphereFreeArcConfig RtkIonosphereFreeArcSolution	
+rtk.reference_satellites	9ed61a94db2c	partial	RtkArcConfig RtkArcSolution.references	Not available yet: the selection without a solve.
+rtk.relative_positioning	7890408c30a4	full	RelposEpoch RelposObservation RelposReceiver RelposRoverFix RtklibRelpos RelposStatus	
+rtk.relative_positioning_settings	b2fcee6f8546	full	RelposAmbiguityMode RelposGlonassAmbiguityMode RelposMode RelposOptions	
+rtk.satellite_number	952a5841d759	full	rtklib_satellite_number rtklib_satellite_system	
+rtk.smooth_code	79def2c444aa	partial	RtkArcPreprocessing RtkArcPreprocessing.hatch_window_cap	Not available yet: the step as a call of its own; the arc solves do it when their preprocessing states it.
+rtk.solve_arc	1324ca4f40a1	full	solve_rtk_arc ReleasedRtkHold RtkArcConfig RtkArcEpoch RtkArcEpochSolution RtkArcObservation RtkHoldReleaseReason	
+rtk.solve_fixed	d4be5596d589	partial	solve_rtk_fixed RtkFixedSolution RtkFixedConfig	Not available yet: receiver antenna corrections, and the integers, residuals and iterations of the solution.
+rtk.solve_float	66868bdb0a43	partial	solve_rtk_float RtkFloatSolution RtkFloatConfig	Not available yet: receiver antenna corrections.
+rtk.solve_moving	5f9e05b5b23d	partial	solve_moving_baseline MovingBaselineEpoch MovingBaselineEpochSolution	Not available yet: receiver antenna corrections.
+rtk.solve_static_arc	c4879032967d	full	solve_static_rtk_arc RtkStaticArcConfig RtkStaticArcSolution	
+rtk.solve_wide_lane_fixed_arc	adfc19b94f60	full	solve_wide_lane_fixed_rinex_rtk_baseline fix_wide_lane_rtk_arc solve_wide_lane_fixed_rtk_arc RtkDualCycleSlipConfig RtkDualFrequencyArcEpoch RtkDualFrequencyObservation RtkDualFrequencySatelliteObservation RtkWideLaneArcConfig	
+rtk.wide_lane	978b1d3f2a86	full	fix_wide_lane_rtk_arc RtkWideLaneOptions	
+sat_metadata.identity	0adcf248e58c	full	SatelliteMetadata.prn_at SatelliteMetadata.svn_at SatelliteMetadata.identity_at	
+sat_metadata.properties	b87383ef1b5b	full	SatelliteMetadata.mass_kg_at SatelliteMetadata.center_of_mass_at SatelliteMetadata.tx_power_w_at SatelliteMetadata.orbital_slot_at	
+sat_metadata.read	4aaed49ce630	full	parse_sat_metadata load_sat_metadata SatelliteMetadata	
+satellite.identity	61741afb507f	full	GnssSystem Svn	
+satellite_events.broadcast	395140d16611	full	broadcast_events EventEvidence EventFreeArc EventSize FitTarget SatelliteEvent SatelliteEventReport.event_free_arcs BroadcastEventOptions	
+satellite_events.clock_jumps	00493102402a	full	clock_series_jumps sp3_clock_events ClockSample SatelliteSelection ClockJumpOptions	
+satellite_events.orbit	03a7dd1e9d02	full	sp3_orbit_events GapFitOptions Sp3OrbitEventOptions	
+satellite_events.recovery_seed	2989974a1874	full	post_event_broadcast_seed PostEventSeed	
+sbas.corrected_source	732b6ecc57d1	full	SbasCorrectedEphemeris SbasSolveMode	
+sbas.error_budget	fa93278aec66	partial	SbasErrorModel.from_store SbasErrorModel SbasSisError DegradationParams AirborneModel	Not available yet: the variances that belong to an index of the ionosphere grid and to a UDRE index.
+sbas.ionosphere_grid	b3bba533e81d	full	SbasIonoGrid SbasIgp SbasIonoGrid.igps SbasIonoGrid.slant_delay_m SbasIonoGrid.slant_variance_m2	
+sbas.message	a6cebcf48320	full	decode_sbas_message decode_sbas_block decode_sbas_block_with_policy SbasBlock SbasMessage SbasBlock.encode_with_policy	
+sbas.partial_corrections	1b6101c7d9f2	absent		Not available yet: admitting satellites that have only a part of their corrections.
+sbas.prn	1dfa6cfbb328	full	satellite_id_to_sbas_prn sbas_prn_to_satellite_id	
+sbas.protection_levels	5ff6cab357a8	full	sbas_protection_levels SbasProtection SbasKMultipliers SbasErrorModel AirborneModel	
+sbas.read_ems	e83f5527f1a0	full	parse_sbas_ems_log parse_sbas_ems_lines SbasRefusedLine SbasLog SbasLogBlock SbasMessage.message_type	
+sbas.read_rtklib_log	eeed3e620596	full	parse_sbas_rtklib_lines parse_sbas_rtklib_log	
+sbas.store	02daba86e40e	partial	SbasCorrectionStore SbasCorrectionStore.ingest SbasCorrectionStore.fast SbasCorrectionStore.long_term SbasCorrectionStore.iono_grid	Not available yet: a stated limit of the age of the corrections.
+scenario.declared_products	d642033137af	full	simulate_scenario_with_source simulate_scenario_with_media simulate_scenario_with_source_and_media ScenarioExternalProduct	
+scenario.describe	fc61cc6a5bf1	full	scenario_to_json scenario_schema_version simulate_scenario	
+scenario.fingerprint	0ea01faaedf8	full	ionex_content_fingerprint scenario_source_transcript_fingerprint	
+scenario.positioning_input	7d2ea078d731	full	SyntheticObservationSet.spp_observations_for_epoch	
+scenario.simulate	40996fc864f1	full	simulate_scenario simulate_scenario_bytes SyntheticObservationSet SyntheticObservableArrays	
+scenario.to_rinex	c764f583e58a	full	SyntheticObservationSet.to_rinex_string	
+sgp4.fit	faa7962ab719	full	fit_tle TleFit FitSample FitStatistics	
+sgp4.propagate	99a1ba6f7c09	partial	Tle.propagate	Not available yet: a split Julian date; the call takes whole microseconds of UTC.
+sgp4.propagate_minutes	7db6d4b146e7	absent		Not available yet: minutes since the epoch of the elements; Tle.propagate takes UTC.
+sgp4.propagate_utc	4964f9c5f1c3	partial	Tle.propagate propagate_batch Constellation.propagate OmmSatellite.propagate	Not available yet: a batch with satellites that were read from an OMM.
+sgp4.read_file	d2e5cf64c396	full	parse_tle_file RejectedTleRecord TleFile	
+sgp4.satellite	13c509eab55d	partial	Tle Omm.to_satellite OmmSatellite ElementSet DecayLatch OpsMode	Not available yet: visibility, ground tracks and constellations of a satellite that was read from an OMM.
+sidereal.filter	37a2016a82b1	full	sidereal_filter SiderealFilterOutput SiderealTemplateMethod SiderealFilterOptions	
+sidereal.periodicity	41176b4a0012	full	periodicity_strength periodicity_strength_with_sample_interval	
+sidereal.repeat_period	22dea674bf56	full	repeat_period orbit_repeat_lag SiderealFilterOptions	
+signal.acquire	871e09224305	full	acquire AcquisitionGrid AcquisitionOptions AcquisitionResult	
+signal.bandwidth	2ccc7d4d00bc	full	signal_fraction_power_in_band signal_power_in_band signal_rms_bandwidth_hz	
+signal.ca_code	087b4eb64ff5	full	ca_chip ca_code replica ReplicaOptions	
+signal.coherent_loss	d230f2d26baf	full	coherent_loss coherent_loss_db snr_post_db	
+signal.correlate	ca117288483d	full	correlate correlate_against correlation_at cross_correlation CorrelationResult CorrelateOptions	
+signal.interference	c07a753d8bee	full	signal_effective_cn0_degradation signal_spectral_separation_coefficient_db_hz signal_spectral_separation_coefficient_hz signal_white_noise_spectral_separation_hz Cn0Degradation InterferenceTerm	
+signal.modulation	cd55d691c474	partial	SignalModulation SignalModulation.psd_hz autocorrelation	Not available yet: the CBOC modulation of Galileo E1 and weighted sums of components.
+signal.multipath_envelope	85ff99c1dd37	full	signal_multipath_error_envelope MultipathEnvelope MultipathOptions	
+signal.tracking_jitter	9313c8dac770	full	signal_dll_lower_bound signal_dll_thermal_noise_jitter DllJitter DllProcessing DllTrackingOptions	
+sp3.accuracy	0f0c190f90cc	full	Sp3AccuracyCodeGroup Sp3AccuracyValue Sp3PositionClockAccuracy Sp3RawRecordAccuracy Sp3RecordAccuracy Sp3PositionClockAccuracy.clock_variance_m2 Sp3PositionClockAccuracy.position_variance_m2 Sp3VelocityAccuracy.velocity_variance_m2_s2	
+sp3.align_clocks	fa5b2188b861	full	align_sp3_clock_reference sp3_clock_reference_offset Sp3ClockReferenceOffset	
+sp3.clock_records	41eed525c0d4	full	Sp3.clock_record Sp3.clock_records_at Sp3ClockRecord	
+sp3.compare	bdb2f85aadd9	absent		Not available yet: the comparison with a reference series.
+sp3.continuity	bb4bfdda479f	partial	Sp3.check_continuity Sp3.continuity_verdict Sp3ContinuityDefect	Not available yet: a check of samples that are not in an SP3 product.
+sp3.continuity_options	223fadc2c80b	full	Sp3ContinuityOptions Sp3OrbitLimits Sp3OrbitResidualTolerance	
+sp3.coverage	90e2172f8ab4	full	Sp3ChannelCoverage Sp3Coverage Sp3CoverageGap Sp3CoverageSpan Sp3SatelliteCoverage	
+sp3.exact	067005bbc883	full	parse_exact_sp3 validate_exact_sp3 ExactSp3Coverage ExactSp3Request	
+sp3.interpolant	f6b81787af84	full	PreciseEphemerisInterpolant PreciseEphemerisInterpolant.from_precise_ephemeris_samples	
+sp3.interpolant_store	82c0fb3efc06	partial	PreciseInterpolantArtifact PreciseInterpolantArtifact.from_path_attested build_precise_interpolant_artifact_bytes	Not available yet: the epochs and the records of the product in the store, and whether the file is mapped.
+sp3.merge	3fad95ad2cd1	full	merge_sp3 Sp3MergeOptions Sp3MergeCombine Sp3MergePrecedenceScope	
+sp3.merge_continuity	581dec7bd39a	full	Sp3MergeReport.continuity Sp3MergeReport.continuity_verdict Sp3MergeContinuityReport Sp3InterpolationNodes	
+sp3.merge_identity	b3f71fa71718	full	data.Sp3MergeInputIdentity data.sp3_merge_input_identity data.verify_merge_report	
+sp3.merge_report	8739a44813a6	full	Sp3MergeReport Sp3MergeProvenance Sp3CellProvenance Sp3MergeFlag Sp3PrecedenceTransition	
+sp3.merge_splices	a4b2d6e10de3	full	Sp3MergeReport.splices_influencing	
+sp3.merge_statistics	8690d8839c95	full	Sp3MergeReport.agreement Sp3MergeReport.per_epoch_agreement Sp3MergeReport.position_agreement_rms_m Sp3MergeReport.clock_agreement_rms_s Sp3MergeReport.single_source_fraction	
+sp3.position	3dbe0508aa7f	full	Sp3.interpolate Sp3.position_at_epoch_query Sp3.position_rtklib Sp3.stencil_extent	
+sp3.positioning_accuracy_samples	51406d81a6ec	full	Sp3.precise_ephemeris_positioning_accuracy_samples	
+sp3.prediction	2ec1b8eaf024	full	Sp3.prediction_summary Sp3PredictionSummary Sp3EpochPrediction	
+sp3.read	4e5a321ed856	full	load_sp3 Sp3 Sp3Header Sp3EpochGrid	
+sp3.sample_source	3cad16a6d123	full	PreciseEphemerisSamples PreciseEphemerisSamples.from_samples PreciseEphemerisSamples.from_samples_with_accuracy	
+sp3.sample_source_cubic_clock	ace20109b53b	full	PreciseEphemerisSamples.from_cubic_clock_samples PreciseEphemerisSamples.from_cubic_clock_samples_with_accuracy	
+sp3.samples	0b37b8297efa	full	Sp3.precise_ephemeris_samples PreciseEphemerisSample PreciseEphemerisAccuracySample	
+sp3.state_samples	5f5d8f549219	full	Sp3.precise_ephemeris_state_samples PreciseEphemerisStateSample	
+sp3.states	abf71c65af1f	full	Sp3.state Sp3State	
+sp3.write	073fd3230b9d	full	Sp3AccuracyRoundingReport Sp3DetailedRoundingReport Sp3RoundingReport Sp3.to_sp3_string Sp3.to_sp3_string_with_accuracy_rounding Sp3.to_sp3_string_with_rounding Sp3AccuracyRoundingPolicy	
+space_weather.read	4eb30f9f69fd	full	load_space_weather SpaceWeatherTable	
+space_weather.value	f2b0899d3b33	partial	SpaceWeatherTable SpaceWeatherTable.sample_at SpaceWeatherTable.ap_array_at SpaceWeatherTable.ap_history_at_with_policy SpaceWeatherSample	Not available yet: the rows of the table with their Kp and Cp values.
+space_weather.write	f9f515a853e4	full	SpaceWeatherTable.to_csv_text SpaceWeatherTable.to_txt_text	
+spk.inertial_frames	33f2390b2713	full	spk_inertial_frame_name spk_inertial_frame_rotation	
+spk.read	667fefcf0d7d	full	load_spk Spk SpkKernels SpkKernels.push Spk.segments	
+spk.segments	01508d668b59	partial	Spk.state Spk.segments	Not available yet: the evaluation of one segment by itself; Spk.state evaluates the data types.
+spk.state	8001a9cba985	full	Spk.state Spk.state_in_frame SpkKernels.state SpkKernels.state_in_frame SpkState	
+spp.ephemeris_source	d92f75184bcf	partial	solve_spp solve_broadcast solve_static	Not available yet: SBAS-corrected, SSR-corrected and interpolated sources in the position solves.
+spp.from_rtcm	74c0d23adf5d	partial	spp_inputs_from_rtcm_msm RtcmSppEpochInputs	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+spp.models	e493fdb3879e	full	GalileoIonosphereModel QzssClock TroposphereModel SppCorrections	
+spp.robust	1f5f03f1baf1	partial	SppRobustConfig SppConfig	Not available yet: the number of outer iterations and the final scale of the solution.
+spp.solve_assembled	0337fdf6ca79	partial	spp_inputs_from_rinex_obs RinexSppEpochInputs solve_broadcast solve_spp_exact	Not available yet: whether the solve applied the ionosphere and the troposphere correction.
+spp.solve_batch	8370f22b36b8	partial	solve_spp_batch solve_spp_batch_exact	Not available yet: other ephemeris sources than an SP3 product.
+spp.solve_exact_epoch	db28a58add08	partial	solve_spp_exact ExactEpoch	Not available yet: other ephemeris sources than an SP3 product.
+spp.solve_rinex	006832727746	partial	solve_spp_from_rinex_obs RinexSppOptions RinexSppEpochSolution	Not available yet: whether the solve applied the ionosphere and the troposphere correction, and other ephemeris sources than an SP3 product and broadcast ephemeris.
+spp.solve_rows	44fc334824b0	partial	solve_spp solve_broadcast SppConfig SppSolution spp_residual_rms_m	Not available yet: whether the solve applied the ionosphere and the troposphere correction, and other ephemeris sources than an SP3 product and broadcast ephemeris.
+spp.solve_rtklib	b7ba1cbe60b5	full	solve_rtklib RtklibFaultExclusion RtklibSppSolution RtklibSppOptions	
+spp.solve_with_fallback	902fa7d32baf	partial	solve_with_fallback SourcedSolution BroadcastReason	Not available yet: SBAS-corrected and SSR-corrected broadcast ephemeris as the second source.
+spp.solve_with_placement	ec0a3cea92b0	full	solve_with_placement_pseudoranges	
+spp.solve_with_solver	7fb87369a5ea	absent		Not available yet: a least-squares solver of the caller.
+spp.solve_with_velocity	c3d522cb4a35	partial	solve_spp_with_doppler_velocity SppDopplerSolution DopplerVelocityOptions	Not available yet: other ephemeris sources than an SP3 product.
+ssr.bias_lookup	6faf031981f3	partial	SsrCorrectionStore.code_bias SsrCorrectionStore.phase_bias	Not available yet: the reason why a bias is missing and the discontinuity counter of a phase bias.
+ssr.corrected_source	50c74555abd8	full	SsrCorrectedEphemeris SsrCorrectedEphemeris.corrected_state_checked SsrCorrectedEphemeris.corrected_state_at_epoch_query SsrCorrectedEphemeris.position_clock_at_j2000_s	
+ssr.correction_limits	091ee93d9406	full	SsrCorrectionSizePolicy SsrCorrectionSize SsrCorrectedEphemeris.correction_size_refusal_at_epoch_query	
+ssr.fallback	daa847a9cc78	full	MissingCorrectionAction SsrFallbackPolicy	
+ssr.ingest_has	9234ac083556	full	SsrCorrectionStore.ingest_has_mt1 SsrCorrectionStore.ingest_has_mt1_with_report HasIngestionReport	
+ssr.orbit_clock_lookup	62cf56537245	full	SsrCorrectionStore.orbit SsrCorrectionStore.clock SsrCorrectionStore.ura_index SsrOrbitCorrection SsrClockCorrection	
+ssr.phase_continuity	55a5b495f1e1	partial	SsrCorrectionStore.phase_bias	Not available yet: the token that says whether two phase biases belong together.
+ssr.regional_providers	f668b468624a	full	SsrFallbackPolicy SsrCorrectedEphemeris	
+ssr.satellite_antennas	499b58c83aa4	full	SsrCorrectedEphemeris SsrSatelliteAttitude OrbitReferencePoint	
+ssr.signals	0e82bd487bdd	partial	rtcm_msm_signal_rinex_code SsrCorrectionStore.code_bias	Not available yet: the physical signal of a bias on its own.
+ssr.store	2b17302a066b	full	SsrCorrectionStore SsrCorrectionStore.ingest SsrCorrectionStore.ingest_ssr ssr_store_from_rtcm ssr_store_from_rtcm_strict	
+ssr.ut1_validity	48ed03c9675e	full	SsrCorrectedEphemeris ValidityMode	
+ssr.vtec	064bd592bdd8	partial	RtcmSsrVtecMessage RtcmSsrVtecEvaluation	Not available yet: the ionosphere model in the store with a check of its age; one decoded message can be evaluated.
+staleness.select_ionex	e0db3629ea80	full	select_ionex select_ionex_at_instant select_ionex_over_range select_ionex_over_instant_range IonexSelection StalenessPolicy	
+staleness.select_sp3	61a0ed2c4eac	full	select_sp3 select_sp3_over_range Sp3Selection Sp3Selection.sp3	
+static.solve	c8f5259ed414	partial	solve_static StaticCovariance StaticEpoch StaticSolution StaticSolutionMetadata StaticSolveOptions	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+station_series.network_field	995fbe09fc39	full	network_field MotionField NetworkFrame StationMotion	
+station_series.steps	f3c9302c5436	full	detect_steps PositionSeries PositionSample StepCandidate StepDetectionHeuristic StepDetectionOptions	
+station_series.trajectory	fa1bdfc98032	full	fit_trajectory Trajectory TrajectoryComponent TrajectoryModel TrajectoryTerm TrajectoryFitOptions	
+station_series.velocity	85a991b9a39c	full	velocity_midas MidasComponentStats TimeSeriesQuality Velocity MidasOptions	
+statistics.normal	329fdbb546ff	full	erfc_inv normal_q normal_q_inv	
+tca.conjunctions	9953e9e15c61	partial	find_tca_conjunctions tca_collision_probability TcaConjunction	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.conjunctions_propagated	6dd91640fa16	partial	find_tca_conjunctions_with_propagated_covariance	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.find	c56bfb0931d8	partial	find_tca_candidates TcaCandidate	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.screen	601575f7ad6d	partial	screen_tca_candidates TcaScreeningHit	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.screen_all_pairs	6b1a77d35296	full	screen_tca_catalog_parallel screen_tca_catalog_serial TcaCatalogEntry TcaCatalogHit TcaCatalogScreeningReport TcaCatalogStageCounts TcaCatalogScreeningOptions	
+tca.screen_conjunctions	cdd293d0bab8	partial	screen_tca_conjunctions TcaScreeningConjunctionHit	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.screen_conjunctions_propagated	64412eccb421	partial	screen_tca_conjunctions_with_propagated_covariance	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.screen_states	5e1baa3cf158	absent		Not available yet: screening a catalog of state vectors at one epoch.
+tdm.read	692a801dee55	full	parse_tdm_kvn parse_tdm_kvn_with_policy Tdm TdmComment TdmDataRecord TdmDataSection TdmField TdmPolicy	
+tdm.write	aec432f88009	full	encode_tdm_kvn encode_tdm_kvn_with_policy Tdm.to_kvn_string TdmWritePolicy	
+tec.conversions	8f4834ae6171	full	code_geometry_free_m ionospheric_pierce_point phase_geometry_free_m slant_tec_from_code_geometry_free_m slant_tec_from_phase_geometry_free_m thin_shell_mapping_function PppDualFrequencyObservation PppIonosphericPiercePoint	
+tec.estimate	2d32c712370f	full	estimate_code_slant_tec estimate_phase_slant_tec estimate_tec level_slant_tec_arc PppCodeSlantTecEstimate PppLeveledTecSample PppPhaseSlantTecEstimate PppTecConfig PppTecEpoch	
+tec_grid.slant_delay	dbaa86319940	partial	Ionex.slant_delay	Not available yet: the delay between two positions on a regular grid of the caller.
+tec_grid.vertical_tec	895b3001a860	partial	TecGridSamples Ionex.from_samples	Not available yet: the vertical electron content at a point.
+terrain.build_store	07046697e81a	full	dted_tile_list_to_mmap_store dted_tree_to_mmap_store write_dted_tile_list_to_mmap_store write_dted_tree_to_mmap_store DtedTileListEntry	
+terrain.dted	d76aa3fa6f95	full	DtedTerrain DtedTile DtedTile.from_path DtedTerrain.height_m DtedTerrain.height_batch	
+terrain.store	0a9c8f841c47	full	MmapTerrain MmapTerrain.from_path MmapTerrain.tile_index MmapTerrain.vertical_datum	
+terrain.store_height	7432f6338025	full	MmapTerrain.height_m MmapTerrain.orthometric_height_m MmapTerrain.ellipsoidal_height_m MmapTerrain.ellipsoidal_height_m_with_model	
+tides.blq	dcea38b633e1	full	parse_ocean_loading_blq_block parse_ocean_loading_blq_blocks write_ocean_loading_blq_blocks OceanLoadingBlqBlock OceanLoadingBlqComment OceanLoadingBlqBlock.to_blq_block	
+tides.ocean_loading	73203153da20	full	ocean_tide_loading ocean_tide_loading_arg2 ocean_tide_loading_rtklib OceanLoadingBlq OceanTideConstituent OceanLoadingBlqBlock.from_blq_block	
+tides.pole	c66a5be725b4	full	solid_earth_pole_tide	
+tides.solid_earth	b74182adcb5f	full	solid_earth_tide station_tide_displacement StationTideConstants	
+tides.station_displacement	d6a0d88fee7e	full	station_displacement_ecef_m station_displacement_ecef_m_batch StationDisplacement StationDisplacementEpoch StationDisplacementPosition StationPolarMotion	
+time.calendar	9cf124979da4	partial	ClockInstant.from_civil ClockInstant.to_iso8601	Not available yet: the calendar fields of an instant other than as ISO 8601 text.
+time.ccsds_binary	6ab4632446aa	full	decode_ccsds_cds decode_ccsds_cuc encode_ccsds_cds encode_ccsds_cuc CcsdsCdsPField CcsdsCdsTime CcsdsCucPField CcsdsCucTime CdsDayWidth CcsdsCdsPField.t_field_len CucEpoch.epoch_mjd	
+time.coordinate_scales	0f24c31a5f78	partial	ResolvedTimeScales.jd_tcg ResolvedTimeScales.jd_tcb	Not available yet: the conversion from TCG or TCB and from a Julian date alone.
+time.day_of_year	fbee1f7bb894	partial	day_of_year	Not available yet: the date of a day of the year, and instants.
+time.exact_epoch	419202e8cc1e	full	ExactEpoch ExactEpochQuery ExactEpochQuery.epoch ExactEpochQuery.seconds_since_query	
+time.gnss_week	05828daaea45	partial	GnssWeekTow GnssWeekTow.normalized GnssWeekTow.unrolled_week	Not available yet: the conversion between an instant and week and seconds of week.
+time.gps_seconds	0882a5a6eaa6	full	GpsCoordDays GpsCoordSeconds GpsCoordDays.to_days GpsCoordSeconds.from_seconds GpsCoordSeconds.to_seconds	
+time.instant	cb79816acb4b	full	ClockInstant TimeScale	
+time.iso8601	88bef633e886	full	Iso8601DateFormat Iso8601DateTime Iso8601Precision Iso8601Separator Iso8601UtcSuffix Iso8601DateTime.to_time_scales Iso8601FormatOptions.with_date_format Iso8601FormatOptions	
+time.j2000	2a85014bfc64	partial	j2000_seconds ExactEpoch.from_j2000_seconds ExactEpoch.j2000_seconds	Not available yet: the conversion of a ClockInstant and the date of a number of seconds.
+time.julian_date	d341f8f68bb3	partial	split_julian_date ClockInstant.from_split_julian_date ClockInstant.jd_whole ClockInstant.fraction JulianDate	Not available yet: the date of a Julian date.
+time.modified_julian_date	6a29f75bd1ff	full	ClockInstant.from_mjd_split ClockInstant.mjd_split ModifiedJulianDateSplit ModifiedJulianDateSplit.from_instant ModifiedJulianDateSplit.to_instant	
+time.rtklib_epoch	bc86ae8716a9	full	RtklibEpoch	
+time.scale_offsets	73b89e92b505	full	leap_seconds gps_utc_offset_s tai_to_utc_jd tai_utc_offset_s timescale_offset_at timescale_offset	
+time.scales	48f9548e073b	full	ResolvedTimeScales Instant TimeTables.from_scale time_scales_from_tt_split time_scales_from_tt_split_validated	
+time.tables	1cadf5e23caa	partial	TimeTables TimeTables.from_scale Instant.time_scales_with_tables leap_second_table_info	Not available yet: tables of the caller in the frame conversions.
+time.tdb_tt	b6b9af4b97b2	full	tdb_from_tt_j2000_seconds tdb_minus_tt_seconds tt_from_tdb_j2000_seconds	
+time.unix	d6baf7a24f17	absent		Not available yet: unix time of a ClockInstant in its own scale.
+time.utc_unix	b158a2b1a8b4	partial	Instant.from_unix_micros Instant.unix_micros	Not available yet: the conversion of an instant in another scale than UTC, and seconds and nanoseconds.
+tle.catalog_number	69360be4adb8	partial	Tle.catalog_number Tle.to_lines	Not available yet: the conversion of a number on its own.
+tle.read	cc24ae4996a0	full	Tle parse_tle_file TleElements TlePolicy	
+tle.write	4f273e8d4da6	partial	Tle.to_lines TleFit.to_lines	Not available yet: the lines of a set from elements; a set that was read or fitted gives its lines.
+track.filter	ee0dc55393df	full	TrackFilter TrackFilter.predict TrackFilter.update_position TrackFilter.update_state TrackCoordinateFrame	
+track.smooth	31d8f160d16e	full	smooth_track_rts TrackRtsHistoryBuilder TrackFilter.predict_recorded TrackFilter.update_position_recorded SmoothedTrack	
+troposphere.mapping	251e0541ac74	full	tropo_mapping_factors tropo_mapping_at_rtklib_epoch MappingModel	
+troposphere.slant_delay	1d2c594f476d	full	tropo_slant_delay tropo_slant_at_rtklib_epoch Met	
+troposphere.wet_profile	2e8e21f52bfe	full	tropo_zwd_delay_xyz zwd_zenith_wet_delay AltitudeClamp ZwdEpoch ZwdProfile ZwdSlantOptions	
+troposphere.zenith_delay	3bd23e6a6ce2	full	tropo_zenith_delay TropoModel	
+velocity.doppler_to_range_rate	ee91c789b08e	full	doppler_to_range_rate range_rate_to_doppler	
+velocity.solve_doppler	205dbac4b1f9	partial	solve_velocity solve_velocity_broadcast VelocityObservation VelocitySolution	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.
+velocity.solve_rows	d065e9caebbc	partial	solve_velocity solve_velocity_broadcast solve_velocity_least_squares predict_range_rate_m_s	Not available yet: other ephemeris sources than an SP3 product and broadcast ephemeris.

@@ -1,9 +1,14 @@
 """Refuse connections to other hosts in tests without the ``network`` marker."""
 
 import ipaddress
+import pathlib
 import socket
+import sys
 
 import pytest
+
+# The tests of interface/ use the modules of the check.
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 
 
 def _is_local(host):

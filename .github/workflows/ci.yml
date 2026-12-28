@@ -77,6 +77,29 @@ jobs:
             cargo clippy --locked --all-targets --manifest-path "scripts/$name/Cargo.toml" -- -D warnings
           done
 
+  interface:
+    name: interface coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.19"
+          enable-cache: true
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+      - name: Install locked environment
+        run: uv sync --locked --extra test --group dev
+      - name: Build the extension (maturin develop)
+        run: uv run --locked --extra test --group dev maturin develop --locked
+      - name: Check every engine feature against interface/coverage.tsv
+        run: uv run --locked --extra test --group dev python scripts/check-interface.py
+
   python:
     name: ruff + build + pytest
     # arm64 runner: the bit-exact f64 goldens are captured on aarch64, and
