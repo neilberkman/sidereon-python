@@ -187,6 +187,14 @@ pub(crate) fn is_navigation(source: &Bound<'_, PyAny>) -> bool {
     }
 }
 
+/// Whether a call over `source` runs a function of the caller, which can raise.
+pub(crate) fn calls_python(source: &Bound<'_, PyAny>) -> bool {
+    match source.downcast::<PyIonosphereSetSource>() {
+        Ok(stated) => calls_python(stated.get().source.bind(source.py())),
+        Err(_) => source.is_instance_of::<PyEphemerisFunctionSource>(),
+    }
+}
+
 /// Call `f` with the engine source behind `source`, without the GIL unless the source
 /// calls a function of the caller or is an artifact. An exception of that function is
 /// raised in place of the result.

@@ -41,8 +41,9 @@ use sidereon_core::rtk_filter::{
     AmbiguitySet, CycleSlipOptions, CycleSlipPolicy, CycleSlipSplitArc, DynamicsModel, Epoch,
     FilterState, FixedSolveOpts, FloatBaselineSolution, FloatResidual, FloatSolveOpts,
     IntegerSearchMeta, IntegerStatus as RtkIntegerStatus, MeasModel, MovingBaselineEpoch,
-    MovingBaselineEpochSolution, MovingBaselineOpts, MovingBaselineStatus,
-    ReceiverAntennaCalibration, ReceiverAntennaCorrections, ResidualValidationOpts, RtkArcConfig,
+    MovingBaselineEpochSolution, MovingBaselineOpts, MovingBaselineStatus, PartialSearchMeta,
+    ReceiverAntennaCalibration, ReceiverAntennaCorrections, ResidualComponentKind,
+    ResidualValidationMeta, ResidualValidationOpts, ResidualValidationOutlier, RtkArcConfig,
     RtkArcEpoch, RtkArcEpochSolution, RtkArcObservation, RtkArcPreprocessing, RtkArcSolution,
     RtkDualCycleSlipConfig, RtkDualFrequencyArcEpoch, RtkDualFrequencyObservation,
     RtkDualFrequencySatelliteObservation, RtkIonosphereFreeArcConfig, RtkIonosphereFreeArcSolution,
@@ -56,8 +57,7 @@ use sidereon_core::rtk_filter::{
     ValidatedFixedSolveOpts, WideLaneOptions,
 };
 
-use crate::any_source::{with_source, AnySource, AssemblyCall};
-use crate::ephemeris::with_observable_source;
+use crate::any_source::{with_observables, with_source, AnySource, AssemblyCall};
 use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique};
 use crate::exact_time::PyExactEpoch;
 use crate::geometry_quality::PyGeometryQuality;
@@ -679,6 +679,14 @@ fn validated_fixed_opts_from_py(
     }
 }
 
+fn antenna_corrections(
+    stated: Option<&ReceiverAntennaCorrections>,
+) -> Option<PyReceiverAntennaCorrections> {
+    stated
+        .cloned()
+        .map(|inner| PyReceiverAntennaCorrections { inner })
+}
+
 /// Complete typed input bundle for an RTK float solve.
 #[pyclass(module = "sidereon._sidereon", name = "RtkFloatConfig")]
 pub struct PyRtkFloatConfig {
@@ -688,11 +696,15 @@ pub struct PyRtkFloatConfig {
     model: MeasModel,
     initial_baseline_m: [f64; 3],
     opts: FloatSolveOpts,
+    receiver_antenna_corrections: Option<ReceiverAntennaCorrections>,
 }
 
 #[pymethods]
 impl PyRtkFloatConfig {
     /// Create an RTK float solve configuration.
+    ///
+    /// `receiver_antenna_corrections` moves the observations of both receivers from the
+    /// phase centers of their antennas to the reference points.
     #[new]
     #[pyo3(signature = (
         epochs,
@@ -701,7 +713,9 @@ impl PyRtkFloatConfig {
         model,
         initial_baseline_m=[0.0; 3],
         options=None,
+        receiver_antenna_corrections=None,
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
         epochs: Vec<Py<PyRtkEpoch>>,
@@ -710,6 +724,7 @@ impl PyRtkFloatConfig {
         model: &PyRtkMeasurementModel,
         initial_baseline_m: [f64; 3],
         options: Option<Py<PyRtkFloatOptions>>,
+        receiver_antenna_corrections: Option<PyReceiverAntennaCorrections>,
     ) -> Self {
         let epochs = epochs
             .iter()
@@ -728,6 +743,7 @@ impl PyRtkFloatConfig {
             model: model.inner,
             initial_baseline_m,
             opts,
+            receiver_antenna_corrections: receiver_antenna_corrections.map(|c| c.inner),
         }
     }
 
@@ -749,6 +765,12 @@ impl PyRtkFloatConfig {
     #[getter]
     fn initial_baseline_m(&self) -> [f64; 3] {
         self.initial_baseline_m
+    }
+
+    /// Antenna calibrations of base and rover, when stated.
+    #[getter]
+    fn receiver_antenna_corrections(&self) -> Option<PyReceiverAntennaCorrections> {
+        antenna_corrections(self.receiver_antenna_corrections.as_ref())
     }
 
     fn __repr__(&self) -> String {
@@ -773,11 +795,15 @@ pub struct PyRtkFixedConfig {
     opts: ValidatedFixedSolveOpts,
     float_only_systems: Vec<String>,
     initial_baseline_m: [f64; 3],
+    receiver_antenna_corrections: Option<ReceiverAntennaCorrections>,
 }
 
 #[pymethods]
 impl PyRtkFixedConfig {
     /// Create an RTK fixed solve configuration.
+    ///
+    /// `receiver_antenna_corrections` moves the observations of both receivers from the
+    /// phase centers of their antennas to the reference points.
     #[new]
     #[pyo3(signature = (
         epochs,
@@ -792,6 +818,7 @@ impl PyRtkFixedConfig {
         residual_options=None,
         float_only_systems=Vec::new(),
         initial_baseline_m=[0.0; 3],
+        receiver_antenna_corrections=None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -808,6 +835,7 @@ impl PyRtkFixedConfig {
         residual_options: Option<Py<PyRtkResidualValidationOptions>>,
         float_only_systems: Vec<String>,
         initial_baseline_m: [f64; 3],
+        receiver_antenna_corrections: Option<PyReceiverAntennaCorrections>,
     ) -> Self {
         let epochs = epochs
             .iter()
@@ -830,6 +858,7 @@ impl PyRtkFixedConfig {
             opts,
             float_only_systems,
             initial_baseline_m,
+            receiver_antenna_corrections: receiver_antenna_corrections.map(|c| c.inner),
         }
     }
 
@@ -856,6 +885,12 @@ impl PyRtkFixedConfig {
     #[getter]
     fn initial_baseline_m(&self) -> [f64; 3] {
         self.initial_baseline_m
+    }
+
+    /// Antenna calibrations of base and rover, when stated.
+    #[getter]
+    fn receiver_antenna_corrections(&self) -> Option<PyReceiverAntennaCorrections> {
+        antenna_corrections(self.receiver_antenna_corrections.as_ref())
     }
 
     fn __repr__(&self) -> String {
@@ -904,10 +939,17 @@ impl PyRtkFloatSolution {
         self.inner.ambiguities_m.iter().cloned().collect()
     }
 
-    /// Float ambiguity covariance matrix, metres squared.
+    /// Float ambiguity covariance matrix, metres squared, in the order of the ambiguity ids
+    /// of the config.
     #[getter]
     fn ambiguity_covariance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
         flat_square_to_array(py, &self.inner.ambiguity_covariance_m)
+    }
+
+    /// Residuals of every satellite and epoch.
+    #[getter]
+    fn residuals(&self) -> Vec<PyRtkArcResidual> {
+        residual_rows(&self.inner.residuals)
     }
 
     #[getter]
@@ -1013,9 +1055,99 @@ impl PyRtkFixedSolution {
         self.inner.fixed_solution.search.integer_candidates
     }
 
+    /// Diagnostics of the integer search.
+    #[getter]
+    fn search(&self) -> PyRtkArcIntegerSearch {
+        PyRtkArcIntegerSearch {
+            inner: self.inner.fixed_solution.search.clone(),
+        }
+    }
+
+    /// Fixed integers in cycles, keyed by ambiguity id.
+    #[getter]
+    fn fixed_ambiguities_cycles(&self) -> BTreeMap<String, i64> {
+        let fixed = &self.inner.fixed_solution.fixed_ambiguities_cycles;
+        fixed.iter().cloned().collect()
+    }
+
+    /// Fixed ambiguities in metres, keyed by ambiguity id.
+    #[getter]
+    fn fixed_ambiguities_m(&self) -> BTreeMap<String, f64> {
+        let fixed = &self.inner.fixed_solution.fixed_ambiguities_m;
+        fixed.iter().cloned().collect()
+    }
+
+    /// Ambiguities that stayed float, in metres, keyed by ambiguity id.
+    #[getter]
+    fn free_ambiguities_m(&self) -> BTreeMap<String, f64> {
+        let free = &self.inner.fixed_solution.free_ambiguities_m;
+        free.iter().cloned().collect()
+    }
+
+    /// Residuals of every satellite and epoch at the fixed solution.
+    #[getter]
+    fn residuals(&self) -> Vec<PyRtkArcResidual> {
+        residual_rows(&self.inner.fixed_solution.residuals)
+    }
+
     #[getter]
     fn converged(&self) -> bool {
         self.inner.fixed_solution.converged
+    }
+
+    /// Iterations of the fixed solution.
+    #[getter]
+    fn iterations(&self) -> usize {
+        self.inner.fixed_solution.iterations
+    }
+
+    #[getter]
+    fn code_rms_m(&self) -> f64 {
+        self.inner.fixed_solution.code_rms_m
+    }
+
+    #[getter]
+    fn phase_rms_m(&self) -> f64 {
+        self.inner.fixed_solution.phase_rms_m
+    }
+
+    #[getter]
+    fn weighted_rms_m(&self) -> f64 {
+        self.inner.fixed_solution.weighted_rms_m
+    }
+
+    #[getter]
+    fn n_observations(&self) -> usize {
+        self.inner.fixed_solution.n_observations
+    }
+
+    /// The float solution under the fixed one.
+    #[getter]
+    fn float_solution(&self) -> PyRtkFloatSolution {
+        PyRtkFloatSolution {
+            inner: self.inner.float_solution.clone(),
+        }
+    }
+
+    /// The test of the residuals, when a threshold is stated for it.
+    #[getter]
+    fn residual_validation(&self) -> Option<PyRtkResidualValidation> {
+        self.inner
+            .residual_validation
+            .clone()
+            .map(|inner| PyRtkResidualValidation { inner })
+    }
+
+    /// Ambiguity ids of the satellites that the solution uses.
+    #[getter]
+    fn ambiguity_ids(&self) -> Vec<String> {
+        self.inner.ambiguity_ids.clone()
+    }
+
+    /// Satellite of each ambiguity id.
+    #[getter]
+    fn ambiguity_satellites(&self) -> BTreeMap<String, String> {
+        self.inner.ambiguity_satellites.clone()
     }
 
     fn __repr__(&self) -> String {
@@ -1025,6 +1157,120 @@ impl PyRtkFixedSolution {
             self.inner.fixed_solution.baseline_m[1],
             self.inner.fixed_solution.baseline_m[2],
             self.inner.fixed_solution.search.integer_status
+        )
+    }
+}
+
+fn residual_rows(rows: &[FloatResidual]) -> Vec<PyRtkArcResidual> {
+    rows.iter()
+        .cloned()
+        .map(|inner| PyRtkArcResidual { inner })
+        .collect()
+}
+
+/// The satellites that the test of the residuals left out of a fixed solution.
+#[pyclass(module = "sidereon._sidereon", name = "RtkResidualValidation", frozen)]
+pub struct PyRtkResidualValidation {
+    inner: ResidualValidationMeta,
+}
+
+#[pymethods]
+impl PyRtkResidualValidation {
+    #[getter]
+    fn threshold_sigma(&self) -> f64 {
+        self.inner.threshold_sigma
+    }
+
+    #[getter]
+    fn max_exclusions(&self) -> usize {
+        self.inner.max_exclusions
+    }
+
+    #[getter]
+    fn excluded_sats(&self) -> Vec<String> {
+        self.inner.excluded_sats.clone()
+    }
+
+    /// The residuals that led to the exclusions, in their order.
+    #[getter]
+    fn exclusions(&self) -> Vec<PyRtkResidualOutlier> {
+        self.inner
+            .exclusions
+            .iter()
+            .cloned()
+            .map(|inner| PyRtkResidualOutlier { inner })
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtkResidualValidation(threshold_sigma={:.3}, excluded_sats={:?})",
+            self.inner.threshold_sigma, self.inner.excluded_sats
+        )
+    }
+}
+
+/// One residual above the threshold of the test.
+#[pyclass(module = "sidereon._sidereon", name = "RtkResidualOutlier", frozen)]
+pub struct PyRtkResidualOutlier {
+    inner: ResidualValidationOutlier,
+}
+
+#[pymethods]
+impl PyRtkResidualOutlier {
+    #[getter]
+    fn epoch_index(&self) -> usize {
+        self.inner.epoch_index
+    }
+
+    #[getter]
+    fn satellite_id(&self) -> &str {
+        &self.inner.satellite_id
+    }
+
+    #[getter]
+    fn reference_satellite_id(&self) -> &str {
+        &self.inner.reference_satellite_id
+    }
+
+    #[getter]
+    fn ambiguity_id(&self) -> &str {
+        &self.inner.ambiguity_id
+    }
+
+    /// `"code"` or `"phase"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.inner.kind {
+            ResidualComponentKind::Code => "code",
+            ResidualComponentKind::Phase => "phase",
+        }
+    }
+
+    #[getter]
+    fn residual_m(&self) -> f64 {
+        self.inner.residual_m
+    }
+
+    #[getter]
+    fn sigma_m(&self) -> f64 {
+        self.inner.sigma_m
+    }
+
+    #[getter]
+    fn normalized_residual(&self) -> f64 {
+        self.inner.normalized_residual
+    }
+
+    #[getter]
+    fn threshold_sigma(&self) -> f64 {
+        self.inner.threshold_sigma
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtkResidualOutlier(satellite_id={:?}, epoch_index={}, normalized_residual={:.3})",
+            self.inner.satellite_id, self.inner.epoch_index, self.inner.normalized_residual
         )
     }
 }
@@ -1052,7 +1298,7 @@ fn solve_rtk_float(
             initial_baseline_m: config.initial_baseline_m,
             model: &config.model,
             opts: config.opts,
-            receiver_antenna_corrections: None,
+            receiver_antenna_corrections: config.receiver_antenna_corrections.as_ref(),
         }) {
             Ok(EstimateOutput::RtkFloat(solution)) => Ok(*solution),
             Err(EstimateError::RtkFloat(error)) => Err(error),
@@ -1065,7 +1311,7 @@ fn solve_rtk_float(
             config.initial_baseline_m,
             &config.model,
             config.opts,
-            None,
+            config.receiver_antenna_corrections.as_ref(),
         ),
     })
     .map_err(|error| crate::solve_error_detail::rtk_float_error(py, error))?;
@@ -1103,7 +1349,7 @@ fn solve_rtk_fixed(
             initial_baseline_m: config.initial_baseline_m,
             model: &config.model,
             opts: config.opts,
-            receiver_antenna_corrections: None,
+            receiver_antenna_corrections: config.receiver_antenna_corrections.as_ref(),
         }) {
             Ok(EstimateOutput::RtkFixed(solution)) => Ok(*solution),
             Err(EstimateError::RtkFixed(error)) => Err(error),
@@ -1116,7 +1362,7 @@ fn solve_rtk_fixed(
             config.initial_baseline_m,
             &config.model,
             config.opts,
-            None,
+            config.receiver_antenna_corrections.as_ref(),
         ),
     })
     .map_err(|error| crate::solve_error_detail::rtk_fixed_error(py, error))?;
@@ -1206,6 +1452,8 @@ impl PyMovingBaselineEpoch {
 #[pyclass(module = "sidereon._sidereon", name = "MovingBaselineEpochSolution")]
 pub struct PyMovingBaselineEpochSolution {
     inner: MovingBaselineEpochSolution,
+    ambiguity_ids: Vec<String>,
+    ambiguity_satellites: BTreeMap<String, String>,
 }
 
 #[pymethods]
@@ -1255,6 +1503,21 @@ impl PyMovingBaselineEpochSolution {
         self.inner.fixed.search.integer_ratio
     }
 
+    /// The fixed solution of the epoch, with the float one under it, whether its integers
+    /// were accepted or not.
+    #[getter]
+    fn solution(&self) -> PyRtkFixedSolution {
+        PyRtkFixedSolution {
+            inner: ValidatedFixedBaselineSolution {
+                float_solution: self.inner.float.clone(),
+                fixed_solution: self.inner.fixed.clone(),
+                residual_validation: None,
+                ambiguity_ids: self.ambiguity_ids.clone(),
+                ambiguity_satellites: self.ambiguity_satellites.clone(),
+            },
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "MovingBaselineEpochSolution(baseline=[{:.4}, {:.4}, {:.4}], baseline_length_m={:.4}, \
@@ -1275,6 +1538,8 @@ impl PyMovingBaselineEpochSolution {
 /// solved baseline seeds the next epoch's float linearization point for
 /// continuity; the first epoch always starts from `initial_baseline_m`. Raises
 /// `SolveError` (tagged with the failing epoch index) on a solve failure.
+/// `receiver_antenna_corrections` moves the observations of both receivers from the phase
+/// centers of their antennas to the reference points.
 #[pyfunction]
 #[pyo3(signature = (
     epochs,
@@ -1283,7 +1548,9 @@ impl PyMovingBaselineEpochSolution {
     fixed_options=None,
     initial_baseline_m=None,
     warm_start=None,
+    receiver_antenna_corrections=None,
 ))]
+#[allow(clippy::too_many_arguments)]
 fn solve_moving_baseline(
     py: Python<'_>,
     epochs: Vec<Py<PyMovingBaselineEpoch>>,
@@ -1292,7 +1559,9 @@ fn solve_moving_baseline(
     fixed_options: Option<Py<PyRtkFixedOptions>>,
     initial_baseline_m: Option<[f64; 3]>,
     warm_start: Option<bool>,
+    receiver_antenna_corrections: Option<PyReceiverAntennaCorrections>,
 ) -> PyResult<Vec<PyMovingBaselineEpochSolution>> {
+    let antennas = receiver_antenna_corrections.map(|corrections| corrections.inner);
     let defaults = MovingBaselineOpts::new(model.inner);
     let float = option_py_or_default(
         py,
@@ -1335,11 +1604,16 @@ fn solve_moving_baseline(
         })
         .collect();
 
-    let solutions = detached(|| core_solve_moving_baseline(&mb_epochs, opts, None))
+    let solutions = detached(|| core_solve_moving_baseline(&mb_epochs, opts, antennas.as_ref()))
         .map_err(|error| crate::solve_error_detail::moving_sequence_error(py, error))?;
     Ok(solutions
         .into_iter()
-        .map(|inner| PyMovingBaselineEpochSolution { inner })
+        .zip(&borrows)
+        .map(|(inner, epoch)| PyMovingBaselineEpochSolution {
+            inner,
+            ambiguity_ids: epoch.ambiguity_ids.clone(),
+            ambiguity_satellites: epoch.ambiguity_satellites.clone(),
+        })
         .collect())
 }
 
@@ -1350,7 +1624,7 @@ fn solve_moving_baseline(
 #[pyclass(module = "sidereon._sidereon", name = "RtkArcObservation")]
 #[derive(Clone)]
 pub struct PyRtkArcObservation {
-    inner: RtkArcObservation,
+    pub(crate) inner: RtkArcObservation,
 }
 
 #[pymethods]
@@ -1530,7 +1804,7 @@ impl PyRtkArcEpoch {
 }
 
 /// Map a cycle-slip policy selector string into the core [`CycleSlipPolicy`].
-fn extract_cycle_slip_policy(label: &str) -> PyResult<CycleSlipPolicy> {
+pub(crate) fn extract_cycle_slip_policy(label: &str) -> PyResult<CycleSlipPolicy> {
     match label {
         "error" => Ok(CycleSlipPolicy::Error),
         "drop_satellite" => Ok(CycleSlipPolicy::DropSatellite),
@@ -1544,7 +1818,7 @@ fn extract_cycle_slip_policy(label: &str) -> PyResult<CycleSlipPolicy> {
 
 /// Selector string for a core [`CycleSlipPolicy`] (inverse of
 /// [`extract_cycle_slip_policy`]).
-fn cycle_slip_policy_label(policy: CycleSlipPolicy) -> &'static str {
+pub(crate) fn cycle_slip_policy_label(policy: CycleSlipPolicy) -> &'static str {
     match policy {
         CycleSlipPolicy::Error => "error",
         CycleSlipPolicy::DropSatellite => "drop_satellite",
@@ -1587,6 +1861,10 @@ pub struct PyReceiverAntennaCalibration {
 #[pymethods]
 impl PyReceiverAntennaCalibration {
     /// Build a receiver-antenna calibration from local NEU PCO (metres) and PCV tables.
+    ///
+    /// A solve takes the azimuth-dependent table where there is one and the
+    /// elevation-only one otherwise; without any it raises `SolveError`. For an
+    /// antenna with an offset only, state `[(0.0, 0.0), (90.0, 0.0)]`.
     #[new]
     #[pyo3(signature = (pco_neu_m, noazi_pcv_m=Vec::new(), azi_pcv_m=Vec::new()))]
     fn new(
@@ -1909,7 +2187,7 @@ impl PyRtkArcPreprocessing {
     }
 }
 
-fn reference_selection(
+pub(crate) fn reference_selection(
     reference_satellite: Option<String>,
     reference_per_system: Option<BTreeMap<String, String>>,
 ) -> PyResult<BaselineReferenceSelection> {
@@ -2129,10 +2407,107 @@ impl PyRtkArcIntegerSearch {
         self.inner.integer_candidates
     }
 
+    /// Ambiguity ids in the order of the search and of its covariance.
+    #[getter]
+    fn ambiguity_order(&self) -> Vec<String> {
+        self.inner.ambiguity_search.order.clone()
+    }
+
+    /// Float ambiguities that the search started from, in cycles, keyed by ambiguity id.
+    #[getter]
+    fn float_ambiguities_cycles(&self) -> BTreeMap<String, f64> {
+        let float = &self.inner.ambiguity_search.float_cycles;
+        float.iter().cloned().collect()
+    }
+
+    /// Covariance of the float ambiguities, cycles squared, in the order of the search.
+    #[getter]
+    fn ambiguity_covariance_cycles2<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        flat_square_to_array(py, &self.inner.ambiguity_search.covariance_cycles)
+    }
+
+    /// Offsets between metres and whole cycles, in metres, keyed by ambiguity id.
+    #[getter]
+    fn ambiguity_offsets_m(&self) -> BTreeMap<String, f64> {
+        self.inner.ambiguity_offsets_m.iter().cloned().collect()
+    }
+
+    /// The search over parts of the ambiguities.
+    #[getter]
+    fn partial(&self) -> PyRtkPartialSearch {
+        PyRtkPartialSearch {
+            inner: self.inner.partial.clone(),
+        }
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RtkArcIntegerSearch(integer_status={:?}, integer_candidates={})",
             self.inner.integer_status, self.inner.integer_candidates
+        )
+    }
+}
+
+/// The search that fixes only a part of the ambiguities when not all of them can be fixed.
+#[pyclass(module = "sidereon._sidereon", name = "RtkPartialSearch", frozen)]
+pub struct PyRtkPartialSearch {
+    inner: PartialSearchMeta,
+}
+
+#[pymethods]
+impl PyRtkPartialSearch {
+    /// Whether the options allow to fix a part.
+    #[getter]
+    fn enabled(&self) -> bool {
+        self.inner.enabled
+    }
+
+    /// Whether a part was fixed.
+    #[getter]
+    fn fixed(&self) -> bool {
+        self.inner.fixed
+    }
+
+    /// Ids of the fixed ambiguities.
+    #[getter]
+    fn fixed_ambiguities(&self) -> Vec<String> {
+        self.inner.fixed_ambiguities.clone()
+    }
+
+    /// Ids of the ambiguities that stayed float.
+    #[getter]
+    fn free_ambiguities(&self) -> Vec<String> {
+        self.inner.free_ambiguities.clone()
+    }
+
+    /// Ratio of the search over all ambiguities that came before.
+    #[getter]
+    fn full_set_ratio(&self) -> Option<f64> {
+        self.inner.full_set.as_ref()?.integer_ratio
+    }
+
+    /// Integer status of the search over all ambiguities that came before.
+    #[getter]
+    fn full_set_status(&self) -> Option<PyIntegerStatus> {
+        let full_set = self.inner.full_set.as_ref()?;
+        Some(full_set.integer_status.into())
+    }
+
+    /// Number of parts tried, where every part was.
+    #[getter]
+    fn exhaustive_subsets_evaluated(&self) -> Option<usize> {
+        self.inner.exhaustive_subsets_evaluated
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RtkPartialSearch(enabled={}, fixed={}, free_ambiguities={:?})",
+            if self.inner.enabled { "True" } else { "False" },
+            if self.inner.fixed { "True" } else { "False" },
+            self.inner.free_ambiguities
         )
     }
 }
@@ -2523,7 +2898,7 @@ fn update_rtk_epoch(
 #[pyclass(module = "sidereon._sidereon", name = "CycleSlipSplitArc")]
 #[derive(Clone)]
 pub struct PyCycleSlipSplitArc {
-    inner: CycleSlipSplitArc,
+    pub(crate) inner: CycleSlipSplitArc,
 }
 
 #[pymethods]
@@ -3442,45 +3817,66 @@ fn static_arc_config_from_parts(
     Ok(static_arc)
 }
 
+fn single_frequency_arc(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    base_obs: &PyRinexObs,
+    rover_obs: &PyRinexObs,
+    options: &CoreRtkRinexArcOptions,
+) -> PyResult<CoreRtkRinexArc> {
+    let (base, rover) = (base_obs.inner(), rover_obs.inner());
+    with_observables(source, true, |source| {
+        core_build_rinex_rtk_arc(source.source, base, rover, options)
+    })?
+    .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
+}
+
+fn dual_frequency_arc(
+    py: Python<'_>,
+    source: &Bound<'_, PyAny>,
+    base_obs: &PyRinexObs,
+    rover_obs: &PyRinexObs,
+    options: &RtkRinexDualArcOptions,
+) -> PyResult<CoreRtkRinexDualFrequencyArc> {
+    let (base, rover) = (base_obs.inner(), rover_obs.inner());
+    with_observables(source, true, |source| {
+        core_build_dual_frequency_rinex_rtk_arc(source.source, base, rover, options)
+    })?
+    .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
+}
+
 /// Build single-frequency RTK arc records from parsed RINEX OBS products.
+///
+/// `source` is any ephemeris source.
 #[pyfunction]
-#[pyo3(signature = (ephemeris, base_obs, rover_obs, options=None))]
+#[pyo3(signature = (source, base_obs, rover_obs, options=None))]
 fn build_rinex_rtk_arc(
     py: Python<'_>,
-    ephemeris: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     base_obs: &PyRinexObs,
     rover_obs: &PyRinexObs,
     options: Option<Py<PyRtkRinexArcOptions>>,
 ) -> PyResult<PyRinexRtkArc> {
     let options = rinex_arc_options_from_py(py, options);
-    with_observable_source(ephemeris, |source| {
-        core_build_rinex_rtk_arc(source, base_obs.inner(), rover_obs.inner(), &options)
-            .map(|inner| PyRinexRtkArc { inner })
-            .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
-    })
+    single_frequency_arc(py, source, base_obs, rover_obs, &options)
+        .map(|inner| PyRinexRtkArc { inner })
 }
 
 /// Build dual-frequency RTK arc records from parsed RINEX OBS products.
+///
+/// `source` is any ephemeris source.
 #[pyfunction]
-#[pyo3(signature = (ephemeris, base_obs, rover_obs, options=None))]
+#[pyo3(signature = (source, base_obs, rover_obs, options=None))]
 fn build_dual_frequency_rinex_rtk_arc(
     py: Python<'_>,
-    ephemeris: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     base_obs: &PyRinexObs,
     rover_obs: &PyRinexObs,
     options: Option<Py<PyRtkRinexDualArcOptions>>,
 ) -> PyResult<PyRinexDualFrequencyRtkArc> {
     let options = rinex_dual_arc_options_from_py(py, options);
-    with_observable_source(ephemeris, |source| {
-        core_build_dual_frequency_rinex_rtk_arc(
-            source,
-            base_obs.inner(),
-            rover_obs.inner(),
-            &options,
-        )
+    dual_frequency_arc(py, source, base_obs, rover_obs, &options)
         .map(|inner| PyRinexDualFrequencyRtkArc { inner })
-        .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
-    })
 }
 
 /// Solve a static single-frequency RTK baseline directly from RINEX OBS.
@@ -3490,7 +3886,7 @@ fn build_dual_frequency_rinex_rtk_arc(
 /// that is not its default, raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
-    ephemeris,
+    source,
     base_obs,
     rover_obs,
     base,
@@ -3508,7 +3904,7 @@ fn build_dual_frequency_rinex_rtk_arc(
 #[allow(clippy::too_many_arguments)]
 fn solve_static_rinex_rtk_baseline(
     py: Python<'_>,
-    ephemeris: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     base_obs: &PyRinexObs,
     rover_obs: &PyRinexObs,
     base: [f64; 3],
@@ -3525,10 +3921,7 @@ fn solve_static_rinex_rtk_baseline(
 ) -> PyResult<PyRtkStaticArcSolution> {
     let arc_options = rinex_arc_options_from_py(py, arc_options);
     let model = model_from_optional(py, model);
-    let arc = with_observable_source(ephemeris, |source| {
-        core_build_rinex_rtk_arc(source, base_obs.inner(), rover_obs.inner(), &arc_options)
-            .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
-    })?;
+    let arc = single_frequency_arc(py, source, base_obs, rover_obs, &arc_options)?;
     let config = static_arc_config_from_parts(
         py,
         base,
@@ -4393,7 +4786,7 @@ impl PyRinexWideLaneFixedRtkSolution {
 /// that is not its default, raises `ValueError`.
 #[pyfunction]
 #[pyo3(signature = (
-    ephemeris,
+    source,
     base_obs,
     rover_obs,
     base,
@@ -4407,11 +4800,11 @@ impl PyRinexWideLaneFixedRtkSolution {
     baseline_prior_sigma_m=30.0,
     ambiguity_prior_sigma_m=30.0,
     apply_troposphere=sidereon_core::rtk_filter::defaults::APPLY_TROPOSPHERE,
-), text_signature = "(ephemeris, base_obs, rover_obs, base, model=None, arc_options=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, apply_troposphere=True)")]
+), text_signature = "(source, base_obs, rover_obs, base, model=None, arc_options=None, update_options=None, float_options=None, fixed_options=None, residual_options=None, initial_baseline_m=..., baseline_prior_sigma_m=30.0, ambiguity_prior_sigma_m=30.0, apply_troposphere=True)")]
 #[allow(clippy::too_many_arguments)]
 fn solve_wide_lane_fixed_rinex_rtk_baseline(
     py: Python<'_>,
-    ephemeris: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>,
     base_obs: &PyRinexObs,
     rover_obs: &PyRinexObs,
     base: [f64; 3],
@@ -4428,15 +4821,7 @@ fn solve_wide_lane_fixed_rinex_rtk_baseline(
 ) -> PyResult<PyRinexWideLaneFixedRtkSolution> {
     let arc_options = rinex_dual_arc_options_from_py(py, arc_options);
     let model = model_from_optional(py, model);
-    let arc = with_observable_source(ephemeris, |source| {
-        core_build_dual_frequency_rinex_rtk_arc(
-            source,
-            base_obs.inner(),
-            rover_obs.inner(),
-            &arc_options,
-        )
-        .map_err(|error| crate::solve_error_detail::rtk_rinex_arc_error(py, error))
-    })?;
+    let arc = dual_frequency_arc(py, source, base_obs, rover_obs, &arc_options)?;
     let static_config = static_arc_config_from_parts(
         py,
         base,
@@ -4500,7 +4885,7 @@ fn solve_wide_lane_fixed_rinex_rtk_baseline(
 #[pyclass(module = "sidereon._sidereon", name = "RtkDualFrequencyObservation")]
 #[derive(Clone)]
 pub struct PyRtkDualFrequencyObservation {
-    inner: RtkDualFrequencyObservation,
+    pub(crate) inner: RtkDualFrequencyObservation,
 }
 
 #[pymethods]
@@ -4835,7 +5220,7 @@ impl PyRtkWideLaneOptions {
 #[pyclass(module = "sidereon._sidereon", name = "RtkDualCycleSlipConfig")]
 #[derive(Clone, Copy)]
 pub struct PyRtkDualCycleSlipConfig {
-    inner: RtkDualCycleSlipConfig,
+    pub(crate) inner: RtkDualCycleSlipConfig,
 }
 
 #[pymethods]
@@ -5306,6 +5691,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyRtkArcConfig>()?;
     m.add_class::<PyRtkArcIntegerSearch>()?;
     m.add_class::<PyRtkArcResidual>()?;
+    m.add_class::<PyRtkPartialSearch>()?;
+    m.add_class::<PyRtkResidualValidation>()?;
+    m.add_class::<PyRtkResidualOutlier>()?;
     m.add_class::<PyRtkArcEpochSolution>()?;
     m.add_class::<PyReleasedRtkHold>()?;
     m.add_class::<PyRtkHoldReleaseReason>()?;

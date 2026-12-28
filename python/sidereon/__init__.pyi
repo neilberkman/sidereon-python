@@ -7152,6 +7152,7 @@ class RtkFloatConfig:
         model: RtkMeasurementModel,
         initial_baseline_m: Sequence[float] = ...,
         options: RtkFloatOptions | None = ...,
+        receiver_antenna_corrections: ReceiverAntennaCorrections | None = ...,
     ) -> None: ...
     @property
     def epoch_count(self) -> int: ...
@@ -7161,6 +7162,8 @@ class RtkFloatConfig:
     def ambiguity_ids(self) -> list[str]: ...
     @property
     def initial_baseline_m(self) -> list[float]: ...
+    @property
+    def receiver_antenna_corrections(self) -> ReceiverAntennaCorrections | None: ...
     def __repr__(self) -> str: ...
 
 class RtkFixedConfig:
@@ -7180,6 +7183,7 @@ class RtkFixedConfig:
         residual_options: RtkResidualValidationOptions | None = ...,
         float_only_systems: Sequence[str] = ...,
         initial_baseline_m: Sequence[float] = ...,
+        receiver_antenna_corrections: ReceiverAntennaCorrections | None = ...,
     ) -> None: ...
     @property
     def epoch_count(self) -> int: ...
@@ -7191,6 +7195,8 @@ class RtkFixedConfig:
     def float_only_systems(self) -> list[str]: ...
     @property
     def initial_baseline_m(self) -> list[float]: ...
+    @property
+    def receiver_antenna_corrections(self) -> ReceiverAntennaCorrections | None: ...
     def __repr__(self) -> str: ...
 
 class RtkFloatSolution:
@@ -7206,6 +7212,8 @@ class RtkFloatSolution:
     def ambiguities_m(self) -> dict[str, float]: ...
     @property
     def ambiguity_covariance(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def residuals(self) -> list[RtkArcResidual]: ...
     @property
     def code_rms_m(self) -> float: ...
     @property
@@ -7242,7 +7250,71 @@ class RtkFixedSolution:
     @property
     def integer_candidates(self) -> int: ...
     @property
+    def search(self) -> RtkArcIntegerSearch: ...
+    @property
+    def fixed_ambiguities_cycles(self) -> dict[str, int]: ...
+    @property
+    def fixed_ambiguities_m(self) -> dict[str, float]: ...
+    @property
+    def free_ambiguities_m(self) -> dict[str, float]: ...
+    @property
+    def residuals(self) -> list[RtkArcResidual]: ...
+    @property
+    def iterations(self) -> int: ...
+    @property
+    def code_rms_m(self) -> float: ...
+    @property
+    def phase_rms_m(self) -> float: ...
+    @property
+    def weighted_rms_m(self) -> float: ...
+    @property
+    def n_observations(self) -> int: ...
+    @property
+    def float_solution(self) -> RtkFloatSolution: ...
+    @property
+    def residual_validation(self) -> RtkResidualValidation | None: ...
+    @property
+    def ambiguity_ids(self) -> list[str]: ...
+    @property
+    def ambiguity_satellites(self) -> dict[str, str]: ...
+    @property
     def converged(self) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class RtkResidualValidation:
+    """The satellites that the test of the residuals left out of a fixed solution."""
+
+    @property
+    def threshold_sigma(self) -> float: ...
+    @property
+    def max_exclusions(self) -> int: ...
+    @property
+    def excluded_sats(self) -> list[str]: ...
+    @property
+    def exclusions(self) -> list[RtkResidualOutlier]: ...
+    def __repr__(self) -> str: ...
+
+class RtkResidualOutlier:
+    """One residual above the threshold of the test."""
+
+    @property
+    def epoch_index(self) -> int: ...
+    @property
+    def satellite_id(self) -> str: ...
+    @property
+    def reference_satellite_id(self) -> str: ...
+    @property
+    def ambiguity_id(self) -> str: ...
+    @property
+    def kind(self) -> str: ...
+    @property
+    def residual_m(self) -> float: ...
+    @property
+    def sigma_m(self) -> float: ...
+    @property
+    def normalized_residual(self) -> float: ...
+    @property
+    def threshold_sigma(self) -> float: ...
     def __repr__(self) -> str: ...
 
 class RtkArcObservation:
@@ -7684,6 +7756,35 @@ class RtkArcIntegerSearch:
     def integer_second_best_score(self) -> float | None: ...
     @property
     def integer_candidates(self) -> int: ...
+    @property
+    def ambiguity_order(self) -> list[str]: ...
+    @property
+    def float_ambiguities_cycles(self) -> dict[str, float]: ...
+    @property
+    def ambiguity_covariance_cycles2(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def ambiguity_offsets_m(self) -> dict[str, float]: ...
+    @property
+    def partial(self) -> RtkPartialSearch: ...
+    def __repr__(self) -> str: ...
+
+class RtkPartialSearch:
+    """The search that fixes only a part of the ambiguities."""
+
+    @property
+    def enabled(self) -> bool: ...
+    @property
+    def fixed(self) -> bool: ...
+    @property
+    def fixed_ambiguities(self) -> list[str]: ...
+    @property
+    def free_ambiguities(self) -> list[str]: ...
+    @property
+    def full_set_ratio(self) -> float | None: ...
+    @property
+    def full_set_status(self) -> IntegerStatus | None: ...
+    @property
+    def exhaustive_subsets_evaluated(self) -> int | None: ...
     def __repr__(self) -> str: ...
 
 class RtkArcResidual:
@@ -7987,13 +8088,13 @@ class RinexRtkArc:
     def __repr__(self) -> str: ...
 
 def build_rinex_rtk_arc(
-    ephemeris: Any,
+    source: _EphemerisSource,
     base_obs: RinexObs,
     rover_obs: RinexObs,
     options: RtkRinexArcOptions | None = ...,
 ) -> RinexRtkArc: ...
 def solve_static_rinex_rtk_baseline(
-    ephemeris: Any,
+    source: _EphemerisSource,
     base_obs: RinexObs,
     rover_obs: RinexObs,
     base: Sequence[float],
@@ -8234,7 +8335,7 @@ class RinexDualFrequencyRtkArc:
     def __repr__(self) -> str: ...
 
 def build_dual_frequency_rinex_rtk_arc(
-    ephemeris: Any,
+    source: _EphemerisSource,
     base_obs: RinexObs,
     rover_obs: RinexObs,
     options: RtkRinexDualArcOptions | None = ...,
@@ -8272,7 +8373,7 @@ class RinexWideLaneFixedRtkSolution:
     def __repr__(self) -> str: ...
 
 def solve_wide_lane_fixed_rinex_rtk_baseline(
-    ephemeris: Any,
+    source: _EphemerisSource,
     base_obs: RinexObs,
     rover_obs: RinexObs,
     base: Sequence[float],
@@ -16959,6 +17060,169 @@ def ionosphere_delay_nequick(
     The epoch is converted to Galileo time, in which the model reads the time of
     day."""
 
+# --- Steps before a baseline solve -------------------------------------------
+class RtkObservationEpoch:
+    """The observations of base and rover at one epoch."""
+
+    def __init__(
+        self,
+        base: Sequence[RtkArcObservation],
+        rover: Sequence[RtkArcObservation],
+    ) -> None: ...
+    @property
+    def base(self) -> list[RtkArcObservation]: ...
+    @property
+    def rover(self) -> list[RtkArcObservation]: ...
+    def __repr__(self) -> str: ...
+
+class RtkCycleSlipPreparation:
+    """The epochs of an arc after the handling of its cycle slips."""
+
+    @property
+    def epochs(self) -> list[RtkObservationEpoch]: ...
+    @property
+    def dropped_sats(self) -> list[str]: ...
+    @property
+    def split_arcs(self) -> list[CycleSlipSplitArc]: ...
+    def __repr__(self) -> str: ...
+
+def prepare_rtk_cycle_slips(
+    epochs: Sequence[RtkObservationEpoch],
+    policy: str = ...,
+) -> RtkCycleSlipPreparation:
+    """Handle the cycle slips of base and rover on one frequency.
+
+    A slip is an observation whose ``lli`` has bit 0 set. ``policy`` is
+    ``"split_arc"``, which starts a new ambiguity there, ``"drop_satellite"``,
+    which leaves the satellite out of every epoch, or ``"error"``, which raises
+    ``SolveError``. A satellite that comes back after an epoch without it starts a
+    new ambiguity under every policy."""
+
+class RtkDualFrequencyObservationEpoch:
+    """The observations of base and rover on two frequencies at one epoch.
+
+    ``gap_time_s``, or ``gap_epoch`` where seconds in a float are too coarse, is
+    the time from which gaps in the data are found; without one no gap is. The
+    epochs of an arc are in order of ``epoch_sort_key``, compared as text, or in the
+    order given when none states one."""
+
+    def __init__(
+        self,
+        base: Mapping[str, RtkDualFrequencyObservation],
+        rover: Mapping[str, RtkDualFrequencyObservation],
+        epoch_sort_key: str | None = ...,
+        gap_time_s: float | None = ...,
+        gap_epoch: ExactEpoch | None = ...,
+    ) -> None: ...
+    @property
+    def base(self) -> dict[str, RtkDualFrequencyObservation]: ...
+    @property
+    def rover(self) -> dict[str, RtkDualFrequencyObservation]: ...
+    @property
+    def epoch_sort_key(self) -> str | None: ...
+    @property
+    def gap_time_s(self) -> float | None: ...
+    @property
+    def gap_epoch(self) -> ExactEpoch | None: ...
+    def __repr__(self) -> str: ...
+
+class RtkDualCycleSlipPreparation:
+    """The epochs of a dual-frequency arc after the handling of its cycle slips."""
+
+    @property
+    def epochs(self) -> list[RtkDualFrequencyObservationEpoch]: ...
+    @property
+    def dropped_sats(self) -> list[str]: ...
+    @property
+    def split_arcs(self) -> list[CycleSlipSplitArc]: ...
+    def __repr__(self) -> str: ...
+
+def prepare_dual_rtk_cycle_slips(
+    epochs: Sequence[RtkDualFrequencyObservationEpoch],
+    config: RtkDualCycleSlipConfig | None = ...,
+) -> RtkDualCycleSlipPreparation:
+    """Handle the cycle slips of base and rover on two frequencies.
+
+    Slips are found from the loss-of-lock indicators, from gaps in the data, and
+    from steps of the geometry-free and the Melbourne-Wubbena combination."""
+
+def smooth_rtk_code(
+    epochs: Sequence[RtkObservationEpoch],
+    hatch_window_cap: int,
+) -> list[RtkObservationEpoch]:
+    """Smooth the code of base and rover with their carrier phase.
+
+    The filter of an ambiguity id starts again at an observation whose ``lli`` has
+    bit 0 set. Handle the slips first with ``prepare_rtk_cycle_slips``."""
+
+class RtkElevationMask:
+    """The satellites above an elevation mask at the base."""
+
+    @property
+    def kept_sats(self) -> list[list[str]]: ...
+    @property
+    def masked_sats(self) -> list[str]: ...
+    def __repr__(self) -> str: ...
+
+def apply_rtk_elevation_mask(
+    base_m: Sequence[float],
+    epochs: Sequence[Mapping[str, Sequence[float]]],
+    elevation_mask_deg: float,
+) -> RtkElevationMask:
+    """Find the satellites at or above an elevation at the base.
+
+    Each of ``epochs`` maps satellites to their earth-fixed positions in metres."""
+
+def rtk_reference_satellites(
+    base_m: Sequence[float],
+    epochs: Sequence[Mapping[str, Sequence[float]]],
+    reference_satellite: str | None = ...,
+    reference_per_system: Mapping[str, str] | None = ...,
+) -> dict[str, str]:
+    """Select the reference satellite of each system, keyed by its letter.
+
+    Without a stated reference it is the satellite with the highest mean elevation
+    at the base among those in all epochs of the system."""
+
+class RtkDoubleDifference:
+    """One double difference: rover minus base, satellite minus reference."""
+
+    @property
+    def satellite_id(self) -> str: ...
+    @property
+    def reference_satellite_id(self) -> str: ...
+    @property
+    def ambiguity_id(self) -> str: ...
+    @property
+    def code_m(self) -> float: ...
+    @property
+    def phase_m(self) -> float: ...
+    def __eq__(self, other: object) -> bool: ...
+    def __repr__(self) -> str: ...
+
+class RtkDoubleDifferences:
+    """The double differences of one epoch."""
+
+    @property
+    def references(self) -> dict[str, str]: ...
+    @property
+    def rows(self) -> list[RtkDoubleDifference]: ...
+    @property
+    def dropped_sats(self) -> list[str]: ...
+    def __repr__(self) -> str: ...
+
+def rtk_double_differences(
+    epoch: RtkObservationEpoch,
+    *,
+    elevations_deg: Mapping[str, float] | None = ...,
+    reference_satellite: str | None = ...,
+    reference_per_system: Mapping[str, str] | None = ...,
+) -> RtkDoubleDifferences:
+    """Form the double differences of code and carrier phase of one epoch.
+
+    With ``elevations_deg`` the highest satellite of a system is its reference.
+    Without them it is the first by name, which can be a low one."""
+
 # --- Moving-baseline RTK (sidereon_core::rtk_filter::moving_baseline) ---------
 class MovingBaselineEpoch:
     """One moving-baseline epoch: per-epoch base position plus the observations."""
@@ -16998,6 +17262,8 @@ class MovingBaselineEpochSolution:
     def integer_status(self) -> IntegerStatus: ...
     @property
     def integer_ratio(self) -> float | None: ...
+    @property
+    def solution(self) -> RtkFixedSolution: ...
     def __repr__(self) -> str: ...
 
 def solve_moving_baseline(
@@ -17007,6 +17273,7 @@ def solve_moving_baseline(
     fixed_options: RtkFixedOptions | None = ...,
     initial_baseline_m: npt.NDArray[np.float64] = ...,
     warm_start: bool = ...,
+    receiver_antenna_corrections: ReceiverAntennaCorrections | None = ...,
 ) -> list[MovingBaselineEpochSolution]: ...
 
 # --- Time of closest approach and conjunction screening (..::astro::tca) ------
@@ -24161,6 +24428,10 @@ class InsFilterState:
     def layout(self) -> ErrorStateLayout: ...
     @property
     def dimension(self) -> int: ...
+    @property
+    def accel_scale_factor(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def gyro_scale_factor(self) -> npt.NDArray[np.float64]: ...
 
 class InnovationGate:
     """Innovation screening options for EKF and UKF updates."""
@@ -24740,6 +25011,99 @@ def smooth_fusion_rts(history: FusionRtsHistory) -> SmoothedFusionTrajectory:
     """Apply fixed-interval RTS smoothing to recorded fusion history."""
     ...
 
+class ErrorStateLinearization:
+    """The error-state model of one prediction."""
+
+    @property
+    def system_matrix(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def transition_matrix(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def process_noise(self) -> npt.NDArray[np.float64]: ...
+    @property
+    def dt_s(self) -> float: ...
+    @property
+    def specific_force_ecef_mps2(self) -> npt.NDArray[np.float64]: ...
+    def __repr__(self) -> str: ...
+
+def fusion_covariance_is_psd(covariance: npt.NDArray[np.float64]) -> bool:
+    """Whether a covariance of any size is symmetric and positive semidefinite up to
+    rounding errors, as the filter requires it."""
+
+def reproject_covariance_psd(
+    covariance: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Make a covariance exactly symmetric and take out negative eigenvalues of the
+    size of a rounding error. A larger one raises ``ValueError``."""
+
+def linearize_error_state(
+    state: NavState,
+    specific_force_body_mps2: Sequence[float],
+    angular_rate_body_rps: Sequence[float],
+    imu_spec: ImuSpec,
+    dt_s: float,
+    layout: ErrorStateLayout,
+    *,
+    imu_to_body_dcm: npt.NDArray[np.float64] | None = ...,
+) -> ErrorStateLinearization:
+    """Give the error-state model of the filter for one prediction."""
+
+def error_state_transition_matrix(
+    system_matrix: npt.NDArray[np.float64], dt_s: float
+) -> npt.NDArray[np.float64]:
+    """The transition matrix of a system matrix, to the second order."""
+
+def error_state_process_noise(
+    imu_spec: ImuSpec, dt_s: float, layout: ErrorStateLayout
+) -> npt.NDArray[np.float64]:
+    """The covariance of the process noise of an inertial unit."""
+
+def predict_error_state_covariance(
+    covariance: npt.NDArray[np.float64],
+    transition_matrix: npt.NDArray[np.float64],
+    process_noise: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """Predict the covariance of the errors over one step."""
+
+def apply_error_state(
+    state: NavState,
+    dx: Sequence[float] | npt.NDArray[np.float64],
+    layout: ErrorStateLayout,
+) -> NavState:
+    """Take estimated errors out of a navigation state.
+
+    A navigation state has no scale factors, so errors of them that are not zero
+    raise ``ValueError``; ``ekf_correct`` applies them."""
+
+def joseph_covariance_update(
+    covariance: npt.NDArray[np.float64],
+    design: npt.NDArray[np.float64],
+    kalman_gain: npt.NDArray[np.float64],
+    measurement_covariance: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """The covariance after an update with any gain, in the form of Joseph."""
+
+def ekf_correct(
+    state: InsFilterState,
+    innovation: Sequence[float] | npt.NDArray[np.float64],
+    design: npt.NDArray[np.float64],
+    measurement_covariance: npt.NDArray[np.float64],
+    options: EkfUpdateOptions | None = ...,
+) -> tuple[InsFilterState, EkfCorrectionReport]:
+    """Correct a filter state with stated rows, by an extended Kalman update.
+
+    The report says whether a gate of ``options`` refused the rows, and then the
+    state is the stated one."""
+
+def ukf_correct(
+    state: InsFilterState,
+    innovation: Sequence[float] | npt.NDArray[np.float64],
+    design: npt.NDArray[np.float64],
+    measurement_covariance: npt.NDArray[np.float64],
+    options: UkfUpdateOptions | None = ...,
+) -> tuple[InsFilterState, EkfCorrectionReport]:
+    """Correct a filter state with stated rows, by an unscented Kalman update."""
+
 def velocity_match_outage(
     states: Sequence[VelocityMatchState],
     first_good_fix: GnssFixMeasurement,
@@ -24787,12 +25151,17 @@ class InertialFilter:
     def update_non_holonomic_recorded(
         self, history: FusionRtsHistoryBuilder
     ) -> FusionUpdate | None: ...
-    def update_tight(self, source: Any, epoch: TightGnssEpoch) -> FusionUpdate: ...
+    def update_tight(
+        self, source: _EphemerisSource, epoch: TightGnssEpoch
+    ) -> FusionUpdate: ...
     def update_tight_recorded(
-        self, source: Any, epoch: TightGnssEpoch, history: FusionRtsHistoryBuilder
+        self,
+        source: _EphemerisSource,
+        epoch: TightGnssEpoch,
+        history: FusionRtsHistoryBuilder,
     ) -> FusionUpdate: ...
     def update_tight_time_sync(
-        self, source: Any, epoch: TightGnssEpoch
+        self, source: _EphemerisSource, epoch: TightGnssEpoch
     ) -> TimeSyncUpdate: ...
     def tight_clock_state(self) -> TightClockState: ...
     def configure_time_sync_history(self, config: TimeSyncHistoryConfig) -> None: ...
