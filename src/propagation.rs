@@ -19,11 +19,9 @@ use sidereon::astro::forces::TideSystem;
 use sidereon::astro::forces::{SolidEarthPoleTideGravity, SolidEarthTideGravity};
 use sidereon::geometry::visible_at_elevation_mask;
 use sidereon::passes::{
-    find_passes_for_satellite, ground_track as core_ground_track, ground_track_batch_parallel,
-    ground_track_batch_serial, look_angle_arc, look_angle_batch_parallel, look_angle_batch_serial,
-    propagate_teme_arc, propagate_teme_batch_parallel, propagate_teme_batch_serial,
-    visible_from_satellites as core_visible_from_satellites, GroundStation, PassFinderOptions,
-    UtcInstant, VisibleSatellite,
+    find_passes_for_satellite, ground_track as core_ground_track, look_angle_arc,
+    propagate_teme_arc, propagate_teme_batch_parallel, propagate_teme_batch_serial, GroundStation,
+    PassFinderOptions, UtcInstant, VisibleSatellite,
 };
 use sidereon::propagator::api::IntegratorOptions;
 use sidereon::propagator::{
@@ -32,8 +30,8 @@ use sidereon::propagator::{
 use sidereon::sgp4::{
     fit_tle as core_fit_tle, parse_tle_file_with_policy, DecayLatch as CoreDecayLatch, ElementSet,
     FitConfig, FitEpoch, FitSample, FitStatistics, JulianDate as Sgp4JulianDate, Loss as CoreLoss,
-    OpsMode as CoreOpsMode, RejectedTleRecord, Satellite, TleFit, TleMetadata, TleRecordIssue,
-    XScale,
+    MinutesSinceEpoch, OpsMode as CoreOpsMode, RejectedTleRecord, Satellite, TleFit, TleMetadata,
+    TleRecordIssue, XScale,
 };
 use sidereon::tle::{
     encode as encode_tle_lines, parse_with_policy as parse_tle_lines_with_policy, ChecksumWarning,
@@ -49,15 +47,17 @@ use sidereon_core::astro::passes::{
     find_exact_passes_for_satellite, find_exact_passes_for_satellite_with_validity,
     find_exact_passes_with_opsmode,
     find_exact_passes_with_validity as core_find_exact_passes_with_validity,
-    look_angle_arc_at_instants as core_look_angle_arc_at_instants,
+    ground_track_batch_parallel_with_validity, ground_track_batch_serial_with_validity,
+    ground_track_with_validity, look_angle_arc_at_instants as core_look_angle_arc_at_instants,
     look_angle_arc_at_instants_with_validity as core_look_angle_arc_at_instants_with_validity,
-    look_angle_at_instant as core_look_angle_at_instant,
+    look_angle_arc_with_validity, look_angle_at_instant as core_look_angle_at_instant,
     look_angle_at_instant_with_validity as core_look_angle_at_instant_with_validity,
     look_angle_batch_at_instants_parallel, look_angle_batch_at_instants_parallel_with_validity,
     look_angle_batch_at_instants_serial, look_angle_batch_at_instants_serial_with_validity,
-    pass_instant_to_utc_epoch as core_pass_instant_to_utc_epoch,
-    ExactSatellitePass as CoreExactSatellitePass, LookAngle as CoreLookAngle,
-    LookAngleError as CoreLookAngleError, PassError as CorePassError,
+    look_angle_batch_parallel_with_validity, look_angle_batch_serial_with_validity,
+    pass_instant_to_utc_epoch as core_pass_instant_to_utc_epoch, visible_from_satellites_outcomes,
+    visible_from_satellites_with_validity, ExactSatellitePass as CoreExactSatellitePass,
+    LookAngle as CoreLookAngle, LookAngleError as CoreLookAngleError, PassError as CorePassError,
 };
 
 use crate::earth_orientation::PyPropagationContext;
@@ -70,6 +70,7 @@ use crate::force_models::{
     propagation_error, with_context, PyAccelerationPartials, PyForceParameter,
 };
 use crate::forces::PyDragParameters;
+use crate::frames::PyJulianDate;
 use crate::gil::{detached_if, PyErrExt};
 use crate::marshal::{
     aligned_f64_copy, fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array,
@@ -78,17 +79,21 @@ use crate::marshal::{
 use crate::omm::PyOmm;
 use crate::relative::PyCartesianState;
 use crate::rinex_clock::PyClockInstant;
+use crate::satellites::{satellites_of, satellites_or_lines, SatelliteArgument};
 use crate::sgp4_elements::PyElementSet;
 use crate::space_weather::PySpaceWeatherTable;
 use crate::variational::IntegrationMethodArgument;
-use crate::{
-    degrade_reason_label, to_solve_err, to_tle_err, PyValidityMode, SolveError, TleParseError,
-};
+use crate::{degrade_reason_label, to_solve_err, to_tle_err, PyValidityMode, SolveError};
 use sidereon_core::astro::error::PropagationError;
 use sidereon_core::astro::forces::ForceModel as CoreForceModel;
+use sidereon_core::astro::time::Validated;
 
 /// SGP4 states (satellites times epochs) that take about a millisecond.
 const LONG_SGP4_EPOCHS: usize = 4000;
+
+/// Minutes from the epoch at which one state of a resonant orbit can take about a
+/// millisecond.
+const LONG_SGP4_MINUTES: f64 = 1.0e6;
 
 /// Look angles that take about a millisecond.
 const LONG_LOOK_EPOCHS: usize = 100;
@@ -221,47 +226,18 @@ impl From<PyTlePolicy> for TlePolicy {
     }
 }
 
+pub(crate) fn extract_optional_opsmode(obj: &Bound<'_, PyAny>) -> PyResult<Option<PyOpsMode>> {
+    if obj.is_none() {
+        return Ok(None);
+    }
+    extract_opsmode(obj).map(Some)
+}
+
 fn extract_opsmode(obj: &Bound<'_, PyAny>) -> PyResult<PyOpsMode> {
     if let Ok(mode) = obj.extract::<PyOpsMode>() {
         return Ok(mode);
     }
     PyOpsMode::from_label(&obj.extract::<String>()?)
-}
-
-/// Propagation-ready satellite initialized from a CCSDS OMM.
-#[pyclass(module = "sidereon._sidereon", name = "OmmSatellite")]
-pub(crate) struct PyOmmSatellite {
-    satellite: Satellite,
-}
-
-impl PyOmmSatellite {
-    pub(crate) fn from_satellite(satellite: Satellite) -> Self {
-        Self { satellite }
-    }
-}
-
-#[pymethods]
-impl PyOmmSatellite {
-    /// Propagate a one-dimensional `int64` numpy array of UTC unix-microsecond
-    /// epochs with the core `passes::propagate_teme_arc` path used by
-    /// `Tle.propagate`. Returns `TlePropagation` with float64 TEME position and
-    /// velocity arrays in km and km/s, in input order. Empty input returns
-    /// empty `(0, 3)` arrays. Propagation refusals raise `SolveError`.
-    fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyTlePropagation> {
-        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let predictions = detached_if(instants.len() >= LONG_SGP4_EPOCHS, || {
-            propagate_teme_arc(&self.satellite, &instants)
-        })
-        .map_err(to_solve_err)?;
-        Ok(PyTlePropagation {
-            positions_km: predictions.iter().map(|p| p.position).collect(),
-            velocities_km_s: predictions.iter().map(|p| p.velocity).collect(),
-        })
-    }
-
-    fn __repr__(&self) -> String {
-        "OmmSatellite()".to_string()
-    }
 }
 
 /// Numerical propagation force model.
@@ -1343,6 +1319,15 @@ pub struct PyTlePropagation {
     velocities_km_s: Vec<[f64; 3]>,
 }
 
+impl PyTlePropagation {
+    fn from_predictions(predictions: Vec<sidereon::sgp4::Prediction>) -> Self {
+        Self {
+            positions_km: predictions.iter().map(|p| p.position).collect(),
+            velocities_km_s: predictions.iter().map(|p| p.velocity).collect(),
+        }
+    }
+}
+
 #[pymethods]
 impl PyTlePropagation {
     /// TEME positions as a numpy array of shape `(n_epochs, 3)`, kilometres.
@@ -1424,10 +1409,29 @@ pub struct PyLookAngles {
     azimuth_deg: Vec<f64>,
     elevation_deg: Vec<f64>,
     range_km: Vec<f64>,
+    ut1_degraded: Option<&'static str>,
+}
+
+impl PyLookAngles {
+    fn from_validated(looks: Validated<Vec<CoreLookAngle>>) -> Self {
+        Self {
+            azimuth_deg: looks.value.iter().map(|l| l.azimuth_deg).collect(),
+            elevation_deg: looks.value.iter().map(|l| l.elevation_deg).collect(),
+            range_km: looks.value.iter().map(|l| l.range_km).collect(),
+            ut1_degraded: looks.degraded.map(degrade_reason_label),
+        }
+    }
 }
 
 #[pymethods]
 impl PyLookAngles {
+    /// Why an epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`,
+    /// for the first such epoch; `None` for epochs inside it.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     /// Azimuth in degrees, clockwise from north, as a numpy array `(n_epochs,)`.
     #[getter]
     fn azimuth_deg<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
@@ -1688,22 +1692,31 @@ pub struct PyVisibleSatellite {
     elevation_deg: f64,
     range_km: f64,
     position_km: [f64; 3],
+    ut1_degraded: Option<&'static str>,
 }
 
 impl PyVisibleSatellite {
-    fn from_core(v: VisibleSatellite) -> Self {
+    fn from_core(v: VisibleSatellite, ut1_degraded: Option<&'static str>) -> Self {
         Self {
             catalog_number: v.catalog_number,
             azimuth_deg: v.azimuth_deg,
             elevation_deg: v.elevation_deg,
             range_km: v.range_km,
             position_km: v.position_km,
+            ut1_degraded,
         }
     }
 }
 
 #[pymethods]
 impl PyVisibleSatellite {
+    /// Why an epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`,
+    /// for the first such epoch; `None` for epochs inside it.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     /// The caller-supplied identity for this satellite (its `ids[i]`).
     #[getter]
     fn catalog_number(&self) -> String {
@@ -2592,90 +2605,174 @@ impl PyDecayLatch {
     }
 }
 
-/// A parsed two-line element set, ready to propagate.
+/// A satellite that is initialized for SGP4.
 ///
-/// Construct from the two TLE lines. `opsmode` selects the SGP4 operation mode:
-/// `OpsMode.IMPROVED` (default) or `OpsMode.AFSPC`, which reproduces systems
-/// that run that mode. Element fields are exposed as read-only properties; the
-/// `propagate` and `look_angles` methods take a 1-D numpy `int64` array of unix
-/// microseconds (e.g. `np.asarray(times, "datetime64[us]").astype("int64")`).
-#[pyclass(module = "sidereon._sidereon", name = "Tle")]
-pub struct PyTle {
-    elements: TleElements,
+/// `Tle` and `OmmSatellite` are satellites of this kind. `Sgp4Satellite(elements)` makes one
+/// from an `ElementSet`; it raises `SolveError` for elements that SGP4 refuses. `opsmode`
+/// is the operation mode of SGP4. Epochs are a 1-D numpy `int64` array of UTC unix
+/// microseconds unless a method says otherwise.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "Sgp4Satellite",
+    subclass,
+    frozen
+)]
+pub struct PySgp4Satellite {
     satellite: Satellite,
-    checksum_warnings: Vec<ChecksumWarning>,
 }
 
-impl PyTle {
-    /// The initialized SGP4 satellite this handle wraps, for sibling binding
-    /// modules (for example coverage-grid batching).
+impl PySgp4Satellite {
+    pub(crate) fn from_satellite(satellite: Satellite) -> Self {
+        Self { satellite }
+    }
+
     pub(crate) fn satellite(&self) -> &Satellite {
         &self.satellite
+    }
+
+    /// One prediction for each of `count` times, without the GIL for many of them.
+    fn states(
+        &self,
+        py: Python<'_>,
+        count: usize,
+        long: bool,
+        state: impl Fn(usize) -> Result<sidereon::sgp4::Prediction, sidereon::sgp4::Error> + Send + Sync,
+    ) -> PyResult<PyTlePropagation> {
+        detached_if(long || count >= LONG_SGP4_EPOCHS, || {
+            (0..count).map(state).collect::<Result<Vec<_>, _>>()
+        })
+        .map(PyTlePropagation::from_predictions)
+        .map_err(|error| sgp4_solve_error(py, None, &error))
     }
 }
 
 #[pymethods]
-impl PyTle {
-    /// Parsed fixed-column element fields.
+impl PySgp4Satellite {
+    #[new]
+    #[pyo3(signature = (elements, *, opsmode=PyOpsMode::default()))]
+    fn new(
+        py: Python<'_>,
+        elements: &PyElementSet,
+        #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    ) -> PyResult<Self> {
+        Satellite::from_elements_with_opsmode(&elements.inner, opsmode.into())
+            .map(Self::from_satellite)
+            .map_err(|error| sgp4_solve_error(py, None, &error))
+    }
+
+    /// The elements that SGP4 was initialized with.
     #[getter]
-    fn elements(&self) -> crate::sgp4_elements::PyTleElements {
-        crate::sgp4_elements::PyTleElements {
-            inner: self.elements.clone(),
+    fn element_set(&self) -> PyElementSet {
+        PyElementSet {
+            inner: self.satellite.elements().clone(),
         }
     }
-    #[new]
-    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::default(), *, policy=PyTlePolicy::default()))]
-    fn new(
-        line1: &str,
-        line2: &str,
-        #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
-        policy: PyTlePolicy,
-    ) -> PyResult<Self> {
-        let mode = CoreOpsMode::from(opsmode);
-        let policy = TlePolicy::from(policy);
-        let parsed = parse_tle_lines_with_policy(line1, line2, policy).map_err(to_tle_err)?;
-        let (satellite, _) =
-            Satellite::from_tle_with_policy(line1, line2, mode, policy).map_err(to_tle_err)?;
-        Ok(Self {
-            elements: parsed.elements,
-            satellite,
-            checksum_warnings: parsed.checksum_warnings,
+
+    /// The operation mode of SGP4.
+    #[getter]
+    fn opsmode(&self) -> PyOpsMode {
+        self.satellite.opsmode().into()
+    }
+
+    /// The epoch of the elements, a split Julian date in UTC.
+    #[getter]
+    fn epoch(&self) -> PyJulianDate {
+        let epoch = self.satellite.epoch_jd();
+        PyJulianDate {
+            whole: epoch.0,
+            fraction: epoch.1,
+        }
+    }
+
+    /// TEME states at `minutes_since_epoch`, a 1-D numpy `float64` array of minutes since
+    /// the epoch of the elements, negative before it.
+    ///
+    /// A deep-space orbit with a period of 12 or 24 hours is integrated from the epoch in
+    /// steps of 720 minutes. `max_resonance_steps` raises `SolveError` for a time that takes
+    /// more of them; without it a time far from the epoch can take long.
+    #[pyo3(signature = (minutes_since_epoch, *, max_resonance_steps=None))]
+    fn propagate_minutes(
+        &self,
+        py: Python<'_>,
+        minutes_since_epoch: PyReadonlyArray1<'_, f64>,
+        max_resonance_steps: Option<u64>,
+    ) -> PyResult<PyTlePropagation> {
+        let minutes = float_values(&minutes_since_epoch)?;
+        let long = minutes
+            .iter()
+            .any(|minutes| minutes.abs() > LONG_SGP4_MINUTES);
+        self.states(py, minutes.len(), long, |index| {
+            let time = MinutesSinceEpoch(minutes[index]);
+            match max_resonance_steps {
+                Some(steps) => self.satellite.propagate_with_step_budget(time, steps),
+                None => self.satellite.propagate(time),
+            }
         })
     }
 
-    /// Re-encode the parsed elements as the two 69-character TLE lines (with
-    /// checksums), via the engine's `tle::encode`. For a well-formed input the
-    /// round-trip is character-exact.
-    fn to_lines(&self) -> PyResult<(String, String)> {
-        encode_tle_lines(&self.elements).map_err(to_tle_err)
+    /// TEME states at split Julian dates in UTC, two 1-D numpy `float64` arrays of the same
+    /// length whose sum is the date in days. Every split is accepted; a whole day and its
+    /// fraction keep the most digits.
+    fn propagate_jd(
+        &self,
+        py: Python<'_>,
+        jd_whole: PyReadonlyArray1<'_, f64>,
+        jd_fraction: PyReadonlyArray1<'_, f64>,
+    ) -> PyResult<PyTlePropagation> {
+        let dates = split_dates(&jd_whole, &jd_fraction)?;
+        let epoch = self.satellite.epoch_jd();
+        let long = dates
+            .iter()
+            .any(|date| (date.0 - epoch.0).abs() * 1440.0 > LONG_SGP4_MINUTES);
+        self.states(py, dates.len(), long, |index| {
+            self.satellite.propagate_jd(dates[index])
+        })
     }
 
-    /// Checksum findings the read accepted, as a list of [`ChecksumWarning`]:
-    /// a line with no column 69 under either policy, and under
-    /// `TlePolicy.LENIENT` also a mismatching or non-digit column 69. Empty
-    /// when both lines' checksums confirm them.
-    #[getter]
-    fn checksum_warnings(&self) -> Vec<PyChecksumWarning> {
-        self.checksum_warnings
-            .iter()
-            .map(PyChecksumWarning::from)
-            .collect()
+    /// As [`Sgp4Satellite.propagate_with_decay_latch`], at minutes since the epoch.
+    fn propagate_minutes_with_decay_latch(
+        &self,
+        minutes_since_epoch: PyReadonlyArray1<'_, f64>,
+        mut latch: PyRefMut<'_, PyDecayLatch>,
+    ) -> PyResult<PyDecayLatchPropagation> {
+        Ok(latched_states(
+            float_values(&minutes_since_epoch)?,
+            |minutes| {
+                self.satellite
+                    .propagate_with_decay_latch(MinutesSinceEpoch(minutes), &mut latch.inner)
+            },
+        ))
+    }
+
+    /// As [`Sgp4Satellite.propagate_with_decay_latch`], at split Julian dates in UTC.
+    fn propagate_jd_with_decay_latch(
+        &self,
+        jd_whole: PyReadonlyArray1<'_, f64>,
+        jd_fraction: PyReadonlyArray1<'_, f64>,
+        mut latch: PyRefMut<'_, PyDecayLatch>,
+    ) -> PyResult<PyDecayLatchPropagation> {
+        let dates = split_dates(&jd_whole, &jd_fraction)?;
+        Ok(latched_states(dates, |date| {
+            self.satellite
+                .propagate_jd_with_decay_latch(date, &mut latch.inner)
+        }))
     }
 
     /// Propagate over a 1-D numpy `int64` array of unix-microsecond epochs.
     ///
     /// Returns a [`TlePropagation`] whose `position_km` / `velocity_km_s` are
     /// `(n_epochs, 3)` numpy arrays in the TEME frame.
-    fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyTlePropagation> {
+    fn propagate(
+        &self,
+        py: Python<'_>,
+        epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    ) -> PyResult<PyTlePropagation> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let predictions = detached_if(instants.len() >= LONG_SGP4_EPOCHS, || {
+        detached_if(instants.len() >= LONG_SGP4_EPOCHS, || {
             propagate_teme_arc(&self.satellite, &instants)
         })
-        .map_err(to_solve_err)?;
-        Ok(PyTlePropagation {
-            positions_km: predictions.iter().map(|p| p.position).collect(),
-            velocities_km_s: predictions.iter().map(|p| p.velocity).collect(),
-        })
+        .map(PyTlePropagation::from_predictions)
+        .map_err(|error| sgp4_solve_error(py, None, &error))
     }
 
     /// Propagate with a mutable decay latch, with one result per epoch.
@@ -2690,46 +2787,31 @@ impl PyTle {
         mut latch: PyRefMut<'_, PyDecayLatch>,
     ) -> PyResult<PyDecayLatchPropagation> {
         let micros = unix_microseconds_slice(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let mut positions_km = Vec::with_capacity(micros.len());
-        let mut velocities_km_s = Vec::with_capacity(micros.len());
-        let mut errors = Vec::with_capacity(micros.len());
-        for &unix_microseconds in micros {
-            let jd = sgp4_julian_date_from_unix_microseconds(unix_microseconds);
-            let result = self
-                .satellite
-                .propagate_jd_with_decay_latch(jd, &mut latch.inner);
-            let (position, velocity, error) = match result {
-                Ok(prediction) => (prediction.position, prediction.velocity, None),
-                Err(err) => ([f64::NAN; 3], [f64::NAN; 3], Some(err.to_string())),
-            };
-            positions_km.push(position);
-            velocities_km_s.push(velocity);
-            errors.push(error);
-        }
-        Ok(PyDecayLatchPropagation {
-            positions_km,
-            velocities_km_s,
-            errors,
-        })
+        Ok(latched_states(micros.to_vec(), |unix_microseconds| {
+            self.satellite.propagate_jd_with_decay_latch(
+                sgp4_julian_date_from_unix_microseconds(unix_microseconds),
+                &mut latch.inner,
+            )
+        }))
     }
 
     /// Topocentric az/el/range from `station` over a 1-D numpy `int64` array of
-    /// unix-microsecond epochs.
+    /// unix-microsecond epochs. `validity` is the rule for epochs outside the UT1 table;
+    /// `LookAngles.ut1_degraded` gives the reason for the first of them.
+    #[pyo3(signature = (station, epochs_unix_us, *, validity=PyValidityMode::default()))]
     fn look_angles(
         &self,
+        py: Python<'_>,
         station: PyGroundStation,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
     ) -> PyResult<PyLookAngles> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let looks = detached_if(instants.len() >= LONG_LOOK_EPOCHS, || {
-            look_angle_arc(&self.satellite, station.inner, &instants)
+        detached_if(instants.len() >= LONG_LOOK_EPOCHS, || {
+            look_angle_arc_with_validity(&self.satellite, station.inner, &instants, validity.into())
         })
-        .map_err(to_solve_err)?;
-        Ok(PyLookAngles {
-            azimuth_deg: looks.iter().map(|l| l.azimuth_deg).collect(),
-            elevation_deg: looks.iter().map(|l| l.elevation_deg).collect(),
-            range_km: looks.iter().map(|l| l.range_km).collect(),
-        })
+        .map(PyLookAngles::from_validated)
+        .map_err(|error| look_angle_solve_error(py, error))
     }
 
     /// Topocentric look angle from `station` at one full-precision
@@ -2779,7 +2861,7 @@ impl PyTle {
         let core_instants = extract_clock_instants(py, &instants);
         let looks = core_look_angle_arc_at_instants(&self.satellite, station.inner, &core_instants)
             .map_err(|err| look_angle_solve_error(py, err))?;
-        Ok(looks_to_py_arc(&looks))
+        Ok(PyLookAngles::from_validated(Validated::ok(looks)))
     }
 
     /// [`Tle.look_angles_at_instants`] under an explicit UT1 [`ValidityMode`].
@@ -2799,10 +2881,9 @@ impl PyTle {
             validity.into(),
         )
         .map_err(|err| look_angle_solve_error(py, err))?;
-        Ok((
-            looks_to_py_arc(&validated.value),
-            validated.degraded.map(degrade_reason_label),
-        ))
+        let looks = PyLookAngles::from_validated(validated);
+        let degraded = looks.ut1_degraded;
+        Ok((looks, degraded))
     }
 
     /// Topocentric visibility arrays and pass list over an epoch grid.
@@ -3045,11 +3126,193 @@ impl PyTle {
     /// error aborts the whole arc.
     fn ground_track(
         &self,
+        py: Python<'_>,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
     ) -> PyResult<Vec<PyWgs84Geodetic>> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let track = core_ground_track(&self.satellite, &instants).map_err(to_solve_err)?;
+        let track = core_ground_track(&self.satellite, &instants)
+            .map_err(|error| look_angle_solve_error(py, error))?;
         Ok(track.into_iter().map(PyWgs84Geodetic::from_core).collect())
+    }
+
+    /// [`Sgp4Satellite.ground_track`] under an explicit UT1 [`ValidityMode`], with the reason
+    /// for the first epoch outside the UT1 table or `None`.
+    #[pyo3(signature = (epochs_unix_us, *, validity=PyValidityMode::default()))]
+    fn ground_track_with_validity(
+        &self,
+        py: Python<'_>,
+        epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
+    ) -> PyResult<(Vec<PyWgs84Geodetic>, Option<&'static str>)> {
+        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
+        let track = detached_if(instants.len() >= LONG_LOOK_EPOCHS, || {
+            ground_track_with_validity(&self.satellite, &instants, validity.into())
+        })
+        .map_err(|error| look_angle_solve_error(py, error))?;
+        Ok((
+            track
+                .value
+                .into_iter()
+                .map(PyWgs84Geodetic::from_core)
+                .collect(),
+            track.degraded.map(degrade_reason_label),
+        ))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Sgp4Satellite(catalog_number={}, opsmode={})",
+            self.satellite
+                .elements()
+                .catalog_number
+                .map_or_else(|| "None".to_owned(), |number| number.to_string()),
+            self.opsmode().__repr__()
+        )
+    }
+}
+
+/// Propagation-ready satellite initialized from a CCSDS OMM, by `Omm.to_satellite`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "OmmSatellite",
+    extends = PySgp4Satellite,
+    frozen
+)]
+pub(crate) struct PyOmmSatellite;
+
+impl PyOmmSatellite {
+    pub(crate) fn from_satellite(py: Python<'_>, satellite: Satellite) -> PyResult<Py<Self>> {
+        Py::new(py, (Self, PySgp4Satellite::from_satellite(satellite)))
+    }
+}
+
+#[pymethods]
+impl PyOmmSatellite {
+    fn __repr__(&self) -> &'static str {
+        "OmmSatellite()"
+    }
+}
+
+fn float_values(values: &PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
+    let copy = aligned_f64_copy(values)?;
+    Ok(copy.as_ref().unwrap_or(values).as_array().to_vec())
+}
+
+/// The split Julian dates of two arrays.
+fn split_dates(
+    whole: &PyReadonlyArray1<'_, f64>,
+    fraction: &PyReadonlyArray1<'_, f64>,
+) -> PyResult<Vec<Sgp4JulianDate>> {
+    let (whole, fraction) = (float_values(whole)?, float_values(fraction)?);
+    if whole.len() != fraction.len() {
+        return Err(PyValueError::new_err(format!(
+            "jd_whole and jd_fraction must have equal lengths, got {} and {}",
+            whole.len(),
+            fraction.len()
+        )));
+    }
+    Ok(whole
+        .into_iter()
+        .zip(fraction)
+        .map(|(whole, fraction)| Sgp4JulianDate(whole, fraction))
+        .collect())
+}
+
+/// One state or error for each time, in order, which the latch depends on.
+fn latched_states<T>(
+    times: Vec<T>,
+    mut state: impl FnMut(T) -> Result<sidereon::sgp4::Prediction, sidereon::sgp4::DecayLatchedError>,
+) -> PyDecayLatchPropagation {
+    let mut out = PyDecayLatchPropagation {
+        positions_km: Vec::with_capacity(times.len()),
+        velocities_km_s: Vec::with_capacity(times.len()),
+        errors: Vec::with_capacity(times.len()),
+    };
+    for time in times {
+        let (position, velocity, error) = match state(time) {
+            Ok(prediction) => (prediction.position, prediction.velocity, None),
+            Err(err) => ([f64::NAN; 3], [f64::NAN; 3], Some(err.to_string())),
+        };
+        out.positions_km.push(position);
+        out.velocities_km_s.push(velocity);
+        out.errors.push(error);
+    }
+    out
+}
+
+/// A parsed two-line element set, ready to propagate.
+///
+/// Construct from the two TLE lines. `opsmode` selects the SGP4 operation mode:
+/// `OpsMode.IMPROVED` (default) or `OpsMode.AFSPC`, which reproduces systems
+/// that run that mode. Element fields are exposed as read-only properties; the
+/// `propagate` and `look_angles` methods take a 1-D numpy `int64` array of unix
+/// microseconds (e.g. `np.asarray(times, "datetime64[us]").astype("int64")`).
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "Tle",
+    extends = PySgp4Satellite,
+    frozen
+)]
+pub struct PyTle {
+    elements: TleElements,
+    checksum_warnings: Vec<ChecksumWarning>,
+}
+
+impl PyTle {
+    /// The catalog number as the lines state it.
+    pub(crate) fn catalog_field(&self) -> &str {
+        &self.elements.catalog_number
+    }
+}
+
+#[pymethods]
+impl PyTle {
+    /// Parsed fixed-column element fields.
+    #[getter]
+    fn elements(&self) -> crate::sgp4_elements::PyTleElements {
+        crate::sgp4_elements::PyTleElements {
+            inner: self.elements.clone(),
+        }
+    }
+    #[new]
+    #[pyo3(signature = (line1, line2, opsmode=PyOpsMode::default(), *, policy=PyTlePolicy::default()))]
+    fn new(
+        line1: &str,
+        line2: &str,
+        #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+        policy: PyTlePolicy,
+    ) -> PyResult<(Self, PySgp4Satellite)> {
+        let mode = CoreOpsMode::from(opsmode);
+        let policy = TlePolicy::from(policy);
+        let parsed = parse_tle_lines_with_policy(line1, line2, policy).map_err(to_tle_err)?;
+        let (satellite, _) =
+            Satellite::from_tle_with_policy(line1, line2, mode, policy).map_err(to_tle_err)?;
+        Ok((
+            Self {
+                elements: parsed.elements,
+                checksum_warnings: parsed.checksum_warnings,
+            },
+            PySgp4Satellite::from_satellite(satellite),
+        ))
+    }
+
+    /// Re-encode the parsed elements as the two 69-character TLE lines (with
+    /// checksums), via the engine's `tle::encode`. For a well-formed input the
+    /// round-trip is character-exact.
+    fn to_lines(&self) -> PyResult<(String, String)> {
+        encode_tle_lines(&self.elements).map_err(to_tle_err)
+    }
+
+    /// Checksum findings the read accepted, as a list of [`ChecksumWarning`]:
+    /// a line with no column 69 under either policy, and under
+    /// `TlePolicy.LENIENT` also a mismatching or non-digit column 69. Empty
+    /// when both lines' checksums confirm them.
+    #[getter]
+    fn checksum_warnings(&self) -> Vec<PyChecksumWarning> {
+        self.checksum_warnings
+            .iter()
+            .map(PyChecksumWarning::from)
+            .collect()
     }
 
     /// NORAD catalog number (as recorded in the TLE).
@@ -3355,11 +3618,13 @@ fn parse_tle_file(
                 .map_err(to_tle_err)?;
         let tle = Py::new(
             py,
-            PyTle {
-                elements: elements.elements,
-                satellite: named.satellite,
-                checksum_warnings: named.checksum_warnings,
-            },
+            (
+                PyTle {
+                    elements: elements.elements,
+                    checksum_warnings: named.checksum_warnings,
+                },
+                PySgp4Satellite::from_satellite(named.satellite),
+            ),
         )?;
         satellites.push(Py::new(
             py,
@@ -3555,6 +3820,29 @@ pub struct PyBatchPropagation {
     velocities_km_s: Vec<Vec<[f64; 3]>>,
 }
 
+impl PyBatchPropagation {
+    fn from_results(
+        py: Python<'_>,
+        epoch_count: usize,
+        results: Vec<Result<Vec<sidereon::sgp4::Prediction>, sidereon::sgp4::Error>>,
+    ) -> PyResult<Self> {
+        let arcs = unwrap_batch(results, |index, error| {
+            sgp4_solve_error(py, Some(index), &error)
+        })?;
+        Ok(Self {
+            epoch_count,
+            positions_km: arcs
+                .iter()
+                .map(|arc| arc.iter().map(|p| p.position).collect())
+                .collect(),
+            velocities_km_s: arcs
+                .iter()
+                .map(|arc| arc.iter().map(|p| p.velocity).collect())
+                .collect(),
+        })
+    }
+}
+
 #[pymethods]
 impl PyBatchPropagation {
     /// TEME positions as a numpy array of shape `(n_satellites, n_epochs, 3)`,
@@ -3605,10 +3893,38 @@ pub struct PyBatchLookAngles {
     azimuth_deg: Vec<Vec<f64>>,
     elevation_deg: Vec<Vec<f64>>,
     range_km: Vec<Vec<f64>>,
+    ut1_degraded: Option<&'static str>,
+}
+
+impl PyBatchLookAngles {
+    fn from_arcs(epoch_count: usize, arcs: &[Validated<Vec<CoreLookAngle>>]) -> Self {
+        let rows = |value: fn(&CoreLookAngle) -> f64| {
+            arcs.iter()
+                .map(|arc| arc.value.iter().map(value).collect())
+                .collect()
+        };
+        Self {
+            epoch_count,
+            azimuth_deg: rows(|look| look.azimuth_deg),
+            elevation_deg: rows(|look| look.elevation_deg),
+            range_km: rows(|look| look.range_km),
+            ut1_degraded: arcs
+                .iter()
+                .find_map(|arc| arc.degraded)
+                .map(degrade_reason_label),
+        }
+    }
 }
 
 #[pymethods]
 impl PyBatchLookAngles {
+    /// Why an epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`,
+    /// for the first such epoch; `None` for epochs inside it.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     /// Azimuth in degrees, clockwise from north, shape `(n_satellites, n_epochs)`.
     #[getter]
     fn azimuth_deg<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
@@ -3662,10 +3978,18 @@ pub struct PyBatchGroundTracks {
     latitude_deg: Vec<Vec<f64>>,
     longitude_deg: Vec<Vec<f64>>,
     altitude_km: Vec<Vec<f64>>,
+    ut1_degraded: Option<&'static str>,
 }
 
 #[pymethods]
 impl PyBatchGroundTracks {
+    /// Why an epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`,
+    /// for the first such epoch; `None` for epochs inside it.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     /// Geodetic latitude of the sub-satellite point, degrees north, shape
     /// `(n_satellites, n_epochs)`.
     #[getter]
@@ -3712,42 +4036,27 @@ impl PyBatchGroundTracks {
     }
 }
 
-/// Build a satellite per `(line1, line2)` pair, parsed once with the GIL held so
-/// the rayon compute window touches no Python objects. A parse/init failure
-/// names the offending index. Empty fleets are valid and return empty batches.
-fn build_satellites(
-    tles: &[(String, String)],
-    mode: CoreOpsMode,
-    policy: PyTlePolicy,
-) -> PyResult<Vec<Satellite>> {
-    let policy = TlePolicy::from(policy);
-    tles.iter()
-        .enumerate()
-        .map(|(idx, (line1, line2))| {
-            Satellite::from_tle_with_policy(line1, line2, mode, policy)
-                .map(|(satellite, _)| satellite)
-                .map_err(|e| TleParseError::new_err(format!("satellite {idx}: {e}")))
-        })
-        .collect()
-}
-
-/// Collapse a per-satellite batch result into one arc per satellite, surfacing
-/// the first failing satellite's index and engine message as a `SidereonError`.
-fn unwrap_batch<T, E: std::fmt::Display>(results: Vec<Result<Vec<T>, E>>) -> PyResult<Vec<Vec<T>>> {
+/// The first satellite that failed, by its index, or the result of each.
+fn unwrap_batch<T, E>(
+    results: Vec<Result<T, E>>,
+    refusal: impl Fn(usize, E) -> PyErr,
+) -> PyResult<Vec<T>> {
     results
         .into_iter()
         .enumerate()
-        .map(|(idx, arc)| arc.map_err(|e| SolveError::new_err(format!("satellite {idx}: {e}"))))
+        .map(|(index, result)| result.map_err(|error| refusal(index, error)))
         .collect()
 }
 
-/// Propagate a fleet of TLEs over a shared epoch grid, releasing the GIL for the
+/// Propagate a fleet of satellites over a shared epoch grid, releasing the GIL for the
 /// whole compute.
 ///
-/// `tles` is a sequence of `(line1, line2)` string pairs; `epochs_unix_us` is a
-/// 1-D numpy `int64` array of unix-microsecond UTC epochs shared by every
-/// satellite. The TLEs are parsed with the GIL held, then the per-satellite SGP4
-/// arcs run inside `Python::allow_threads` -- by default across a rayon thread
+/// `satellites` is a list of `Tle`, `OmmSatellite`, `Sgp4Satellite`, `ElementSet` or
+/// `(line1, line2)` pairs; `epochs_unix_us` is a 1-D numpy `int64` array of
+/// unix-microsecond UTC epochs shared by every satellite. `opsmode` is the mode of the
+/// pairs of lines and element sets, improved unless stated, and `policy` the rule for the
+/// checksums of the lines; stating one beside a satellite that it does not apply to raises
+/// `ValueError`. The per-satellite SGP4 arcs run inside `Python::allow_threads` -- by default across a rayon thread
 /// pool (`parallel=True`), so the fleet saturates all cores with no interpreter
 /// lock held. Each satellite's arc is computed by the same serial kernel and
 /// rayon's indexed collect preserves order, so the result is bit-identical to
@@ -3757,17 +4066,16 @@ fn unwrap_batch<T, E: std::fmt::Display>(results: Vec<Result<Vec<T>, E>>) -> PyR
 /// `SidereonError` (naming the index) if a satellite fails to parse or
 /// propagate.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
+#[pyo3(signature = (satellites, epochs_unix_us, *, opsmode=None, parallel=sidereon_core::DEFAULT_PARALLEL, policy=None), text_signature = "(satellites, epochs_unix_us, *, opsmode=None, parallel=True, policy=None)")]
 fn propagate_batch(
     py: Python<'_>,
-    tles: Vec<(String, String)>,
+    satellites: Vec<Bound<'_, PyAny>>,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
-    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    #[pyo3(from_py_with = extract_optional_opsmode)] opsmode: Option<PyOpsMode>,
     parallel: bool,
-    policy: PyTlePolicy,
+    policy: Option<PyTlePolicy>,
 ) -> PyResult<PyBatchPropagation> {
-    let mode = CoreOpsMode::from(opsmode);
-    let satellites = build_satellites(&tles, mode, policy)?;
+    let satellites = satellites_or_lines(&satellites, opsmode, policy)?;
     let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
     let epoch_count = instants.len();
 
@@ -3781,158 +4089,261 @@ fn propagate_batch(
         }
     });
 
-    let arcs = unwrap_batch(results)?;
-    Ok(PyBatchPropagation {
-        epoch_count,
-        positions_km: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|p| p.position).collect())
-            .collect(),
-        velocities_km_s: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|p| p.velocity).collect())
-            .collect(),
-    })
+    PyBatchPropagation::from_results(py, epoch_count, results)
 }
 
-/// Topocentric look angles for a fleet of TLEs from one ground station over a
+/// Topocentric look angles for a fleet of satellites from one ground station over a
 /// shared epoch grid, releasing the GIL for the whole compute.
 ///
-/// Same input/threading contract as [`propagate_batch`]: `tles` parsed with the
-/// GIL held, then the rayon look-angle batch runs inside `Python::allow_threads`
+/// Same input/threading contract as [`propagate_batch`]: the rayon look-angle batch runs inside `Python::allow_threads`
 /// (`parallel=True` by default), bit-identical to the serial path. Returns a
 /// [`BatchLookAngles`] with `(n_satellites, n_epochs)` az/el/range arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, station, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, station, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
+#[pyo3(signature = (satellites, station, epochs_unix_us, *, opsmode=None, parallel=sidereon_core::DEFAULT_PARALLEL, policy=None, validity=PyValidityMode::default()), text_signature = "(satellites, station, epochs_unix_us, *, opsmode=None, parallel=True, policy=None, validity=...)")]
+#[allow(clippy::too_many_arguments)]
 fn look_angles_batch(
     py: Python<'_>,
-    tles: Vec<(String, String)>,
+    satellites: Vec<Bound<'_, PyAny>>,
     station: PyGroundStation,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
-    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    #[pyo3(from_py_with = extract_optional_opsmode)] opsmode: Option<PyOpsMode>,
     parallel: bool,
-    policy: PyTlePolicy,
+    policy: Option<PyTlePolicy>,
+    validity: PyValidityMode,
 ) -> PyResult<PyBatchLookAngles> {
-    let mode = CoreOpsMode::from(opsmode);
-    let satellites = build_satellites(&tles, mode, policy)?;
+    let satellites = satellites_or_lines(&satellites, opsmode, policy)?;
     let ground_station = station.inner;
     let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
     let epoch_count = instants.len();
 
     let results = crate::gil::release(py, move || {
         if parallel {
-            look_angle_batch_parallel(&satellites, ground_station, &instants)
+            look_angle_batch_parallel_with_validity(
+                &satellites,
+                ground_station,
+                &instants,
+                validity.into(),
+            )
         } else {
-            look_angle_batch_serial(&satellites, ground_station, &instants)
+            look_angle_batch_serial_with_validity(
+                &satellites,
+                ground_station,
+                &instants,
+                validity.into(),
+            )
         }
     });
-
-    let arcs = unwrap_batch(results)?;
-    Ok(PyBatchLookAngles {
-        epoch_count,
-        azimuth_deg: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.azimuth_deg).collect())
-            .collect(),
-        elevation_deg: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.elevation_deg).collect())
-            .collect(),
-        range_km: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.range_km).collect())
-            .collect(),
-    })
+    let arcs = unwrap_batch(results, |index, error| {
+        batch_look_angle_solve_error(py, index, error)
+    })?;
+    Ok(PyBatchLookAngles::from_arcs(epoch_count, &arcs))
 }
 
-/// Sub-satellite WGS84 ground tracks for a fleet of TLEs over a shared epoch
+/// Sub-satellite WGS84 ground tracks for a fleet of satellites over a shared epoch
 /// grid, releasing the GIL for the whole compute.
 ///
 /// Same input/threading contract as [`propagate_batch`] and
-/// [`look_angles_batch`]: `tles` parsed with the GIL held, then the rayon
-/// ground-track batch runs inside `Python::allow_threads` (`parallel=True` by
+/// [`look_angles_batch`]: the rayon ground-track batch runs inside `Python::allow_threads` (`parallel=True` by
 /// default), bit-identical to the serial path. Returns a [`BatchGroundTracks`]
 /// with `(n_satellites, n_epochs)` geodetic latitude/longitude (degrees) and
 /// altitude (kilometres) arrays.
 #[pyfunction]
-#[pyo3(signature = (tles, epochs_unix_us, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, epochs_unix_us, *, opsmode=..., parallel=True, policy=...)")]
+#[pyo3(signature = (satellites, epochs_unix_us, *, opsmode=None, parallel=sidereon_core::DEFAULT_PARALLEL, policy=None, validity=PyValidityMode::default()), text_signature = "(satellites, epochs_unix_us, *, opsmode=None, parallel=True, policy=None, validity=...)")]
 fn ground_tracks_batch(
     py: Python<'_>,
-    tles: Vec<(String, String)>,
+    satellites: Vec<Bound<'_, PyAny>>,
     epochs_unix_us: PyReadonlyArray1<'_, i64>,
-    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    #[pyo3(from_py_with = extract_optional_opsmode)] opsmode: Option<PyOpsMode>,
     parallel: bool,
-    policy: PyTlePolicy,
+    policy: Option<PyTlePolicy>,
+    validity: PyValidityMode,
 ) -> PyResult<PyBatchGroundTracks> {
-    let mode = CoreOpsMode::from(opsmode);
-    let satellites = build_satellites(&tles, mode, policy)?;
+    let satellites = satellites_or_lines(&satellites, opsmode, policy)?;
     let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
     let epoch_count = instants.len();
 
     let results = crate::gil::release(py, move || {
         if parallel {
-            ground_track_batch_parallel(&satellites, &instants)
+            ground_track_batch_parallel_with_validity(&satellites, &instants, validity.into())
         } else {
-            ground_track_batch_serial(&satellites, &instants)
+            ground_track_batch_serial_with_validity(&satellites, &instants, validity.into())
         }
     });
-
-    let tracks = unwrap_batch(results)?;
+    let tracks: Vec<PyGroundTrack> = unwrap_batch(results, |index, error| {
+        batch_look_angle_solve_error(py, index, error)
+    })?
+    .into_iter()
+    .map(PyGroundTrack::from_validated)
+    .collect();
     Ok(PyBatchGroundTracks {
         epoch_count,
+        ut1_degraded: tracks.iter().find_map(|track| track.ut1_degraded),
         latitude_deg: tracks
             .iter()
-            .map(|track| track.iter().map(|g| g.lat_rad.to_degrees()).collect())
+            .map(|track| track.latitude_deg.clone())
             .collect(),
         longitude_deg: tracks
             .iter()
-            .map(|track| track.iter().map(|g| g.lon_rad.to_degrees()).collect())
+            .map(|track| track.longitude_deg.clone())
             .collect(),
-        altitude_km: tracks
-            .iter()
-            .map(|track| track.iter().map(|g| g.height_m / 1000.0).collect())
-            .collect(),
+        altitude_km: tracks.into_iter().map(|track| track.altitude_km).collect(),
     })
 }
 
-/// Satellites above a ground station's horizon at one instant, honoring each
-/// satellite's own SGP4 opsmode.
+/// The satellites at or above `min_elevation_deg` from a station at one instant, highest
+/// first.
 ///
-/// `satellites` is a list of already-parsed [`Tle`] objects, each carrying the
-/// opsmode it was constructed with; `ids` is a parallel list of identities (one
-/// per satellite, same order) that become each result's `catalog_number`. Unlike
-/// rebuilding from raw element sets with a hardcoded AFSPC opsmode, this steps
-/// each satellite exactly as it was initialized, so an `OpsMode.IMPROVED`
-/// satellite is propagated in improved mode end-to-end.
+/// `satellites` is a list of `Tle`, `OmmSatellite`, `Sgp4Satellite` or `ElementSet`, and `ids`
+/// holds one identity for each, which becomes `VisibleSatellite.catalog_number`. Each is
+/// propagated in its own operation mode, an `ElementSet` in the improved one.
+/// `epoch_unix_us` is in UTC unix microseconds. `validity` is the rule for an epoch outside
+/// the UT1 table, which `VisibleSatellite.ut1_degraded` reports.
 ///
-/// `station` is the observer; `epoch_unix_us` is the UTC unix-microsecond instant
-/// (matching the epoch convention used elsewhere). Results are filtered to
-/// `elevation_deg >= min_elevation_deg` and sorted by elevation descending.
-/// Per-satellite propagation or frame failures are skipped. Raises `SidereonError`
-/// on an invalid station, a non-finite threshold, or an `ids`/`satellites`
-/// length mismatch.
+/// Raises `SolveError` for the first satellite without a state, for a station or elevation
+/// that is not valid and for lists of different lengths.
+/// [`visible_from_satellites_detailed`] keeps the other satellites.
 #[pyfunction]
-#[pyo3(signature = (satellites, ids, station, epoch_unix_us, *, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg), text_signature = "(satellites, ids, station, epoch_unix_us, *, min_elevation_deg=0.0)")]
+#[pyo3(signature = (satellites, ids, station, epoch_unix_us, *, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg, validity=PyValidityMode::default()), text_signature = "(satellites, ids, station, epoch_unix_us, *, min_elevation_deg=0.0, validity=...)")]
 fn visible_from_satellites(
     py: Python<'_>,
-    satellites: Vec<Py<PyTle>>,
+    satellites: Vec<Bound<'_, PyAny>>,
     ids: Vec<String>,
     station: PyGroundStation,
     epoch_unix_us: i64,
     min_elevation_deg: f64,
+    validity: PyValidityMode,
 ) -> PyResult<Vec<PyVisibleSatellite>> {
-    let sats: Vec<Satellite> = satellites
-        .iter()
-        .map(|t| t.borrow(py).satellite.clone())
-        .collect();
-    let datetime = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let visible =
-        core_visible_from_satellites(&sats, &ids, station.inner, datetime, min_elevation_deg)
-            .map_err(to_solve_err)?;
+    let satellites = satellites_of(&satellites)?;
+    visible_satellites(
+        py,
+        &satellites,
+        &ids,
+        station.inner,
+        epoch_unix_us,
+        min_elevation_deg,
+        validity,
+    )
+}
+
+/// The outcome of each satellite of [`visible_from_satellites`], in their order.
+///
+/// Each dictionary has `satellite_index`, `value`, the `VisibleSatellite` or `None` for a
+/// satellite below the elevation, `degraded`, the reason for an epoch outside the UT1 table,
+/// and `error`, which describes why a satellite has no state.
+#[pyfunction]
+#[pyo3(signature = (satellites, ids, station, epoch_unix_us, *, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg, validity=PyValidityMode::default()), text_signature = "(satellites, ids, station, epoch_unix_us, *, min_elevation_deg=0.0, validity=...)")]
+fn visible_from_satellites_detailed<'py>(
+    py: Python<'py>,
+    satellites: Vec<Bound<'py, PyAny>>,
+    ids: Vec<String>,
+    station: PyGroundStation,
+    epoch_unix_us: i64,
+    min_elevation_deg: f64,
+    validity: PyValidityMode,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    let satellites = satellites_of(&satellites)?;
+    visible_outcomes(
+        py,
+        &satellites,
+        &ids,
+        station.inner,
+        epoch_unix_us,
+        min_elevation_deg,
+        validity,
+    )
+}
+
+fn visible_satellites(
+    py: Python<'_>,
+    satellites: &[Satellite],
+    ids: &[String],
+    station: GroundStation,
+    epoch_unix_us: i64,
+    min_elevation_deg: f64,
+    validity: PyValidityMode,
+) -> PyResult<Vec<PyVisibleSatellite>> {
+    let epoch = UtcInstant::from_unix_microseconds(epoch_unix_us);
+    let visible = detached_if(satellites.len() >= LONG_LOOK_EPOCHS, || {
+        visible_from_satellites_with_validity(
+            satellites,
+            ids,
+            station,
+            epoch,
+            min_elevation_deg,
+            validity.into(),
+        )
+    })
+    .map_err(|error| pass_solve_error(py, error))?;
+    let degraded = visible.degraded.map(degrade_reason_label);
     Ok(visible
+        .value
         .into_iter()
-        .map(PyVisibleSatellite::from_core)
+        .map(|visible| PyVisibleSatellite::from_core(visible, degraded))
         .collect())
+}
+
+fn visible_outcomes<'py>(
+    py: Python<'py>,
+    satellites: &[Satellite],
+    ids: &[String],
+    station: GroundStation,
+    epoch_unix_us: i64,
+    min_elevation_deg: f64,
+    validity: PyValidityMode,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    let epoch = UtcInstant::from_unix_microseconds(epoch_unix_us);
+    let outcomes = detached_if(satellites.len() >= LONG_LOOK_EPOCHS, || {
+        visible_from_satellites_outcomes(
+            satellites,
+            ids,
+            station,
+            epoch,
+            min_elevation_deg,
+            validity.into(),
+        )
+    })
+    .map_err(|error| pass_solve_error(py, error))?;
+    let degraded = outcomes.degraded.map(degrade_reason_label);
+    fleet_outcomes(
+        py,
+        outcomes.value,
+        |outcome, visible| {
+            outcome.set_item("degraded", degraded)?;
+            outcome.set_item(
+                "value",
+                visible.map(|visible| PyVisibleSatellite::from_core(visible, degraded)),
+            )
+        },
+        |outcome, error| {
+            outcome.set_item("degraded", py.None())?;
+            outcome.set_item("error", pass_error_detail(py, &error)?)
+        },
+    )
+}
+
+/// One dictionary for each satellite with its index, its value or `None`, and its error or
+/// `None`. `set_value` and `set_error` state what they have.
+fn fleet_outcomes<'py, T, E>(
+    py: Python<'py>,
+    results: Vec<Result<T, E>>,
+    set_value: impl Fn(&Bound<'py, PyDict>, T) -> PyResult<()>,
+    set_error: impl Fn(&Bound<'py, PyDict>, E) -> PyResult<()>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    results
+        .into_iter()
+        .enumerate()
+        .map(|(satellite_index, result)| {
+            let outcome = PyDict::new(py);
+            outcome.set_item("satellite_index", satellite_index)?;
+            outcome.set_item("value", py.None())?;
+            outcome.set_item("error", py.None())?;
+            match result {
+                Ok(value) => set_value(&outcome, value)?,
+                Err(error) => set_error(&outcome, error)?,
+            }
+            Ok(outcome)
+        })
+        .collect()
 }
 
 /// Sub-satellite WGS84 ground track for one satellite over an epoch grid:
@@ -3946,10 +4357,29 @@ pub struct PyGroundTrack {
     latitude_deg: Vec<f64>,
     longitude_deg: Vec<f64>,
     altitude_km: Vec<f64>,
+    ut1_degraded: Option<&'static str>,
+}
+
+impl PyGroundTrack {
+    fn from_validated(track: Validated<Vec<sidereon_core::frame::Wgs84Geodetic>>) -> Self {
+        Self {
+            latitude_deg: track.value.iter().map(|g| g.lat_rad.to_degrees()).collect(),
+            longitude_deg: track.value.iter().map(|g| g.lon_rad.to_degrees()).collect(),
+            altitude_km: track.value.iter().map(|g| g.height_m / 1000.0).collect(),
+            ut1_degraded: track.degraded.map(degrade_reason_label),
+        }
+    }
 }
 
 #[pymethods]
 impl PyGroundTrack {
+    /// Why an epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`,
+    /// for the first such epoch; `None` for epochs inside it.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
+    }
+
     /// Geodetic latitude of the sub-satellite point, degrees north, `(n_epochs,)`.
     #[getter]
     fn latitude_deg<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
@@ -4134,25 +4564,135 @@ pub struct PyConstellation {
     ids: Vec<String>,
 }
 
+impl PyConstellation {
+    fn teme_arcs(&self, instants: &[UtcInstant]) -> Vec<Sgp4Arc> {
+        detached_if(
+            self.satellites.len() * instants.len() >= LONG_SGP4_EPOCHS,
+            || propagate_teme_batch_serial(&self.satellites, instants),
+        )
+    }
+
+    fn look_arcs(
+        &self,
+        py: Python<'_>,
+        station: PyGroundStation,
+        epochs_unix_us: &PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
+    ) -> PyResult<Vec<EpochArc<CoreLookAngle>>> {
+        let instants = instants_from_unix_micros(epochs_unix_us, EmptyPolicy::Allow)?;
+        Ok(crate::gil::release(py, || {
+            look_angle_batch_parallel_with_validity(
+                &self.satellites,
+                station.inner,
+                &instants,
+                validity.into(),
+            )
+        }))
+    }
+
+    fn track_arcs(
+        &self,
+        py: Python<'_>,
+        epochs_unix_us: &PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
+    ) -> PyResult<Vec<EpochArc<sidereon_core::frame::Wgs84Geodetic>>> {
+        let instants = instants_from_unix_micros(epochs_unix_us, EmptyPolicy::Allow)?;
+        Ok(crate::gil::release(py, || {
+            ground_track_batch_parallel_with_validity(&self.satellites, &instants, validity.into())
+        }))
+    }
+
+    fn minute_arcs(&self, py: Python<'_>, minutes: Vec<f64>, parallel: bool) -> Vec<Sgp4Arc> {
+        let times: Vec<_> = minutes.into_iter().map(MinutesSinceEpoch).collect();
+        crate::gil::release(py, || {
+            if parallel {
+                sidereon::sgp4::propagate_batch_parallel(&self.satellites, &times)
+            } else {
+                sidereon::sgp4::propagate_batch(&self.satellites, &times)
+            }
+        })
+    }
+}
+
+/// The values of one satellite over the epochs of a call.
+type EpochArc<T> = Result<Validated<Vec<T>>, CoreLookAngleError>;
+
+fn arc_outcomes<'py, T>(
+    py: Python<'py>,
+    arcs: Vec<EpochArc<T>>,
+    value: impl Fn(Validated<Vec<T>>) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Vec<Bound<'py, PyDict>>> {
+    fleet_outcomes(
+        py,
+        arcs,
+        |outcome, arc| {
+            outcome.set_item("degraded", arc.degraded.map(degrade_reason_label))?;
+            outcome.set_item("value", value(arc)?)
+        },
+        |outcome, error| {
+            outcome.set_item("degraded", py.None())?;
+            outcome.set_item(
+                "error",
+                crate::coverage::look_angle_error_value(py, &error)?,
+            )
+        },
+    )
+}
+
+type Sgp4Arc = Result<Vec<sidereon::sgp4::Prediction>, sidereon::sgp4::Error>;
+
+fn propagation_outcomes(py: Python<'_>, arcs: Vec<Sgp4Arc>) -> PyResult<Vec<Bound<'_, PyDict>>> {
+    fleet_outcomes(
+        py,
+        arcs,
+        |outcome, arc| outcome.set_item("value", PyTlePropagation::from_predictions(arc)),
+        |outcome, error| outcome.set_item("error", crate::coverage::sgp4_error_value(py, &error)?),
+    )
+}
+
 #[pymethods]
 impl PyConstellation {
-    /// Build a constellation from a sequence of already-parsed [`Tle`] objects,
-    /// taking a snapshot of each satellite and its NORAD catalog number. The
-    /// `Tle` objects are not consumed (they are cloned), so the caller keeps its
-    /// handles.
+    /// Build a constellation from a list of `Tle`, `OmmSatellite`, `Sgp4Satellite` or
+    /// `ElementSet`, which are copied. An `ElementSet` is propagated in the improved mode.
+    ///
+    /// `ids` holds one identity for each satellite. Without it they are the catalog numbers;
+    /// a satellite without one raises `ValueError`.
     #[new]
-    fn new(py: Python<'_>, satellites: Vec<Py<PyTle>>) -> Self {
-        let mut sats = Vec::with_capacity(satellites.len());
-        let mut ids = Vec::with_capacity(satellites.len());
-        for tle in &satellites {
-            let borrowed = tle.borrow(py);
-            sats.push(borrowed.satellite.clone());
-            ids.push(borrowed.elements.catalog_number.clone());
-        }
-        Self {
-            satellites: sats,
+    #[pyo3(signature = (satellites, *, ids=None))]
+    fn new(satellites: Vec<Bound<'_, PyAny>>, ids: Option<Vec<String>>) -> PyResult<Self> {
+        let cores = satellites_of(&satellites)?;
+        let ids = match ids {
+            Some(ids) if ids.len() == cores.len() => ids,
+            Some(ids) => {
+                return Err(PyValueError::new_err(format!(
+                    "ids must hold one id for each of the {} satellites, got {}",
+                    cores.len(),
+                    ids.len()
+                )))
+            }
+            None => satellites
+                .iter()
+                .zip(&cores)
+                .enumerate()
+                .map(|(index, (stated, core))| {
+                    if let Ok(tle) = stated.downcast::<PyTle>() {
+                        return Ok(tle.get().catalog_field().to_owned());
+                    }
+                    core.elements()
+                        .catalog_number
+                        .map(|number| number.to_string())
+                        .ok_or_else(|| {
+                            PyValueError::new_err(format!(
+                                "ids is required: satellite {index} has no catalog number"
+                            ))
+                        })
+                })
+                .collect::<PyResult<_>>()?,
+        };
+        Ok(Self {
+            satellites: cores,
             ids,
-        }
+        })
     }
 
     /// Number of satellites in the constellation (the leading axis of every batch
@@ -4177,25 +4717,53 @@ impl PyConstellation {
     /// per-satellite [`Tle.propagate`] path. An empty constellation or empty
     /// epoch grid yields empty arrays. Raises `SidereonError` (naming the
     /// satellite index) if a satellite fails to propagate.
-    fn propagate(&self, epochs_unix_us: PyReadonlyArray1<'_, i64>) -> PyResult<PyBatchPropagation> {
+    fn propagate(
+        &self,
+        py: Python<'_>,
+        epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    ) -> PyResult<PyBatchPropagation> {
         let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let epoch_count = instants.len();
-        let results = detached_if(
-            self.satellites.len() * epoch_count >= LONG_SGP4_EPOCHS,
-            || propagate_teme_batch_serial(&self.satellites, &instants),
-        );
-        let arcs = unwrap_batch(results)?;
-        Ok(PyBatchPropagation {
-            epoch_count,
-            positions_km: arcs
-                .iter()
-                .map(|arc| arc.iter().map(|p| p.position).collect())
-                .collect(),
-            velocities_km_s: arcs
-                .iter()
-                .map(|arc| arc.iter().map(|p| p.velocity).collect())
-                .collect(),
-        })
+        PyBatchPropagation::from_results(py, instants.len(), self.teme_arcs(&instants))
+    }
+
+    /// The outcome of each satellite of [`Constellation.propagate`]. Each dictionary has
+    /// `satellite_index`, `value`, a `TlePropagation` or `None`, and `error`, which describes
+    /// the failure or is `None`.
+    fn propagate_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        epochs_unix_us: PyReadonlyArray1<'_, i64>,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
+        propagation_outcomes(py, self.teme_arcs(&instants))
+    }
+
+    /// TEME states of every satellite at `minutes_since_epoch`, a 1-D numpy `float64` array
+    /// of minutes since the epoch of its own elements. Raises `SolveError` for the first
+    /// satellite that fails; [`Constellation.propagate_minutes_detailed`] keeps the others.
+    #[pyo3(signature = (minutes_since_epoch, *, parallel=sidereon_core::DEFAULT_PARALLEL), text_signature = "($self, minutes_since_epoch, *, parallel=True)")]
+    fn propagate_minutes(
+        &self,
+        py: Python<'_>,
+        minutes_since_epoch: PyReadonlyArray1<'_, f64>,
+        parallel: bool,
+    ) -> PyResult<PyBatchPropagation> {
+        let minutes = float_values(&minutes_since_epoch)?;
+        let count = minutes.len();
+        PyBatchPropagation::from_results(py, count, self.minute_arcs(py, minutes, parallel))
+    }
+
+    /// The outcome of each satellite of [`Constellation.propagate_minutes`], as
+    /// [`Constellation.propagate_detailed`] gives them.
+    #[pyo3(signature = (minutes_since_epoch, *, parallel=sidereon_core::DEFAULT_PARALLEL), text_signature = "($self, minutes_since_epoch, *, parallel=True)")]
+    fn propagate_minutes_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        minutes_since_epoch: PyReadonlyArray1<'_, f64>,
+        parallel: bool,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let minutes = float_values(&minutes_since_epoch)?;
+        propagation_outcomes(py, self.minute_arcs(py, minutes, parallel))
     }
 
     /// Satellites above `min_elevation_deg` from `station` at a single epoch,
@@ -4204,28 +4772,50 @@ impl PyConstellation {
     ///
     /// `epoch_unix_us` is a UTC unix-microsecond instant. The constellation form
     /// of [`visible_from_satellites`] (Elixir `Constellation.visible_from`).
-    /// Raises `SolveError` for the first satellite that fails, and on an invalid
-    /// station or threshold.
-    #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg), text_signature = "($self, station, epoch_unix_us, min_elevation_deg=0.0)")]
+    /// Raises `SolveError` for the first satellite that fails, which
+    /// [`Constellation.visible_detailed`] keeps apart, and on an invalid station or
+    /// threshold. `validity` is the rule for an epoch outside the UT1 table, which
+    /// `VisibleSatellite.ut1_degraded` reports.
+    #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg, *, validity=PyValidityMode::default()), text_signature = "($self, station, epoch_unix_us, min_elevation_deg=0.0, *, validity=...)")]
     fn visible(
         &self,
+        py: Python<'_>,
         station: PyGroundStation,
         epoch_unix_us: i64,
         min_elevation_deg: f64,
+        validity: PyValidityMode,
     ) -> PyResult<Vec<PyVisibleSatellite>> {
-        let datetime = UtcInstant::from_unix_microseconds(epoch_unix_us);
-        let visible = core_visible_from_satellites(
+        visible_satellites(
+            py,
             &self.satellites,
             &self.ids,
             station.inner,
-            datetime,
+            epoch_unix_us,
             min_elevation_deg,
+            validity,
         )
-        .map_err(to_solve_err)?;
-        Ok(visible
-            .into_iter()
-            .map(PyVisibleSatellite::from_core)
-            .collect())
+    }
+
+    /// The outcome of each satellite of [`Constellation.visible`], in fleet order, as
+    /// [`visible_from_satellites_detailed`] gives them.
+    #[pyo3(signature = (station, epoch_unix_us, min_elevation_deg=sidereon_core::astro::passes::PassPredictionOptions::default().min_elevation_deg, *, validity=PyValidityMode::default()), text_signature = "($self, station, epoch_unix_us, min_elevation_deg=0.0, *, validity=...)")]
+    fn visible_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        station: PyGroundStation,
+        epoch_unix_us: i64,
+        min_elevation_deg: f64,
+        validity: PyValidityMode,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        visible_outcomes(
+            py,
+            &self.satellites,
+            &self.ids,
+            station.inner,
+            epoch_unix_us,
+            min_elevation_deg,
+            validity,
+        )
     }
 
     /// Topocentric az/el/range arcs from `station` for every satellite over a
@@ -4234,70 +4824,39 @@ impl PyConstellation {
     /// Raises `SolveError` for the first satellite that fails, with its
     /// `satellite_index` in `detail`; `look_angle_arcs_detailed` keeps the others.
     /// The batched form of [`Tle.look_angles`].
+    #[pyo3(signature = (station, epochs_unix_us, *, validity=PyValidityMode::default()))]
     fn look_angle_arcs(
         &self,
         py: Python<'_>,
         station: PyGroundStation,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
     ) -> PyResult<Vec<PyLookAngles>> {
-        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let ground_station = station.inner;
-        let satellites = &self.satellites;
-        let results = crate::gil::release(py, || {
-            look_angle_batch_parallel(satellites, ground_station, &instants)
-        });
-        fleet_results(py, results, |looks| looks_to_py_arc(&looks))
+        let arcs = self.look_arcs(py, station, &epochs_unix_us, validity)?;
+        fleet_results(py, arcs, PyLookAngles::from_validated)
     }
 
-    /// Detailed per-satellite outcomes for `look_angle_arcs`. Each dictionary
-    /// has `satellite_index`, `value` (the angle arrays, or `None`), and `error`
-    /// (the complete typed core error mapping, or `None`).
+    /// The outcome of each satellite of `look_angle_arcs`. Each dictionary has
+    /// `satellite_index`, `value`, a dictionary of the angle arrays or `None`, `degraded`, the
+    /// reason for the first epoch outside the UT1 table, and `error`, which describes the
+    /// failure or is `None`.
+    #[pyo3(signature = (station, epochs_unix_us, *, validity=PyValidityMode::default()))]
     fn look_angle_arcs_detailed<'py>(
         &self,
         py: Python<'py>,
         station: PyGroundStation,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let ground_station = station.inner;
-        let satellites = &self.satellites;
-        crate::gil::release(py, || {
-            look_angle_batch_parallel(satellites, ground_station, &instants)
+        let arcs = self.look_arcs(py, station, &epochs_unix_us, validity)?;
+        arc_outcomes(py, arcs, |arc| {
+            let looks = PyLookAngles::from_validated(arc);
+            let value = PyDict::new(py);
+            value.set_item("azimuth_deg", looks.azimuth_deg)?;
+            value.set_item("elevation_deg", looks.elevation_deg)?;
+            value.set_item("range_km", looks.range_km)?;
+            Ok(value.into_any())
         })
-        .into_iter()
-        .enumerate()
-        .map(|(satellite_index, result)| {
-            let outcome = PyDict::new(py);
-            outcome.set_item("satellite_index", satellite_index)?;
-            match result {
-                Ok(looks) => {
-                    let value = PyDict::new(py);
-                    value.set_item(
-                        "azimuth_deg",
-                        looks.iter().map(|l| l.azimuth_deg).collect::<Vec<_>>(),
-                    )?;
-                    value.set_item(
-                        "elevation_deg",
-                        looks.iter().map(|l| l.elevation_deg).collect::<Vec<_>>(),
-                    )?;
-                    value.set_item(
-                        "range_km",
-                        looks.iter().map(|l| l.range_km).collect::<Vec<_>>(),
-                    )?;
-                    outcome.set_item("value", value)?;
-                    outcome.set_item("error", py.None())?;
-                }
-                Err(error) => {
-                    outcome.set_item("value", py.None())?;
-                    outcome.set_item(
-                        "error",
-                        crate::coverage::look_angle_error_value(py, &error)?,
-                    )?;
-                }
-            }
-            Ok(outcome)
-        })
-        .collect()
     }
 
     /// Topocentric look-angle arcs from `station` over full-precision
@@ -4316,7 +4875,9 @@ impl PyConstellation {
         let results = crate::gil::release(py, || {
             look_angle_batch_at_instants_parallel(satellites, ground_station, &core_instants)
         });
-        fleet_results(py, results, |looks| looks_to_py_arc(&looks))
+        fleet_results(py, results, |looks| {
+            PyLookAngles::from_validated(Validated::ok(looks))
+        })
     }
 
     /// Detailed per-satellite outcomes for `look_angle_arcs_at_instants`.
@@ -4332,37 +4893,17 @@ impl PyConstellation {
         let ground_station = station.inner;
         let satellites = &self.satellites;
         let mode = validity.into();
-        crate::gil::release(py, || {
+        let arcs = crate::gil::release(py, || {
             look_angle_batch_at_instants_parallel_with_validity(
                 satellites,
                 ground_station,
                 &core_instants,
                 mode,
             )
+        });
+        arc_outcomes(py, arcs, |arc| {
+            Ok(Bound::new(py, PyLookAngles::from_validated(arc))?.into_any())
         })
-        .into_iter()
-        .enumerate()
-        .map(|(satellite_index, result)| {
-            let outcome = PyDict::new(py);
-            outcome.set_item("satellite_index", satellite_index)?;
-            match result {
-                Ok(validated) => {
-                    outcome.set_item("value", looks_to_py_arc(&validated.value))?;
-                    outcome.set_item("degraded", validated.degraded.map(degrade_reason_label))?;
-                    outcome.set_item("error", py.None())?;
-                }
-                Err(error) => {
-                    outcome.set_item("value", py.None())?;
-                    outcome.set_item("degraded", py.None())?;
-                    outcome.set_item(
-                        "error",
-                        crate::coverage::look_angle_error_value(py, &error)?,
-                    )?;
-                }
-            }
-            Ok(outcome)
-        })
-        .collect()
     }
 
     /// Sub-satellite WGS84 ground tracks for every satellite over a shared epoch
@@ -4372,75 +4913,35 @@ impl PyConstellation {
     /// validated transforms (the same path as [`Tle.ground_track`]). Raises
     /// `SolveError` for the first satellite that fails, with its `satellite_index` in
     /// `detail`; `ground_tracks_detailed` keeps the others.
+    #[pyo3(signature = (epochs_unix_us, *, validity=PyValidityMode::default()))]
     fn ground_tracks(
         &self,
         py: Python<'_>,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
     ) -> PyResult<Vec<PyGroundTrack>> {
-        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let satellites = &self.satellites;
-        let results =
-            crate::gil::release(py, || ground_track_batch_parallel(satellites, &instants));
-        fleet_results(py, results, |points| PyGroundTrack {
-            latitude_deg: points.iter().map(|g| g.lat_rad.to_degrees()).collect(),
-            longitude_deg: points.iter().map(|g| g.lon_rad.to_degrees()).collect(),
-            altitude_km: points.iter().map(|g| g.height_m / 1000.0).collect(),
-        })
+        let tracks = self.track_arcs(py, &epochs_unix_us, validity)?;
+        fleet_results(py, tracks, PyGroundTrack::from_validated)
     }
 
-    /// Detailed per-satellite outcomes for `ground_tracks`, with one indexed
-    /// success or complete typed look-angle/frame/SGP4 error per input satellite.
+    /// The outcome of each satellite of `ground_tracks`, with the keys of
+    /// `look_angle_arcs_detailed`.
+    #[pyo3(signature = (epochs_unix_us, *, validity=PyValidityMode::default()))]
     fn ground_tracks_detailed<'py>(
         &self,
         py: Python<'py>,
         epochs_unix_us: PyReadonlyArray1<'_, i64>,
+        validity: PyValidityMode,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
-        let instants = instants_from_unix_micros(&epochs_unix_us, EmptyPolicy::Allow)?;
-        let satellites = &self.satellites;
-        crate::gil::release(py, || ground_track_batch_parallel(satellites, &instants))
-            .into_iter()
-            .enumerate()
-            .map(|(satellite_index, result)| {
-                let outcome = PyDict::new(py);
-                outcome.set_item("satellite_index", satellite_index)?;
-                match result {
-                    Ok(points) => {
-                        let value = PyDict::new(py);
-                        value.set_item(
-                            "latitude_deg",
-                            points
-                                .iter()
-                                .map(|g| g.lat_rad.to_degrees())
-                                .collect::<Vec<_>>(),
-                        )?;
-                        value.set_item(
-                            "longitude_deg",
-                            points
-                                .iter()
-                                .map(|g| g.lon_rad.to_degrees())
-                                .collect::<Vec<_>>(),
-                        )?;
-                        value.set_item(
-                            "altitude_km",
-                            points
-                                .iter()
-                                .map(|g| g.height_m / 1000.0)
-                                .collect::<Vec<_>>(),
-                        )?;
-                        outcome.set_item("value", value)?;
-                        outcome.set_item("error", py.None())?;
-                    }
-                    Err(error) => {
-                        outcome.set_item("value", py.None())?;
-                        outcome.set_item(
-                            "error",
-                            crate::coverage::look_angle_error_value(py, &error)?,
-                        )?;
-                    }
-                }
-                Ok(outcome)
-            })
-            .collect()
+        let tracks = self.track_arcs(py, &epochs_unix_us, validity)?;
+        arc_outcomes(py, tracks, |track| {
+            let track = PyGroundTrack::from_validated(track);
+            let value = PyDict::new(py);
+            value.set_item("latitude_deg", track.latitude_deg)?;
+            value.set_item("longitude_deg", track.longitude_deg)?;
+            value.set_item("altitude_km", track.altitude_km)?;
+            Ok(value.into_any())
+        })
     }
 
     /// Passes over `station` within `[start_unix_us, end_unix_us)` for every
@@ -4726,26 +5227,32 @@ fn extract_clock_instants(
 /// One value per satellite, or the error of the first satellite that failed.
 fn fleet_results<T, U>(
     py: Python<'_>,
-    results: Vec<Result<Vec<T>, CoreLookAngleError>>,
-    value: impl Fn(Vec<T>) -> U,
+    results: Vec<Result<T, CoreLookAngleError>>,
+    value: impl Fn(T) -> U,
 ) -> PyResult<Vec<U>> {
-    results
-        .into_iter()
-        .enumerate()
-        .map(|(index, result)| {
-            result
-                .map(&value)
-                .map_err(|error| batch_look_angle_solve_error(py, index, error))
-        })
-        .collect()
+    let values = unwrap_batch(results, |index, error| {
+        batch_look_angle_solve_error(py, index, error)
+    })?;
+    Ok(values.into_iter().map(value).collect())
 }
 
-fn looks_to_py_arc(looks: &[CoreLookAngle]) -> PyLookAngles {
-    PyLookAngles {
-        azimuth_deg: looks.iter().map(|l| l.azimuth_deg).collect(),
-        elevation_deg: looks.iter().map(|l| l.elevation_deg).collect(),
-        range_km: looks.iter().map(|l| l.range_km).collect(),
-    }
+/// The refusal of SGP4, with its parts in `detail`.
+pub(crate) fn sgp4_solve_error(
+    py: Python<'_>,
+    satellite: Option<usize>,
+    error: &sidereon::sgp4::Error,
+) -> PyErr {
+    let py_err = SolveError::new_err(match satellite {
+        Some(index) => format!("satellite {index}: {error}"),
+        None => error.to_string(),
+    });
+    let detail = crate::coverage::sgp4_error_value(py, error).and_then(|detail| {
+        if let Some(index) = satellite {
+            detail.set_item("satellite_index", index)?;
+        }
+        py_err.exception(py).setattr("detail", detail)
+    });
+    detail.err().unwrap_or(py_err)
 }
 
 fn pass_solve_error(py: Python<'_>, error: CorePassError) -> PyErr {
@@ -5077,43 +5584,43 @@ fn look_angle_at_instant_with_validity(
 #[pyfunction]
 fn look_angle_arc_at_instants(
     py: Python<'_>,
-    tle: &PyTle,
+    satellite: SatelliteArgument,
     station: PyGroundStation,
     instants: Vec<Py<PyClockInstant>>,
 ) -> PyResult<PyLookAngles> {
-    tle.look_angles_at_instants(py, station, instants)
+    PySgp4Satellite::from_satellite(satellite.0).look_angles_at_instants(py, station, instants)
 }
 
 /// [`look_angle_arc_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tle, station, instants, *, validity=PyValidityMode::default()))]
+#[pyo3(signature = (satellite, station, instants, *, validity=PyValidityMode::default()))]
 fn look_angle_arc_at_instants_with_validity(
     py: Python<'_>,
-    tle: &PyTle,
+    satellite: SatelliteArgument,
     station: PyGroundStation,
     instants: Vec<Py<PyClockInstant>>,
     validity: PyValidityMode,
 ) -> PyResult<(PyLookAngles, Option<&'static str>)> {
-    tle.look_angles_at_instants_with_validity(py, station, instants, validity)
+    PySgp4Satellite::from_satellite(satellite.0)
+        .look_angles_at_instants_with_validity(py, station, instants, validity)
 }
 
-/// Topocentric look angles for a fleet of TLEs over shared full-precision
+/// Topocentric look angles for a fleet of satellites over shared full-precision
 /// [`ClockInstant`] epochs, releasing the GIL for the batch compute. `opsmode`
 /// defaults to the core's `OpsMode.IMPROVED`, as the other full-precision
 /// pass and look-angle calls do.
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default()), text_signature = "(tles, station, instants, *, opsmode=..., parallel=True, policy=...)")]
+#[pyo3(signature = (satellites, station, instants, *, opsmode=None, parallel=sidereon_core::DEFAULT_PARALLEL, policy=None), text_signature = "(satellites, station, instants, *, opsmode=None, parallel=True, policy=None)")]
 fn look_angles_batch_at_instants(
     py: Python<'_>,
-    tles: Vec<(String, String)>,
+    satellites: Vec<Bound<'_, PyAny>>,
     station: PyGroundStation,
     instants: Vec<Py<PyClockInstant>>,
-    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    #[pyo3(from_py_with = extract_optional_opsmode)] opsmode: Option<PyOpsMode>,
     parallel: bool,
-    policy: PyTlePolicy,
+    policy: Option<PyTlePolicy>,
 ) -> PyResult<PyBatchLookAngles> {
-    let mode = CoreOpsMode::from(opsmode);
-    let satellites = build_satellites(&tles, mode, policy)?;
+    let satellites = satellites_or_lines(&satellites, opsmode, policy)?;
     let ground_station = station.inner;
     let core_instants = extract_clock_instants(py, &instants);
     let epoch_count = core_instants.len();
@@ -5126,44 +5633,30 @@ fn look_angles_batch_at_instants(
         }
     });
 
-    let arcs: Vec<Vec<CoreLookAngle>> = results
-        .into_iter()
-        .enumerate()
-        .map(|(idx, arc)| arc.map_err(|err| batch_look_angle_solve_error(py, idx, err)))
-        .collect::<PyResult<_>>()?;
-    Ok(PyBatchLookAngles {
-        epoch_count,
-        azimuth_deg: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.azimuth_deg).collect())
-            .collect(),
-        elevation_deg: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.elevation_deg).collect())
-            .collect(),
-        range_km: arcs
-            .iter()
-            .map(|arc| arc.iter().map(|l| l.range_km).collect())
-            .collect(),
-    })
+    let arcs: Vec<_> = unwrap_batch(results, |index, error| {
+        batch_look_angle_solve_error(py, index, error)
+    })?
+    .into_iter()
+    .map(Validated::ok)
+    .collect();
+    Ok(PyBatchLookAngles::from_arcs(epoch_count, &arcs))
 }
 
 /// [`look_angles_batch_at_instants`] under an explicit UT1 [`ValidityMode`].
 #[pyfunction]
-#[pyo3(signature = (tles, station, instants, *, opsmode=PyOpsMode::default(), parallel=sidereon_core::DEFAULT_PARALLEL, policy=PyTlePolicy::default(), validity=PyValidityMode::default()), text_signature = "(tles, station, instants, *, opsmode=..., parallel=True, policy=..., validity=...)")]
+#[pyo3(signature = (satellites, station, instants, *, opsmode=None, parallel=sidereon_core::DEFAULT_PARALLEL, policy=None, validity=PyValidityMode::default()), text_signature = "(satellites, station, instants, *, opsmode=None, parallel=True, policy=None, validity=...)")]
 #[allow(clippy::too_many_arguments)]
 fn look_angles_batch_at_instants_with_validity(
     py: Python<'_>,
-    tles: Vec<(String, String)>,
+    satellites: Vec<Bound<'_, PyAny>>,
     station: PyGroundStation,
     instants: Vec<Py<PyClockInstant>>,
-    #[pyo3(from_py_with = extract_opsmode)] opsmode: PyOpsMode,
+    #[pyo3(from_py_with = extract_optional_opsmode)] opsmode: Option<PyOpsMode>,
     parallel: bool,
-    policy: PyTlePolicy,
+    policy: Option<PyTlePolicy>,
     validity: PyValidityMode,
 ) -> PyResult<(PyBatchLookAngles, Vec<Option<&'static str>>)> {
-    let mode = CoreOpsMode::from(opsmode);
-    let satellites = build_satellites(&tles, mode, policy)?;
+    let satellites = satellites_or_lines(&satellites, opsmode, policy)?;
     let ground_station = station.inner;
     let core_instants = extract_clock_instants(py, &instants);
     let epoch_count = core_instants.len();
@@ -5187,26 +5680,14 @@ fn look_angles_batch_at_instants_with_validity(
         }
     });
 
-    let mut azimuth_deg = Vec::with_capacity(results.len());
-    let mut elevation_deg = Vec::with_capacity(results.len());
-    let mut range_km = Vec::with_capacity(results.len());
-    let mut degraded = Vec::with_capacity(results.len());
-    for (idx, row) in results.into_iter().enumerate() {
-        let validated = row.map_err(|err| batch_look_angle_solve_error(py, idx, err))?;
-        azimuth_deg.push(validated.value.iter().map(|l| l.azimuth_deg).collect());
-        elevation_deg.push(validated.value.iter().map(|l| l.elevation_deg).collect());
-        range_km.push(validated.value.iter().map(|l| l.range_km).collect());
-        degraded.push(validated.degraded.map(degrade_reason_label));
-    }
-    Ok((
-        PyBatchLookAngles {
-            epoch_count,
-            azimuth_deg,
-            elevation_deg,
-            range_km,
-        },
-        degraded,
-    ))
+    let arcs = unwrap_batch(results, |index, error| {
+        batch_look_angle_solve_error(py, index, error)
+    })?;
+    let degraded = arcs
+        .iter()
+        .map(|arc| arc.degraded.map(degrade_reason_label))
+        .collect();
+    Ok((PyBatchLookAngles::from_arcs(epoch_count, &arcs), degraded))
 }
 
 fn pass_error_detail<'py>(py: Python<'py>, error: &CorePassError) -> PyResult<Bound<'py, PyDict>> {
@@ -5250,6 +5731,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyTleFit>()?;
     m.add_class::<PyDecayLatch>()?;
     m.add_class::<PyDecayLatchPropagation>()?;
+    m.add_class::<PySgp4Satellite>()?;
     m.add_class::<PyOmmSatellite>()?;
     m.add_class::<PyTle>()?;
     m.add_class::<PyNamedTle>()?;
@@ -5278,6 +5760,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(look_angles_batch, m)?)?;
     m.add_function(wrap_pyfunction!(ground_tracks_batch, m)?)?;
     m.add_function(wrap_pyfunction!(visible_from_satellites, m)?)?;
+    m.add_function(wrap_pyfunction!(visible_from_satellites_detailed, m)?)?;
     m.add_function(wrap_pyfunction!(pass_instant_to_utc_epoch, m)?)?;
     m.add_function(wrap_pyfunction!(find_exact_passes, m)?)?;
     m.add_function(wrap_pyfunction!(find_exact_passes_with_validity, m)?)?;

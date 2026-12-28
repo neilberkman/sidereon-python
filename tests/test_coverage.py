@@ -8,6 +8,7 @@ hand recomputation from the grid.
 """
 
 import numpy as np
+import pytest
 import sidereon
 
 # Two ISS TLEs (identical here, so both rows are the same satellite) and two
@@ -67,7 +68,8 @@ def test_reductions_match_grid():
         sum(1 for sat in range(2) if mask[sat][station]) for station in range(2)
     ]
 
-    max_el = grid.max_elevation()
+    with pytest.warns(DeprecationWarning, match="try_max_elevation"):
+        max_el = grid.max_elevation()
     for station_index in range(2):
         column = el[:, station_index]
         finite = column[np.isfinite(column)]

@@ -119,8 +119,8 @@ constellation.validate	e4aff43886c4	full	validate validate_against_sp3_ids valid
 covariance.interpolate	7118a193c4f1	full	interpolate_covariance6	
 covariance.rtn_rotation	66ad2956eeed	full	eci_to_rtn_covariance6 rtn_to_eci_covariance rtn_to_eci_covariance6 rtn_to_inertial_rotation	
 covariance.state	677bb777933b	partial	covariance6_km_to_m covariance6_m_to_km covariance_is_positive_semidefinite covariance_is_symmetric CovarianceNode	Not available yet: applying a given state transition matrix to a covariance.
-coverage.look_angles	feb00255985c	partial	coverage_look_angles CoverageGrid	Not available yet: a stated rule for instants outside the UT1 table.
-coverage.visibility	626691eda430	partial	CoverageGrid.visible_mask CoverageGrid.access_counts CoverageGrid.max_elevation	Not available yet: the satellites without a look angle with their errors, for a station or a cell.
+coverage.look_angles	feb00255985c	full	coverage_look_angles CoverageGrid	
+coverage.visibility	626691eda430	full	CoverageGrid.try_visible_mask CoverageGrid.try_access_counts CoverageGrid.try_max_elevation CoverageGrid.station_coverage CoverageGrid.visible_outcomes CoverageGrid.cell_error StationCoverage	
 crinex.decode	3aa14b28b125	full	decode_crinex decode_crinex_lines load_crinex	
 crinex.encode	92eaf0cfbbcc	full	encode_crinex	
 crinex.stream	8d8ce1c0df39	full	CrinexStream CrinexStream.parse CrinexStream.encode CrinexVersion CrinexEpoch CrinexEvent CrinexSatellite	
@@ -351,10 +351,10 @@ orbit_scoring.sources	21da8de21532	full	BroadcastOrbit OrbitTrajectory Predicted
 passes.find	bfe42323f54d	full	Tle.find_passes find_exact_passes find_exact_passes_with_validity SatellitePass ExactSatellitePass GroundStation	
 passes.find_batch	225b9ac1634e	full	Constellation.passes Constellation.passes_detailed find_exact_passes_batch find_exact_passes_batch_with_validity	
 passes.find_elements	0d831f399abf	full	find_exact_passes find_exact_passes_with_validity ElementSet Omm.to_satellite	
-passes.ground_track	b494fd913df5	partial	Tle.ground_track ground_tracks_batch Constellation.ground_tracks	Not available yet: a stated rule for instants outside the UT1 table and satellites that were read from an OMM.
+passes.ground_track	b494fd913df5	full	Sgp4Satellite.ground_track Sgp4Satellite.ground_track_with_validity ground_tracks_batch GroundTrack Constellation.ground_tracks Constellation.ground_tracks_detailed	
 passes.look_angle	160c336ef5bd	full	Tle.look_angles look_angle_at_instant look_angle_at_instant_with_validity LookAngle	
-passes.look_angle_series	a18b71e9426e	partial	Tle.look_angles look_angles_batch look_angle_arc_at_instants look_angle_arc_at_instants_with_validity look_angles_batch_at_instants look_angles_batch_at_instants_with_validity	Not available yet: satellites that were read from an OMM; look_angle_at_instant takes their elements at one instant.
-passes.visible	bf4be2f1cd33	partial	visible_from_satellites Constellation.visible VisibleSatellite	Not available yet: a stated rule for instants outside the UT1 table, satellites that were read from an OMM, and one outcome for each satellite.
+passes.look_angle_series	a18b71e9426e	full	Sgp4Satellite.look_angles Sgp4Satellite.look_angles_at_instants look_angles_batch look_angle_arc_at_instants look_angle_arc_at_instants_with_validity look_angles_batch_at_instants look_angles_batch_at_instants_with_validity Constellation.look_angle_arcs	
+passes.visible	bf4be2f1cd33	full	visible_from_satellites visible_from_satellites_detailed Constellation.visible Constellation.visible_detailed VisibleSatellite	
 ppp.auto_init	d3793fc879d8	full	solve_ppp_auto_init_fixed solve_ppp_auto_init_float solve_ppp_auto_init_fixed_with_strategy solve_ppp_auto_init_float_with_strategy PppAutoInitOptions	
 ppp.cycle_slips	3916e9b35b89	full	ppp_detect_cycle_slips melbourne_wubbena_cycles update_geometry_free update_melbourne_wubbena PppCycleSlipConfig	
 ppp.prepare_wide_lane	c05dd5f9c0d9	full	prepare_widelane_fixed_epochs PppSplitArc PppPreparedFloatEpoch PppPreparedFloatObservation PppWideLanePrepResult PppWideLanePrepOptions	
@@ -402,15 +402,15 @@ quality.weights	ced4c40f2524	full	pseudorange_variance sigmas weight_vector Pseu
 raim.check	7fc09656c855	full	qc_raim raim raim_for_solution RaimInput RaimResult RaimWeights	
 raim.chi2_inv	c75cdc44141e	full	chi2_inv chi2_inv_accurate chi2_inv_cephes chi2_isf chi2_isf_accurate chi2_isf_cephes	
 raim.protection_levels	1e4a3eebfaf8	full	protection_levels protection_levels_with_weights fault_free_accuracy_bounds PppProtectionLevels	
-reduced_orbit.drift	27cd0d663f22	partial	ReducedOrbit.drift reduced_orbit_drift_sp3_source	Not available yet: a two-line element set as the source.
+reduced_orbit.drift	27cd0d663f22	full	ReducedOrbit.drift reduced_orbit_drift_source ReducedOrbitSourceDrift	
 reduced_orbit.fit	2da3b7315184	full	reduced_orbit_fit ReducedOrbit ReducedOrbitModel	
-reduced_orbit.fit_source	fc2d167755e2	partial	reduced_orbit_fit_sp3_source ReducedOrbitSourceFit	Not available yet: a two-line element set as the source.
-reduced_orbit.piecewise_drift	50f6ebc7ec81	partial	PiecewiseOrbit.drift	Not available yet: an SP3 product or a two-line element set as the source.
+reduced_orbit.fit_source	fc2d167755e2	full	reduced_orbit_fit_source ReducedOrbitSourceFit	
+reduced_orbit.piecewise_drift	50f6ebc7ec81	full	PiecewiseOrbit.drift reduced_orbit_drift_piecewise_source	
 reduced_orbit.piecewise_fit	d128064fa54e	full	reduced_orbit_fit_piecewise CalendarEpoch PiecewiseOrbit	
-reduced_orbit.piecewise_fit_source	e689a6b89b48	absent		Not available yet: the fit to an SP3 product or a two-line element set; reduced_orbit_fit_piecewise takes samples.
+reduced_orbit.piecewise_fit_source	e689a6b89b48	full	reduced_orbit_fit_piecewise_source PiecewiseOrbitSourceFit	
 reduced_orbit.piecewise_position	2bd32d2566f6	full	PiecewiseOrbit PiecewiseSegment	
 reduced_orbit.position	2a2e2693141a	full	ReducedOrbit.position ReducedOrbit.position_velocity	
-reduced_orbit.sample_source	4744f50b8081	absent		Not available yet.
+reduced_orbit.sample_source	4744f50b8081	full	reduced_orbit_sample_source ReducedOrbitSourceStep	
 reference_station.solve	7e408847b2f3	full	solve_static_reference_station_rinex StaticReferenceCodeSolution StaticReferenceCarrierSolution StaticReferenceModeReport	
 relative.axes	bd0dbd474963	full	lvlh_to_inertial_rotation ric_to_inertial_rotation rsw_to_inertial_rotation rtn_to_inertial_rotation	
 relative.clohessy_wiltshire	cd21137819cc	full	cw_propagate cw_stm	
@@ -504,11 +504,11 @@ scenario.positioning_input	7d2ea078d731	full	SyntheticObservationSet.spp_observa
 scenario.simulate	40996fc864f1	full	simulate_scenario simulate_scenario_bytes SyntheticObservationSet SyntheticObservableArrays	
 scenario.to_rinex	c764f583e58a	full	SyntheticObservationSet.to_rinex_string	
 sgp4.fit	faa7962ab719	full	fit_tle TleFit FitSample FitStatistics	
-sgp4.propagate	99a1ba6f7c09	partial	Tle.propagate	Not available yet: a split Julian date; the call takes whole microseconds of UTC.
-sgp4.propagate_minutes	7db6d4b146e7	absent		Not available yet: minutes since the epoch of the elements; Tle.propagate takes UTC.
-sgp4.propagate_utc	4964f9c5f1c3	partial	Tle.propagate propagate_batch Constellation.propagate OmmSatellite.propagate	Not available yet: a batch with satellites that were read from an OMM.
+sgp4.propagate	99a1ba6f7c09	full	Sgp4Satellite.propagate_jd	
+sgp4.propagate_minutes	7db6d4b146e7	full	Sgp4Satellite.propagate_minutes Sgp4Satellite.propagate_minutes_with_decay_latch Constellation.propagate_minutes Constellation.propagate_minutes_detailed	
+sgp4.propagate_utc	4964f9c5f1c3	full	Sgp4Satellite.propagate propagate_batch Constellation.propagate Constellation.propagate_detailed	
 sgp4.read_file	d2e5cf64c396	full	parse_tle_file RejectedTleRecord TleFile	
-sgp4.satellite	13c509eab55d	partial	Tle Omm.to_satellite OmmSatellite ElementSet DecayLatch OpsMode	Not available yet: visibility, ground tracks and constellations of a satellite that was read from an OMM.
+sgp4.satellite	13c509eab55d	full	Sgp4Satellite Tle Omm.to_satellite OmmSatellite ElementSet DecayLatch OpsMode	
 sidereal.filter	37a2016a82b1	full	sidereal_filter SiderealFilterOutput SiderealTemplateMethod SiderealFilterOptions	
 sidereal.periodicity	41176b4a0012	full	periodicity_strength periodicity_strength_with_sample_interval	
 sidereal.repeat_period	22dea674bf56	full	repeat_period orbit_repeat_lag SiderealFilterOptions	
@@ -589,14 +589,14 @@ station_series.steps	f3c9302c5436	full	detect_steps PositionSeries PositionSampl
 station_series.trajectory	fa1bdfc98032	full	fit_trajectory Trajectory TrajectoryComponent TrajectoryModel TrajectoryTerm TrajectoryFitOptions	
 station_series.velocity	85a991b9a39c	full	velocity_midas MidasComponentStats TimeSeriesQuality Velocity MidasOptions	
 statistics.normal	329fdbb546ff	full	erfc_inv normal_q normal_q_inv	
-tca.conjunctions	9953e9e15c61	partial	find_tca_conjunctions tca_collision_probability TcaConjunction	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
-tca.conjunctions_propagated	6dd91640fa16	partial	find_tca_conjunctions_with_propagated_covariance	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
-tca.find	c56bfb0931d8	partial	find_tca_candidates TcaCandidate	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
-tca.screen	601575f7ad6d	partial	screen_tca_candidates TcaScreeningHit	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
+tca.conjunctions	9953e9e15c61	full	find_tca_conjunctions tca_collision_probability TcaConjunction	
+tca.conjunctions_propagated	6dd91640fa16	full	find_tca_conjunctions_with_propagated_covariance tca_collision_probability_with_propagated_covariance	
+tca.find	c56bfb0931d8	full	find_tca_candidates TcaCandidate	
+tca.screen	601575f7ad6d	full	screen_tca_candidates TcaScreeningHit	
 tca.screen_all_pairs	6b1a77d35296	full	screen_tca_catalog_parallel screen_tca_catalog_serial TcaCatalogEntry TcaCatalogHit TcaCatalogScreeningReport TcaCatalogStageCounts TcaCatalogScreeningOptions	
-tca.screen_conjunctions	cdd293d0bab8	partial	screen_tca_conjunctions TcaScreeningConjunctionHit	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
-tca.screen_conjunctions_propagated	76d2699bde51	partial	screen_tca_conjunctions_with_propagated_covariance	Not available yet: satellites that were read from an OMM; the functions take the lines of two-line element sets.
-tca.screen_states	5e1baa3cf158	absent		Not available yet: screening a catalog of state vectors at one epoch.
+tca.screen_conjunctions	cdd293d0bab8	full	screen_tca_conjunctions TcaScreeningConjunctionHit	
+tca.screen_conjunctions_propagated	76d2699bde51	full	screen_tca_conjunctions_with_propagated_covariance	
+tca.screen_states	5e1baa3cf158	full	screen_state_vector_catalog screen_catalog_pairs CatalogStateVector CatalogScreeningResult	
 tdm.read	692a801dee55	full	parse_tdm_kvn parse_tdm_kvn_with_policy Tdm TdmComment TdmDataRecord TdmDataSection TdmField TdmPolicy	
 tdm.write	cba131aaf34c	full	encode_tdm_kvn encode_tdm_kvn_with_policy Tdm.to_kvn_string TdmWritePolicy	
 tec.conversions	8f4834ae6171	full	code_geometry_free_m ionospheric_pierce_point phase_geometry_free_m slant_tec_from_code_geometry_free_m slant_tec_from_phase_geometry_free_m thin_shell_mapping_function PppDualFrequencyObservation PppIonosphericPiercePoint	
@@ -632,9 +632,9 @@ time.tables	1cadf5e23caa	partial	TimeTables TimeTables.from_scale Instant.time_s
 time.tdb_tt	b6b9af4b97b2	full	tdb_from_tt_j2000_seconds tdb_minus_tt_seconds tt_from_tdb_j2000_seconds	
 time.unix	d6baf7a24f17	absent		Not available yet: unix time of a ClockInstant in its own scale.
 time.utc_unix	b158a2b1a8b4	partial	Instant.from_unix_micros Instant.unix_micros	Not available yet: the conversion of an instant in another scale than UTC, and seconds and nanoseconds.
-tle.catalog_number	69360be4adb8	partial	Tle.catalog_number Tle.to_lines	Not available yet: the conversion of a number on its own.
+tle.catalog_number	69360be4adb8	full	encode_tle_catalog_number decode_tle_catalog_number Tle.catalog_number	
 tle.read	cc24ae4996a0	full	Tle parse_tle_file TleElements TlePolicy	
-tle.write	4f273e8d4da6	partial	Tle.to_lines TleFit.to_lines	Not available yet: the lines of a set from elements; a set that was read or fitted gives its lines.
+tle.write	4f273e8d4da6	full	encode_tle Tle.to_lines TleFit.to_lines tle_line_checksum	
 track.filter	ee0dc55393df	full	TrackFilter TrackFilter.predict TrackFilter.update_position TrackFilter.update_state TrackCoordinateFrame	
 track.smooth	31d8f160d16e	full	smooth_track_rts TrackRtsHistoryBuilder TrackFilter.predict_recorded TrackFilter.update_position_recorded SmoothedTrack	
 troposphere.mapping	251e0541ac74	full	tropo_mapping_factors tropo_mapping_at_rtklib_epoch MappingModel	

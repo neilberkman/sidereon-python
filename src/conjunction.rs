@@ -250,6 +250,12 @@ pub struct PyCollisionProbability {
     inner: CollisionPc,
 }
 
+impl PyCollisionProbability {
+    pub(crate) fn from_core(inner: CollisionPc) -> Self {
+        Self { inner }
+    }
+}
+
 #[pymethods]
 impl PyCollisionProbability {
     /// Collision probability.

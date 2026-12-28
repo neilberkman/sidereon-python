@@ -3,7 +3,8 @@
 //!
 //! Thin INTERFACE over `sidereon_core::astro::coverage`. It collects the
 //! initialized SGP4 satellites and ground stations, resolves the epoch, and
-//! calls [`look_angles_batch`](sidereon_core::astro::coverage::look_angles_batch)
+//! calls
+//! [`look_angles_batch_with_validity`](sidereon_core::astro::coverage::look_angles_batch_with_validity)
 //! to build the `[satellite][station]` look-angle grid, then delegates the
 //! reductions to
 //! [`visible_mask`](sidereon_core::astro::coverage::visible_mask),
@@ -20,12 +21,17 @@ use pyo3::types::{PyDict, PyModule};
 use pyo3::Bound;
 
 use sidereon::passes::UtcInstant;
-use sidereon::sgp4::Satellite;
 use sidereon_core::astro::coverage::{
-    look_angles_batch as core_look_angles_batch, max_elevation as core_max_elevation, LookAngleGrid,
+    look_angles_batch_with_validity, station_coverage as core_station_coverage,
+    try_max_elevation as core_try_max_elevation, visible_outcomes as core_visible_outcomes,
+    LookAngleGrid, StationCoverage,
 };
+use sidereon_core::astro::passes::LookAngleError;
 
-use crate::propagation::{PyGroundStation, PyTle};
+use crate::gil::PyErrExt;
+use crate::propagation::PyGroundStation;
+use crate::satellites::satellites_of;
+use crate::{degrade_reason_label, PyValidityMode};
 
 /// A `[satellite][station]` look-angle grid for one epoch.
 ///
@@ -37,6 +43,46 @@ pub struct PyCoverageGrid {
     grid: LookAngleGrid,
     n_satellites: usize,
     n_stations: usize,
+    ut1_degraded: Option<&'static str>,
+}
+
+/// What one station sees of the satellites of a [`CoverageGrid`].
+#[pyclass(module = "sidereon._sidereon", name = "StationCoverage", frozen)]
+struct PyStationCoverage(StationCoverage);
+
+#[pymethods]
+impl PyStationCoverage {
+    /// Number of satellites at or above the elevation.
+    #[getter]
+    fn visible(&self) -> usize {
+        self.0.visible
+    }
+
+    /// Highest elevation of the satellites with a look angle, degrees; `None` without one.
+    #[getter]
+    fn max_elevation_deg(&self) -> Option<f64> {
+        self.0.max_elevation_deg
+    }
+
+    /// The satellites without a look angle as `(satellite_index, error)`, with the error that
+    /// `CoverageGrid.cell_error` gives. They are not in the other values.
+    #[getter]
+    fn failed<'py>(&self, py: Python<'py>) -> PyResult<Vec<(usize, Bound<'py, PyDict>)>> {
+        self.0
+            .failed
+            .iter()
+            .map(|(index, error)| Ok((*index, look_angle_error_value(py, error)?)))
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "StationCoverage(visible={}, max_elevation_deg={:?}, failed={})",
+            self.0.visible,
+            self.0.max_elevation_deg,
+            self.0.failed.len()
+        )
+    }
 }
 
 /// Build a `(n_satellites, n_stations)` float64 array, mapping a successful cell
@@ -56,6 +102,31 @@ fn cell_array<'py>(
         }
     }
     array.into_pyarray(py)
+}
+
+impl PyCoverageGrid {
+    /// The error of a reduction: `SolveError` for the first cell without a look angle,
+    /// `ValueError` for a refused elevation.
+    fn reduction_error(&self, py: Python<'_>, error: &LookAngleError) -> PyErr {
+        let cell = self.grid.iter().enumerate().find_map(|(satellite, row)| {
+            let failed = |cell: &Result<_, LookAngleError>| cell.as_ref().err() == Some(error);
+            row.iter()
+                .position(failed)
+                .map(|station| (satellite, station))
+        });
+        let Some((satellite, station)) = cell else {
+            return pyo3::exceptions::PyValueError::new_err(error.to_string());
+        };
+        let raised = crate::SolveError::new_err(format!(
+            "satellite {satellite} at station {station}: {error}"
+        ));
+        let detail = look_angle_error_value(py, error).and_then(|detail| {
+            detail.set_item("satellite_index", satellite)?;
+            detail.set_item("station_index", station)?;
+            raised.exception(py).setattr("detail", detail)
+        });
+        detail.err().unwrap_or(raised)
+    }
 }
 
 #[pymethods]
@@ -115,20 +186,56 @@ impl PyCoverageGrid {
         look_angle_error_value(py, error).map(Some)
     }
 
-    /// Checked visibility mask; rejects a non-finite threshold.
-    fn try_visible_mask(&self, min_elevation_deg: f64) -> PyResult<Vec<Vec<bool>>> {
-        sidereon_core::astro::coverage::try_visible_mask(&self.grid, min_elevation_deg)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+    /// Why the epoch is outside the UT1 table, `"before_coverage"` or `"after_coverage"`, or
+    /// `None`.
+    #[getter]
+    fn ut1_degraded(&self) -> Option<&'static str> {
+        self.ut1_degraded
     }
 
-    /// Checked counts; rejects a non-finite threshold or ragged grid.
-    fn try_access_counts(&self, min_elevation_deg: f64) -> PyResult<Vec<usize>> {
+    /// What each station sees at or above `min_elevation_deg`, with the satellites that have
+    /// no look angle there.
+    fn station_coverage(&self, min_elevation_deg: f64) -> PyResult<Vec<PyStationCoverage>> {
+        Ok(core_station_coverage(&self.grid, min_elevation_deg)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
+            .into_iter()
+            .map(PyStationCoverage)
+            .collect())
+    }
+
+    /// The visibility mask with `None` for a cell without a look angle, whose error
+    /// `cell_error` gives.
+    fn visible_outcomes(&self, min_elevation_deg: f64) -> PyResult<Vec<Vec<Option<bool>>>> {
+        Ok(core_visible_outcomes(&self.grid, min_elevation_deg)
+            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
+            .into_iter()
+            .map(|row| row.into_iter().map(Result::ok).collect())
+            .collect())
+    }
+
+    /// Highest elevation of each station, degrees; `None` in a grid without satellites. A
+    /// cell without a look angle raises `SolveError`, as in `try_visible_mask`.
+    fn try_max_elevation(&self, py: Python<'_>) -> PyResult<Vec<Option<f64>>> {
+        core_try_max_elevation(&self.grid).map_err(|error| self.reduction_error(py, &error))
+    }
+
+    /// Boolean `[satellite][station]` visibility at or above `min_elevation_deg`. An elevation
+    /// that is not finite raises `ValueError`. A cell without a look angle raises `SolveError`,
+    /// whose `detail` is that of `cell_error` with `satellite_index` and `station_index`;
+    /// `visible_outcomes` keeps the other cells.
+    fn try_visible_mask(&self, py: Python<'_>, min_elevation_deg: f64) -> PyResult<Vec<Vec<bool>>> {
+        sidereon_core::astro::coverage::try_visible_mask(&self.grid, min_elevation_deg)
+            .map_err(|error| self.reduction_error(py, &error))
+    }
+
+    /// Visible satellites of each station, with the errors of `try_visible_mask`.
+    /// `station_coverage` keeps the other satellites.
+    fn try_access_counts(&self, py: Python<'_>, min_elevation_deg: f64) -> PyResult<Vec<usize>> {
         sidereon_core::astro::coverage::try_access_counts(&self.grid, min_elevation_deg)
-            .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+            .map_err(|error| self.reduction_error(py, &error))
     }
 
     /// Deprecated: use `try_visible_mask`. Boolean `[satellite][station]` visibility at or above `min_elevation_deg`.
-    /// Error cells are not visible.
     fn visible_mask(&self, py: Python<'_>, min_elevation_deg: f64) -> PyResult<Vec<Vec<bool>>> {
         PyErr::warn(
             py,
@@ -136,7 +243,7 @@ impl PyCoverageGrid {
             c_str!("visible_mask is deprecated; use try_visible_mask"),
             2,
         )?;
-        self.try_visible_mask(min_elevation_deg)
+        self.try_visible_mask(py, min_elevation_deg)
     }
 
     /// Deprecated: use `try_access_counts`. Visible-satellite count per station.
@@ -147,13 +254,19 @@ impl PyCoverageGrid {
             c_str!("access_counts is deprecated; use try_access_counts"),
             2,
         )?;
-        self.try_access_counts(min_elevation_deg)
+        self.try_access_counts(py, min_elevation_deg)
     }
 
-    /// Maximum successful elevation per station, degrees, or `None` for a station
-    /// with no successful look angle.
-    fn max_elevation(&self) -> Vec<Option<f64>> {
-        core_max_elevation(&self.grid)
+    /// Deprecated: use `try_max_elevation` or `station_coverage`. Maximum successful elevation
+    /// per station, degrees, or `None` for a station with no successful look angle.
+    fn max_elevation(&self, py: Python<'_>) -> PyResult<Vec<Option<f64>>> {
+        PyErr::warn(
+            py,
+            &py.get_type::<pyo3::exceptions::PyDeprecationWarning>(),
+            c_str!("max_elevation is deprecated; use try_max_elevation or station_coverage"),
+            2,
+        )?;
+        Ok(sidereon_core::astro::coverage::max_elevation(&self.grid))
     }
 
     fn __repr__(&self) -> String {
@@ -217,9 +330,9 @@ fn sgp4_input_kind(kind: sidereon::sgp4::Sgp4InputErrorKind) -> &'static str {
 
 pub(crate) fn look_angle_error_value<'py>(
     py: Python<'py>,
-    error: &sidereon_core::astro::passes::LookAngleError,
+    error: &LookAngleError,
 ) -> PyResult<Bound<'py, PyDict>> {
-    use sidereon_core::astro::passes::LookAngleError as E;
+    use LookAngleError as E;
     match error {
         E::InvalidInput { field, reason } => error_node(py, "invalid_input", |fields| {
             fields.set_item("field", field)?;
@@ -265,22 +378,28 @@ pub(crate) fn look_angle_error_value<'py>(
 
 /// Compute the `[satellite][station]` look-angle grid at one epoch.
 ///
-/// `tles` is a sequence of [`Tle`](crate::propagation::PyTle); `stations` a
-/// sequence of [`GroundStation`](crate::propagation::PyGroundStation);
-/// `epoch_unix_us` the UTC unix-microsecond epoch. Returns a [`CoverageGrid`].
+/// `satellites` is a list of `Tle`, `OmmSatellite`, `Sgp4Satellite` or `ElementSet`;
+/// `stations` a list of `GroundStation`; `epoch_unix_us` the UTC unix-microsecond epoch.
+/// `validity` is the rule for an epoch outside the UT1 table: `ValidityMode.STRICT` gives
+/// each cell an error, `ValidityMode.PERMISSIVE` computes it and `CoverageGrid.ut1_degraded`
+/// says why the epoch is outside. Returns a [`CoverageGrid`].
 #[pyfunction]
-#[pyo3(signature = (tles, stations, epoch_unix_us))]
+#[pyo3(signature = (satellites, stations, epoch_unix_us, *, validity=PyValidityMode::default()))]
 fn coverage_look_angles(
-    tles: Vec<PyRef<'_, PyTle>>,
+    satellites: Vec<Bound<'_, PyAny>>,
     stations: Vec<PyRef<'_, PyGroundStation>>,
     epoch_unix_us: i64,
+    validity: PyValidityMode,
 ) -> PyResult<PyCoverageGrid> {
-    let satellites: Vec<Satellite> = tles.iter().map(|tle| tle.satellite().clone()).collect();
+    let satellites = satellites_of(&satellites)?;
     let core_stations: Vec<_> = stations.iter().map(|station| station.core()).collect();
     let datetime = UtcInstant::from_unix_microseconds(epoch_unix_us);
-    let grid = core_look_angles_batch(&satellites, &core_stations, datetime);
+    let grid = crate::gil::detached_if(satellites.len() * core_stations.len() >= 100, || {
+        look_angles_batch_with_validity(&satellites, &core_stations, datetime, validity.into())
+    });
     Ok(PyCoverageGrid {
-        grid,
+        ut1_degraded: grid.degraded.map(degrade_reason_label),
+        grid: grid.value,
         n_satellites: satellites.len(),
         n_stations: core_stations.len(),
     })
@@ -288,6 +407,7 @@ fn coverage_look_angles(
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyCoverageGrid>()?;
+    m.add_class::<PyStationCoverage>()?;
     m.add_function(wrap_pyfunction!(coverage_look_angles, m)?)?;
     Ok(())
 }

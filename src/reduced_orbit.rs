@@ -9,7 +9,8 @@
 //! fitting, element, or frame math lives here.
 
 use numpy::PyArray1;
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::ffi::c_str;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use pyo3::Bound;
@@ -19,22 +20,31 @@ use sidereon_core::astro::math::least_squares::{
 };
 use sidereon_core::astro::time::TimeScale;
 use sidereon_core::orbit::{
-    drift as core_drift, drift_reduced_orbit_source as core_source_drift,
+    drift as core_drift,
+    drift_piecewise_reduced_orbit_source as core_drift_piecewise_reduced_orbit_source,
+    drift_reduced_orbit_source as core_drift_reduced_orbit_source,
     fit_gcrs_trust_region as core_fit_gcrs_trust_region, fit_piecewise as core_fit_piecewise,
-    fit_reduced_orbit_source as core_source_fit, fit_with_model,
+    fit_piecewise_reduced_orbit_source as core_fit_piecewise_reduced_orbit_source,
+    fit_reduced_orbit_source as core_fit_reduced_orbit_source, fit_with_model,
     piecewise_drift as core_piecewise_drift, piecewise_position as core_piecewise_position,
     piecewise_position_velocity as core_piecewise_position_velocity, position as core_position,
     position_velocity as core_position_velocity,
     position_velocity_gcrs_at_offset as core_position_velocity_gcrs_at_offset,
-    select_piecewise_segment as core_select_segment, CalendarEpoch, EcefSample, Elements, Frame,
-    Model, PiecewiseOrbit, PiecewiseOrbitError, PiecewiseSegment, ReducedOrbit, ReducedOrbitError,
+    sample_reduced_orbit_source_steps, select_piecewise_segment as core_select_segment,
+    CalendarEpoch, EcefSample, Elements, Frame, Model, PiecewiseOrbit, PiecewiseOrbitError,
+    PiecewiseOrbitSourceFitOptions, PiecewiseSegment, ReducedOrbit, ReducedOrbitError,
     ReducedOrbitSource, ReducedOrbitSourceDriftOptions, ReducedOrbitSourceError,
-    ReducedOrbitSourceFitOptions, ReducedOrbitSourceSampling,
+    ReducedOrbitSourceFitOptions, ReducedOrbitSourceSampling, ReducedOrbitSourceStepError,
+    DEFAULT_MAX_SOURCE_STEPS,
 };
 use sidereon_core::GnssSatelliteId;
 
 use crate::frames::PyTimeScale;
-use crate::{binding_error, binding_error_detail, degrade_reason_label, PySp3, SolveError};
+use crate::gil::PyErrExt;
+use crate::satellites::{satellite_of, type_name, SatelliteArgument};
+use crate::{
+    binding_error, binding_error_detail, degrade_reason_label, PySp3, PyValidityMode, SolveError,
+};
 
 /// Map a core [`ReducedOrbitError`] into [`SolveError`] with typed `detail`.
 fn reduced_orbit_err(err: ReducedOrbitError) -> PyErr {
@@ -657,12 +667,46 @@ impl PyReducedOrbitSourceFit {
     }
 }
 
+/// A sequence of reduced orbits fitted to a source, with the number of its samples.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "PiecewiseOrbitSourceFit",
+    frozen,
+    get_all
+)]
+struct PyPiecewiseOrbitSourceFit {
+    /// The fitted orbits.
+    orbit: PyPiecewiseOrbit,
+    /// Number of steps of the window, each of which gave a position.
+    requested_samples: usize,
+}
+
+#[pymethods]
+impl PyPiecewiseOrbitSourceFit {
+    fn __repr__(&self) -> String {
+        format!(
+            "PiecewiseOrbitSourceFit(requested_samples={}, n_segments={})",
+            self.requested_samples,
+            self.orbit.inner.segments.len()
+        )
+    }
+}
+
 /// A source-backed reduced-orbit drift report plus sampling metadata.
 #[pyclass(module = "sidereon._sidereon", name = "ReducedOrbitSourceDrift")]
 #[derive(Clone)]
 pub struct PyReducedOrbitSourceDrift {
     report: PyDriftReport,
     requested_samples: usize,
+}
+
+impl PyReducedOrbitSourceDrift {
+    fn from_core(drift: sidereon_core::orbit::ReducedOrbitSourceDrift) -> Self {
+        Self {
+            report: py_drift_report(drift.report),
+            requested_samples: drift.requested_samples,
+        }
+    }
 }
 
 #[pymethods]
@@ -747,65 +791,325 @@ fn py_drift_report(report: sidereon_core::orbit::DriftReport) -> PyDriftReport {
     }
 }
 
-/// Sample an SP3 product and fit a reduced-orbit model.
+/// The source of the calls that sample one: an SP3 product and its satellite, or a
+/// satellite for SGP4.
+enum SampledSource<'py> {
+    Sp3(PyRef<'py, PySp3>, GnssSatelliteId),
+    Sgp4(Box<SatelliteArgument>),
+}
+
+impl<'py> SampledSource<'py> {
+    fn new(source: &Bound<'py, PyAny>, satellite: Option<&str>) -> PyResult<Self> {
+        if let Ok(sp3) = source.extract::<PyRef<'py, PySp3>>() {
+            let satellite = satellite
+                .ok_or_else(|| PyValueError::new_err("satellite is required for the source Sp3"))?;
+            return Ok(Self::Sp3(sp3, parse_satellite(satellite)?));
+        }
+        let found = satellite_of(source).map_err(|error| {
+            if error.exception(source.py()).is_instance_of::<PyTypeError>() {
+                PyTypeError::new_err(format!(
+                    "source must be Sp3, Tle, OmmSatellite, Sgp4Satellite or ElementSet, not {}",
+                    type_name(source)
+                ))
+            } else {
+                error
+            }
+        })?;
+        if satellite.is_some() {
+            return Err(PyValueError::new_err(
+                "satellite selects one of an Sp3 product; this source is one satellite",
+            ));
+        }
+        Ok(Self::Sgp4(Box::new(found)))
+    }
+
+    fn core(&self) -> ReducedOrbitSource<'_> {
+        match self {
+            Self::Sp3(sp3, satellite) => ReducedOrbitSource::Sp3 {
+                product: &sp3.inner,
+                satellite: *satellite,
+            },
+            Self::Sgp4(satellite) => ReducedOrbitSource::Sgp4 {
+                satellite: &satellite.0,
+            },
+        }
+    }
+
+    fn scale(&self) -> TimeScale {
+        match self {
+            Self::Sp3(sp3, _) => sp3.inner.header.time_scale,
+            Self::Sgp4(_) => TimeScale::Utc,
+        }
+    }
+}
+
+/// Fit a reduced-orbit model to the positions of a source at equal steps.
+///
+/// `source` is an `Sp3` product, with the `satellite` to sample, or a `Tle`, `OmmSatellite`,
+/// `Sgp4Satellite` or `ElementSet`. `t0` and `t1` are in the time scale of the source, that
+/// of the header of the product or UTC, and `cadence_s` is the step. A step without a
+/// position raises `SolveError`; [`reduced_orbit_sample_source`] names the steps that have
+/// none. A window with more than `max_steps` steps and an instant outside the UT1 table
+/// raise `SolveError` too.
+#[pyfunction]
+#[pyo3(signature = (source, t0, t1, cadence_s, model, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS), text_signature = "(source, t0, t1, cadence_s, model, *, satellite=None, max_steps=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_source(
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    model: PyReducedOrbitModel,
+    satellite: Option<&str>,
+    max_steps: u64,
+) -> PyResult<PyReducedOrbitSourceFit> {
+    let source = SampledSource::new(source, satellite)?;
+    let options =
+        ReducedOrbitSourceFitOptions::new(source_sampling(t0, t1, cadence_s), model.into())
+            .with_max_steps(max_steps);
+    let fit =
+        core_fit_reduced_orbit_source(source.core(), options).map_err(reduced_orbit_source_err)?;
+    Ok(PyReducedOrbitSourceFit {
+        orbit: PyReducedOrbit {
+            inner: fit.orbit,
+            scale: source.scale(),
+        },
+        requested_samples: fit.requested_samples,
+    })
+}
+
+/// Compare a reduced orbit with the positions of a source at equal steps. The source and
+/// the options are those of [`reduced_orbit_fit_source`]; the times are in the time scale of
+/// the source.
+#[pyfunction]
+#[pyo3(signature = (orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS), text_signature = "(orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_drift_source(
+    orbit: &PyReducedOrbit,
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    threshold_m: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+) -> PyResult<PyReducedOrbitSourceDrift> {
+    let source = SampledSource::new(source, satellite)?;
+    let options =
+        ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
+            .with_max_steps(max_steps);
+    core_drift_reduced_orbit_source(&orbit.inner.elements, source.core(), options)
+        .map(PyReducedOrbitSourceDrift::from_core)
+        .map_err(reduced_orbit_source_err)
+}
+
+/// Fit a sequence of reduced orbits of `segment_s` seconds each to the positions of a source.
+/// The source and the options are those of [`reduced_orbit_fit_source`].
+#[pyfunction]
+#[pyo3(signature = (source, t0, t1, cadence_s, model, segment_s, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS), text_signature = "(source, t0, t1, cadence_s, model, segment_s, *, satellite=None, max_steps=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_fit_piecewise_source(
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    model: PyReducedOrbitModel,
+    segment_s: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+) -> PyResult<PyPiecewiseOrbitSourceFit> {
+    let source = SampledSource::new(source, satellite)?;
+    let options = PiecewiseOrbitSourceFitOptions::new(
+        source_sampling(t0, t1, cadence_s),
+        model.into(),
+        segment_s,
+    )
+    .with_max_steps(max_steps);
+    let fit = core_fit_piecewise_reduced_orbit_source(source.core(), options)
+        .map_err(reduced_orbit_source_err)?;
+    Ok(PyPiecewiseOrbitSourceFit {
+        orbit: PyPiecewiseOrbit {
+            inner: fit.orbit,
+            scale: source.scale(),
+        },
+        requested_samples: fit.requested_samples,
+    })
+}
+
+/// Compare a sequence of reduced orbits with the positions of a source at equal steps, as
+/// [`reduced_orbit_drift_source`] does for one orbit.
+#[pyfunction]
+#[pyo3(signature = (orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS), text_signature = "(orbit, source, t0, t1, cadence_s, threshold_m, *, satellite=None, max_steps=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_drift_piecewise_source(
+    orbit: &PyPiecewiseOrbit,
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    threshold_m: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+) -> PyResult<PyReducedOrbitSourceDrift> {
+    let source = SampledSource::new(source, satellite)?;
+    let options =
+        ReducedOrbitSourceDriftOptions::new(source_sampling(t0, t1, cadence_s), threshold_m)
+            .with_max_steps(max_steps);
+    core_drift_piecewise_reduced_orbit_source(&orbit.inner, source.core(), options)
+        .map(PyReducedOrbitSourceDrift::from_core)
+        .map_err(reduced_orbit_source_err)
+}
+
+/// One step of [`reduced_orbit_sample_source`]: its epoch in the time scale of the source and
+/// the earth-fixed position in metres, or `None` and the `error` that says why there is none.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ReducedOrbitSourceStep",
+    frozen,
+    get_all
+)]
+struct PyReducedOrbitSourceStep {
+    epoch: PyCalendarEpoch,
+    position_m: Option<[f64; 3]>,
+    error: Option<String>,
+    error_kind: Option<&'static str>,
+}
+
+#[pymethods]
+impl PyReducedOrbitSourceStep {
+    fn __repr__(&self) -> String {
+        format!(
+            "ReducedOrbitSourceStep(epoch={}, position_m={}, error={})",
+            self.epoch.__repr__(),
+            self.position_m
+                .map_or_else(|| "None".to_owned(), |position| format!("{position:?}")),
+            self.error
+                .as_ref()
+                .map_or_else(|| "None".to_owned(), |error| format!("{error:?}"))
+        )
+    }
+}
+
+/// The positions of a source at the equal steps that [`reduced_orbit_fit_source`] samples,
+/// with the reason for each step without one.
+///
+/// Returns the steps as `ReducedOrbitSourceStep` and the reason for the first instant outside
+/// the UT1 table, or `None`. `validity` is the rule for such instants. `error_kind` of a step
+/// is `"no_instant"`, `"sp3"`, `"sgp4"` or `"frame"`. The positions go to
+/// [`reduced_orbit_fit`] and [`reduced_orbit_fit_piecewise`].
+#[pyfunction]
+#[pyo3(signature = (source, t0, t1, cadence_s, *, satellite=None, max_steps=DEFAULT_MAX_SOURCE_STEPS, validity=PyValidityMode::default()), text_signature = "(source, t0, t1, cadence_s, *, satellite=None, max_steps=..., validity=...)")]
+#[allow(clippy::too_many_arguments)]
+fn reduced_orbit_sample_source(
+    source: &Bound<'_, PyAny>,
+    t0: &PyCalendarEpoch,
+    t1: &PyCalendarEpoch,
+    cadence_s: f64,
+    satellite: Option<&str>,
+    max_steps: u64,
+    validity: PyValidityMode,
+) -> PyResult<(Vec<PyReducedOrbitSourceStep>, Option<&'static str>)> {
+    let source = SampledSource::new(source, satellite)?;
+    let steps = sample_reduced_orbit_source_steps(
+        source.core(),
+        source_sampling(t0, t1, cadence_s),
+        max_steps,
+        validity.into(),
+    )
+    .map_err(reduced_orbit_source_err)?;
+    let degraded = steps.degraded.map(degrade_reason_label);
+    let steps = steps
+        .value
+        .into_iter()
+        .map(|step| {
+            let (position_m, error) = match step.outcome {
+                Ok(sample) => (Some([sample.x_m, sample.y_m, sample.z_m]), None),
+                Err(error) => (None, Some(error)),
+            };
+            PyReducedOrbitSourceStep {
+                epoch: PyCalendarEpoch { inner: step.epoch },
+                position_m,
+                error_kind: error.as_ref().map(step_error_kind),
+                error: error.map(|error| error.to_string()),
+            }
+        })
+        .collect();
+    Ok((steps, degraded))
+}
+
+fn step_error_kind(error: &ReducedOrbitSourceStepError) -> &'static str {
+    match error {
+        ReducedOrbitSourceStepError::NoInstant => "no_instant",
+        ReducedOrbitSourceStepError::Sp3(_) => "sp3",
+        ReducedOrbitSourceStepError::Sgp4(_) => "sgp4",
+        ReducedOrbitSourceStepError::Frame(_) => "frame",
+        _ => "other",
+    }
+}
+
+fn warn_sp3_source(py: Python<'_>, message: &std::ffi::CStr) -> PyResult<()> {
+    PyErr::warn(
+        py,
+        &py.get_type::<pyo3::exceptions::PyDeprecationWarning>(),
+        message,
+        2,
+    )
+}
+
+/// Deprecated: use [`reduced_orbit_fit_source`]. Sample an SP3 product and fit a
+/// reduced-orbit model.
 #[pyfunction]
 #[pyo3(signature = (sp3, satellite, t0, t1, cadence_s, model))]
 fn reduced_orbit_fit_sp3_source(
-    sp3: &PySp3,
+    sp3: &Bound<'_, PySp3>,
     satellite: &str,
     t0: &PyCalendarEpoch,
     t1: &PyCalendarEpoch,
     cadence_s: f64,
     model: PyReducedOrbitModel,
 ) -> PyResult<PyReducedOrbitSourceFit> {
-    let satellite = parse_satellite(satellite)?;
-    let scale = sp3.inner.header.time_scale;
-    let source = ReducedOrbitSource::Sp3 {
-        product: &sp3.inner,
-        satellite,
-    };
-    let sampling = source_sampling(t0, t1, cadence_s);
-    let model = model.into();
-    let mut options = ReducedOrbitSourceFitOptions::new(sampling, model);
-    options.sampling = sampling;
-    options.model = model;
-    let fit = core_source_fit(source, options).map_err(reduced_orbit_source_err)?;
-    Ok(PyReducedOrbitSourceFit {
-        orbit: PyReducedOrbit {
-            inner: fit.orbit,
-            scale,
-        },
-        requested_samples: fit.requested_samples,
-    })
+    warn_sp3_source(
+        sp3.py(),
+        c_str!("reduced_orbit_fit_sp3_source is deprecated; use reduced_orbit_fit_source"),
+    )?;
+    reduced_orbit_fit_source(
+        sp3.as_any(),
+        t0,
+        t1,
+        cadence_s,
+        model,
+        Some(satellite),
+        DEFAULT_MAX_SOURCE_STEPS,
+    )
 }
 
-/// Sample an SP3 product and evaluate a reduced orbit against it.
+/// Deprecated: use [`reduced_orbit_drift_source`]. Sample an SP3 product and evaluate a
+/// reduced orbit against it.
 #[pyfunction]
 #[pyo3(signature = (orbit, sp3, satellite, t0, t1, cadence_s, threshold_m))]
 fn reduced_orbit_drift_sp3_source(
     orbit: &PyReducedOrbit,
-    sp3: &PySp3,
+    sp3: &Bound<'_, PySp3>,
     satellite: &str,
     t0: &PyCalendarEpoch,
     t1: &PyCalendarEpoch,
     cadence_s: f64,
     threshold_m: f64,
 ) -> PyResult<PyReducedOrbitSourceDrift> {
-    let satellite = parse_satellite(satellite)?;
-    let source = ReducedOrbitSource::Sp3 {
-        product: &sp3.inner,
-        satellite,
-    };
-    let sampling = source_sampling(t0, t1, cadence_s);
-    let mut options = ReducedOrbitSourceDriftOptions::new(sampling, threshold_m);
-    options.sampling = sampling;
-    options.threshold_m = threshold_m;
-    let drift = core_source_drift(&orbit.inner.elements, source, options)
-        .map_err(reduced_orbit_source_err)?;
-    Ok(PyReducedOrbitSourceDrift {
-        report: py_drift_report(drift.report),
-        requested_samples: drift.requested_samples,
-    })
+    warn_sp3_source(
+        sp3.py(),
+        c_str!("reduced_orbit_drift_sp3_source is deprecated; use reduced_orbit_drift_source"),
+    )?;
+    reduced_orbit_drift_source(
+        orbit,
+        sp3.as_any(),
+        t0,
+        t1,
+        cadence_s,
+        threshold_m,
+        Some(satellite),
+        DEFAULT_MAX_SOURCE_STEPS,
+    )
 }
 
 /// Map a piecewise reduced-orbit failure to a [`SolveError`](crate::SolveError),
@@ -1113,6 +1417,13 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(reduced_orbit_fit, m)?)?;
     m.add_function(wrap_pyfunction!(fit_gcrs_trust_region, m)?)?;
     m.add_function(wrap_pyfunction!(position_velocity_gcrs_at_offset, m)?)?;
+    m.add_class::<PyPiecewiseOrbitSourceFit>()?;
+    m.add_class::<PyReducedOrbitSourceStep>()?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_fit_source, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_drift_source, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_fit_piecewise_source, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_drift_piecewise_source, m)?)?;
+    m.add_function(wrap_pyfunction!(reduced_orbit_sample_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_drift_sp3_source, m)?)?;
     m.add_function(wrap_pyfunction!(reduced_orbit_fit_piecewise, m)?)?;

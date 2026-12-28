@@ -56,7 +56,9 @@ pattern: a typed config in, a result object with numpy positions and scalar
 attributes out.
 
 For a CCSDS OMM, parse the message and initialize the SGP4/SDP4 satellite
-directly. Its propagation results use the same TEME arrays as `Tle.propagate()`;
+directly. It is a `Sgp4Satellite`, as a `Tle` is, with the same methods for states, look
+angles, passes and ground tracks, and every batch, constellation and close
+approach search takes both;
 incompatible theories or missing `MEAN_MOTION` / `BSTAR` raise
 `OmmParseError` with a structured `detail` field.
 Use `sidereon.parse_omm_epoch(text)` when you need the `EPOCH` field alone; it
@@ -172,7 +174,8 @@ The Python package mirrors the full breadth of the engine.
   `SpaceWeatherTable.ap_history_at_with_policy`), and orbital-decay estimation
   with a post-decay
   validity latch and selectable gravity and integrator (`estimate_decay`),
-  batch and constellation arcs (`propagate_batch`,
+  minutes since the epoch or split Julian dates (`Sgp4Satellite.propagate_minutes`,
+  `Sgp4Satellite.propagate_jd`), batch and constellation arcs (`propagate_batch`,
   `look_angles_batch`, `look_angles_batch_at_instants`, `ground_tracks_batch`
   returning `BatchGroundTracks`, and `Constellation`), pass prediction
   (microsecond `Tle.find_passes` / `Constellation.passes` and full-precision

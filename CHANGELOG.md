@@ -124,6 +124,32 @@ All notable changes to the Sidereon Python interface are documented here.
   `multipath_combination` and `multipath_arc_rms_m` for observations of the caller.
 - `TecGrid`, a regular grid of vertical electron content: `vertical_tec` at a point, and
   `slant_tec_xyz` and `slant_delay_xyz` between two ECEF positions.
+- `Sgp4Satellite`, a satellite for SGP4 made from an `ElementSet`. `Tle` and `OmmSatellite`
+  are such satellites, so that one read from an OMM has look angles, passes, visibility and
+  ground tracks too. Every function and class that takes a satellite for SGP4 takes these
+  three and an `ElementSet`: the batches, `Constellation`, `visible_from_satellites`,
+  `coverage_look_angles`, the pass searches, the close approaches and the reduced orbits.
+- `propagate_minutes` and `propagate_jd` of the satellites, for minutes since the epoch of
+  the elements and for split Julian dates, each also with a `DecayLatch`.
+  `max_resonance_steps` limits the work for an orbit with a period of 12 or 24 hours.
+- `Constellation` has `ids`, `propagate_minutes`, and with one outcome for each satellite
+  `propagate_detailed`, `propagate_minutes_detailed` and `visible_detailed`.
+  `visible_from_satellites_detailed` is the function for a list.
+- `validity`, the rule for epochs outside the UT1 table, of `look_angles`,
+  `look_angles_batch`, `ground_tracks_batch`, `coverage_look_angles`,
+  `visible_from_satellites` and the look angles, ground tracks and `visible` of
+  `Constellation`, with `ut1_degraded` on their results, and
+  `Sgp4Satellite.ground_track_with_validity`.
+- `CoverageGrid.station_coverage`, `visible_outcomes` and `try_max_elevation`.
+- `screen_state_vector_catalog` and `screen_catalog_pairs`, the close pairs of a catalog of
+  states at one epoch, with the collision probability of each pair.
+- `tca_collision_probability_with_propagated_covariance` for one candidate,
+  `TcaCatalogEntry.from_satellite`, and `parallel` of the three screenings of one primary.
+- `reduced_orbit_fit_source`, `reduced_orbit_drift_source` and the same two for piecewise
+  orbits sample an SP3 product or a satellite. `reduced_orbit_sample_source` gives the
+  positions, with the reason for each step without one.
+- `encode_tle`, `tle_line_checksum`, `encode_tle_catalog_number` and
+  `decode_tle_catalog_number`. `ElementSet` can be made from its values.
 
 ### Changed
 
@@ -255,12 +281,32 @@ All notable changes to the Sidereon Python interface are documented here.
   `BroadcastEphemeris.departures()` and `leap_seconds` is `None`. `load_rinex_nav` and
   `parse_rinex_nav` raised `RinexNavParseError`. To refuse such a file, look for the row in
   `departures()`.
+- `find_tca_candidates`, `find_tca_conjunctions`, `screen_tca_candidates`,
+  `screen_tca_conjunctions` and the two functions `_with_propagated_covariance` take
+  satellites. They took the two lines of each. Write `Tle(line1, line2)` for the primary,
+  for the secondary and for each member of `secondaries`; with propagated covariances a
+  member is `(satellite, covariance0)`. A pair of lines that cannot be read raises
+  `TleParseError` from `Tle`; it raised `SolveError`.
+- The first parameter of `propagate_batch`, `look_angles_batch`, `ground_tracks_batch`,
+  `look_angles_batch_at_instants`, its `_with_validity` form and `coverage_look_angles` is
+  `satellites`, and that of `look_angle_arc_at_instants` and its `_with_validity` form is
+  `satellite`. They were `tles` and `tle`: change the keyword where it is written.
+- `opsmode` and `policy` of the batches are `None` unless stated, with the same results as
+  before for pairs of lines. Stated beside a satellite that has its own mode, or `policy`
+  beside anything but pairs of lines, they raise `ValueError`.
+- `CoverageGrid.max_elevation` is deprecated and gives a `DeprecationWarning`. It leaves out
+  the satellites without a look angle. Call `try_max_elevation`, which raises an error for
+  them, or `station_coverage`, which lists them.
+- `reduced_orbit_fit_sp3_source` and `reduced_orbit_drift_sp3_source` are deprecated and
+  give a `DeprecationWarning`. Call `reduced_orbit_fit_source` and
+  `reduced_orbit_drift_source` with the satellite as the keyword `satellite`.
 - `Constellation.visible`, `visible_from_satellites`, `try_visible_mask`,
   `try_access_counts` and the deprecated `visible_mask` and `access_counts` raise
   `SolveError` for the first satellite that fails. They left it out, as if it were below
   the mask. `Constellation.look_angle_arcs`, `look_angle_arcs_at_instants` and
   `ground_tracks` raise it with the `satellite_index` in `detail`; they gave an empty arc or
-  track. The `_detailed` forms of these three keep the other satellites.
+  track. The `_detailed` forms of all but the grid keep the other satellites, and
+  `CoverageGrid.visible_outcomes` and `station_coverage` do so for the grid.
 - `reduced_orbit_fit_sp3_source` and `reduced_orbit_drift_sp3_source` raise `SolveError` when
   a step of the window has no position. They used the other steps. Choose a window that the
   product covers.

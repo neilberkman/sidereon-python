@@ -9912,15 +9912,140 @@ class TlePropagation:
     def __len__(self) -> int: ...
     def __repr__(self) -> str: ...
 
-class OmmSatellite:
-    """SGP4/SDP4 satellite initialized from an OMM."""
+class Sgp4Satellite:
+    """A satellite that is initialized for SGP4; `Tle` and `OmmSatellite` are such.
 
+    Epochs are UTC unix microseconds unless a method says otherwise, states are in the
+    TEME frame. `Sgp4Satellite(elements)` raises `SolveError` for elements that SGP4
+    refuses."""
+
+    def __init__(
+        self, elements: ElementSet, *, opsmode: OpsMode | str = ...
+    ) -> None: ...
+    @property
+    def element_set(self) -> ElementSet: ...
+    @property
+    def opsmode(self) -> OpsMode: ...
+    @property
+    def epoch(self) -> JulianDate: ...
+    def propagate_minutes(
+        self,
+        minutes_since_epoch: npt.NDArray[np.float64],
+        *,
+        max_resonance_steps: int | None = ...,
+    ) -> TlePropagation:
+        """States at minutes since the epoch of the elements, negative before it.
+
+        `max_resonance_steps` limits the steps of 720 minutes in which the orbits with a
+        period of 12 or 24 hours are integrated from the epoch."""
+
+    def propagate_jd(
+        self,
+        jd_whole: npt.NDArray[np.float64],
+        jd_fraction: npt.NDArray[np.float64],
+    ) -> TlePropagation:
+        """States at split Julian dates in UTC."""
+
+    def propagate_minutes_with_decay_latch(
+        self, minutes_since_epoch: npt.NDArray[np.float64], latch: DecayLatch
+    ) -> DecayLatchPropagation: ...
+    def propagate_jd_with_decay_latch(
+        self,
+        jd_whole: npt.NDArray[np.float64],
+        jd_fraction: npt.NDArray[np.float64],
+        latch: DecayLatch,
+    ) -> DecayLatchPropagation: ...
     def propagate(self, epochs_unix_us: npt.NDArray[np.int64]) -> TlePropagation: ...
+    def propagate_with_decay_latch(
+        self, epochs_unix_us: npt.NDArray[np.int64], latch: DecayLatch
+    ) -> DecayLatchPropagation:
+        """Propagate with one result per epoch. Once SGP4 fails as for a decayed
+        orbit, the latch rejects the epochs past that one, also in later calls."""
+    def look_angles(
+        self,
+        station: GroundStation,
+        epochs_unix_us: npt.NDArray[np.int64],
+        *,
+        validity: ValidityMode = ...,
+    ) -> LookAngles: ...
+    def look_angle_at_instant(
+        self, station: GroundStation, instant: ClockInstant
+    ) -> LookAngle: ...
+    def look_angle_at_instant_with_validity(
+        self,
+        station: GroundStation,
+        instant: ClockInstant,
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[LookAngle, str | None]: ...
+    def look_angles_at_instants(
+        self, station: GroundStation, instants: Sequence[ClockInstant]
+    ) -> LookAngles: ...
+    def look_angles_at_instants_with_validity(
+        self,
+        station: GroundStation,
+        instants: Sequence[ClockInstant],
+        *,
+        validity: ValidityMode = ...,
+    ) -> tuple[LookAngles, str | None]: ...
+    def visibility_series(
+        self,
+        station: GroundStation,
+        epochs_unix_us: npt.NDArray[np.int64],
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+    ) -> VisibilitySeries: ...
+    def find_passes(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+    ) -> list[SatellitePass]: ...
+    def find_exact_passes(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+    ) -> list[ExactSatellitePass]: ...
+    def find_exact_passes_with_validity(
+        self,
+        station: GroundStation,
+        start_unix_us: int,
+        end_unix_us: int,
+        *,
+        elevation_mask_deg: float = ...,
+        step_seconds: float = ...,
+        time_tolerance_s: float = ...,
+        validity: ValidityMode = ...,
+    ) -> tuple[list[ExactSatellitePass], str | None]: ...
+    def ground_track(
+        self, epochs_unix_us: npt.NDArray[np.int64]
+    ) -> list[Wgs84Geodetic]: ...
+    def ground_track_with_validity(
+        self, epochs_unix_us: npt.NDArray[np.int64], *, validity: ValidityMode = ...
+    ) -> tuple[list[Wgs84Geodetic], str | None]: ...
+    def __repr__(self) -> str: ...
+
+class OmmSatellite(Sgp4Satellite):
+    """Satellite for SGP4 initialized from an OMM by `Omm.to_satellite`."""
+
     def __repr__(self) -> str: ...
 
 class LookAngles:
     """Topocentric azimuth/elevation/range arrays `(n_epochs,)`, degrees and km."""
 
+    @property
+    def ut1_degraded(self) -> str | None: ...
     @property
     def azimuth_deg(self) -> npt.NDArray[np.float64]: ...
     @property
@@ -9989,6 +10114,8 @@ class BatchLookAngles:
     """Batched topocentric look angles `(n_satellites, n_epochs)`, degrees and km."""
 
     @property
+    def ut1_degraded(self) -> str | None: ...
+    @property
     def azimuth_deg(self) -> npt.NDArray[np.float64]: ...
     @property
     def elevation_deg(self) -> npt.NDArray[np.float64]: ...
@@ -10004,6 +10131,8 @@ class BatchLookAngles:
 class BatchGroundTracks:
     """Batched WGS84 ground tracks `(n_satellites, n_epochs)`, degrees and km."""
 
+    @property
+    def ut1_degraded(self) -> str | None: ...
     @property
     def latitude_deg(self) -> npt.NDArray[np.float64]: ...
     @property
@@ -10026,6 +10155,8 @@ class VisibleSatellite:
     """
 
     @property
+    def ut1_degraded(self) -> str | None: ...
+    @property
     def catalog_number(self) -> str: ...
     @property
     def azimuth_deg(self) -> float: ...
@@ -10040,6 +10171,8 @@ class VisibleSatellite:
 class GroundTrack:
     """Sub-satellite WGS84 track arrays `(n_epochs,)`: degrees and km."""
 
+    @property
+    def ut1_degraded(self) -> str | None: ...
     @property
     def latitude_deg(self) -> npt.NDArray[np.float64]: ...
     @property
@@ -10191,12 +10324,25 @@ FleetPassOutcomeValue = tuple[int, int, float, int]
 class FleetLookAngleOutcome(TypedDict):
     satellite_index: int
     value: FleetLookAngleArcValue | None
+    degraded: str | None
     error: LookAngleErrorDetail | None
 
 class FleetGroundTrackOutcome(TypedDict):
     satellite_index: int
     value: FleetGroundTrackValue | None
+    degraded: str | None
     error: LookAngleErrorDetail | None
+
+class FleetPropagationOutcome(TypedDict):
+    satellite_index: int
+    value: TlePropagation | None
+    error: dict[str, Any] | None
+
+class FleetVisibleOutcome(TypedDict):
+    satellite_index: int
+    value: VisibleSatellite | None
+    degraded: str | None
+    error: PassErrorDetail | None
 
 class FleetPassOutcome(TypedDict):
     satellite_index: int
@@ -10204,31 +10350,65 @@ class FleetPassOutcome(TypedDict):
     error: PassErrorDetail | None
 
 class Constellation:
-    """A built-once fleet of parsed TLEs for repeated batch geometry.
+    """A built-once fleet of satellites for repeated batch geometry.
 
-    Built from already-parsed `Tle` objects (no parsing or I/O); owns its
+    Built from satellites (no parsing or I/O); owns its
     satellites and borrows them on each call, so one instance drives a live
     scene across frames. Fleet order is preserved: it is the leading axis of
     `propagate` and the `satellite_index` of every `FleetPass`.
     """
 
-    def __init__(self, satellites: Sequence[Tle]) -> None: ...
+    def __init__(
+        self, satellites: Sequence[_Satellite], *, ids: Sequence[str] | None = ...
+    ) -> None:
+        """`ids` are the catalog numbers unless stated. A satellite without one
+        requires them."""
+
     @property
     def satellite_count(self) -> int: ...
     @property
     def catalog_numbers(self) -> list[str]: ...
     def propagate(self, epochs_unix_us: npt.NDArray[np.int64]) -> BatchPropagation: ...
+    def propagate_detailed(
+        self, epochs_unix_us: npt.NDArray[np.int64]
+    ) -> list[FleetPropagationOutcome]: ...
+    def propagate_minutes(
+        self, minutes_since_epoch: npt.NDArray[np.float64], *, parallel: bool = ...
+    ) -> BatchPropagation:
+        """States at minutes since the epoch of the elements of each satellite."""
+
+    def propagate_minutes_detailed(
+        self, minutes_since_epoch: npt.NDArray[np.float64], *, parallel: bool = ...
+    ) -> list[FleetPropagationOutcome]: ...
     def visible(
         self,
         station: GroundStation,
         epoch_unix_us: int,
         min_elevation_deg: float = ...,
+        *,
+        validity: ValidityMode = ...,
     ) -> list[VisibleSatellite]: ...
+    def visible_detailed(
+        self,
+        station: GroundStation,
+        epoch_unix_us: int,
+        min_elevation_deg: float = ...,
+        *,
+        validity: ValidityMode = ...,
+    ) -> list[FleetVisibleOutcome]: ...
     def look_angle_arcs(
-        self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
+        self,
+        station: GroundStation,
+        epochs_unix_us: npt.NDArray[np.int64],
+        *,
+        validity: ValidityMode = ...,
     ) -> list[LookAngles]: ...
     def look_angle_arcs_detailed(
-        self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
+        self,
+        station: GroundStation,
+        epochs_unix_us: npt.NDArray[np.int64],
+        *,
+        validity: ValidityMode = ...,
     ) -> list[FleetLookAngleOutcome]: ...
     def look_angle_arcs_at_instants(
         self, station: GroundStation, instants: Sequence[ClockInstant]
@@ -10241,10 +10421,10 @@ class Constellation:
         validity: ValidityMode = ...,
     ) -> list[dict[str, Any]]: ...
     def ground_tracks(
-        self, epochs_unix_us: npt.NDArray[np.int64]
+        self, epochs_unix_us: npt.NDArray[np.int64], *, validity: ValidityMode = ...
     ) -> list[GroundTrack]: ...
     def ground_tracks_detailed(
-        self, epochs_unix_us: npt.NDArray[np.int64]
+        self, epochs_unix_us: npt.NDArray[np.int64], *, validity: ValidityMode = ...
     ) -> list[FleetGroundTrackOutcome]: ...
     def passes(
         self,
@@ -10318,6 +10498,24 @@ class DecayLatch:
 class ElementSet:
     """Format-independent SGP4 input elements."""
 
+    def __init__(
+        self,
+        *,
+        epoch: tuple[float, float],
+        bstar: float,
+        eccentricity: float,
+        argument_of_perigee_deg: float,
+        inclination_deg: float,
+        mean_anomaly_deg: float,
+        mean_motion_rev_per_day: float,
+        right_ascension_deg: float,
+        mean_motion_dot: float | None = ...,
+        mean_motion_double_dot: float | None = ...,
+        catalog_number: int | None = ...,
+        omm_epoch_days: float | None = ...,
+    ) -> None:
+        """`epoch` is a split Julian date in UTC."""
+
     @property
     def epoch(self) -> tuple[float, float]: ...
     @property
@@ -10343,6 +10541,10 @@ class ElementSet:
     @property
     def omm_epoch_days(self) -> float | None: ...
     def __eq__(self, other: object) -> bool: ...
+
+# What the calls take as one satellite, and a fleet of them or of pairs of lines.
+_Satellite = Sgp4Satellite | ElementSet
+_Fleet = Sequence[_Satellite | tuple[str, str]]
 
 class TleElements:
     """Fixed-column fields parsed from or supplied for a TLE."""
@@ -10410,7 +10612,7 @@ class TleElements:
     def to_element_set(self) -> ElementSet: ...
     def __eq__(self, other: object) -> bool: ...
 
-class Tle:
+class Tle(Sgp4Satellite):
     """Parsed TLE; SGP4 methods take UTC unix-microsecond epochs, emit TEME states.
 
     `opsmode` defaults to `OpsMode.IMPROVED`."""
@@ -10428,78 +10630,6 @@ class Tle:
     def to_lines(self) -> tuple[str, str]: ...
     @property
     def checksum_warnings(self) -> list[ChecksumWarning]: ...
-    def propagate(self, epochs_unix_us: npt.NDArray[np.int64]) -> TlePropagation: ...
-    def propagate_with_decay_latch(
-        self, epochs_unix_us: npt.NDArray[np.int64], latch: DecayLatch
-    ) -> DecayLatchPropagation:
-        """Propagate with one result per epoch. Once SGP4 fails as for a decayed
-        orbit, the latch rejects the epochs past that one, also in later calls."""
-    def look_angles(
-        self, station: GroundStation, epochs_unix_us: npt.NDArray[np.int64]
-    ) -> LookAngles: ...
-    def look_angle_at_instant(
-        self, station: GroundStation, instant: ClockInstant
-    ) -> LookAngle: ...
-    def look_angle_at_instant_with_validity(
-        self,
-        station: GroundStation,
-        instant: ClockInstant,
-        *,
-        validity: ValidityMode = ...,
-    ) -> tuple[LookAngle, str | None]: ...
-    def look_angles_at_instants(
-        self, station: GroundStation, instants: Sequence[ClockInstant]
-    ) -> LookAngles: ...
-    def look_angles_at_instants_with_validity(
-        self,
-        station: GroundStation,
-        instants: Sequence[ClockInstant],
-        *,
-        validity: ValidityMode = ...,
-    ) -> tuple[LookAngles, str | None]: ...
-    def visibility_series(
-        self,
-        station: GroundStation,
-        epochs_unix_us: npt.NDArray[np.int64],
-        *,
-        elevation_mask_deg: float = ...,
-        step_seconds: float = ...,
-        time_tolerance_s: float = ...,
-    ) -> VisibilitySeries: ...
-    def find_passes(
-        self,
-        station: GroundStation,
-        start_unix_us: int,
-        end_unix_us: int,
-        *,
-        elevation_mask_deg: float = ...,
-        step_seconds: float = ...,
-        time_tolerance_s: float = ...,
-    ) -> list[SatellitePass]: ...
-    def find_exact_passes(
-        self,
-        station: GroundStation,
-        start_unix_us: int,
-        end_unix_us: int,
-        *,
-        elevation_mask_deg: float = ...,
-        step_seconds: float = ...,
-        time_tolerance_s: float = ...,
-    ) -> list[ExactSatellitePass]: ...
-    def find_exact_passes_with_validity(
-        self,
-        station: GroundStation,
-        start_unix_us: int,
-        end_unix_us: int,
-        *,
-        elevation_mask_deg: float = ...,
-        step_seconds: float = ...,
-        time_tolerance_s: float = ...,
-        validity: ValidityMode = ...,
-    ) -> tuple[list[ExactSatellitePass], str | None]: ...
-    def ground_track(
-        self, epochs_unix_us: npt.NDArray[np.int64]
-    ) -> list[Wgs84Geodetic]: ...
     @property
     def catalog_number(self) -> str: ...
     @property
@@ -10580,13 +10710,29 @@ def parse_tle_file(
     text: str, *, opsmode: OpsMode = ..., policy: TlePolicy = ...
 ) -> TleFile: ...
 def visible_from_satellites(
-    satellites: Sequence[Tle],
+    satellites: Sequence[_Satellite],
     ids: Sequence[str],
     station: GroundStation,
     epoch_unix_us: int,
     *,
     min_elevation_deg: float = ...,
+    validity: ValidityMode = ...,
 ) -> list[VisibleSatellite]: ...
+def visible_from_satellites_detailed(
+    satellites: Sequence[_Satellite],
+    ids: Sequence[str],
+    station: GroundStation,
+    epoch_unix_us: int,
+    *,
+    min_elevation_deg: float = ...,
+    validity: ValidityMode = ...,
+) -> list[FleetVisibleOutcome]:
+    """One outcome for each satellite; `value` is `None` for one below the elevation."""
+
+def encode_tle(elements: TleElements) -> tuple[str, str]: ...
+def tle_line_checksum(line: str) -> int: ...
+def encode_tle_catalog_number(catalog_number: int) -> str: ...
+def decode_tle_catalog_number(field: str) -> int: ...
 
 class TimeScale:
     """A named time scale."""
@@ -11039,29 +11185,31 @@ def merge_sp3(
 def sun_moon_eci(epochs_unix_us: npt.NDArray[np.int64]) -> SunMoon: ...
 def sun_moon_ecef(epochs_unix_us: npt.NDArray[np.int64]) -> SunMoon: ...
 def propagate_batch(
-    tles: Sequence[tuple[str, str]],
+    satellites: _Fleet,
     epochs_unix_us: npt.NDArray[np.int64],
     *,
-    opsmode: OpsMode = ...,
+    opsmode: OpsMode | str | None = ...,
     parallel: bool = ...,
-    policy: TlePolicy = ...,
+    policy: TlePolicy | None = ...,
 ) -> BatchPropagation: ...
 def look_angles_batch(
-    tles: Sequence[tuple[str, str]],
+    satellites: _Fleet,
     station: GroundStation,
     epochs_unix_us: npt.NDArray[np.int64],
     *,
-    opsmode: OpsMode = ...,
+    opsmode: OpsMode | str | None = ...,
     parallel: bool = ...,
-    policy: TlePolicy = ...,
+    policy: TlePolicy | None = ...,
+    validity: ValidityMode = ...,
 ) -> BatchLookAngles: ...
 def ground_tracks_batch(
-    tles: Sequence[tuple[str, str]],
+    satellites: _Fleet,
     epochs_unix_us: npt.NDArray[np.int64],
     *,
-    opsmode: OpsMode = ...,
+    opsmode: OpsMode | str | None = ...,
     parallel: bool = ...,
-    policy: TlePolicy = ...,
+    policy: TlePolicy | None = ...,
+    validity: ValidityMode = ...,
 ) -> BatchGroundTracks: ...
 def propagate_state(
     epoch_s: float,
@@ -16170,6 +16318,84 @@ class ReducedOrbitSourceDrift:
     def requested_samples(self) -> int: ...
     def __repr__(self) -> str: ...
 
+class PiecewiseOrbitSourceFit:
+    """A sequence of reduced orbits fitted to a source."""
+
+    @property
+    def orbit(self) -> PiecewiseOrbit: ...
+    @property
+    def requested_samples(self) -> int: ...
+    def __repr__(self) -> str: ...
+
+class ReducedOrbitSourceStep:
+    """One step of `reduced_orbit_sample_source`, with a position or an error."""
+
+    @property
+    def epoch(self) -> CalendarEpoch: ...
+    @property
+    def position_m(self) -> list[float] | None: ...
+    @property
+    def error(self) -> str | None: ...
+    @property
+    def error_kind(self) -> str | None: ...
+    def __repr__(self) -> str: ...
+
+# An SP3 product goes with the keyword `satellite`.
+_SampledSource = Sp3 | _Satellite
+
+def reduced_orbit_fit_source(
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    model: ReducedOrbitModel,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+) -> ReducedOrbitSourceFit: ...
+def reduced_orbit_drift_source(
+    orbit: ReducedOrbit,
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    threshold_m: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+) -> ReducedOrbitSourceDrift: ...
+def reduced_orbit_fit_piecewise_source(
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    model: ReducedOrbitModel,
+    segment_s: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+) -> PiecewiseOrbitSourceFit: ...
+def reduced_orbit_drift_piecewise_source(
+    orbit: PiecewiseOrbit,
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    threshold_m: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+) -> ReducedOrbitSourceDrift: ...
+def reduced_orbit_sample_source(
+    source: _SampledSource,
+    t0: CalendarEpoch,
+    t1: CalendarEpoch,
+    cadence_s: float,
+    *,
+    satellite: str | None = ...,
+    max_steps: int = ...,
+    validity: ValidityMode = ...,
+) -> tuple[list[ReducedOrbitSourceStep], str | None]: ...
 def reduced_orbit_fit_sp3_source(
     sp3: Sp3,
     satellite: str,
@@ -16539,6 +16765,8 @@ class CoverageGrid:
     """A `[satellite][station]` look-angle grid for one epoch."""
 
     @property
+    def ut1_degraded(self) -> str | None: ...
+    @property
     def n_satellites(self) -> int: ...
     @property
     def n_stations(self) -> int: ...
@@ -16552,13 +16780,33 @@ class CoverageGrid:
     def try_access_counts(self, min_elevation_deg: float) -> list[int]: ...
     def visible_mask(self, min_elevation_deg: float) -> list[list[bool]]: ...
     def access_counts(self, min_elevation_deg: float) -> list[int]: ...
+    def station_coverage(self, min_elevation_deg: float) -> list[StationCoverage]:
+        """What each station sees, with the satellites that have no look angle."""
+
+    def visible_outcomes(self, min_elevation_deg: float) -> list[list[bool | None]]:
+        """The mask with `None` where `cell_error` gives an error."""
+
+    def try_max_elevation(self) -> list[float | None]: ...
     def max_elevation(self) -> list[float | None]: ...
     def __repr__(self) -> str: ...
 
+class StationCoverage:
+    """What one station sees of the satellites of a `CoverageGrid`."""
+
+    @property
+    def visible(self) -> int: ...
+    @property
+    def max_elevation_deg(self) -> float | None: ...
+    @property
+    def failed(self) -> list[tuple[int, CoverageCellError]]: ...
+    def __repr__(self) -> str: ...
+
 def coverage_look_angles(
-    tles: Sequence[Tle],
+    satellites: Sequence[_Satellite],
     stations: Sequence[GroundStation],
     epoch_unix_us: int,
+    *,
+    validity: ValidityMode = ...,
 ) -> CoverageGrid: ...
 
 # --- Station displacement tide models (sidereon_core::tides) ------------------
@@ -17653,20 +17901,16 @@ class TcaScreeningConjunctionHit:
     def __repr__(self) -> str: ...
 
 def find_tca_candidates(
-    primary_line1: str,
-    primary_line2: str,
-    secondary_line1: str,
-    secondary_line2: str,
+    primary: _Satellite,
+    secondary: _Satellite,
     window_start_jd: tuple[float, float],
     window_end_jd: tuple[float, float],
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
 ) -> list[TcaCandidate]: ...
 def find_tca_conjunctions(
-    primary_line1: str,
-    primary_line2: str,
-    secondary_line1: str,
-    secondary_line2: str,
+    primary: _Satellite,
+    secondary: _Satellite,
     window_start_jd: tuple[float, float],
     window_end_jd: tuple[float, float],
     hard_body_radius_km: float,
@@ -17684,25 +17928,25 @@ def find_tca_conjunctions(
     """
 
 def screen_tca_candidates(
-    primary_line1: str,
-    primary_line2: str,
-    secondaries: Sequence[tuple[str, str]],
+    primary: _Satellite,
+    secondaries: Sequence[_Satellite],
     window_start_jd: tuple[float, float],
     window_end_jd: tuple[float, float],
     miss_distance_threshold_km: float,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
+    *,
+    parallel: bool = ...,
 ) -> list[TcaScreeningHit]:
-    """Screen a primary TLE against a list of secondary TLEs.
+    """Screen a primary satellite against a list of secondaries.
 
     A secondary that fails raises ``SolveError`` with its index in
     ``detail["secondary_index"]``. ``screen_tca_catalog_serial`` keeps the others.
     """
 
 def screen_tca_conjunctions(
-    primary_line1: str,
-    primary_line2: str,
-    secondaries: Sequence[tuple[str, str]],
+    primary: _Satellite,
+    secondaries: Sequence[_Satellite],
     window_start_jd: tuple[float, float],
     window_end_jd: tuple[float, float],
     miss_distance_threshold_km: float,
@@ -17712,8 +17956,10 @@ def screen_tca_conjunctions(
     secondary_covariance_km2: npt.NDArray[np.float64] | None = ...,
     coarse_step_seconds: float = ...,
     time_tolerance_seconds: float = ...,
+    *,
+    parallel: bool = ...,
 ) -> list[TcaScreeningConjunctionHit]:
-    """Screen a catalog of TLEs and compute collision probability in GCRS.
+    """Screen a list of satellites and compute collision probability in GCRS.
 
     ``primary_covariance_km2`` and ``secondary_covariance_km2`` must be (3, 3)
     GCRS position covariances in km^2 (not TEME). Rotate TEME covariances into
@@ -24757,10 +25003,8 @@ def geoid_undulations_deg(
     points_deg: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]: ...
 def find_tca_conjunctions_with_propagated_covariance(
-    primary_line1: str,
-    primary_line2: str,
-    secondary_line1: str,
-    secondary_line2: str,
+    primary: _Satellite,
+    secondary: _Satellite,
     primary_covariance0: npt.NDArray[np.float64],
     secondary_covariance0: npt.NDArray[np.float64],
     window_start_jd: tuple[float, float],
@@ -24782,11 +25026,85 @@ def find_tca_conjunctions_with_propagated_covariance(
     *,
     integration_method: IntegrationMethod | None = ...,
 ) -> list[TcaConjunction]: ...
-def screen_tca_conjunctions_with_propagated_covariance(
-    primary_line1: str,
-    primary_line2: str,
+def tca_collision_probability_with_propagated_covariance(
+    primary: _Satellite,
+    secondary: _Satellite,
+    candidate: TcaCandidate,
     primary_covariance0: npt.NDArray[np.float64],
-    secondaries: Sequence[tuple[str, str, npt.NDArray[np.float64]]],
+    secondary_covariance0: npt.NDArray[np.float64],
+    hard_body_radius_km: float,
+    method: PcMethod = ...,
+    force_model: ForceModel | ForceModelKind | str = ...,
+    integrator: Integrator | str = ...,
+    abs_tol: float = ...,
+    rel_tol: float = ...,
+    initial_step_s: float = ...,
+    min_step_s: float = ...,
+    max_step_s: float = ...,
+    max_steps: int = ...,
+    mu_km3_s2: float | None = ...,
+    process_noise: ProcessNoise | None = ...,
+    *,
+    integration_method: IntegrationMethod | None = ...,
+) -> TcaConjunction: ...
+
+class CatalogStateVector:
+    """One object of a catalog at one epoch, in an inertial frame."""
+
+    def __init__(
+        self,
+        position_km: Sequence[float],
+        velocity_km_s: Sequence[float],
+        covariance_km2: npt.NDArray[np.float64],
+        hard_body_radius_km: float,
+        *,
+        id: str | None = ...,
+    ) -> None: ...
+    @property
+    def id(self) -> str | None: ...
+    @property
+    def position_km(self) -> list[float]: ...
+    @property
+    def velocity_km_s(self) -> list[float]: ...
+    @property
+    def covariance_km2(self) -> list[list[float]]: ...
+    @property
+    def hard_body_radius_km(self) -> float: ...
+    def __repr__(self) -> str: ...
+
+class CatalogScreeningResult:
+    """A pair of a catalog; `error` says why it has no `probability`."""
+
+    @property
+    def first_index(self) -> int: ...
+    @property
+    def second_index(self) -> int: ...
+    @property
+    def first_id(self) -> str | None: ...
+    @property
+    def second_id(self) -> str | None: ...
+    @property
+    def miss_km(self) -> float: ...
+    @property
+    def probability(self) -> CollisionProbability | None: ...
+    @property
+    def error(self) -> str | None: ...
+    def __repr__(self) -> str: ...
+
+def screen_catalog_pairs(
+    positions_km: npt.NDArray[np.float64], miss_threshold_km: float
+) -> list[tuple[int, int, float]]: ...
+def screen_state_vector_catalog(
+    objects: Sequence[CatalogStateVector],
+    *,
+    miss_threshold_km: float = ...,
+    pc_threshold: float = ...,
+    method: PcMethod = ...,
+) -> list[CatalogScreeningResult]: ...
+def screen_tca_conjunctions_with_propagated_covariance(
+    primary: _Satellite,
+    primary_covariance0: npt.NDArray[np.float64],
+    secondaries: Sequence[tuple[_Satellite, npt.NDArray[np.float64]]],
     window_start_jd: tuple[float, float],
     window_end_jd: tuple[float, float],
     miss_distance_threshold_km: float,
@@ -24806,6 +25124,7 @@ def screen_tca_conjunctions_with_propagated_covariance(
     time_tolerance_seconds: float = ...,
     *,
     integration_method: IntegrationMethod | None = ...,
+    parallel: bool = ...,
 ) -> list[TcaScreeningConjunctionHit]: ...
 def covariance6_km_to_m(
     covariance: npt.NDArray[np.float64],
@@ -31578,7 +31897,9 @@ class TcaCatalogEntry:
         self, name: str, elements: ElementSet, *, opsmode: OpsMode = ...
     ) -> None: ...
     @staticmethod
-    def from_tle(name: str, tle: Tle) -> TcaCatalogEntry: ...
+    def from_satellite(name: str, satellite: Sgp4Satellite) -> TcaCatalogEntry: ...
+    @staticmethod
+    def from_tle(name: str, tle: Sgp4Satellite) -> TcaCatalogEntry: ...
     @property
     def name(self) -> str: ...
     @property
@@ -33732,34 +34053,34 @@ def look_angle_at_instant_with_validity(
     validity: ValidityMode = ...,
 ) -> tuple[LookAngle, str | None]: ...
 def look_angle_arc_at_instants(
-    tle: Tle,
+    satellite: _Satellite,
     station: GroundStation,
     instants: Sequence[ClockInstant],
 ) -> LookAngles: ...
 def look_angle_arc_at_instants_with_validity(
-    tle: Tle,
+    satellite: _Satellite,
     station: GroundStation,
     instants: Sequence[ClockInstant],
     *,
     validity: ValidityMode = ...,
 ) -> tuple[LookAngles, str | None]: ...
 def look_angles_batch_at_instants(
-    tles: Sequence[tuple[str, str]],
+    satellites: _Fleet,
     station: GroundStation,
     instants: Sequence[ClockInstant],
     *,
-    opsmode: OpsMode | str = ...,
+    opsmode: OpsMode | str | None = ...,
     parallel: bool = ...,
-    policy: TlePolicy = ...,
+    policy: TlePolicy | None = ...,
 ) -> BatchLookAngles: ...
 def look_angles_batch_at_instants_with_validity(
-    tles: Sequence[tuple[str, str]],
+    satellites: _Fleet,
     station: GroundStation,
     instants: Sequence[ClockInstant],
     *,
-    opsmode: OpsMode | str = ...,
+    opsmode: OpsMode | str | None = ...,
     parallel: bool = ...,
-    policy: TlePolicy = ...,
+    policy: TlePolicy | None = ...,
     validity: ValidityMode = ...,
 ) -> tuple[BatchLookAngles, list[str | None]]: ...
 

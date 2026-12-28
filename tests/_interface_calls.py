@@ -701,12 +701,12 @@ def sgp4_propagate(given, options, folder):
 
 @call("sgp4.propagate_minutes")
 def sgp4_propagate_minutes(given, options, folder):
-    minutes = given["minutes_since_epoch"]
     try:
-        _tle(given, options)
+        minutes = np.array([given["minutes_since_epoch"]], dtype=np.float64)
+        arc = _tle(given, options).propagate_minutes(minutes)
     except Exception as error:
         raise refusal(error, "propagation") from error
-    raise Unavailable(f"the SGP4 state {minutes} minutes after the epoch")
+    return {"position_km": arc.position_km[0], "velocity_km_s": arc.velocity_km_s[0]}
 
 
 def _window(given):
