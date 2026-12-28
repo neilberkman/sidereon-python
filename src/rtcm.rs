@@ -1281,7 +1281,7 @@ fn lnav_record_error_kind(error: &sidereon_core::ephemeris::LnavRecordError) -> 
     }
 }
 
-fn to_rtcm_conversion_err(py: Python<'_>, error: sidereon_core::Error) -> PyErr {
+pub(crate) fn to_rtcm_conversion_err(py: Python<'_>, error: sidereon_core::Error) -> PyErr {
     let sidereon_core::Error::RtcmConversion(detail) = error else {
         return to_rtcm_err(error);
     };
@@ -3002,7 +3002,7 @@ impl PyRtcmSsrVtecEvaluation {
 #[pyclass(module = "sidereon._sidereon", name = "RtcmSsrVtecMessage")]
 #[derive(Clone)]
 pub struct PyRtcmSsrVtecMessage {
-    inner: SsrVtecMessage,
+    pub(crate) inner: SsrVtecMessage,
 }
 
 #[pymethods]

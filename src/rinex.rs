@@ -47,8 +47,9 @@ use sidereon_core::rinex::observations::{
 use sidereon_core::rinex::qc::{
     lint_nav_text as core_lint_nav_text, lint_obs_text as core_lint_obs_text,
     repair_nav_text as core_repair_nav_text, repair_obs_text as core_repair_obs_text,
-    Finding as CoreRinexFinding, FindingRef as CoreFindingRef, LintReport as CoreLintReport,
-    NavRepair as CoreNavRepair, ObsRepair as CoreObsRepair, RepairAction as CoreRepairAction,
+    AppliedEdit as CoreAppliedEdit, Finding as CoreRinexFinding, FindingRef as CoreFindingRef,
+    LintReport as CoreLintReport, NavRepair as CoreNavRepair, ObsHeaderEdit as CoreObsHeaderEdit,
+    ObsRepair as CoreObsRepair, RepairAction as CoreRepairAction,
     RepairOptions as CoreRepairOptions, Severity as CoreRinexSeverity,
 };
 
@@ -183,7 +184,7 @@ fn to_obs_err<E: std::fmt::Display>(err: E) -> PyErr {
     RinexObsParseError::new_err(err.to_string())
 }
 
-fn to_crinex_err<E: std::fmt::Display>(err: E) -> PyErr {
+pub(crate) fn to_crinex_err<E: std::fmt::Display>(err: E) -> PyErr {
     CrinexParseError::new_err(err.to_string())
 }
 
@@ -2875,6 +2876,46 @@ impl PyRinexObs {
     }
 }
 
+/// One record that `RinexObs.edit_header` changed.
+///
+/// `field` is the label of the record. `old_value` and `new_value` are texts, `None` for a
+/// record that is not in the header. `warning` names a value that is accepted and unusual.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "ObsHeaderEdit",
+    eq,
+    frozen,
+    get_all
+)]
+#[derive(Clone, PartialEq, Debug)]
+pub struct PyObsHeaderEdit {
+    field: &'static str,
+    old_value: Option<String>,
+    new_value: Option<String>,
+    warning: Option<String>,
+}
+
+impl From<CoreAppliedEdit> for PyObsHeaderEdit {
+    fn from(edit: CoreAppliedEdit) -> Self {
+        Self {
+            field: edit.field,
+            old_value: edit.old_value,
+            new_value: edit.new_value,
+            warning: edit.warning,
+        }
+    }
+}
+
+#[pymethods]
+impl PyObsHeaderEdit {
+    fn __repr__(&self) -> String {
+        format!(
+            "ObsHeaderEdit(field={:?}, old_value={:?}, new_value={:?})",
+            self.field, self.old_value, self.new_value
+        )
+    }
+}
+
 #[pymethods]
 impl PyRinexObs {
     /// Parsed RINEX OBS header.
@@ -3042,6 +3083,85 @@ impl PyRinexObs {
         Ok((
             PyRinexObs::from_inner(repaired),
             changes.into_iter().map(Into::into).collect(),
+        ))
+    }
+
+    /// A copy with other station records in its header, returned as `(product, edits)`.
+    ///
+    /// Only what is stated changes. `receiver` is `(number, type, version)`, `antenna` is
+    /// `(number, type)` and `antenna_eccentricity_en_m` is `(east, north)`;
+    /// `clear_marker_number` removes the marker number. `edits` has one `ObsHeaderEdit` for
+    /// every stated record, and is empty when the header holds all of it already. The
+    /// header records inside the file, after its first epoch, stay as they are.
+    ///
+    /// Raises `ValueError` for a value the record has no room for, and when nothing is
+    /// stated.
+    #[pyo3(signature = (*, marker_name=None, marker_number=None, clear_marker_number=false, marker_type=None, observer=None, agency=None, receiver=None, antenna=None, antenna_height_m=None, antenna_eccentricity_en_m=None, approx_position_m=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn edit_header(
+        &self,
+        marker_name: Option<&str>,
+        marker_number: Option<&str>,
+        clear_marker_number: bool,
+        marker_type: Option<&str>,
+        observer: Option<&str>,
+        agency: Option<&str>,
+        receiver: Option<(String, String, String)>,
+        antenna: Option<(String, String)>,
+        antenna_height_m: Option<f64>,
+        antenna_eccentricity_en_m: Option<(f64, f64)>,
+        approx_position_m: Option<[f64; 3]>,
+    ) -> PyResult<(PyRinexObs, Vec<PyObsHeaderEdit>)> {
+        if clear_marker_number && marker_number.is_some() {
+            return Err(PyValueError::new_err(
+                "marker_number and clear_marker_number exclude each other",
+            ));
+        }
+        let mut edit = CoreObsHeaderEdit::new();
+        let unchanged = edit.clone();
+        if let Some(value) = marker_name {
+            edit = edit.marker_name(value);
+        }
+        if let Some(value) = marker_number {
+            edit = edit.marker_number(value);
+        }
+        if clear_marker_number {
+            edit = edit.clear_marker_number();
+        }
+        if let Some(value) = marker_type {
+            edit = edit.marker_type(value);
+        }
+        if let Some(value) = observer {
+            edit = edit.observer(value);
+        }
+        if let Some(value) = agency {
+            edit = edit.agency(value);
+        }
+        if let Some((number, kind, version)) = &receiver {
+            edit = edit.receiver(number, kind, version);
+        }
+        if let Some((number, kind)) = &antenna {
+            edit = edit.antenna(number, kind);
+        }
+        if let Some(value) = antenna_height_m {
+            edit = edit.antenna_height_m(value);
+        }
+        if let Some((east, north)) = antenna_eccentricity_en_m {
+            edit = edit.antenna_eccentricity_en_m(east, north);
+        }
+        if let Some(value) = approx_position_m {
+            edit = edit.approx_position_m(value);
+        }
+        if edit == unchanged {
+            return Err(PyValueError::new_err("state at least one header record"));
+        }
+        let mut edited = self.inner.clone();
+        let edits = edit
+            .apply(&mut edited.header)
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok((
+            PyRinexObs::from_inner(edited),
+            edits.into_iter().map(Into::into).collect(),
         ))
     }
 
@@ -5406,6 +5526,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyGlonassBiasResult>()?;
     m.add_class::<PyObsPhaseShift>()?;
     m.add_class::<PyObsHeader>()?;
+    m.add_class::<PyObsHeaderEdit>()?;
     m.add_class::<PyObsValue>()?;
     m.add_class::<PyObsEpoch>()?;
     m.add_class::<PyPhaseShiftResult>()?;

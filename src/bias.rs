@@ -14,7 +14,11 @@ use sidereon::bias::{
     CodeDcbOptions, Diagnostics,
 };
 use sidereon_core::astro::time::model::Instant;
-use sidereon_core::GnssSatelliteId;
+use sidereon_core::bias::{
+    ionosphere_free_coefficients as core_ionosphere_free_coefficients, BiasInfoRow, BiasLineRole,
+    BiasLineTerminator, BiasSetHeader, BiasSinexHeader, BiasSourceLine,
+};
+use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::frames::PyTimeScale;
 use crate::gil::{detached_if, PyErrExt, LONG_TEXT};
@@ -443,6 +447,36 @@ impl PyCodeDcbOptions {
         Self { inner }
     }
 
+    #[getter]
+    fn obs1(&self) -> &str {
+        &self.inner.pair.0
+    }
+
+    #[getter]
+    fn obs2(&self) -> &str {
+        &self.inner.pair.1
+    }
+
+    #[getter]
+    fn year(&self) -> i32 {
+        self.inner.year
+    }
+
+    #[getter]
+    fn month(&self) -> u8 {
+        self.inner.month
+    }
+
+    #[getter]
+    fn time_scale(&self) -> PyTimeScale {
+        self.inner.time_scale.into()
+    }
+
+    #[getter]
+    fn receiver_system(&self) -> Option<PyGnssSystem> {
+        self.inner.receiver_system.map(Into::into)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "CodeDcbOptions(obs1={:?}, obs2={:?}, year={}, month={})",
@@ -579,6 +613,331 @@ impl PyBiasRecord {
     }
 }
 
+/// A row of `FILE/REFERENCE` or `BIAS/DESCRIPTION`: a keyword, the text after it and the
+/// number of its line, from 1.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "BiasInfoRow",
+    eq,
+    frozen,
+    get_all
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyBiasInfoRow {
+    keyword: String,
+    value: String,
+    line: usize,
+}
+
+impl From<&BiasInfoRow> for PyBiasInfoRow {
+    fn from(row: &BiasInfoRow) -> Self {
+        Self {
+            keyword: row.keyword.clone(),
+            value: row.value.clone(),
+            line: row.line,
+        }
+    }
+}
+
+#[pymethods]
+impl PyBiasInfoRow {
+    fn __repr__(&self) -> String {
+        format!(
+            "BiasInfoRow(keyword={:?}, value={:?}, line={})",
+            self.keyword, self.value, self.line
+        )
+    }
+}
+
+/// The first line of a Bias-SINEX file.
+///
+/// A header for a set from another source is built from its agencies and times, each time as
+/// `(year, day_of_year, second_of_day)`. A `start` or `end` that is left out is written as
+/// undefined. The writer states the mode and the number of estimates from the set.
+#[pyclass(module = "sidereon._sidereon", name = "BiasSinexHeader", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PyBiasSinexHeader {
+    inner: BiasSinexHeader,
+}
+
+fn bias_epoch((year, day_of_year, second_of_day): (i32, u16, u32)) -> PyResult<BiasEpoch> {
+    BiasEpoch::new(year, day_of_year, second_of_day).map_err(to_bias_err)
+}
+
+#[pymethods]
+impl PyBiasSinexHeader {
+    #[new]
+    #[pyo3(signature = (file_agency, creation_time, data_agency, start=None, end=None))]
+    fn new(
+        file_agency: &str,
+        creation_time: (i32, u16, u32),
+        data_agency: &str,
+        start: Option<(i32, u16, u32)>,
+        end: Option<(i32, u16, u32)>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            inner: BiasSinexHeader::new(
+                file_agency,
+                bias_epoch(creation_time)?,
+                data_agency,
+                start.map(bias_epoch).transpose()?,
+                end.map(bias_epoch).transpose()?,
+            ),
+        })
+    }
+
+    #[getter]
+    fn version(&self) -> &str {
+        &self.inner.version
+    }
+
+    #[getter]
+    fn file_agency(&self) -> Option<&str> {
+        self.inner.file_agency.as_deref()
+    }
+
+    /// The creation time as written, `YYYY:DDD:SSSSS`.
+    #[getter]
+    fn creation_time(&self) -> Option<&str> {
+        self.inner.creation_time.as_deref()
+    }
+
+    /// The creation time as `(year, day_of_year, second_of_day)`, `None` when it is
+    /// undefined or malformed.
+    #[getter]
+    fn creation_epoch(&self) -> Option<(i32, u16, u32)> {
+        epoch_tuple(self.inner.creation_epoch())
+    }
+
+    #[getter]
+    fn data_agency(&self) -> Option<&str> {
+        self.inner.data_agency.as_deref()
+    }
+
+    /// The start of the solution as written.
+    #[getter]
+    fn start(&self) -> Option<&str> {
+        self.inner.start.as_deref()
+    }
+
+    /// The end of the solution as written.
+    #[getter]
+    fn end(&self) -> Option<&str> {
+        self.inner.end.as_deref()
+    }
+
+    /// `A` for absolute and `R` for relative biases.
+    #[getter]
+    fn mode(&self) -> Option<&str> {
+        self.inner.mode.as_deref()
+    }
+
+    /// The number of estimates the line states, `None` when it states no number.
+    #[getter]
+    fn estimate_count(&self) -> Option<u64> {
+        self.inner.estimate_count_value()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "BiasSinexHeader(file_agency={:?}, creation_time={:?}, data_agency={:?})",
+            self.inner.file_agency, self.inner.creation_time, self.inner.data_agency
+        )
+    }
+}
+
+/// The header of a bias product. Rows are in the order of the file, with repeated ones.
+#[pyclass(module = "sidereon._sidereon", name = "BiasSetHeader", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PyBiasSetHeader {
+    inner: BiasSetHeader,
+}
+
+#[pymethods]
+impl PyBiasSetHeader {
+    /// The first line of a Bias-SINEX file, or the one `BiasSet.set_sinex_header` stated.
+    #[getter]
+    fn sinex(&self) -> Option<PyBiasSinexHeader> {
+        self.inner
+            .sinex
+            .clone()
+            .map(|inner| PyBiasSinexHeader { inner })
+    }
+
+    #[getter]
+    fn file_reference(&self) -> Vec<PyBiasInfoRow> {
+        self.inner.file_reference.iter().map(Into::into).collect()
+    }
+
+    #[getter]
+    fn description(&self) -> Vec<PyBiasInfoRow> {
+        self.inner.description.iter().map(Into::into).collect()
+    }
+
+    /// The options of a CODE DCB file, or those `BiasSet.set_dcb_meta` stated.
+    #[getter]
+    fn dcb_meta(&self) -> Option<PyCodeDcbOptions> {
+        self.inner
+            .dcb_meta
+            .clone()
+            .map(|inner| PyCodeDcbOptions { inner })
+    }
+
+    /// The texts of every `BIAS/DESCRIPTION` row with a keyword.
+    fn description_values(&self, keyword: &str) -> Vec<String> {
+        self.inner
+            .description_values(keyword)
+            .map(Into::into)
+            .collect()
+    }
+
+    /// The texts of every `FILE/REFERENCE` row with a keyword.
+    fn file_reference_values(&self, keyword: &str) -> Vec<String> {
+        self.inner
+            .file_reference_values(keyword)
+            .map(Into::into)
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "BiasSetHeader({} file reference rows, {} description rows)",
+            self.inner.file_reference.len(),
+            self.inner.description.len()
+        )
+    }
+}
+
+/// The lines of a bias product by what the reader made of them. All but `lines` add up to
+/// `lines`.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "BiasLineCounts",
+    eq,
+    frozen,
+    get_all
+)]
+#[derive(Clone, PartialEq)]
+pub struct PyBiasLineCounts {
+    /// Every line.
+    lines: usize,
+    /// The first and the last line of the format.
+    header_footer: usize,
+    comments: usize,
+    blank: usize,
+    /// The lines that start and end a block.
+    block_delimiters: usize,
+    /// Rows of `FILE/REFERENCE` and `BIAS/DESCRIPTION`.
+    info_rows: usize,
+    records: usize,
+    /// Rows of biases that were not read as records.
+    skipped: usize,
+    /// Rows of blocks that are kept as text.
+    block_body: usize,
+    /// Lines outside every block, and the titles of a CODE DCB file.
+    other: usize,
+}
+
+#[pymethods]
+impl PyBiasLineCounts {
+    fn __repr__(&self) -> String {
+        format!(
+            "BiasLineCounts(lines={}, records={}, skipped={})",
+            self.lines, self.records, self.skipped
+        )
+    }
+}
+
+/// One line of a bias product as it was read.
+///
+/// `number` counts from 1. `text` is without the line ending `terminator`, which is empty
+/// for a last line without one, and `raw` holds the bytes, also of a line that is not UTF-8.
+/// `role` is `header`, `footer`, `comment`, `blank`, `block_start`, `block_end`,
+/// `file_reference`, `description`, `record`, `skipped`, `block_body`, `outside` or `text`.
+/// `index` is the place of a file reference, a description or a record in the list of the
+/// set.
+#[pyclass(module = "sidereon._sidereon", name = "BiasSourceLine", eq, frozen)]
+#[derive(Clone, PartialEq)]
+pub struct PyBiasSourceLine {
+    inner: BiasSourceLine,
+}
+
+impl From<&BiasSourceLine> for PyBiasSourceLine {
+    fn from(line: &BiasSourceLine) -> Self {
+        Self {
+            inner: line.clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyBiasSourceLine {
+    #[getter]
+    fn number(&self) -> usize {
+        self.inner.number
+    }
+
+    #[getter]
+    fn text(&self) -> &str {
+        &self.inner.text
+    }
+
+    #[getter]
+    fn raw<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, self.inner.raw())
+    }
+
+    #[getter]
+    fn terminator(&self) -> &'static str {
+        match self.inner.terminator {
+            BiasLineTerminator::Lf => "\n",
+            BiasLineTerminator::CrLf => "\r\n",
+            BiasLineTerminator::None => "",
+        }
+    }
+
+    #[getter]
+    fn role(&self) -> String {
+        debug_variant_snake(&self.inner.role)
+    }
+
+    #[getter]
+    fn index(&self) -> Option<usize> {
+        match self.inner.role {
+            BiasLineRole::FileReference(index)
+            | BiasLineRole::Description(index)
+            | BiasLineRole::Record(index) => Some(index),
+            _ => None,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "BiasSourceLine(number={}, role={:?}, text={:?})",
+            self.inner.number,
+            self.role(),
+            self.inner.text
+        )
+    }
+}
+
+/// Whose bias a receiver lookup reads: of a satellite and the receiver, or of the receiver
+/// for a whole system.
+enum ReceiverBias {
+    Satellite(GnssSatelliteId),
+    System(GnssSystem),
+}
+
+fn receiver_bias(satellite: Option<&str>, system: Option<PyGnssSystem>) -> PyResult<ReceiverBias> {
+    match (satellite, system) {
+        (Some(satellite), None) => Ok(ReceiverBias::Satellite(parse_sat(satellite)?)),
+        (None, Some(system)) => Ok(ReceiverBias::System(system.into())),
+        _ => Err(PyValueError::new_err(
+            "state either satellite or system for a receiver bias",
+        )),
+    }
+}
+
 #[pyclass(module = "sidereon._sidereon", name = "BiasSet")]
 #[derive(Clone)]
 /// Parsed GNSS bias set with lookup helpers.
@@ -676,6 +1035,61 @@ impl PyBiasSet {
             .collect()
     }
 
+    /// The header rows and lines of the product.
+    #[getter]
+    fn header(&self) -> PyBiasSetHeader {
+        PyBiasSetHeader {
+            inner: self.inner.header().clone(),
+        }
+    }
+
+    /// Every line of the text the set was read from. Empty for a set from elsewhere.
+    #[getter]
+    fn source_lines(&self) -> Vec<PyBiasSourceLine> {
+        self.inner.source_lines().iter().map(Into::into).collect()
+    }
+
+    /// The lines of biases that were not read as records.
+    #[getter]
+    fn skipped_lines(&self) -> Vec<PyBiasSourceLine> {
+        self.inner.skipped_lines().map(Into::into).collect()
+    }
+
+    /// The number of lines by what the reader made of them.
+    #[getter]
+    fn line_counts(&self) -> PyBiasLineCounts {
+        let counts = self.inner.line_counts();
+        PyBiasLineCounts {
+            lines: counts.lines,
+            header_footer: counts.header_footer,
+            comments: counts.comments,
+            blank: counts.blank,
+            block_delimiters: counts.block_delimiters,
+            info_rows: counts.info_rows,
+            records: counts.records,
+            skipped: counts.skipped,
+            block_body: counts.block_body,
+            other: counts.other,
+        }
+    }
+
+    /// Give a set that was not read from Bias-SINEX the first line that
+    /// `write_bias_sinex` writes. Raises `BiasError`, and changes nothing, for a set read
+    /// from Bias-SINEX, which keeps its own, and for a header the line cannot hold.
+    fn set_sinex_header(&mut self, header: &PyBiasSinexHeader) -> PyResult<()> {
+        self.inner
+            .set_sinex_header(header.inner.clone())
+            .map_err(to_bias_err)
+    }
+
+    /// Give the set the options `write_code_dcb` writes it with. Raises `BiasError`, and
+    /// changes nothing, when a record is not a code bias between the two observables of
+    /// `meta` for its month, or when the time scales differ, and for a set read from
+    /// CODE DCB with other options.
+    fn set_dcb_meta(&mut self, meta: &PyCodeDcbOptions) -> PyResult<()> {
+        self.inner.set_dcb_meta(meta.inner()).map_err(to_bias_err)
+    }
+
     #[getter]
     fn records(&self) -> Vec<PyBiasRecord> {
         self.inner
@@ -750,6 +1164,69 @@ impl PyBiasSet {
             obs2,
             epoch(year, day_of_year, second_of_day, scale)?,
         );
+        Ok(PyBiasLookup { inner })
+    }
+
+    /// The code bias of a receiver for one observable, in seconds.
+    ///
+    /// State `system` for the bias of the receiver for a whole system, or `satellite` for
+    /// that of the pair of a satellite and the receiver. A station is found by its name in
+    /// any case. A four-character code and the longer names with that code stand for one
+    /// another where the product does not have the stated name.
+    #[pyo3(signature = (station, obs, year, day_of_year, second_of_day, time_scale=None, *, system=None, satellite=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn receiver_code_osb_seconds(
+        &self,
+        station: &str,
+        obs: &str,
+        year: i32,
+        day_of_year: u16,
+        second_of_day: u32,
+        time_scale: Option<PyTimeScale>,
+        system: Option<PyGnssSystem>,
+        satellite: Option<&str>,
+    ) -> PyResult<PyBiasLookup> {
+        let of = receiver_bias(satellite, system)?;
+        let scale = self.query_scale(time_scale)?;
+        let at = epoch(year, day_of_year, second_of_day, scale)?;
+        let inner = match of {
+            ReceiverBias::Satellite(sat) => self
+                .inner
+                .sat_receiver_code_osb_seconds(sat, station, obs, at),
+            ReceiverBias::System(system) => self
+                .inner
+                .receiver_code_osb_seconds(system, station, obs, at),
+        };
+        Ok(PyBiasLookup { inner })
+    }
+
+    /// The code bias of a receiver between two observables, in seconds. The arguments are
+    /// those of `receiver_code_osb_seconds`.
+    #[pyo3(signature = (station, obs1, obs2, year, day_of_year, second_of_day, time_scale=None, *, system=None, satellite=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn receiver_code_dsb_seconds(
+        &self,
+        station: &str,
+        obs1: &str,
+        obs2: &str,
+        year: i32,
+        day_of_year: u16,
+        second_of_day: u32,
+        time_scale: Option<PyTimeScale>,
+        system: Option<PyGnssSystem>,
+        satellite: Option<&str>,
+    ) -> PyResult<PyBiasLookup> {
+        let of = receiver_bias(satellite, system)?;
+        let scale = self.query_scale(time_scale)?;
+        let at = epoch(year, day_of_year, second_of_day, scale)?;
+        let inner = match of {
+            ReceiverBias::Satellite(sat) => self
+                .inner
+                .sat_receiver_code_dsb_seconds(sat, station, obs1, obs2, at),
+            ReceiverBias::System(system) => self
+                .inner
+                .receiver_code_dsb_seconds(system, station, obs1, obs2, at),
+        };
         Ok(PyBiasLookup { inner })
     }
 
@@ -990,11 +1467,26 @@ fn write_code_dcb_bytes(py: Python<'_>, bias_set: &PyBiasSet) -> PyResult<Py<PyB
     Ok(PyBytes::new(py, &bytes).unbind())
 }
 
+/// The factors of two measurements on `f1_hz` and `f2_hz` whose sum is free of the
+/// ionosphere. They add up to 1.
+#[pyfunction]
+fn ionosphere_free_coefficients(f1_hz: f64, f2_hz: f64) -> PyResult<(f64, f64)> {
+    core_ionosphere_free_coefficients(f1_hz, f2_hz).ok_or_else(|| {
+        PyValueError::new_err("f1_hz and f2_hz must be finite, positive and different")
+    })
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("BiasError", m.py().get_type::<BiasError>())?;
     m.add_class::<PyCodeDcbOptions>()?;
     m.add_class::<PyBiasRecord>()?;
     m.add_class::<PyBiasSet>()?;
+    m.add_class::<PyBiasInfoRow>()?;
+    m.add_class::<PyBiasSinexHeader>()?;
+    m.add_class::<PyBiasSetHeader>()?;
+    m.add_class::<PyBiasLineCounts>()?;
+    m.add_class::<PyBiasSourceLine>()?;
+    m.add_function(wrap_pyfunction!(ionosphere_free_coefficients, m)?)?;
     m.add_class::<PyBiasParsed>()?;
     m.add_class::<PyBiasReadPolicy>()?;
     m.add_class::<PyBiasLookup>()?;

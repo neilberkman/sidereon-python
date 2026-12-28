@@ -604,11 +604,51 @@ above on parser acceptance versus writer representability.
 
 ---
 
+## Changing the station records
+
+`edit_header` gives a copy of the product with other station records and a list of what
+changed. The product it is called on stays as it is:
+
+```python
+edited, edits = obs.edit_header(
+    marker_name="SITE",
+    receiver=("1234", "RECEIVER TYPE", "1.0"),
+    antenna_height_m=1.5,
+)
+edits[0].field, edits[0].old_value, edits[0].new_value
+edited.to_rinex_string()
+```
+
+A value the record has no room for raises `ValueError`. A marker type outside the table of
+the format is accepted, and its edit has a `warning`. Header records inside the file, after
+its first epoch, are not changed.
+
+---
+
+## Compact RINEX as records
+
+`CrinexStream.parse` reads a Compact RINEX file with its differences undone and without
+turning the values into floating-point numbers:
+
+```python
+stream = sidereon.CrinexStream.parse(crinex)
+stream.header  # the RINEX header, line by line
+record = stream.epochs[0]  # a CrinexEpoch, or a CrinexEvent
+record.satellites[0].values  # thousandths, None for a blank field
+stream.encode()  # Compact RINEX again
+```
+
+`encode` writes every value whole, so the text is longer than that of the usual tools and
+decodes to the same observation file. A stream built from changed records is refused with
+`ValueError` when the format cannot hold it.
+
+---
+
 ## Known limits
 
-- **No construction or editing API.** A `RinexObs` comes from parsing text or
-  from `downgrade_to_rinex2`. Header and epoch properties are read-only detached
-  copies, so refusals that only a hand-built product can reach —
+- **Only the station records can be edited.** A `RinexObs` comes from parsing text,
+  from `downgrade_to_rinex2` or from `edit_header`. Header and epoch properties are
+  read-only detached copies, so refusals that only a hand-built product can reach —
   `InvalidLeapSecondsTimeSystem`, `EpochFlagTooWide`, `EpochTimeMissing` among
   them — are mapped and typed but not reachable from Python today.
 - **A repair can hold a product the writer refuses.** Text the parser accepts is
@@ -618,6 +658,3 @@ above on parser acceptance versus writer representability.
   the default repair options remove no scale factor, and the version 2 writer
   refuses with `ScaleFactorsInVersionTwo`. Put the product through
   `downgrade_to_rinex2` to get a version 2 file out of it.
-- **The CRINEX intermediate representation is not exposed.** `decode_crinex`,
-  `encode_crinex` and friends are text codecs; the typed `ObsStream` /
-  `EpochRecord` / `SatRecord` values the core builds are not bound.

@@ -94,6 +94,34 @@ All notable changes to the Sidereon Python interface are documented here.
 - `PreciseInterpolantArtifact.product_epochs`, `product_records` and `is_memory_mapped`.
 - `receiver_clock_phase_deviations`, the receiver clock offsets of an observation file as
   phases for `AllanSeries.phase_seconds_with_gaps`.
+- `BiasSet.header`, a `BiasSetHeader` with the first line, the rows and the CODE DCB options
+  of a bias product, and `set_sinex_header` and `set_dcb_meta`, with which a set of one
+  format is written in the other. `source_lines`, `skipped_lines` and `line_counts` account
+  for every line. `CodeDcbOptions` gives its values.
+- `BiasSet.receiver_code_osb_seconds` and `receiver_code_dsb_seconds`, the biases of a
+  receiver for a system or with a satellite, and `ionosphere_free_coefficients`.
+- `sbas_udre_variance_m2`, `sbas_give_variance_m2`, `sbas_sigma_flt_m`,
+  `sbas_sigma_tropo_m` and `sbas_sigma_air_multipath_m`, the parts of the SBAS error budget,
+  and `SbasFastCorrection.udre_variance_m2`.
+- `SbasCorrectionStore(allow_partial=True)` corrects satellites that have only a part of
+  their corrections, and `max_staleness_s` states the longest age of every correction.
+  `has_usable_iono_grid` says whether a solve can use the grid of a GEO.
+- `SsrCorrectionStore.query_code_bias` and `query_phase_bias` give a bias at a time with an
+  `SsrBiasStatus` and the reason for it. The `PhaseContinuityToken` of a phase bias says
+  whether a later one continues its arc.
+- `SsrSignal` and `SsrRawSignal`, the physical signal of a bias and its index in an RTCM, IGS
+  or Galileo HAS message. `code_bias` and `phase_bias` take them too.
+- `SsrCorrectionStore.vtec`, `ingest_vtec` and `evaluate_vtec`, the ionosphere model of a
+  store with a check of its age, and the options `max_staleness_s` and
+  `max_vtec_staleness_s`.
+- `CrinexStream`, a Compact RINEX file as `CrinexEpoch` and `CrinexEvent` records, read and
+  written.
+- `RinexObs.edit_header`, a copy with other station records and the list of changes as
+  `ObsHeaderEdit`.
+- `detect_clock_jumps`, and `clock_jump_threshold_s` of `observation_qc`.
+  `multipath_combination` and `multipath_arc_rms_m` for observations of the caller.
+- `TecGrid`, a regular grid of vertical electron content: `vertical_tec` at a point, and
+  `slant_tec_xyz` and `slant_delay_xyz` between two ECEF positions.
 
 ### Changed
 
