@@ -1273,6 +1273,8 @@ fn teme_to_gcrs_matrix(py: Python<'_>, epoch: EpochArgument) -> PyResult<Bound<'
 /// Leap seconds for a batch of UTC dates, as a numpy `(n,)` array. Convenience
 /// over [`leap_seconds`] for many dates; columns of `dates` are
 /// `[year, month, day]`.
+/// A number that does not fit in 32 bits raises `OverflowError`, as in
+/// [`leap_seconds`].
 #[pyfunction]
 fn leap_seconds_batch<'py>(
     py: Python<'py>,
@@ -1284,10 +1286,17 @@ fn leap_seconds_batch<'py>(
             "dates must have shape (n, 3) with columns [year, month, day]",
         ));
     }
-    let values: Vec<f64> = view
-        .outer_iter()
-        .map(|r| leap_seconds(r[0] as i32, r[1] as i32, r[2] as i32))
-        .collect();
+    let field = |row: usize, column: usize| {
+        let value = view[[row, column]];
+        i32::try_from(value).map_err(|_| {
+            pyo3::exceptions::PyOverflowError::new_err(format!(
+                "dates[{row}, {column}] = {value} does not fit in 32 bits"
+            ))
+        })
+    };
+    let values = (0..view.nrows())
+        .map(|row| Ok(leap_seconds(field(row, 0)?, field(row, 1)?, field(row, 2)?)))
+        .collect::<PyResult<Vec<f64>>>()?;
     Ok(np_array(py, &values))
 }
 

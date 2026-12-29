@@ -2,6 +2,14 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- `leap_seconds_batch` raises `OverflowError` for a year, month or day that does not fit in
+  32 bits, as `leap_seconds` does. The number was cut to its low 32 bits, so that the year
+  2**32 + 2020 gave the leap seconds of 2020.
+
 ## [4.16.0] - 2026-12-29
 
 ### Added
