@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.16.0] - 2026-12-29
 
 ### Added
 
@@ -247,6 +247,7 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.16.0 and `sidereon-core` 4.16.0.
 - The first argument of `solve_spp`, `solve_spp_exact`, `solve_spp_batch`,
   `solve_spp_batch_exact`, `solve_spp_with_doppler_velocity`, `solve_velocity`, `qc_fde`,
   `solve_spp_robust_fde`, `spp_robust_fde_driver`, `dgnss_solve`,
