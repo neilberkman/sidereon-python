@@ -260,6 +260,28 @@ def test_leap_seconds_batch():
         assert values[i] == hex_to_f64(c["value_hex"])
 
 
+@pytest.mark.parametrize("column", [0, 1, 2])
+@pytest.mark.parametrize(
+    "value", [2**31, 2**32 + 1, 2**32 + 2020, 2**63 - 1, -(2**31) - 1, -(2**63)]
+)
+def test_leap_seconds_batch_refuses_what_does_not_fit_in_32_bits(column, value):
+    date = [2020, 1, 1]
+    date[column] = value
+    with pytest.raises(OverflowError):
+        sidereon.leap_seconds(*date)
+    dates = np.array([[2020, 1, 1], date], dtype=np.int64)
+    with pytest.raises(OverflowError, match=rf"dates\[1, {column}\] = {value} "):
+        sidereon.leap_seconds_batch(dates)
+
+
+def test_leap_seconds_batch_takes_dates_in_any_memory_order():
+    dates = np.array([[1972, 1, 1], [1999, 1, 1], [2020, 6, 30]], dtype=np.int64)
+    expected = [sidereon.leap_seconds(*(int(v) for v in row)) for row in dates]
+    for view in (dates, np.asfortranarray(dates), dates[::-1][::-1]):
+        assert sidereon.leap_seconds_batch(view).tolist() == expected
+    assert sidereon.leap_seconds_batch(np.empty((0, 3), dtype=np.int64)).shape == (0,)
+
+
 def test_leap_second_table_info():
     info = sidereon.leap_second_table_info()
     ref = FX["leap_second_table"]
