@@ -16,13 +16,13 @@ use numpy::ndarray::{Array, CowArray, Dimension, IntoDimension, Ix1};
 use numpy::{Element, PyArray, PyArrayMethods, PyReadonlyArray, PyUntypedArrayMethods};
 use pyo3::Bound;
 
-/// The elements of the arrays that the package takes.
+/// The numbers of the arrays that the package takes. Every pattern of their bytes is a
+/// value, which is not so for `bool`; [`read_mask`] reads a mask.
 pub(crate) trait Number: Element + Copy {}
 
 impl Number for f64 {}
 impl Number for i64 {}
 impl Number for i8 {}
-impl Number for bool {}
 
 /// Whether the elements are aligned and lie whole elements apart.
 pub(crate) fn has_whole_steps<T: Element, D: Dimension>(array: &Bound<'_, PyArray<T, D>>) -> bool {
@@ -60,6 +60,12 @@ fn copy<T: Number, D: Dimension>(array: &PyReadonlyArray<'_, T, D>) -> Array<T, 
     read_each(array, |element| unsafe {
         element.cast::<T>().read_unaligned()
     })
+}
+
+/// A copy of a mask. As in numpy, every byte but 0 is true.
+pub(crate) fn read_mask<D: Dimension>(mask: &PyReadonlyArray<'_, bool, D>) -> Array<bool, D> {
+    // SAFETY: the address is that of an element, which has one byte.
+    read_each(mask, |element| unsafe { *element } != 0)
 }
 
 pub(crate) trait ReadArray<T: Number, D: Dimension> {

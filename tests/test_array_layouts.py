@@ -127,6 +127,26 @@ def test_every_layout_gives_the_bits_of_the_plain_copy(name):
     assert wrong == {}
 
 
+@pytest.mark.parametrize("byte", [2, 128, 254, 255])
+@pytest.mark.parametrize(
+    "name",
+    ["TecGrid.__init__", "TecGridSamples.__init__", "TecGridSamples.__init__#valid"],
+)
+def test_every_byte_of_a_mask_but_zero_is_true(name, byte):
+    masks = []
+
+    def of_bytes(values, dtype=np.float64):
+        values = np.array(values, dtype=dtype)
+        if values.dtype != bool:
+            return values
+        masks.append((values.astype(np.uint8) * byte).astype(np.uint8).view(bool))
+        assert masks[-1].astype(int).tolist() == values.astype(int).tolist()
+        return masks[-1]
+
+    assert bits(CALLS[name](of_bytes)) == bits(CALLS[name](np.array))
+    assert masks
+
+
 # Functions that check a shape, with the position of the array.
 CHECKED = [
     ("dcm_to_quaternion", 0),
