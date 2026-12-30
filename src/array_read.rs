@@ -13,7 +13,9 @@ use std::borrow::Cow;
 use std::mem::size_of;
 
 use numpy::ndarray::{Array, CowArray, Dimension, IntoDimension, Ix1};
-use numpy::{Element, PyArray, PyArrayMethods, PyReadonlyArray, PyUntypedArrayMethods};
+use numpy::{
+    Element, PyArray, PyArrayMethods, PyReadonlyArray, PyReadonlyArray1, PyUntypedArrayMethods,
+};
 use pyo3::Bound;
 
 /// The numbers of the arrays that the package takes. Every pattern of their bytes is a
@@ -100,4 +102,13 @@ impl<T: Number> ReadSlice<T> for PyReadonlyArray<'_, T, Ix1> {
         }
         Cow::Owned(copy(self).into_iter().collect())
     }
+}
+
+/// A copy of the elements that ends the borrow of the array.
+///
+/// For a call that runs Python code or releases the GIL: the borrow does not keep Python
+/// from writing to the array, and an array that is resized during its borrow aborts the
+/// process.
+pub(crate) fn owned<T: Number>(array: PyReadonlyArray1<'_, T>) -> Vec<T> {
+    array.read_slice().into_owned()
 }
