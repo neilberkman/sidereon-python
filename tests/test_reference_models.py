@@ -258,6 +258,26 @@ def test_ppp_filter_packed_measurements(index):
     assert p.tobytes() == expected_p.tobytes()
 
 
+@pytest.mark.parametrize("output", [0, 1], ids=["state", "covariance"])
+@pytest.mark.parametrize("layout", ["packed", "unaligned"])
+def test_ppp_filter_refuses_outputs_that_are_not_aligned(output, layout):
+    outputs = [np.array([2.0, 3.0]), np.eye(2)]
+    prior = outputs[output]
+    if layout == "packed":
+        table = np.zeros(prior.shape, [("value", "f8"), ("other", "i4")])
+        view = table["value"]
+    else:
+        table = np.zeros(prior.nbytes + 1, np.uint8)
+        view = np.frombuffer(memoryview(table)[1:]).reshape(prior.shape)
+    view[...] = prior
+    outputs[output] = view
+    before = table.tobytes(), outputs[1 - output].tobytes()
+    with pytest.raises(s.PppFilterError, match="aligned") as caught:
+        s.ppp_filter_update(*outputs, np.eye(2), np.ones(2), np.eye(2))
+    assert caught.value.detail["kind"] == "invalid_buffer"
+    assert (table.tobytes(), outputs[1 - output].tobytes()) == before
+
+
 def test_galileo_ionosphere_selection(goldens):
     fx = goldens["rtklib"]
     obs = s.load_rinex_obs(

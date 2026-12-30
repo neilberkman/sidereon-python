@@ -10,7 +10,7 @@
 //! what `sidereon-core` produces. Each batched call crosses the FFI boundary once,
 //! with the per-row loop inside Rust.
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
@@ -1018,12 +1018,22 @@ fn timescale_offset_at(
 }
 
 /// Require that a position array's row count matches the epoch count.
-pub(crate) fn check_lengths(positions: &[[f64; 3]], epochs: usize) -> PyResult<()> {
-    if positions.len() != epochs {
-        return Err(PyValueError::new_err(format!(
-            "positions ({}) and epochs ({epochs}) must have the same length",
-            positions.len()
-        )));
+/// Compare the rows of `(n, 3)` arrays with the epochs before any of them is read. An
+/// array that is empty or has another shape is refused by the read.
+pub(crate) fn check_lengths(
+    arrays: &[&PyReadonlyArray2<'_, f64>],
+    epochs_unix_us: &PyReadonlyArray1<'_, i64>,
+) -> PyResult<()> {
+    let epochs = epochs_unix_us.len();
+    if epochs == 0 || arrays.iter().any(|array| array.shape()[1] != 3) {
+        return Ok(());
+    }
+    for rows in arrays.iter().map(|array| array.shape()[0]) {
+        if rows != epochs {
+            return Err(PyValueError::new_err(format!(
+                "positions ({rows}) and epochs ({epochs}) must have the same length"
+            )));
+        }
     }
     Ok(())
 }
@@ -1083,6 +1093,7 @@ fn teme_to_gcrs(
     skyfield_compat: bool,
     tables: Option<&crate::eop::PyTimeTables>,
 ) -> PyResult<PyFrameStates> {
+    check_lengths(&[&position_km, &velocity_km_s], &epochs_unix_us)?;
     teme_states(
         &position_km,
         &velocity_km_s,
@@ -1102,6 +1113,7 @@ fn gcrs_to_teme(
     skyfield_compat: bool,
     tables: Option<&crate::eop::PyTimeTables>,
 ) -> PyResult<PyFrameStates> {
+    check_lengths(&[&position_km, &velocity_km_s], &epochs_unix_us)?;
     teme_states(
         &position_km,
         &velocity_km_s,
@@ -1128,8 +1140,6 @@ fn teme_states(
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
     )?;
-    check_lengths(&positions, scales.len())?;
-    check_lengths(&velocities, scales.len())?;
 
     let mut out_pos = Vec::with_capacity(scales.len());
     let mut out_vel = Vec::with_capacity(scales.len());
@@ -1281,12 +1291,12 @@ fn leap_seconds_batch<'py>(
     py: Python<'py>,
     dates: PyReadonlyArray2<'_, i64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let view = dates.read_array();
-    if view.ncols() != 3 {
+    if dates.shape()[1] != 3 {
         return Err(PyValueError::new_err(
             "dates must have shape (n, 3) with columns [year, month, day]",
         ));
     }
+    let view = dates.read_array();
     let field = |row: usize, column: usize| {
         let value = view[[row, column]];
         i32::try_from(value).map_err(|_| {

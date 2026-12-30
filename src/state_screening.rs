@@ -1,6 +1,6 @@
 //! Screening of a catalog of state vectors at one epoch.
 
-use numpy::PyReadonlyArray2;
+use numpy::{PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -171,10 +171,10 @@ fn screen_catalog_pairs(
     miss_threshold_km: f64,
 ) -> PyResult<Vec<(usize, usize, f64)>> {
     check_distance(miss_threshold_km)?;
-    let view = positions_km.read_array();
-    if view.ncols() != 3 {
+    if positions_km.shape()[1] != 3 {
         return Err(PyValueError::new_err("positions_km must have shape (n, 3)"));
     }
+    let view = positions_km.read_array();
     if !view.iter().all(|value| value.is_finite()) {
         return Err(PyValueError::new_err("positions_km must be finite"));
     }

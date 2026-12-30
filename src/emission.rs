@@ -247,9 +247,7 @@ fn emission_media_batch_at_j2000_s(
         ));
     }
     let satellites = parse_satellites(&satellites)?;
-    let epochs = emission_epochs_j2000_s
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let epochs = emission_epochs_j2000_s.read_slice();
     let run = |media: ObservableMediaOptions<'_>| {
         let options = EmissionMediaBatchOptions::default()
             .with_carrier_hz(carrier_hz)

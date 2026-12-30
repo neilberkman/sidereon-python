@@ -251,7 +251,7 @@ def tec_grid(a):
 
 
 def filter_update(a):
-    state, covariance = np.array([1.0, 2.0, 3.0]), spread(3)
+    state, covariance = a([1.0, 2.0, 3.0]), a(spread(3))
     s.ppp_filter_update(
         state,
         covariance,

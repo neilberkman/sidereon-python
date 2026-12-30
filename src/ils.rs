@@ -9,9 +9,7 @@
 //! integer vector is a small-magnitude cycle count, so it surfaces as
 //! `list[int]`.
 
-use std::borrow::Cow;
-
-use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -70,25 +68,22 @@ fn to_ils_err(err: IlsError) -> PyErr {
     }
 }
 
-/// Read the float ambiguity vector as a contiguous slice.
-fn float_cycles_slice<'a>(float_cycles: &'a PyReadonlyArray1<'_, f64>) -> PyResult<Cow<'a, [f64]>> {
-    float_cycles
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))
-}
-
 /// Convert a numpy `(n, n)` array into the row-major `Vec<Vec<f64>>` the core
 /// kernels expect. Squareness and finiteness are validated by the core, so this
 /// only rejects a non-square shape early for a clearer message.
 fn covariance_rows(covariance: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<Vec<f64>>> {
-    let view = covariance.read_array();
-    let shape = view.shape();
-    if shape.len() != 2 || shape[0] != shape[1] {
+    let shape = covariance.shape();
+    if shape[0] != shape[1] {
         return Err(PyValueError::new_err(format!(
             "covariance must be a square (n, n) array, got shape {shape:?}"
         )));
     }
-    Ok(view.rows().into_iter().map(|row| row.to_vec()).collect())
+    Ok(covariance
+        .read_array()
+        .rows()
+        .into_iter()
+        .map(|row| row.to_vec())
+        .collect())
 }
 
 /// Outcome of an integer-least-squares search.
@@ -189,7 +184,7 @@ fn lambda_ils_search(
     covariance: PyReadonlyArray2<'_, f64>,
     ratio_threshold: f64,
 ) -> PyResult<PyIlsResult> {
-    let cycles = float_cycles_slice(&float_cycles)?;
+    let cycles = float_cycles.read_slice();
     let cov = covariance_rows(&covariance)?;
     let inner = core_lambda_ils_search(&cycles, &cov, ratio_threshold).map_err(to_ils_err)?;
     Ok(PyIlsResult { inner })
@@ -204,7 +199,7 @@ fn lambda_ils_search_with_options(
     ratio_threshold: f64,
     options: Option<&PyLambdaSearchOptions>,
 ) -> PyResult<PyIlsResult> {
-    let cycles = float_cycles_slice(&float_cycles)?;
+    let cycles = float_cycles.read_slice();
     let cov = covariance_rows(&covariance)?;
     let inner = core_lambda_ils_search_with_options(
         &cycles,
@@ -244,7 +239,7 @@ fn bounded_ils_search(
     candidate_limit: usize,
     ratio_threshold: f64,
 ) -> PyResult<PyIlsResult> {
-    let cycles = float_cycles_slice(&float_cycles)?;
+    let cycles = float_cycles.read_slice();
     let cov = covariance_rows(&covariance)?;
     let inner = core_bounded_ils_search(&cycles, &cov, radius, candidate_limit, ratio_threshold)
         .map_err(to_ils_err)?;

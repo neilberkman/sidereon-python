@@ -116,15 +116,13 @@ pub(crate) fn poles(
     Ok(list.into_iter().map(|pole| pole.inner).collect())
 }
 
-fn positions_of(position_km: &PyReadonlyArray2<'_, f64>, epochs: usize) -> PyResult<Vec<[f64; 3]>> {
-    let positions = rows3_from_array(
+fn positions_of(position_km: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<[f64; 3]>> {
+    rows3_from_array(
         "position_km",
         position_km,
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
-    )?;
-    crate::frames::check_lengths(&positions, epochs)?;
-    Ok(positions)
+    )
 }
 
 type Converted<'py> = (Bound<'py, PyArray2<f64>>, Option<&'static str>);
@@ -154,8 +152,9 @@ pub(crate) fn gcrs_to_itrs_with_validity<'py>(
     tables: Option<&PyTimeTables>,
     validity: PyValidityMode,
 ) -> PyResult<Converted<'py>> {
+    crate::frames::check_lengths(&[&position_km], &epochs_unix_us)?;
     let scales = epoch_scales(&epochs_unix_us, tables)?;
-    let positions = positions_of(&position_km, scales.len())?;
+    let positions = positions_of(&position_km)?;
     let poles = poles(polar_motion, scales.len())?;
     let result = at_epochs(&scales, validity.into(), |index, scales| {
         let [x, y, z] = positions[index];
@@ -184,8 +183,9 @@ pub(crate) fn itrs_to_gcrs_with_validity<'py>(
     tables: Option<&PyTimeTables>,
     validity: PyValidityMode,
 ) -> PyResult<Converted<'py>> {
+    crate::frames::check_lengths(&[&position_km], &epochs_unix_us)?;
     let scales = epoch_scales(&epochs_unix_us, tables)?;
-    let positions = positions_of(&position_km, scales.len())?;
+    let positions = positions_of(&position_km)?;
     let poles = poles(polar_motion, scales.len())?;
     let result = at_epochs(&scales, validity.into(), |index, scales| {
         let [x, y, z] = positions[index];

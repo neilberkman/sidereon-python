@@ -11,6 +11,14 @@ All notable changes to the Sidereon Python interface are documented here.
   `SourceLocalizationError` that `locate_source` gives for it, and an event that fails does
   not stop the others.
 
+### Changed
+
+- Functions take numpy arrays that are not contiguous, such as `epochs[::2]` or a column of a
+  2-D array, and copy them. 51 functions raised `ValueError` for a 1-D array of this kind, among
+  them those that take epochs, and `mad_spread` raised `PrimitiveError`, while other functions
+  took it. Contiguous arrays are read as before. The outputs of `ppp_filter_update` still have
+  to be aligned, and arrays of the other byte order still raise `TypeError`.
+
 ### Fixed
 
 - `leap_seconds_batch` raises `OverflowError` for a year, month or day that does not fit in
@@ -29,8 +37,7 @@ All notable changes to the Sidereon Python interface are documented here.
   eclipse geometry, dilution of precision, covariances and error ellipses, conjunctions, orbit
   determination from angles, `observe_batch`, `predict_batch`, `leap_seconds_batch`, `TecGrid`,
   signal correlation, least squares and integer least squares, `TrackFilter`, and the inertial
-  and fusion filters. Functions that raise `ValueError` for an array that is not contiguous
-  still do.
+  and fusion filters.
 - Arrays that start at any byte, such as `np.frombuffer(data, offset=1)`, are copied before
   they are read. Reading them in place was not defined, though 4.16.0 gave the right numbers
   where this was tried.

@@ -631,9 +631,7 @@ fn signal_psd<'py>(
     modulation: &PySignalModulation,
     offsets_hz: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let offsets = offsets_hz
-        .read_slice()
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    let offsets = offsets_hz.read_slice();
     let values = offsets
         .iter()
         .copied()
@@ -763,10 +761,7 @@ fn signal_multipath_error_envelope(
     options: &PyMultipathOptions,
     delay_chips: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<PyMultipathEnvelope> {
-    let delay_chips = delay_chips
-        .read_slice()
-        .map_err(|err| PyValueError::new_err(err.to_string()))?
-        .to_vec();
+    let delay_chips = delay_chips.read_slice().into_owned();
     detached(|| core_multipath_error_envelope(modulation.inner(), options.inner(), &delay_chips))
         .map(Into::into)
         .map_err(analysis_err)

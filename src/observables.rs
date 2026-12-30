@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyModule};
@@ -559,14 +559,12 @@ impl PyRaimWeights {
         satellite_ids: Vec<String>,
         weights: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<Self> {
-        let weights = weights
-            .read_slice()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
         if satellite_ids.len() != weights.len() {
             return Err(PyValueError::new_err(
                 "satellite_ids and weights must have the same length",
             ));
         }
+        let weights = weights.read_slice();
 
         let mut map = BTreeMap::new();
         for (satellite_id, weight) in satellite_ids.into_iter().zip(weights.iter().copied()) {
@@ -2985,17 +2983,15 @@ fn observe_batch(
         EmptyPolicy::Allow,
         FinitePolicy::RequireFinite,
     )?;
-    let epochs = t_rx_j2000_s
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    if satellite_ids.len() != receivers.len() || satellite_ids.len() != epochs.len() {
+    if satellite_ids.len() != receivers.len() || satellite_ids.len() != t_rx_j2000_s.len() {
         return Err(PyValueError::new_err(format!(
             "satellite_ids ({}), receivers_ecef_m ({}), and t_rx_j2000_s ({}) must have the same length",
             satellite_ids.len(),
             receivers.len(),
-            epochs.len()
+            t_rx_j2000_s.len()
         )));
     }
+    let epochs = t_rx_j2000_s.read_slice();
     let mut requests: Vec<PredictRequest> = Vec::with_capacity(satellite_ids.len());
     for (index, token) in satellite_ids.iter().enumerate() {
         requests.push((parse_satellite(token)?, receivers[index], epochs[index]));
@@ -3254,15 +3250,15 @@ fn build_predict_requests(
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
     )?;
-    let epochs_vec = t_rx_j2000_s.read_array().to_vec();
-    if satellite_ids.len() != receivers.len() || satellite_ids.len() != epochs_vec.len() {
+    if satellite_ids.len() != receivers.len() || satellite_ids.len() != t_rx_j2000_s.len() {
         return Err(PyValueError::new_err(format!(
             "satellite_ids ({}), receivers_ecef_m ({}), and t_rx_j2000_s ({}) must have the same length",
             satellite_ids.len(),
             receivers.len(),
-            epochs_vec.len()
+            t_rx_j2000_s.len()
         )));
     }
+    let epochs_vec = t_rx_j2000_s.read_array().to_vec();
     let mut requests = Vec::with_capacity(satellite_ids.len());
     for (index, token) in satellite_ids.iter().enumerate() {
         requests.push((parse_satellite(token)?, receivers[index], epochs_vec[index]));
@@ -3737,13 +3733,13 @@ fn iq_samples_from_array(
     name: &str,
     samples: &PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Vec<IqSample>> {
-    let view = samples.read_array();
-    if view.ncols() != 2 {
+    if samples.shape()[1] != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (n, 2), got (_, {})",
-            view.ncols()
+            samples.shape()[1]
         )));
     }
+    let view = samples.read_array();
     Ok(view
         .outer_iter()
         .map(|row| IqSample::new(row[0], row[1]))

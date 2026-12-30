@@ -7,7 +7,7 @@
 //! by the core, no linear algebra lives here.
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2, ToPyArray};
+use numpy::{PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods, ToPyArray};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
@@ -544,10 +544,10 @@ fn error_ellipse_2x2(
     covariance: PyReadonlyArray2<'_, f64>,
     confidence: f64,
 ) -> PyResult<PyErrorEllipse> {
-    let view = covariance.read_array();
-    if view.shape() != [2, 2] {
+    if covariance.shape() != [2, 2] {
         return Err(PyValueError::new_err("covariance must have shape (2, 2)"));
     }
+    let view = covariance.read_array();
     let block = [[view[[0, 0]], view[[0, 1]]], [view[[1, 0]], view[[1, 1]]]];
     let ellipse = core_error_ellipse_2x2(block, confidence).map_err(|err| match err {
         DopError::InvalidInput { field, reason } => {
@@ -713,10 +713,7 @@ fn propagate_covariance(
     if initial_step_s <= 0.0 {
         return Err(PyValueError::new_err("initial_step_s must be positive"));
     }
-    let epochs = epochs_tdb_seconds
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
-        .to_vec();
+    let epochs = epochs_tdb_seconds.read_slice().into_owned();
     let process_noise = option_py_or_default(
         py,
         process_noise.as_ref(),

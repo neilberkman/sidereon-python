@@ -238,16 +238,16 @@ pub(crate) fn rows3_from_array(
     empty: EmptyPolicy,
     finite: FinitePolicy,
 ) -> PyResult<Vec<[f64; 3]>> {
-    let view = arr.read_array();
-    if empty.rejects() && view.nrows() == 0 {
+    if empty.rejects() && arr.shape()[0] == 0 {
         return Err(PyValueError::new_err(format!("{name} array is empty")));
     }
-    if view.ncols() != 3 {
+    if arr.shape()[1] != 3 {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (n, 3), got (_, {})",
-            view.ncols()
+            arr.shape()[1]
         )));
     }
+    let view = arr.read_array();
 
     let mut rows = Vec::with_capacity(view.nrows());
     for (row_index, row) in view.outer_iter().enumerate() {
@@ -267,12 +267,12 @@ pub(crate) fn matrix3_from_array(
     name: &str,
     finite: FinitePolicy,
 ) -> PyResult<[[f64; 3]; 3]> {
-    let view = values.read_array();
-    if view.shape() != [3, 3] {
+    if values.shape() != [3, 3] {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (3, 3)"
         )));
     }
+    let view = values.read_array();
 
     let matrix = [
         [view[[0, 0]], view[[0, 1]], view[[0, 2]]],
@@ -395,12 +395,12 @@ pub(crate) fn matrix6_from_array(
     name: &str,
     finite: FinitePolicy,
 ) -> PyResult<[[f64; 6]; 6]> {
-    let view = values.read_array();
-    if view.shape() != [6, 6] {
+    if values.shape() != [6, 6] {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (6, 6)"
         )));
     }
+    let view = values.read_array();
 
     let mut matrix = [[0.0_f64; 6]; 6];
     for (row_index, row) in matrix.iter_mut().enumerate() {
@@ -452,13 +452,10 @@ pub(crate) fn unix_microseconds_slice<'a>(
     epochs_unix_us: &'a PyReadonlyArray1<'_, i64>,
     empty: EmptyPolicy,
 ) -> PyResult<Cow<'a, [i64]>> {
-    let micros = epochs_unix_us
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    if empty.rejects() && micros.is_empty() {
+    if empty.rejects() && epochs_unix_us.is_empty() {
         return Err(PyValueError::new_err("epochs array is empty"));
     }
-    Ok(micros)
+    Ok(epochs_unix_us.read_slice())
 }
 
 pub(crate) fn time_scales_from_unix_micros(

@@ -4,48 +4,70 @@
 //! data. numpy has arrays without either: in a packed structured array the elements of a
 //! field are, say, 12 bytes apart, and `np.frombuffer` can start at any byte. A view of
 //! such a field would read other places than its elements. So `clippy.toml` refuses the
-//! methods of the crate, and the package reads with [`ReadArray`].
+//! methods of the crate, and the package reads with [`ReadArray`] and [`ReadSlice`].
+//!
+//! Both copy an array that they cannot view, so a function checks the shape first, with
+//! `shape()`, `dims()` or `len()` of the array.
 
 use std::borrow::Cow;
 use std::mem::size_of;
 
 use numpy::ndarray::{Array, CowArray, Dimension, IntoDimension, Ix1};
-use numpy::{
-    Element, NotContiguousError, PyArray, PyArrayMethods, PyReadonlyArray, PyUntypedArrayMethods,
-};
+use numpy::{Element, PyArray, PyArrayMethods, PyReadonlyArray, PyUntypedArrayMethods};
 use pyo3::Bound;
+
+/// The elements of the arrays that the package takes.
+pub(crate) trait Number: Element + Copy {}
+
+impl Number for f64 {}
+impl Number for i64 {}
+impl Number for i8 {}
+impl Number for bool {}
 
 /// Whether the elements are aligned and lie whole elements apart.
 pub(crate) fn has_whole_steps<T: Element, D: Dimension>(array: &Bound<'_, PyArray<T, D>>) -> bool {
+    // The distance along an axis of one element is not used. Along an empty axis the crate
+    // uses a negative one.
     array.data().is_aligned()
         && array
             .shape()
             .iter()
             .zip(array.strides())
-            .all(|(&length, &stride)| length < 2 || stride % size_of::<T>() as isize == 0)
+            .all(|(&length, &stride)| length == 1 || stride % size_of::<T>() as isize == 0)
 }
 
-/// Copy the elements, each from its own distance in bytes.
-fn copy<T: Element + Copy, D: Dimension>(array: &PyReadonlyArray<'_, T, D>) -> Array<T, D> {
+/// Read each element at its own distance in bytes. `read` gets the address of an element,
+/// which can be unaligned.
+fn read_each<T: Element, V, D: Dimension>(
+    array: &PyReadonlyArray<'_, T, D>,
+    read: impl Fn(*const u8) -> V,
+) -> Array<V, D> {
     let first = array.data().cast::<u8>().cast_const();
     let strides = array.strides();
     Array::from_shape_fn(array.dims(), |index| {
         let index = index.into_dimension();
         let steps = index.slice().iter().zip(strides);
         let distance: isize = steps.map(|(&i, &stride)| i as isize * stride).sum();
-        // SAFETY: `index` is inside the shape, numpy keeps the element at this distance
-        // inside the buffer, and the borrow rules out a write by other Rust code. The read
-        // needs no alignment.
-        unsafe { first.offset(distance).cast::<T>().read_unaligned() }
+        // SAFETY: `index` is inside the shape, and numpy keeps the element at this distance
+        // inside the buffer.
+        read(unsafe { first.offset(distance) })
     })
 }
 
-pub(crate) trait ReadArray<T: Element + Copy, D: Dimension> {
+fn copy<T: Number, D: Dimension>(array: &PyReadonlyArray<'_, T, D>) -> Array<T, D> {
+    // SAFETY: the address is that of an element, any bytes are a number, and the borrow
+    // rules out a write by other Rust code. The read needs no alignment.
+    read_each(array, |element| unsafe {
+        element.cast::<T>().read_unaligned()
+    })
+}
+
+pub(crate) trait ReadArray<T: Number, D: Dimension> {
     /// The array: a view where its layout allows one, otherwise a copy.
     fn read_array(&self) -> CowArray<'_, T, D>;
 }
 
-impl<T: Element + Copy, D: Dimension> ReadArray<T, D> for PyReadonlyArray<'_, T, D> {
+impl<T: Number, D: Dimension> ReadArray<T, D> for PyReadonlyArray<'_, T, D> {
     #[allow(clippy::disallowed_methods)]
     fn read_array(&self) -> CowArray<'_, T, D> {
         if has_whole_steps(self) {
@@ -56,18 +78,20 @@ impl<T: Element + Copy, D: Dimension> ReadArray<T, D> for PyReadonlyArray<'_, T,
     }
 }
 
-pub(crate) trait ReadSlice<T: Element + Copy> {
-    /// The elements of a contiguous array, copied where the data is not aligned.
-    fn read_slice(&self) -> Result<Cow<'_, [T]>, NotContiguousError>;
+pub(crate) trait ReadSlice<T: Number> {
+    /// The elements in order: in place where they are contiguous and aligned, otherwise a
+    /// copy.
+    fn read_slice(&self) -> Cow<'_, [T]>;
 }
 
-impl<T: Element + Copy> ReadSlice<T> for PyReadonlyArray<'_, T, Ix1> {
+impl<T: Number> ReadSlice<T> for PyReadonlyArray<'_, T, Ix1> {
     #[allow(clippy::disallowed_methods)]
-    fn read_slice(&self) -> Result<Cow<'_, [T]>, NotContiguousError> {
-        if self.is_contiguous() && !self.data().is_aligned() {
-            Ok(Cow::Owned(copy(self).to_vec()))
-        } else {
-            self.as_slice().map(Cow::Borrowed)
+    fn read_slice(&self) -> Cow<'_, [T]> {
+        if self.data().is_aligned() {
+            if let Ok(slice) = self.as_slice() {
+                return Cow::Borrowed(slice);
+            }
         }
+        Cow::Owned(copy(self).into_iter().collect())
     }
 }
