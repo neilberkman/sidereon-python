@@ -4,6 +4,13 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- `locate_source_batch` locates many events with one sensor array, on several threads unless
+  `parallel=False`. Each event has a `SourceLocateBatchResult` with the solution or the
+  `SourceLocalizationError` that `locate_source` gives for it, and an event that fails does
+  not stop the others.
+
 ### Fixed
 
 - `leap_seconds_batch` raises `OverflowError` for a year, month or day that does not fit in

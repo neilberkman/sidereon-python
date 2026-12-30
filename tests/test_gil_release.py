@@ -269,6 +269,15 @@ def araim():
     return lambda: s.araim(geometry, ism, allocation)
 
 
+def locate_source_batch():
+    corners = [(0.0, 0.0), (410.0, 5.0), (395.0, 300.0), (-10.0, 320.0), (180.0, 140.0)]
+    events = np.array(
+        [[np.hypot(x - 100.0, y - 90.0) / 343.0 for x, y in corners]] * 200
+    )
+    sensors = [s.Sensor(corner) for corner in corners]
+    return lambda: s.locate_source_batch(sensors, events, 343.0)
+
+
 LONG_CALLS = [
     solve_static,
     solve_static_broadcast,
@@ -296,6 +305,7 @@ LONG_CALLS = [
     constellation_passes,
     moon_phases,
     araim,
+    locate_source_batch,
 ]
 
 

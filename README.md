@@ -388,7 +388,8 @@ The Python package mirrors the full breadth of the engine.
   (IEEE 1139).
 - **Estimation and detection:** scalar Kalman and alpha-beta trackers,
   innovation gating, MAD statistics, CFAR detection thresholds, and
-  source localization (ToA/TDOA) from arrival times at known sensors.
+  source localization (ToA/TDOA) from arrival times at known sensors, for one event
+  (`locate_source`) or many (`locate_source_batch`).
 - **Geodesy and monitoring:** Karney geodesics on WGS84,
   including `geodesic_direct_detailed` and `geodesic_inverse_detailed` for
   auxiliary arc, reduced length and both geodesic scales,
