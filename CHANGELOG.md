@@ -15,9 +15,11 @@ All notable changes to the Sidereon Python interface are documented here.
 
 - Functions take numpy arrays that are not contiguous, such as `epochs[::2]` or a column of a
   2-D array, and copy them. 51 functions raised `ValueError` for a 1-D array of this kind, among
-  them those that take epochs, and `mad_spread` raised `PrimitiveError`, while other functions
+  them most that take epochs, and `mad_spread` raised `PrimitiveError`, while other functions
   took it. Contiguous arrays are read as before. The outputs of `ppp_filter_update` still have
   to be aligned, and arrays of the other byte order still raise `TypeError`.
+- Lengths are compared before the values are read. If an array has both a wrong length and a
+  value that is not finite, the `ValueError` now names the length.
 
 ### Fixed
 
