@@ -1017,7 +1017,6 @@ fn timescale_offset_at(
     timescale_offset_at_s(from_.into(), to.into(), utc_jd).map_err(|e| time_offset_err(py, e))
 }
 
-/// Require that a position array's row count matches the epoch count.
 /// Compare the rows of `(n, 3)` arrays with the epochs before any of them is read. An
 /// array that is empty or has another shape is refused by the read.
 pub(crate) fn check_lengths(
