@@ -54,7 +54,7 @@ use sidereon_core::atmosphere::{
 };
 use sidereon_core::Wgs84Geodetic;
 
-use crate::array_read::{ReadArray, ReadSlice};
+use crate::array_read::{read_mask, ReadArray, ReadSlice};
 use crate::exact_time::PyRtklibEpoch;
 use crate::frames::PyTimeScale;
 use crate::gil::PyErrExt;
@@ -242,7 +242,7 @@ pub(crate) fn maps_from_array3_with_mask(
             )));
         }
         let val_view = values.read_array();
-        let mask_view = mask_arr.read_array();
+        let mask_view = read_mask(&mask_arr);
         let mut maps = vec![vec![vec![None; dims.2]; dims.1]; dims.0];
         for e in 0..dims.0 {
             for i in 0..dims.1 {

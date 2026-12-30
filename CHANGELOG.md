@@ -41,6 +41,9 @@ All notable changes to the Sidereon Python interface are documented here.
 - Arrays that start at any byte, such as `np.frombuffer(data, offset=1)`, are copied before
   they are read. Reading them in place was not defined, though 4.16.0 gave the right numbers
   where this was tried.
+- `TecGrid` and `TecGridSamples` take every byte of a mask but 0 as True, as numpy does. In a
+  mask made with `.view(bool)` or `np.frombuffer`, such as `(flags & 2).view(bool)`, they took
+  even bytes as False and left out the values of these cells, without an error.
 - `screen_tca_conjunctions_with_propagated_covariance` reads covariances that are parts of one
   array in a time that grows with their number. It grew with the square of the number.
 
