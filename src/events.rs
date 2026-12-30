@@ -1025,7 +1025,7 @@ fn gnss_dop_series(
     if j2000_seconds.is_empty() {
         return Err(PyValueError::new_err("j2000_seconds array is empty"));
     }
-    let epochs = j2000_seconds.read_slice();
+    let epochs = crate::array_read::owned(j2000_seconds);
     for (index, value) in epochs.iter().enumerate() {
         if !value.is_finite() {
             return Err(PyValueError::new_err(format!(

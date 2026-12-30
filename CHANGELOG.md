@@ -44,6 +44,10 @@ All notable changes to the Sidereon Python interface are documented here.
 - `TecGrid` and `TecGridSamples` take every byte of a mask but 0 as True, as numpy does. In a
   mask made with `.view(bool)` or `np.frombuffer`, such as `(flags & 2).view(bool)`, they took
   even bytes as False and left out the values of these cells, without an error.
+- `observable_states_at_j2000_s`, `emission_media_batch_at_j2000_s` and `gnss_dop_series` copy
+  the epochs before they start. The function of an `EphemerisFunctionSource`, or another
+  thread, that wrote to the array during the call changed the epochs of the call, and one that
+  resized the array ended the process.
 - `screen_tca_conjunctions_with_propagated_covariance` reads covariances that are parts of one
   array in a time that grows with their number. It grew with the square of the number.
 

@@ -6,6 +6,7 @@ from functools import lru_cache
 import numpy as np
 import pytest
 import sidereon as s
+from _helpers import bits
 from test_broadcast_fallback import NAV, OBS
 from test_ppp import _epochs, _fixed_config, _float_config, _load_fixture, _state
 from test_ppp import _load_sp3 as _load_ppp_sp3
@@ -553,3 +554,48 @@ def test_a_robust_solution_says_how_it_was_weighted():
     )
     assert robust.outer_iterations > 0
     assert robust.final_robust_scale_m > 0.0
+
+
+def epoch_calls(product):
+    """Calls of the functions that take an array of epochs and any source."""
+    satellites = product.satellites[:12]
+    station = s.Wgs84Geodetic(0.88, 0.076, 120.0)
+    one = satellites[:1]
+    receiver = np.array([4_027_894.0, 307_046.0, 4_919_475.0])
+    return {
+        "observable_states_at_j2000_s": lambda source, epochs: (
+            s.observable_states_at_j2000_s(source, one * len(epochs), epochs)
+        ),
+        "emission_media_batch_at_j2000_s": lambda source, epochs: (
+            s.emission_media_batch_at_j2000_s(
+                source, one * len(epochs), epochs, receiver
+            )
+        ),
+        "gnss_dop_series": lambda source, epochs: s.gnss_dop_series(
+            source, station, epochs, satellites=product.satellites
+        ),
+    }
+
+
+@pytest.mark.parametrize("change", ["write", "resize"])
+@pytest.mark.parametrize("name", list(epoch_calls(sp3())))
+def test_a_function_can_change_the_epochs_of_the_call(name, change):
+    product = sp3()
+    call, known = epoch_calls(product)[name], states_of(product)
+    start = float(product.epochs_j2000_seconds[80])
+    epochs = start + np.array([10.0, 200.0, 950.0, 1200.0])
+    expected = bits(call(function_of(product), epochs.copy()))
+    calls = []
+
+    def state(*args):
+        if not calls and change == "write":
+            epochs[:] = math.nan
+        elif not calls:
+            epochs.resize(1, refcheck=False)
+        calls.append(args)
+        return known(*args)
+
+    source = s.EphemerisFunctionSource(state, time_scale=s.TimeScale.GPST)
+    assert bits(call(source, epochs)) == expected
+    assert calls
+    assert np.isnan(epochs).all() if change == "write" else epochs.shape == (1,)

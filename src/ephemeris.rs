@@ -4922,7 +4922,7 @@ fn observable_states_at_j2000_s(
     epochs_j2000_s: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<PyObservableStateBatch> {
     let satellites = parse_satellites(&satellites)?;
-    let epochs = epochs_j2000_s.read_slice();
+    let epochs = crate::array_read::owned(epochs_j2000_s);
     with_observables(source, true, |source| {
         core_observable_states_at_j2000_s(source.source, &satellites, &epochs)
     })?
