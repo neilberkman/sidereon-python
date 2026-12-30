@@ -22,6 +22,7 @@ use sidereon_core::terrain_store::{
 use sidereon_core::DigestProvenance;
 use sidereon_core::Error as CoreError;
 
+use crate::array_read::ReadArray;
 use crate::gil::PyErrExt;
 use crate::terrain::{
     heights_with_validity, terrain_error, to_lookup_err, HeightsWithValidity, PyDtedLookupOptions,
@@ -30,7 +31,7 @@ use crate::terrain::{
 use crate::{np_array, parse_claimed_checksum64};
 
 fn points_lon_lat(name: &str, points: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<(f64, f64)>> {
-    let view = points.as_array();
+    let view = points.read_array();
     if view.ncols() != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have two columns, got {}",

@@ -10,6 +10,8 @@
 //! [`shapiro_wilk`](sidereon_core::quality::normality::shapiro_wilk) primitives.
 //! No statistics are computed here.
 
+use std::borrow::Cow;
+
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -20,6 +22,8 @@ use sidereon_core::quality::normality::{
     shapiro_wilk as core_shapiro_wilk, skewness as core_skewness, NormalityError,
 };
 
+use crate::array_read::ReadSlice;
+
 /// Map a [`NormalityError`] to a Python `ValueError`, preserving the message.
 fn to_normality_err(err: NormalityError) -> PyErr {
     PyValueError::new_err(err.to_string())
@@ -27,8 +31,8 @@ fn to_normality_err(err: NormalityError) -> PyErr {
 
 /// Read a residual array into a slice, mapping a non-contiguous array to a clear
 /// error.
-fn residual_slice<'a>(x: &'a PyReadonlyArray1<'_, f64>) -> PyResult<&'a [f64]> {
-    x.as_slice()
+fn residual_slice<'a>(x: &'a PyReadonlyArray1<'_, f64>) -> PyResult<Cow<'a, [f64]>> {
+    x.read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
@@ -115,7 +119,7 @@ impl PyNormalityTest {
 #[pyfunction]
 #[pyo3(signature = (x, bias=true))]
 fn skewness(x: PyReadonlyArray1<'_, f64>, bias: bool) -> PyResult<f64> {
-    core_skewness(residual_slice(&x)?, bias).map_err(to_normality_err)
+    core_skewness(&residual_slice(&x)?, bias).map_err(to_normality_err)
 }
 
 /// Sample kurtosis of a residual set.
@@ -126,7 +130,7 @@ fn skewness(x: PyReadonlyArray1<'_, f64>, bias: bool) -> PyResult<f64> {
 #[pyfunction]
 #[pyo3(signature = (x, fisher=true, bias=true))]
 fn kurtosis(x: PyReadonlyArray1<'_, f64>, fisher: bool, bias: bool) -> PyResult<f64> {
-    core_kurtosis(residual_slice(&x)?, fisher, bias).map_err(to_normality_err)
+    core_kurtosis(&residual_slice(&x)?, fisher, bias).map_err(to_normality_err)
 }
 
 /// Mean, variance, skewness, and kurtosis of a residual set in one pass.
@@ -136,7 +140,7 @@ fn kurtosis(x: PyReadonlyArray1<'_, f64>, fisher: bool, bias: bool) -> PyResult<
 #[pyfunction]
 #[pyo3(signature = (x, fisher=true, bias=true))]
 fn moments(x: PyReadonlyArray1<'_, f64>, fisher: bool, bias: bool) -> PyResult<PyMomentStats> {
-    let stats = core_moments(residual_slice(&x)?, fisher, bias).map_err(to_normality_err)?;
+    let stats = core_moments(&residual_slice(&x)?, fisher, bias).map_err(to_normality_err)?;
     Ok(PyMomentStats {
         mean: stats.mean,
         variance: stats.variance,
@@ -152,7 +156,7 @@ fn moments(x: PyReadonlyArray1<'_, f64>, fisher: bool, bias: bool) -> PyResult<P
 /// least two residuals.
 #[pyfunction]
 fn jarque_bera(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
-    let test = core_jarque_bera(residual_slice(&x)?).map_err(to_normality_err)?;
+    let test = core_jarque_bera(&residual_slice(&x)?).map_err(to_normality_err)?;
     Ok(PyNormalityTest {
         statistic: test.statistic,
         p_value: test.p_value,
@@ -167,7 +171,7 @@ fn jarque_bera(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
 /// the given sample, each rounded once. Needs at least three residuals.
 #[pyfunction]
 fn shapiro_wilk(x: PyReadonlyArray1<'_, f64>) -> PyResult<PyNormalityTest> {
-    let test = core_shapiro_wilk(residual_slice(&x)?).map_err(to_normality_err)?;
+    let test = core_shapiro_wilk(&residual_slice(&x)?).map_err(to_normality_err)?;
     Ok(PyNormalityTest {
         statistic: test.w,
         p_value: test.p_value,

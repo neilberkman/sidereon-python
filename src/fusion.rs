@@ -50,6 +50,7 @@ use sidereon_core::observables::ObservableEphemerisSource;
 use sidereon_core::GnssSatelliteId;
 
 use crate::any_source::{calls_python, with_observables};
+use crate::array_read::ReadArray;
 use crate::gil::PyErrExt;
 use crate::marshal::{mat3_to_array, matrix3_from_array, FinitePolicy};
 use crate::np_array;
@@ -212,7 +213,7 @@ pub(crate) fn square_matrix_from_array(
     name: &str,
     expected: Option<usize>,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let view = values.as_array();
+    let view = values.read_array();
     if view.nrows() != view.ncols() {
         return Err(PyValueError::new_err(format!("{name} must be square")));
     }

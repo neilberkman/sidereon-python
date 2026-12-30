@@ -7,6 +7,7 @@ use pyo3::types::PyModule;
 
 use sidereon_core::dop::{self, DesignGeometryCofactor, GeometryCofactor, LineOfSight};
 
+use crate::array_read::ReadArray;
 use crate::covariance::PyErrorEllipse;
 use crate::error_metrics::PyPositionCovariance;
 use crate::events::{
@@ -153,7 +154,7 @@ fn geometry_cofactor_from_design_rows(
     position_rotation: PyReadonlyArray2<'_, f64>,
     weights: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<PyDesignGeometryCofactor> {
-    let view = rows.as_array();
+    let view = rows.read_array();
     if !(2..=4).contains(&view.ncols()) {
         return Err(PyValueError::new_err(
             "rows must have one to three position columns and a clock column",

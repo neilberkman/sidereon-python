@@ -60,6 +60,7 @@ use sidereon_core::astro::passes::{
     LookAngle as CoreLookAngle, LookAngleError as CoreLookAngleError, PassError as CorePassError,
 };
 
+use crate::array_read::ReadArray;
 use crate::earth_orientation::PyPropagationContext;
 use crate::eclipse::PyShadowFunction;
 use crate::events::PyEarthShadowModel;
@@ -73,8 +74,8 @@ use crate::forces::PyDragParameters;
 use crate::frames::PyJulianDate;
 use crate::gil::{detached_if, PyErrExt};
 use crate::marshal::{
-    aligned_f64_copy, fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array,
-    scalar_rows_to_array2, unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
+    fixed_array, instants_from_unix_micros, rows3_to_array, rows6_to_array, scalar_rows_to_array2,
+    unix_microseconds_slice, vec3_rows_to_array3, EmptyPolicy, FinitePolicy,
 };
 use crate::omm::PyOmm;
 use crate::perturbations::{
@@ -3228,8 +3229,7 @@ impl PyOmmSatellite {
 }
 
 fn float_values(values: &PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
-    let copy = aligned_f64_copy(values)?;
-    Ok(copy.as_ref().unwrap_or(values).as_array().to_vec())
+    Ok(values.read_array().to_vec())
 }
 
 /// The split Julian dates of two arrays.
@@ -3802,9 +3802,7 @@ fn propagate_state(
         &velocity_km_s,
         FinitePolicy::AllowNonFinite,
     )?;
-    let aligned_times = aligned_f64_copy(&times_s)?;
-    let times = aligned_times.as_ref().unwrap_or(&times_s);
-    let times_vec = times.as_array().iter().copied().collect::<Vec<_>>();
+    let times_vec = times_s.read_array().to_vec();
     if initial_step_s <= 0.0 {
         return Err(PyValueError::new_err("initial_step_s must be positive"));
     }

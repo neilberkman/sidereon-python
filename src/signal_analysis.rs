@@ -24,6 +24,7 @@ use sidereon_core::signal::analysis::{
     BETZ_L1_RECEIVER_BANDWIDTH_HZ, REFERENCE_CHIP_RATE_HZ,
 };
 
+use crate::array_read::ReadSlice;
 use crate::gil::detached;
 use crate::np_array;
 
@@ -631,7 +632,7 @@ fn signal_psd<'py>(
     offsets_hz: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let offsets = offsets_hz
-        .as_slice()
+        .read_slice()
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
     let values = offsets
         .iter()
@@ -763,7 +764,7 @@ fn signal_multipath_error_envelope(
     delay_chips: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<PyMultipathEnvelope> {
     let delay_chips = delay_chips
-        .as_slice()
+        .read_slice()
         .map_err(|err| PyValueError::new_err(err.to_string()))?
         .to_vec();
     detached(|| core_multipath_error_envelope(modulation.inner(), options.inner(), &delay_chips))

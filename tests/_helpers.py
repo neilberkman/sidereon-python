@@ -13,10 +13,13 @@ order, from:
 """
 
 import datetime as dt
+import inspect
 import os
 import re
 import struct
 import time
+
+import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.normpath(os.path.join(_HERE, ".."))
@@ -232,3 +235,26 @@ def assert_views_cost_as_separate_arrays(call, views, separate):
         if attempts[-1][0] < 0.1 + 8.0 * attempts[-1][1]:
             return
     raise AssertionError(f"seconds for parts of one array, separate: {attempts}")
+
+
+def bits(value):
+    """Every public field of ``value``, with the bits of its numbers."""
+    if value is None or isinstance(value, (bool, int, str, bytes)):
+        return value
+    if isinstance(value, float):
+        return struct.pack("<d", value)
+    if isinstance(value, (np.ndarray, np.generic)):
+        return value.dtype.str, value.shape, value.tobytes()
+    if isinstance(value, (list, tuple)):
+        return [bits(item) for item in value]
+    if isinstance(value, dict):
+        return {key: bits(item) for key, item in value.items()}
+    kind = type(value)
+    fields = [
+        name
+        for name in dir(kind)
+        if not name.startswith("_") and inspect.isgetsetdescriptor(getattr(kind, name))
+    ]
+    # The address in a `repr` that Python makes itself differs between equal objects.
+    text = re.sub(r" at 0x[0-9a-f]+", "", repr(value))
+    return kind.__name__, text, {name: bits(getattr(value, name)) for name in fields}

@@ -32,6 +32,7 @@ mod anomaly;
 pub(crate) mod antex;
 mod any_source;
 mod araim;
+mod array_read;
 mod atmosphere;
 mod bias;
 mod bodies;

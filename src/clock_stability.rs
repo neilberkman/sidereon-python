@@ -22,6 +22,7 @@ use sidereon_core::clock_stability::{
     PowerLawOctaveDominance, PowerLawOctaveFlag, TauGrid,
 };
 
+use crate::array_read::ReadSlice;
 use crate::np_array;
 
 fn to_allan_err<E: std::fmt::Display>(err: E) -> PyErr {
@@ -30,7 +31,7 @@ fn to_allan_err<E: std::fmt::Display>(err: E) -> PyErr {
 
 fn vec_from_array(values: PyReadonlyArray1<'_, f64>, name: &str) -> PyResult<Vec<f64>> {
     values
-        .as_slice()
+        .read_slice()
         .map(|slice| slice.to_vec())
         .map_err(|err| PyValueError::new_err(format!("{name} must be contiguous: {err}")))
 }

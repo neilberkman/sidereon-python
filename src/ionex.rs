@@ -51,6 +51,7 @@ use sidereon_core::atmosphere::{
 };
 use sidereon_core::Wgs84Geodetic;
 
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::exact_time::PyRtklibEpoch;
 use crate::frames::PyTimeScale;
 use crate::gil::PyErrExt;
@@ -227,11 +228,11 @@ pub(crate) fn maps_from_array3_with_mask(
     values: PyReadonlyArray3<'_, f64>,
     mask: Option<PyReadonlyArray3<'_, bool>>,
 ) -> PyResult<Vec<Vec<Vec<Option<f64>>>>> {
-    let val_view = values.as_array();
+    let val_view = values.read_array();
     let dims = val_view.dim();
 
     if let Some(mask_arr) = mask {
-        let mask_view = mask_arr.as_array();
+        let mask_view = mask_arr.read_array();
         let mask_dims = mask_view.dim();
         if dims != mask_dims {
             return Err(PyValueError::new_err(format!(
@@ -297,7 +298,7 @@ fn parse_optional_map_array(
         return Ok(Vec::new());
     };
 
-    let dims = val_arr.as_array().dim();
+    let dims = val_arr.read_array().dim();
     if (dims.0 == 0 || dims.1 == 0 || dims.2 == 0) && dims != (0, 0, 0) {
         return Err(PyValueError::new_err(format!(
             "{name}_maps shape {dims:?} has partial empty dimensions; only canonical (0, 0, 0) represents an absent map"
@@ -306,7 +307,7 @@ fn parse_optional_map_array(
 
     if dims == (0, 0, 0) {
         if let Some(ref mask_arr) = mask {
-            let mask_dims = mask_arr.as_array().dim();
+            let mask_dims = mask_arr.read_array().dim();
             if mask_dims != (0, 0, 0) {
                 return Err(PyValueError::new_err(format!(
                     "{name}_mask shape {mask_dims:?} does not match {name}_maps shape (0, 0, 0)"
@@ -2267,18 +2268,18 @@ impl PyTecGridSamples {
         height_valid: Option<PyReadonlyArray3<'_, bool>>,
     ) -> PyResult<Self> {
         let epochs = map_epochs_j2000_s
-            .as_slice()
+            .read_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?
             .iter()
             .copied()
             .map(ionex_epoch_from_j2000_seconds)
             .collect::<Vec<_>>();
         let lat_nodes_deg = lat_nodes_deg
-            .as_slice()
+            .read_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?
             .to_vec();
         let lon_nodes_deg = lon_nodes_deg
-            .as_slice()
+            .read_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?
             .to_vec();
 
@@ -2286,7 +2287,7 @@ impl PyTecGridSamples {
         let effective_rms_mask = resolve_mask_alias(rms_mask, rms_valid, "rms")?;
         let effective_height_mask = resolve_mask_alias(height_mask, height_valid, "height")?;
 
-        let tec_dims = tec_maps.as_array().dim();
+        let tec_dims = tec_maps.read_array().dim();
         if tec_dims.0 == 0 || tec_dims.1 == 0 || tec_dims.2 == 0 {
             return Err(PyValueError::new_err(
                 "tec_maps dimensions must be non-zero along all axes",

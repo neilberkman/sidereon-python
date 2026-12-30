@@ -34,6 +34,7 @@ use sidereon_core::estimation::{
     TrackState, TrackUpdate,
 };
 
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::np_array;
 use crate::PrimitiveError;
 
@@ -46,7 +47,7 @@ fn track_error(err: TrackError) -> PyErr {
 }
 
 fn vector_from_array(values: &PyReadonlyArray1<'_, f64>, name: &str) -> PyResult<Vec<f64>> {
-    let view = values.as_array();
+    let view = values.read_array();
     if view.is_empty() {
         return Err(PrimitiveError::new_err(format!("{name} must not be empty")));
     }
@@ -67,7 +68,7 @@ fn square_matrix_from_array(
     name: &str,
     expected: Option<usize>,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let view = values.as_array();
+    let view = values.read_array();
     if view.nrows() != view.ncols() {
         return Err(PrimitiveError::new_err(format!("{name} must be square")));
     }
@@ -1270,9 +1271,9 @@ fn nis_gate_test(
 #[pyfunction]
 fn mad_spread(values: PyReadonlyArray1<'_, f64>, scale_floor: f64) -> PyResult<f64> {
     let values = values
-        .as_slice()
+        .read_slice()
         .map_err(|err| PrimitiveError::new_err(err.to_string()))?;
-    core_mad_spread(values, scale_floor).map_err(primitive_error)
+    core_mad_spread(&values, scale_floor).map_err(primitive_error)
 }
 
 /// Exponentially weighted moving-average update with gain `alpha`.

@@ -40,8 +40,8 @@ use sidereon_core::ssr::{
 };
 
 use crate::any_source::with_source;
+use crate::array_read::{has_whole_steps, ReadArray};
 use crate::estimation_strategy::{PyEstimationStrategy, PyEstimationTechnique};
-use crate::gil::park_if_ended;
 use crate::ionex::PyNequickGArithmetic;
 use crate::marshal::{
     check_applies, check_switch_stated, debug_variant_snake, mat3_to_array, option_py_or_default,
@@ -3887,20 +3887,11 @@ fn buffer_error(reason: impl std::fmt::Display) -> PyErr {
     )
 }
 
-// NumPy copies packed data using byte strides, before any Rust references
-// to the elements are formed. One-dimensional inputs have the same order.
+// One-dimensional inputs have the same order.
 fn measurement(array: &Bound<'_, numpy::PyArrayDyn<f64>>) -> PyResult<Vec<f64>> {
-    let aligned;
-    let array = if array.getattr("flags")?.getattr("aligned")?.is_truthy()? {
-        array
-    } else {
-        aligned = array
-            .cast::<f64>(true)
-            .map_err(|error| buffer_error(park_if_ended(|| error.to_string())))?;
-        &aligned
-    };
-    let view = array.try_readonly().map_err(buffer_error)?;
-    Ok(view.as_array().t().iter().copied().collect())
+    let borrow = array.try_readonly().map_err(buffer_error)?;
+    let values = borrow.read_array().t().iter().copied().collect();
+    Ok(values)
 }
 
 /// Apply a linearized PPP update in place, leaving both outputs intact on error.
@@ -3909,6 +3900,7 @@ fn measurement(array: &Bound<'_, numpy::PyArrayDyn<f64>>) -> PyResult<Vec<f64>> 
 /// (one measurement per column), and noise is m by m. All arrays use float64.
 /// State and covariance must be writable and occupy distinct memory.
 #[pyfunction]
+#[allow(clippy::disallowed_methods)] // The outputs have whole steps.
 fn ppp_filter_update(
     state: &Bound<'_, PyArray1<f64>>,
     covariance: &Bound<'_, PyArray2<f64>>,
@@ -3922,10 +3914,8 @@ fn ppp_filter_update(
     if covariance.shape() != [n, n] || design.shape() != [n, m] || noise.shape() != [m, m] {
         return Err(filter_error(Dimensions));
     }
-    for array in [state.as_any(), covariance.as_any()] {
-        if !array.getattr("flags")?.getattr("aligned")?.is_truthy()? {
-            return Err(buffer_error("expected aligned float64 outputs"));
-        }
+    if !has_whole_steps(state) || !has_whole_steps(covariance) {
+        return Err(buffer_error("expected aligned float64 outputs"));
     }
     if n > 1 {
         // The shortest step returning to the same address is (b/g, -a/g),
@@ -3957,10 +3947,10 @@ fn ppp_filter_update(
     let mut x = state
         .try_readwrite()
         .map_err(buffer_error)?
-        .as_array()
+        .read_array()
         .to_vec();
     let mut covariance = covariance.try_readwrite().map_err(buffer_error)?;
-    let mut p: Vec<_> = covariance.as_array().t().iter().copied().collect();
+    let mut p: Vec<_> = covariance.read_array().t().iter().copied().collect();
     update(&mut x, &mut p, &h, &v, &r).map_err(filter_error)?;
     for (dst, value) in covariance.as_array_mut().reversed_axes().iter_mut().zip(p) {
         *dst = value;

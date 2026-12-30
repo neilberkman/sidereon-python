@@ -12,9 +12,10 @@ use sidereon_core::orbit_scoring::DEFAULT_VELOCITY_HALF_STEP_S;
 use sidereon_core::GnssSatelliteId;
 
 use crate::analytic::{PyBrouwerLyddanePropagator, PyEcksteinHechlerPropagator};
+use crate::array_read::ReadArray;
 use crate::de::PyDeEphemeris;
 use crate::ephemeris::{parse_sat, PySp3};
-use crate::marshal::{aligned_f64_copy, PyGnssSystem};
+use crate::marshal::PyGnssSystem;
 use crate::orbit_scoring::{orbit_score_error, OwnedOrbitSource, PyOrbitSource};
 use crate::orientation_provider::ProviderArgument;
 use crate::rinex::PyBroadcastEphemeris;
@@ -1008,9 +1009,7 @@ impl PyGnssAttitudeEvaluation {
 
 fn extract_epochs_s(epochs_s: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
     if let Ok(array) = epochs_s.extract::<PyReadonlyArray1<'_, f64>>() {
-        let aligned = aligned_f64_copy(&array)?;
-        let array = aligned.as_ref().unwrap_or(&array);
-        return Ok(array.as_array().iter().copied().collect());
+        return Ok(array.read_array().to_vec());
     }
     epochs_s.extract::<Vec<f64>>()
 }

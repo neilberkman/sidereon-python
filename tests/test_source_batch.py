@@ -1,11 +1,9 @@
 """`locate_source_batch` gives the rows that `locate_source` gives, bit for bit."""
 
-import inspect
-
 import numpy as np
 import pytest
 import sidereon as s
-from _helpers import assert_views_cost_as_separate_arrays
+from _helpers import assert_views_cost_as_separate_arrays, bits
 
 SPEED = 343.0
 CORNERS = np.array(
@@ -41,25 +39,6 @@ def mixed_events():
     events[28][4] = np.inf
     events[35] = np.append(events[35], 1.0)
     return events
-
-
-def bits(value):
-    """Every public field of ``value``, with the bits of its numbers."""
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    if isinstance(value, float):
-        return np.float64(value).tobytes()
-    if isinstance(value, np.ndarray):
-        return value.dtype.str, value.shape, value.tobytes()
-    if isinstance(value, list):
-        return [bits(item) for item in value]
-    kind = type(value)
-    fields = [
-        name
-        for name in dir(kind)
-        if not name.startswith("_") and inspect.isgetsetdescriptor(getattr(kind, name))
-    ]
-    return kind.__name__, repr(value), {n: bits(getattr(value, n)) for n in fields}
 
 
 def single_row(sensors, times, speed, options):

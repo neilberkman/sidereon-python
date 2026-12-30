@@ -35,6 +35,7 @@ use sidereon_core::geoid::{
     GridRegistration, GridRowOrder, ProjVgridshiftArithmetic, ProjVgridshiftError, VerticalDatum,
 };
 
+use crate::array_read::ReadArray;
 use crate::{ProjVgridshiftCoordinateOutsideGridError, ProjVgridshiftNonFiniteCoordinateError};
 
 fn to_geoid_err<E: std::fmt::Debug>(err: E) -> PyErr {
@@ -53,7 +54,7 @@ fn to_proj_vgridshift_err(err: ProjVgridshiftError) -> PyErr {
 }
 
 fn points2_from_array(name: &str, points: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<(f64, f64)>> {
-    let view = points.as_array();
+    let view = points.read_array();
     if view.ncols() != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (n, 2), got (_, {})",

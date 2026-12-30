@@ -50,6 +50,7 @@ use sidereon_core::astro::time::{
 };
 use sidereon_core::constants::SECONDS_PER_DAY;
 
+use crate::array_read::ReadArray;
 use crate::events::PyWgs84Geodetic;
 use crate::frame_rotations::{
     epoch_scales, frame_refusal, gcrs_to_itrs_with_validity, itrs_to_gcrs_with_validity,
@@ -1280,7 +1281,7 @@ fn leap_seconds_batch<'py>(
     py: Python<'py>,
     dates: PyReadonlyArray2<'_, i64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let view = dates.as_array();
+    let view = dates.read_array();
     if view.ncols() != 3 {
         return Err(PyValueError::new_err(
             "dates must have shape (n, 3) with columns [year, month, day]",

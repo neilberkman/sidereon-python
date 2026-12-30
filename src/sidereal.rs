@@ -14,6 +14,7 @@ use sidereon_core::sidereal::{
 };
 use sidereon_core::GnssSatelliteId;
 
+use crate::array_read::ReadSlice;
 use crate::marshal::PyGnssSystem;
 use crate::np_array;
 use crate::rinex::PyBroadcastEphemeris;
@@ -25,7 +26,7 @@ fn duration_from_seconds(name: &str, seconds: f64) -> PyResult<Duration> {
 
 fn vec_from_array(name: &str, values: PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
     values
-        .as_slice()
+        .read_slice()
         .map(|slice| slice.to_vec())
         .map_err(|err| PyValueError::new_err(format!("{name} must be contiguous: {err}")))
 }

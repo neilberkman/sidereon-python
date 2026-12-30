@@ -35,6 +35,7 @@ use sidereon_core::astro::propagator::{
 use sidereon_core::dop::HorizontalErrorEllipse;
 use sidereon_core::geometry::{error_ellipse_2x2 as core_error_ellipse_2x2, DopError};
 
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::forces::PyDragParameters;
 use crate::marshal::{
     covariance6_error, covariance6_from_array, covariance6_to_array, matrix6_from_array,
@@ -57,7 +58,7 @@ fn to_covariance_err(err: CoreSolveError) -> PyErr {
 
 /// Read a 2-D numpy array into a row-major `nalgebra` [`DMatrix`].
 fn dmatrix_from_array(name: &str, arr: &PyReadonlyArray2<'_, f64>) -> PyResult<DMatrix<f64>> {
-    let view = arr.as_array();
+    let view = arr.read_array();
     let rows = view.nrows();
     let cols = view.ncols();
     let mut flat = Vec::with_capacity(rows * cols);
@@ -543,7 +544,7 @@ fn error_ellipse_2x2(
     covariance: PyReadonlyArray2<'_, f64>,
     confidence: f64,
 ) -> PyResult<PyErrorEllipse> {
-    let view = covariance.as_array();
+    let view = covariance.read_array();
     if view.shape() != [2, 2] {
         return Err(PyValueError::new_err("covariance must have shape (2, 2)"));
     }
@@ -713,7 +714,7 @@ fn propagate_covariance(
         return Err(PyValueError::new_err("initial_step_s must be positive"));
     }
     let epochs = epochs_tdb_seconds
-        .as_slice()
+        .read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?
         .to_vec();
     let process_noise = option_py_or_default(

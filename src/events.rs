@@ -23,6 +23,7 @@ use sidereon_core::astro::frames::transforms::geodetic_to_itrs;
 use sidereon_core::{GnssSatelliteId, GnssSystem};
 
 use crate::any_source::{satellites_of, with_observables};
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::marshal::{fixed_array, rows3_from_array, EmptyPolicy, FinitePolicy, PyGnssSystem};
 use crate::{np_array, to_solve_err};
 
@@ -35,7 +36,7 @@ fn ensure_finite(name: &str, value: f64) -> PyResult<f64> {
 }
 
 fn read_positive_weights(weights: &PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
-    let view = weights.as_array();
+    let view = weights.read_array();
     if view.is_empty() {
         return Err(PyValueError::new_err("weights array is empty"));
     }
@@ -571,10 +572,10 @@ impl PyDop {
         weights: Option<PyReadonlyArray1<'_, f64>>,
     ) -> PyResult<Self> {
         let azimuth = azimuth_deg
-            .as_slice()
+            .read_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         let elevation = elevation_deg
-            .as_slice()
+            .read_slice()
             .map_err(|err| PyValueError::new_err(err.to_string()))?;
         if azimuth.is_empty() {
             return Err(PyValueError::new_err("azimuth_deg array is empty"));
@@ -1108,7 +1109,7 @@ fn gnss_dop_series(
     light_time: bool,
 ) -> PyResult<PyDopSeries> {
     let epochs = j2000_seconds
-        .as_slice()
+        .read_slice()
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
     if epochs.is_empty() {
         return Err(PyValueError::new_err("j2000_seconds array is empty"));
