@@ -2,7 +2,7 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.17.0] - 2026-12-30
 
 ### Added
 
@@ -13,6 +13,7 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.17.0 and `sidereon-core` 4.17.0.
 - `locate_source`, `source_dop` and `source_crlb` take less time, with the same results to the
   last bit.
 - Functions take numpy arrays that are not contiguous, such as `epochs[::2]` or a column of a

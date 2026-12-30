@@ -3,7 +3,7 @@
 `sidereon` is licensed under the MIT License (see `LICENSE`). The Python
 extension statically links the `sidereon`, `sidereon-core`, and
 `trust-region-least-squares` Rust crates at engine revision
-`c2b911ac0f9279ffbb72cd90411af020f8ffe644`. It contains, ports, or implements
+`3c5e169451a997b6daba5db40c378c576fb2e6b0`. It contains, ports, or implements
 code and data from the third-party sources below under each source's own terms,
 including permissive open-source licenses, the IERS Conventions Software License
 (which requires source-code inclusion, routine renaming, and derived-work
@@ -179,7 +179,7 @@ in published works, and source-code distribution with the intact notice):
 
 Sidereon is independently named and is neither distributed by nor endorsed by
 the IERS Conventions Center. The complete source files above at engine revision
-`c2b911ac0f9279ffbb72cd90411af020f8ffe644` are included in wheels and source
+`3c5e169451a997b6daba5db40c378c576fb2e6b0` are included in wheels and source
 distributions under `third_party_source/sidereon-core/`. The intact license
 notice is packaged at `third_party_licenses/IERS-CONVENTIONS-SOFTWARE-LICENSE.txt`
 and reproduced below:

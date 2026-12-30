@@ -1,6 +1,6 @@
 {
   "source": "scripts/core_goldens",
-  "core_revision": "c2b911ac0f9279ffbb72cd90411af020f8ffe644",
+  "core_revision": "3c5e169451a997b6daba5db40c378c576fb2e6b0",
   "geometry": {
     "circle_orientation": "0x3ff921fb54442d18",
     "geoid": [
