@@ -7,7 +7,11 @@ tolerances, and Pc options into the core finders and packages the results.
 import numpy as np
 import pytest
 import sidereon
-from _helpers import core_goldens, hex_to_f64
+from _helpers import (
+    assert_views_cost_as_separate_arrays,
+    core_goldens,
+    hex_to_f64,
+)
 
 # A committed ISS TLE (also used by the propagation tests).
 PRIMARY_L1 = "1 25544U 98067A   18184.80969102  .00001614  00000-0  31745-4 0  9993"
@@ -137,6 +141,27 @@ def test_find_tca_conjunctions_with_propagated_covariance_is_pinned():
     assert [first.pc, first.miss_km, first.sigma_x_km, first.sigma_z_km] == [
         hex_to_f64(value) for value in golden["collision"]
     ]
+
+
+def test_covariances_of_one_array_cost_as_much_as_separate_arrays():
+    def call(covariances):
+        # The first satellite is refused as soon as the arguments have been read.
+        secondaries = [(None, covariance) for covariance in covariances]
+        with pytest.raises(TypeError, match="satellite 0"):
+            sidereon.screen_tca_conjunctions_with_propagated_covariance(
+                PRIMARY,
+                np.eye(6),
+                secondaries,
+                WINDOW_START,
+                WINDOW_END,
+                miss_distance_threshold_km=3000.0,
+                hard_body_radius_km=0.02,
+            )
+
+    covariances = np.tile(np.eye(6), (20_000, 1, 1))
+    assert_views_cost_as_separate_arrays(
+        call, covariances, [covariance.copy() for covariance in covariances]
+    )
 
 
 def test_screen_tca_conjunctions_with_propagated_covariance_matches_pairwise():

@@ -5,7 +5,7 @@
 //! per second, and covariance/CRLB outputs in the corresponding units.
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
+use numpy::{PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -32,6 +32,30 @@ fn source_error(err: CoreSourceLocalizationError) -> PyErr {
 
 fn array_from_vec<'py>(py: Python<'py>, values: &[f64]) -> Bound<'py, PyArray1<f64>> {
     PyArray1::from_slice(py, values)
+}
+
+/// Copy a 1D array of any memory layout.
+///
+/// The read borrow ends with the copy. A new borrow is compared with every live one of
+/// the same base array, so borrows of all rows of a 2D array together would take a time
+/// that grows with the square of the rows.
+fn vec_from_array(array: &Bound<'_, PyArray1<f64>>) -> Vec<f64> {
+    let borrow = array.readonly();
+    let stride = borrow.strides()[0];
+    let first = array.data().cast::<u8>().cast_const();
+    (0..borrow.len())
+        .map(|index| {
+            // SAFETY: numpy keeps every element inside the array at this distance in bytes,
+            // and `borrow` rules out a write by other Rust code. A field of a packed
+            // structured array need not be aligned, nor its stride a multiple of 8.
+            unsafe {
+                first
+                    .offset(index as isize * stride)
+                    .cast::<f64>()
+                    .read_unaligned()
+            }
+        })
+        .collect()
 }
 
 fn matrix_from_rows<'py>(
@@ -673,14 +697,14 @@ impl PySourceLocateBatchResult {
         self.inner.is_ok()
     }
 
-    /// Solution of the event, or `None` when it failed.
+    /// Solution of the event, or `None` when it failed. Each access gives a new object.
     #[getter]
     fn value(&self) -> Option<PySourceSolution> {
         self.inner.as_ref().ok().cloned().map(Into::into)
     }
 
     /// `SourceLocalizationError` that `locate_source` raises for the event, or
-    /// `None` when it was located.
+    /// `None` when it was located. Each access gives a new exception.
     #[getter]
     fn error<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyBaseException>> {
         self.inner
@@ -753,15 +777,12 @@ impl PySourceCrlb {
 fn locate_source(
     py: Python<'_>,
     sensors: Vec<Py<PySensor>>,
-    arrival_times_s: PyReadonlyArray1<'_, f64>,
+    arrival_times_s: Bound<'_, PyArray1<f64>>,
     propagation_speed_m_s: f64,
     options: Option<Py<PySourceLocateOptions>>,
 ) -> PyResult<PySourceSolution> {
     let sensors = sensors_to_core(py, &sensors);
-    let arrival_times_s = arrival_times_s
-        .as_slice()
-        .map_err(|err| SourceLocalizationError::new_err(err.to_string()))?
-        .to_vec();
+    let arrival_times_s = vec_from_array(&arrival_times_s);
     let options = options_to_core(py, options.as_ref());
     crate::gil::release(py, || {
         core_locate_source(&sensors, &arrival_times_s, propagation_speed_m_s, &options)
@@ -780,7 +801,7 @@ fn locate_source(
 /// solution or the `SourceLocalizationError` that `locate_source` gives for the event.
 /// An event that fails does not stop the others. A fault of the sensors, the speed or
 /// the options that the solver finds is the error of every event. Without events the
-/// list is empty.
+/// list is empty, and the values of the other arguments are not checked.
 ///
 /// `parallel` solves the events on several threads; the results are the same either way.
 #[pyfunction]
@@ -788,17 +809,13 @@ fn locate_source(
 fn locate_source_batch(
     py: Python<'_>,
     sensors: Vec<Py<PySensor>>,
-    arrival_times_s: Vec<PyReadonlyArray1<'_, f64>>,
+    arrival_times_s: Vec<Bound<'_, PyArray1<f64>>>,
     propagation_speed_m_s: f64,
     options: Option<Py<PySourceLocateOptions>>,
     parallel: bool,
 ) -> Vec<PySourceLocateBatchResult> {
     let sensors = sensors_to_core(py, &sensors);
-    // The rows of a 2D array need not be contiguous.
-    let events: Vec<Vec<f64>> = arrival_times_s
-        .into_iter()
-        .map(|times| times.as_array().to_vec())
-        .collect();
+    let events: Vec<Vec<f64>> = arrival_times_s.iter().map(vec_from_array).collect();
     let options = options_to_core(py, options.as_ref());
     crate::gil::release(py, || {
         if parallel {
@@ -818,15 +835,12 @@ fn locate_source_batch(
 fn closed_form_initial_guess(
     py: Python<'_>,
     sensors: Vec<Py<PySensor>>,
-    arrival_times_s: PyReadonlyArray1<'_, f64>,
+    arrival_times_s: Bound<'_, PyArray1<f64>>,
     propagation_speed_m_s: f64,
     mode: Option<Py<PySourceSolveMode>>,
 ) -> PyResult<PySourceInitialGuess> {
     let sensors = sensors_to_core(py, &sensors);
-    let arrival_times_s = arrival_times_s
-        .as_slice()
-        .map_err(|err| SourceLocalizationError::new_err(err.to_string()))?
-        .to_vec();
+    let arrival_times_s = vec_from_array(&arrival_times_s);
     let mode = mode
         .as_ref()
         .map(|mode| mode.borrow(py).inner)
@@ -841,14 +855,11 @@ fn closed_form_initial_guess(
 fn source_dop(
     py: Python<'_>,
     sensors: Vec<Py<PySensor>>,
-    source_position_m: PyReadonlyArray1<'_, f64>,
+    source_position_m: Bound<'_, PyArray1<f64>>,
     propagation_speed_m_s: f64,
 ) -> PyResult<PyDop> {
     let sensors = sensors_to_core(py, &sensors);
-    let source_position_m = source_position_m
-        .as_slice()
-        .map_err(|err| SourceLocalizationError::new_err(err.to_string()))?
-        .to_vec();
+    let source_position_m = vec_from_array(&source_position_m);
     core_source_dop(&sensors, &source_position_m, propagation_speed_m_s)
         .map(PyDop::from_core)
         .map_err(source_error)
@@ -859,15 +870,12 @@ fn source_dop(
 fn source_crlb(
     py: Python<'_>,
     sensors: Vec<Py<PySensor>>,
-    source_position_m: PyReadonlyArray1<'_, f64>,
+    source_position_m: Bound<'_, PyArray1<f64>>,
     propagation_speed_m_s: f64,
     timing_sigma_s: f64,
 ) -> PyResult<PySourceCrlb> {
     let sensors = sensors_to_core(py, &sensors);
-    let source_position_m = source_position_m
-        .as_slice()
-        .map_err(|err| SourceLocalizationError::new_err(err.to_string()))?
-        .to_vec();
+    let source_position_m = vec_from_array(&source_position_m);
     core_source_crlb(
         &sensors,
         &source_position_m,

@@ -5,6 +5,7 @@ import inspect
 import numpy as np
 import pytest
 import sidereon as s
+from _helpers import assert_views_cost_as_separate_arrays
 
 SPEED = 343.0
 CORNERS = np.array(
@@ -107,6 +108,83 @@ def test_rows_are_the_single_calls(mode, influence):
 def test_without_options_the_defaults_are_those_of_the_single_call():
     rows = assert_rows_are_single_calls(SENSORS, mixed_events(), SPEED, None)
     assert rows[0].value.per_sensor_influence
+
+
+def test_the_speed_of_a_sensor_the_loss_and_the_subproblem_are_used():
+    slow = [*SENSORS[:4], s.Sensor(CORNERS[4], 300.0)]
+    robust = {"loss": s.Loss.SOFT_L1, "f_scale_s": 5.0e-5}
+    scipy = {**robust, "subproblem": s.TrustRegionSubproblem.SCIPY}
+    cases = [
+        (SENSORS, {}),
+        (slow, {}),
+        (SENSORS, robust),
+        (SENSORS, scipy),
+        (slow, scipy),
+    ]
+    found = []
+    for sensors, changes in cases:
+        chosen = options(**changes)
+        rows = assert_rows_are_single_calls(sensors, mixed_events(), SPEED, chosen)
+        found.append([batch_row(row) for row in rows])
+    # Each of them changes the rows.
+    assert all(a != b for i, a in enumerate(found) for b in found[:i])
+
+
+def test_three_dimensions():
+    corners = np.array(
+        [[0, 0, 0], [1200, 0, 10], [0, 900, 30], [15, 0, 700], [1100, 800, 600.0]]
+    )
+    events = [
+        np.linalg.norm(corners - [320.0 + 9.0 * i, 260.0, 180.0], axis=1) / SPEED
+        for i in range(6)
+    ]
+    events[2] = events[2][:3]
+    sensors = [s.Sensor(corner) for corner in corners]
+    rows = assert_rows_are_single_calls(sensors, events, SPEED, options())
+    assert [i for i, row in enumerate(rows) if not row.is_ok] == [2]
+
+
+def layouts(values):
+    """``values`` in arrays that are not contiguous."""
+    packed = np.zeros(len(values), dtype=[("flag", "u1"), ("value", "f8")])
+    packed["value"] = values
+    table = np.zeros((len(values), 3))
+    table[:, 1] = values
+    arrays = [
+        np.repeat(values, 2)[::2],
+        np.array(values)[::-1].copy()[::-1],
+        table[:, 1],
+        packed["value"],
+    ]
+    assert not any(array.flags.c_contiguous for array in arrays)
+    assert all(np.array_equal(array, values) for array in arrays)
+    return arrays
+
+
+def test_arrays_that_are_not_contiguous():
+    times = good_events(1)[0]
+    located = bits(s.locate_source(SENSORS, times, SPEED))
+    seed = bits(s.closed_form_initial_guess(SENSORS, times, SPEED))
+    for array in layouts(times):
+        assert bits(s.locate_source(SENSORS, array, SPEED)) == located
+        assert batch_row(s.locate_source_batch(SENSORS, [array], SPEED)[0]) == located
+        assert bits(s.closed_form_initial_guess(SENSORS, array, SPEED)) == seed
+    source = np.array([37.0, 281.0])
+    dop = bits(s.source_dop(SENSORS, source, SPEED))
+    crlb = bits(s.source_crlb(SENSORS, source, SPEED, 1.0e-4))
+    for array in layouts(source):
+        assert bits(s.source_dop(SENSORS, array, SPEED)) == dop
+        assert bits(s.source_crlb(SENSORS, array, SPEED, 1.0e-4)) == crlb
+
+
+def test_the_rows_of_one_array_cost_as_much_as_separate_arrays():
+    def call(events):
+        # Nothing is solved at speed 0.
+        rows = s.locate_source_batch(SENSORS, events, 0.0, parallel=False)
+        assert len(rows) == 20_000
+
+    events = np.random.default_rng(1).random((20_000, 5))
+    assert_views_cost_as_separate_arrays(call, events, [row.copy() for row in events])
 
 
 @pytest.mark.parametrize(
