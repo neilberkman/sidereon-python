@@ -18,7 +18,9 @@
 //! bit-for-bit; the default step is that of MINPACK's `lmpar`.
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, ToPyArray};
+use numpy::{
+    PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods, ToPyArray,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -119,10 +121,7 @@ fn build_kind(
                     flat.push(*value);
                 }
             }
-            let b = b
-                .read_slice()
-                .map_err(|e| PyValueError::new_err(e.to_string()))?
-                .to_vec();
+            let b = b.read_slice().into_owned();
             Ok(BuiltinResidual::Linear { a: flat, b, m, n })
         }
         "polynomial" => {
@@ -159,17 +158,14 @@ fn require_pairs(
             "kind='{kind}' requires the sample ordinates `y` (m,)"
         )));
     }
-    Ok(t.read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
-        .to_vec())
+    Ok(t.read_slice().into_owned())
 }
 
 fn pairs_y(y: Option<PyReadonlyArray1<'_, f64>>) -> PyResult<Vec<f64>> {
     Ok(
         y.ok_or_else(|| PyValueError::new_err("kind requires the sample ordinates `y` (m,)"))?
             .read_slice()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?
-            .to_vec(),
+            .into_owned(),
     )
 }
 
@@ -730,7 +726,7 @@ fn lsq_linear_bvls(
     max_iter: Option<usize>,
     start: Option<&PyLeastSquaresStart>,
 ) -> PyResult<PyBvlsResult> {
-    let (m, n) = a.read_array().dim();
+    let (m, n) = (a.shape()[0], a.shape()[1]);
     let matrix = dense_rows(&a);
     let rhs = b.read_array().to_vec();
     let lower = lower.map_or_else(
@@ -768,7 +764,7 @@ fn nnls(
     max_iter: Option<usize>,
     start: Option<&PyLeastSquaresStart>,
 ) -> PyResult<PyNnlsResult> {
-    let (m, n) = a.read_array().dim();
+    let (m, n) = (a.shape()[0], a.shape()[1]);
     let matrix = dense_rows(&a);
     let rhs = b.read_array().to_vec();
     let options = NnlsOptions::default()
@@ -838,7 +834,7 @@ fn constraint_rows(
     argument: &'static str,
 ) -> PyResult<(Vec<f64>, Vec<f64>)> {
     let (matrix, rhs) = block;
-    if matrix.read_array().dim() != (rhs.read_array().len(), n) {
+    if matrix.shape() != [rhs.len(), n] {
         return Err(qp_error(QpError::InvalidArgument {
             argument,
             reason: "expected one row of n finite entries per finite right-hand side",
@@ -909,14 +905,14 @@ fn solve_dense_qp(
     upper: Option<PyReadonlyArray1<'_, f64>>,
     options: Option<&PyQpOptions>,
 ) -> PyResult<PyQpResult> {
-    let c = c.read_array().to_vec();
     let n = c.len();
-    if h.read_array().dim() != (n, n) {
+    if h.shape() != [n, n] {
         return Err(qp_error(QpError::InvalidArgument {
             argument: "h",
             reason: "expected n times n finite entries",
         }));
     }
+    let c = c.read_array().to_vec();
     let h = dense_rows(&h);
     let equalities = equalities
         .map(|block| constraint_rows(block, n, "eq"))

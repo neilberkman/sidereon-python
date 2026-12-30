@@ -29,13 +29,6 @@ fn to_allan_err<E: std::fmt::Display>(err: E) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
 
-fn vec_from_array(values: PyReadonlyArray1<'_, f64>, name: &str) -> PyResult<Vec<f64>> {
-    values
-        .read_slice()
-        .map(|slice| slice.to_vec())
-        .map_err(|err| PyValueError::new_err(format!("{name} must be contiguous: {err}")))
-}
-
 /// Tagged input samples for Allan-family estimators.
 #[pyclass(module = "sidereon._sidereon", name = "AllanSeries")]
 #[derive(Clone)]
@@ -97,7 +90,7 @@ impl PyAllanSeries {
     #[staticmethod]
     fn phase_seconds(values: PyReadonlyArray1<'_, f64>) -> PyResult<Self> {
         Ok(Self {
-            data: PyAllanSeriesData::PhaseSeconds(vec_from_array(values, "values")?),
+            data: PyAllanSeriesData::PhaseSeconds(values.read_slice().into_owned()),
         })
     }
 
@@ -105,7 +98,7 @@ impl PyAllanSeries {
     #[staticmethod]
     fn fractional_frequency(values: PyReadonlyArray1<'_, f64>) -> PyResult<Self> {
         Ok(Self {
-            data: PyAllanSeriesData::FractionalFrequency(vec_from_array(values, "values")?),
+            data: PyAllanSeriesData::FractionalFrequency(values.read_slice().into_owned()),
         })
     }
 

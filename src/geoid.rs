@@ -9,7 +9,7 @@
 //! [`ellipsoidal_height_m`](sidereon_core::geoid::ellipsoidal_height_m). All
 //! interpolation lives in the core; no geoid logic lives here.
 
-use numpy::{PyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -54,13 +54,13 @@ fn to_proj_vgridshift_err(err: ProjVgridshiftError) -> PyErr {
 }
 
 fn points2_from_array(name: &str, points: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<(f64, f64)>> {
-    let view = points.read_array();
-    if view.ncols() != 2 {
+    if points.shape()[1] != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (n, 2), got (_, {})",
-            view.ncols()
+            points.shape()[1]
         )));
     }
+    let view = points.read_array();
     let mut out = Vec::with_capacity(view.nrows());
     for (row_index, row) in view.outer_iter().enumerate() {
         let value = (row[0], row[1]);

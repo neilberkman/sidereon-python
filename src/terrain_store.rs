@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use numpy::{PyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyModule};
@@ -31,13 +31,13 @@ use crate::terrain::{
 use crate::{np_array, parse_claimed_checksum64};
 
 fn points_lon_lat(name: &str, points: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<(f64, f64)>> {
-    let view = points.read_array();
-    if view.ncols() != 2 {
+    if points.shape()[1] != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have two columns, got {}",
-            view.ncols()
+            points.shape()[1]
         )));
     }
+    let view = points.read_array();
     Ok(view.outer_iter().map(|row| (row[0], row[1])).collect())
 }
 

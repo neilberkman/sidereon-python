@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use numpy::{PyArray1, PyArray2, PyArray3, PyReadonlyArray1};
+use numpy::{PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
@@ -3237,7 +3237,6 @@ fn split_dates(
     whole: &PyReadonlyArray1<'_, f64>,
     fraction: &PyReadonlyArray1<'_, f64>,
 ) -> PyResult<Vec<Sgp4JulianDate>> {
-    let (whole, fraction) = (float_values(whole)?, float_values(fraction)?);
     if whole.len() != fraction.len() {
         return Err(PyValueError::new_err(format!(
             "jd_whole and jd_fraction must have equal lengths, got {} and {}",
@@ -3245,6 +3244,7 @@ fn split_dates(
             fraction.len()
         )));
     }
+    let (whole, fraction) = (float_values(whole)?, float_values(fraction)?);
     Ok(whole
         .into_iter()
         .zip(fraction)

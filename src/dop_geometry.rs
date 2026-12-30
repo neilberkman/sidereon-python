@@ -1,6 +1,8 @@
 //! The covariance and the error ellipse that a satellite geometry gives, without a solve.
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, ToPyArray};
+use numpy::{
+    PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods, ToPyArray,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -154,18 +156,18 @@ fn geometry_cofactor_from_design_rows(
     position_rotation: PyReadonlyArray2<'_, f64>,
     weights: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<PyDesignGeometryCofactor> {
-    let view = rows.read_array();
-    if !(2..=4).contains(&view.ncols()) {
+    if !(2..=4).contains(&rows.shape()[1]) {
         return Err(PyValueError::new_err(
             "rows must have one to three position columns and a clock column",
         ));
     }
-    if view.nrows() < view.ncols() {
+    if rows.shape()[0] < rows.shape()[1] {
         return Err(PyValueError::new_err(format!(
             "at least {} rows are required",
-            view.ncols()
+            rows.shape()[1]
         )));
     }
+    let view = rows.read_array();
     let rows: Vec<Vec<f64>> = view.rows().into_iter().map(|row| row.to_vec()).collect();
     let weights = weights_or_unit(weights.as_ref(), rows.len())?;
     let rotation = matrix3_from_array(

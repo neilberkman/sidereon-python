@@ -22,6 +22,7 @@ disallowed-methods = [
     { path = "numpy::borrow::PyReadwriteArray::as_array_mut", reason = "use `crate::array_read`" },
     { path = "numpy::borrow::PyReadwriteArray::as_slice_mut", reason = "use `crate::array_read`" },
     { path = "numpy::borrow::PyReadwriteArray::get_mut", reason = "use `crate::array_read`" },
+    { path = "numpy::array::PyArray0Methods::item", reason = "use `crate::array_read`" },
     { path = "numpy::array::PyArrayMethods::as_array", reason = "use `crate::array_read`" },
     { path = "numpy::array::PyArrayMethods::as_array_mut", reason = "use `crate::array_read`" },
     { path = "numpy::array::PyArrayMethods::as_raw_array", reason = "use `crate::array_read`" },

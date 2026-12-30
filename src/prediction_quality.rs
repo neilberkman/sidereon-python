@@ -1,6 +1,6 @@
 //! Prediction quality and continuity assessment over receiver grids.
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -255,14 +255,14 @@ impl PyReceiverGrid {
         let positions: Vec<[f64; 3]> = if let Ok(arr) =
             positions_ecef_m.extract::<PyReadonlyArray2<'_, f64>>()
         {
-            let view = arr.read_array();
-            if view.ncols() != 3 {
+            if arr.shape()[1] != 3 {
                 return Err(PyValueError::new_err(format!(
                     "positions_ecef_m must have shape (n, 3), got ({}, {})",
-                    view.nrows(),
-                    view.ncols()
+                    arr.shape()[0],
+                    arr.shape()[1]
                 )));
             }
+            let view = arr.read_array();
             let mut rows = Vec::with_capacity(view.nrows());
             for r in 0..view.nrows() {
                 rows.push([view[[r, 0]], view[[r, 1]], view[[r, 2]]]);

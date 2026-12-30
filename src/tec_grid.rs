@@ -1,7 +1,7 @@
 //! A regular grid of vertical electron content from the caller.
 
-use numpy::ndarray::Array3;
-use numpy::{IntoPyArray, PyArray1, PyArray3, PyReadonlyArray3};
+use numpy::ndarray::{Array3, Dimension};
+use numpy::{IntoPyArray, PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray3};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -11,7 +11,6 @@ use sidereon_core::atmosphere::{
     TecGridEvalOptions, TecGridShellGeometry, TecGridXyzConversion, TecGridXyzStep,
 };
 
-use crate::array_read::ReadArray;
 use crate::ionex::{maps_from_array3_with_mask, PyIonexMissingNodePolicy, PyIonexNodeGap};
 use crate::{np_array, to_solve_err};
 
@@ -135,7 +134,7 @@ impl PyTecGrid {
         values: PyReadonlyArray3<'_, f64>,
         mask: Option<PyReadonlyArray3<'_, bool>>,
     ) -> PyResult<Self> {
-        let shape = values.read_array().dim();
+        let shape = values.dims().into_pattern();
         let axes = (epochs_ns.len(), latitudes_deg.len(), longitudes_deg.len());
         if shape != axes {
             return Err(PyValueError::new_err(format!(

@@ -2,7 +2,7 @@
 //!
 //! Thin marshaling over [`sidereon::integrity`].
 
-use numpy::PyReadonlyArray2;
+use numpy::{PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -119,10 +119,10 @@ impl PyErrorEllipse2 {
 #[pyfunction]
 #[pyo3(signature = (covariance))]
 fn error_ellipse_2x2_unit(covariance: PyReadonlyArray2<'_, f64>) -> PyResult<PyErrorEllipse2> {
-    let view = covariance.read_array();
-    if view.shape() != [2, 2] {
+    if covariance.shape() != [2, 2] {
         return Err(PyValueError::new_err("covariance must have shape (2, 2)"));
     }
+    let view = covariance.read_array();
     let block = [[view[[0, 0]], view[[0, 1]]], [view[[1, 0]], view[[1, 1]]]];
     core_error_ellipse_2x2_unit(block)
         .map(Into::into)

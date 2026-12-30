@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 
-use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyModule};
@@ -35,11 +35,17 @@ fn ensure_finite(name: &str, value: f64) -> PyResult<f64> {
     }
 }
 
-fn read_positive_weights(weights: &PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
-    let view = weights.read_array();
-    if view.is_empty() {
+/// Positive weights, one for each row of the array `name`.
+fn read_positive_weights(
+    weights: &PyReadonlyArray1<'_, f64>,
+    name: &str,
+    rows: usize,
+) -> PyResult<Vec<f64>> {
+    if weights.is_empty() {
         return Err(PyValueError::new_err("weights array is empty"));
     }
+    check_same_len(name, rows, "weights", weights.len())?;
+    let view = weights.read_array();
     let mut out = Vec::with_capacity(view.len());
     for (index, value) in view.iter().copied().enumerate() {
         if !value.is_finite() || value <= 0.0 {
@@ -71,11 +77,7 @@ pub(crate) fn weights_or_unit(
     expected_len: usize,
 ) -> PyResult<Vec<f64>> {
     match weights {
-        Some(weights) => {
-            let values = read_positive_weights(weights)?;
-            check_same_len("geometry", expected_len, "weights", values.len())?;
-            Ok(values)
-        }
+        Some(weights) => read_positive_weights(weights, "geometry", expected_len),
         None => Ok(vec![1.0; expected_len]),
     }
 }
@@ -571,21 +573,17 @@ impl PyDop {
         receiver: PyRef<'_, PyWgs84Geodetic>,
         weights: Option<PyReadonlyArray1<'_, f64>>,
     ) -> PyResult<Self> {
-        let azimuth = azimuth_deg
-            .read_slice()
-            .map_err(|err| PyValueError::new_err(err.to_string()))?;
-        let elevation = elevation_deg
-            .read_slice()
-            .map_err(|err| PyValueError::new_err(err.to_string()))?;
-        if azimuth.is_empty() {
+        if azimuth_deg.is_empty() {
             return Err(PyValueError::new_err("azimuth_deg array is empty"));
         }
         check_same_len(
             "azimuth_deg",
-            azimuth.len(),
+            azimuth_deg.len(),
             "elevation_deg",
-            elevation.len(),
+            elevation_deg.len(),
         )?;
+        let azimuth = azimuth_deg.read_slice();
+        let elevation = elevation_deg.read_slice();
         let core_receiver = Wgs84Geodetic::try_from(&*receiver)?;
         let mut los = Vec::with_capacity(azimuth.len());
         for (index, (&az, &el)) in azimuth.iter().zip(elevation.iter()).enumerate() {
@@ -753,6 +751,32 @@ impl PyDopSeries {
     }
 }
 
+/// The rows of `(n, 3)` arrays with one `n`. The lengths are compared before any array is
+/// read; an array that is empty or has another shape is refused by the read.
+fn rows_of_same_len<const N: usize>(
+    arrays: [(&str, &PyReadonlyArray2<'_, f64>); N],
+) -> PyResult<[Vec<[f64; 3]>; N]> {
+    if arrays
+        .iter()
+        .all(|(_, array)| array.shape()[0] > 0 && array.shape()[1] == 3)
+    {
+        let (first_name, first) = arrays[0];
+        for (name, array) in &arrays[1..] {
+            check_same_len(first_name, first.shape()[0], name, array.shape()[0])?;
+        }
+    }
+    let mut rows = [const { Vec::new() }; N];
+    for (rows, (name, array)) in rows.iter_mut().zip(arrays) {
+        *rows = rows3_from_array(
+            name,
+            array,
+            EmptyPolicy::Reject,
+            FinitePolicy::RequireFinite,
+        )?;
+    }
+    Ok(rows)
+}
+
 /// Shadow fraction in `[0, 1]` for satellite and Sun position batches in km.
 #[pyfunction]
 fn shadow_fraction<'py>(
@@ -760,24 +784,10 @@ fn shadow_fraction<'py>(
     satellite_position_km: PyReadonlyArray2<'_, f64>,
     sun_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
+    let [satellites, suns] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+    ])?;
     let out: Vec<f64> = satellites
         .iter()
         .zip(suns.iter())
@@ -794,24 +804,10 @@ fn shadow_fraction_with_model<'py>(
     sun_position_km: PyReadonlyArray2<'_, f64>,
     model: PyEarthShadowModel,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
+    let [satellites, suns] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+    ])?;
     let model = core_eclipse::EarthShadowModel::from(model);
     let out: Vec<f64> = satellites
         .iter()
@@ -829,24 +825,10 @@ fn eclipse_status(
     satellite_position_km: PyReadonlyArray2<'_, f64>,
     sun_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Vec<PyEclipseStatus>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
+    let [satellites, suns] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+    ])?;
     satellites
         .iter()
         .zip(suns.iter())
@@ -865,24 +847,10 @@ fn sun_angle<'py>(
     satellite_position_km: PyReadonlyArray2<'_, f64>,
     sun_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
+    let [satellites, suns] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+    ])?;
     let out: Vec<f64> = satellites
         .iter()
         .zip(suns.iter())
@@ -898,24 +866,10 @@ fn moon_angle<'py>(
     satellite_position_km: PyReadonlyArray2<'_, f64>,
     moon_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let moons = rows3_from_array(
-        "moon_position_km",
-        &moon_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "moon_position_km",
-        moons.len(),
-    )?;
+    let [satellites, moons] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("moon_position_km", &moon_position_km),
+    ])?;
     let out: Vec<f64> = satellites
         .iter()
         .zip(moons.iter())
@@ -931,24 +885,10 @@ fn sun_elevation<'py>(
     satellite_position_km: PyReadonlyArray2<'_, f64>,
     sun_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
+    let [satellites, suns] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+    ])?;
     let out: Vec<f64> = satellites
         .iter()
         .zip(suns.iter())
@@ -965,36 +905,11 @@ fn phase_angle<'py>(
     sun_position_km: PyReadonlyArray2<'_, f64>,
     observer_position_km: PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let satellites = rows3_from_array(
-        "satellite_position_km",
-        &satellite_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let suns = rows3_from_array(
-        "sun_position_km",
-        &sun_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    let observers = rows3_from_array(
-        "observer_position_km",
-        &observer_position_km,
-        EmptyPolicy::Reject,
-        FinitePolicy::RequireFinite,
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "sun_position_km",
-        suns.len(),
-    )?;
-    check_same_len(
-        "satellite_position_km",
-        satellites.len(),
-        "observer_position_km",
-        observers.len(),
-    )?;
+    let [satellites, suns, observers] = rows_of_same_len([
+        ("satellite_position_km", &satellite_position_km),
+        ("sun_position_km", &sun_position_km),
+        ("observer_position_km", &observer_position_km),
+    ])?;
     let out: Vec<f64> = satellites
         .iter()
         .zip(suns.iter())
@@ -1038,8 +953,7 @@ fn gnss_dop(
         EmptyPolicy::Reject,
         FinitePolicy::RequireFinite,
     )?;
-    let weights = read_positive_weights(&weights)?;
-    check_same_len("line_of_sight", rows.len(), "weights", weights.len())?;
+    let weights = read_positive_weights(&weights, "line_of_sight", rows.len())?;
     dop_from_rows(&rows, &weights, &receiver)
 }
 
@@ -1108,12 +1022,10 @@ fn gnss_dop_series(
     #[pyo3(from_py_with = extract_dop_weighting)] weighting: PyDopWeighting,
     light_time: bool,
 ) -> PyResult<PyDopSeries> {
-    let epochs = j2000_seconds
-        .read_slice()
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
-    if epochs.is_empty() {
+    if j2000_seconds.is_empty() {
         return Err(PyValueError::new_err("j2000_seconds array is empty"));
     }
+    let epochs = j2000_seconds.read_slice();
     for (index, value) in epochs.iter().enumerate() {
         if !value.is_finite() {
             return Err(PyValueError::new_err(format!(

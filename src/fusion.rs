@@ -8,7 +8,7 @@
 use std::str::FromStr;
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyModule};
@@ -213,17 +213,17 @@ pub(crate) fn square_matrix_from_array(
     name: &str,
     expected: Option<usize>,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let view = values.read_array();
-    if view.nrows() != view.ncols() {
+    if values.shape()[0] != values.shape()[1] {
         return Err(PyValueError::new_err(format!("{name} must be square")));
     }
     if let Some(expected) = expected {
-        if view.nrows() != expected {
+        if values.shape()[0] != expected {
             return Err(PyValueError::new_err(format!(
                 "{name} must have shape ({expected}, {expected})"
             )));
         }
     }
+    let view = values.read_array();
     let mut out = vec![vec![0.0; view.ncols()]; view.nrows()];
     for row in 0..view.nrows() {
         for col in 0..view.ncols() {

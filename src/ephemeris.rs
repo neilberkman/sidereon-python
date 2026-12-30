@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyIndexError, PyKeyError, PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyByteArray, PyBytes, PyDict, PyList, PyModule};
@@ -1552,12 +1552,10 @@ impl PySp3 {
         j2000_seconds: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<PySp3Interpolation> {
         let sat = parse_sat(satellite)?;
-        let queries = j2000_seconds
-            .read_slice()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        if queries.is_empty() {
+        if j2000_seconds.is_empty() {
             return Err(PyValueError::new_err("j2000_seconds array is empty"));
         }
+        let queries = j2000_seconds.read_slice();
 
         let mut positions = Vec::with_capacity(queries.len());
         let mut clocks = Vec::with_capacity(queries.len());
@@ -3960,9 +3958,7 @@ impl PyPreciseEphemerisInterpolant {
         epochs_j2000_s: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<PyObservableStateBatch> {
         let satellites = parse_satellites(&satellites)?;
-        let epochs = epochs_j2000_s
-            .read_slice()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let epochs = epochs_j2000_s.read_slice();
         self.inner
             .observable_states_at_j2000_s(&satellites, &epochs)
             .map(PyObservableStateBatch::from)
@@ -4280,9 +4276,7 @@ impl PyPreciseInterpolantArtifact {
         epochs_j2000_s: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<PyObservableStateBatch> {
         let satellites = parse_satellites(&satellites)?;
-        let epochs = epochs_j2000_s
-            .read_slice()
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let epochs = epochs_j2000_s.read_slice();
         self.inner
             .observable_states_at_j2000_s(&satellites, &epochs)
             .map(PyObservableStateBatch::from)
@@ -4928,9 +4922,7 @@ fn observable_states_at_j2000_s(
     epochs_j2000_s: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<PyObservableStateBatch> {
     let satellites = parse_satellites(&satellites)?;
-    let epochs = epochs_j2000_s
-        .read_slice()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let epochs = epochs_j2000_s.read_slice();
     with_observables(source, true, |source| {
         core_observable_states_at_j2000_s(source.source, &satellites, &epochs)
     })?

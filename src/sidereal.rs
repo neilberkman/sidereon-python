@@ -24,13 +24,6 @@ fn duration_from_seconds(name: &str, seconds: f64) -> PyResult<Duration> {
         .map_err(|err| crate::time_model_error::py_error(err, format!("{name}: {err}")))
 }
 
-fn vec_from_array(name: &str, values: PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
-    values
-        .read_slice()
-        .map(|slice| slice.to_vec())
-        .map_err(|err| PyValueError::new_err(format!("{name} must be contiguous: {err}")))
-}
-
 fn parse_satellite(token: &str) -> PyResult<GnssSatelliteId> {
     token
         .parse::<GnssSatelliteId>()
@@ -267,7 +260,7 @@ fn sidereal_filter(
     period_s: f64,
     options: Option<&PySiderealFilterOptions>,
 ) -> PyResult<PySiderealFilterOutput> {
-    let series = vec_from_array("series", series)?;
+    let series = series.read_slice();
     let period = duration_from_seconds("period_s", period_s)?;
     let options = options
         .map(PySiderealFilterOptions::inner)
@@ -283,9 +276,11 @@ fn periodicity_strength(
     series: PyReadonlyArray1<'_, f64>,
     candidate_periods_s: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<Vec<(f64, f64)>> {
-    let series = vec_from_array("series", series)?;
-    let periods = vec_from_array("candidate_periods_s", candidate_periods_s)?
-        .into_iter()
+    let series = series.read_slice();
+    let periods = candidate_periods_s
+        .read_slice()
+        .iter()
+        .copied()
         .map(|period_s| duration_from_seconds("candidate_periods_s", period_s))
         .collect::<PyResult<Vec<_>>>()?;
     core_periodicity_strength(&series, &periods)
@@ -305,9 +300,11 @@ fn periodicity_strength_with_sample_interval(
     candidate_periods_s: PyReadonlyArray1<'_, f64>,
     sample_interval_s: f64,
 ) -> PyResult<Vec<(f64, f64)>> {
-    let series = vec_from_array("series", series)?;
-    let periods = vec_from_array("candidate_periods_s", candidate_periods_s)?
-        .into_iter()
+    let series = series.read_slice();
+    let periods = candidate_periods_s
+        .read_slice()
+        .iter()
+        .copied()
         .map(|period_s| duration_from_seconds("candidate_periods_s", period_s))
         .collect::<PyResult<Vec<_>>>()?;
     let sample_interval = duration_from_seconds("sample_interval_s", sample_interval_s)?;

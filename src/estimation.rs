@@ -6,7 +6,7 @@
 //! numpy sample vector for MAD.
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
@@ -47,10 +47,10 @@ fn track_error(err: TrackError) -> PyErr {
 }
 
 fn vector_from_array(values: &PyReadonlyArray1<'_, f64>, name: &str) -> PyResult<Vec<f64>> {
-    let view = values.read_array();
-    if view.is_empty() {
+    if values.is_empty() {
         return Err(PrimitiveError::new_err(format!("{name} must not be empty")));
     }
+    let view = values.read_array();
     let mut out = Vec::with_capacity(view.len());
     for (index, value) in view.iter().copied().enumerate() {
         if !value.is_finite() {
@@ -68,17 +68,17 @@ fn square_matrix_from_array(
     name: &str,
     expected: Option<usize>,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let view = values.read_array();
-    if view.nrows() != view.ncols() {
+    if values.shape()[0] != values.shape()[1] {
         return Err(PrimitiveError::new_err(format!("{name} must be square")));
     }
     if let Some(expected) = expected {
-        if view.nrows() != expected {
+        if values.shape()[0] != expected {
             return Err(PrimitiveError::new_err(format!(
                 "{name} must have shape ({expected}, {expected})"
             )));
         }
     }
+    let view = values.read_array();
     let mut out = vec![vec![0.0; view.ncols()]; view.nrows()];
     for row in 0..view.nrows() {
         for col in 0..view.ncols() {
@@ -1270,9 +1270,7 @@ fn nis_gate_test(
 /// beyond it raises `PrimitiveError`.
 #[pyfunction]
 fn mad_spread(values: PyReadonlyArray1<'_, f64>, scale_floor: f64) -> PyResult<f64> {
-    let values = values
-        .read_slice()
-        .map_err(|err| PrimitiveError::new_err(err.to_string()))?;
+    let values = values.read_slice();
     core_mad_spread(&values, scale_floor).map_err(primitive_error)
 }
 

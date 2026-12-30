@@ -21,8 +21,11 @@ use std::path::PathBuf;
 /// drifts by a ULP at some angles (for example -178 degrees).
 const DEG_TO_RAD: f64 = PI / 180.0;
 
-use numpy::ndarray::Array3;
-use numpy::{IntoPyArray, PyArray1, PyArray3, PyReadonlyArray1, PyReadonlyArray3};
+use numpy::ndarray::{Array3, Dimension};
+use numpy::{
+    IntoPyArray, PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray3,
+    PyUntypedArrayMethods,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyModule};
@@ -228,18 +231,18 @@ pub(crate) fn maps_from_array3_with_mask(
     values: PyReadonlyArray3<'_, f64>,
     mask: Option<PyReadonlyArray3<'_, bool>>,
 ) -> PyResult<Vec<Vec<Vec<Option<f64>>>>> {
-    let val_view = values.read_array();
-    let dims = val_view.dim();
+    let dims = values.dims().into_pattern();
 
     if let Some(mask_arr) = mask {
-        let mask_view = mask_arr.read_array();
-        let mask_dims = mask_view.dim();
+        let mask_dims = mask_arr.dims().into_pattern();
         if dims != mask_dims {
             return Err(PyValueError::new_err(format!(
                 "mask shape {:?} does not match values shape {:?}",
                 mask_dims, dims
             )));
         }
+        let val_view = values.read_array();
+        let mask_view = mask_arr.read_array();
         let mut maps = vec![vec![vec![None; dims.2]; dims.1]; dims.0];
         for e in 0..dims.0 {
             for i in 0..dims.1 {
@@ -260,6 +263,7 @@ pub(crate) fn maps_from_array3_with_mask(
         }
         Ok(maps)
     } else {
+        let val_view = values.read_array();
         let mut maps = vec![vec![vec![None; dims.2]; dims.1]; dims.0];
         for e in 0..dims.0 {
             for i in 0..dims.1 {
@@ -298,7 +302,7 @@ fn parse_optional_map_array(
         return Ok(Vec::new());
     };
 
-    let dims = val_arr.read_array().dim();
+    let dims = val_arr.dims().into_pattern();
     if (dims.0 == 0 || dims.1 == 0 || dims.2 == 0) && dims != (0, 0, 0) {
         return Err(PyValueError::new_err(format!(
             "{name}_maps shape {dims:?} has partial empty dimensions; only canonical (0, 0, 0) represents an absent map"
@@ -307,7 +311,7 @@ fn parse_optional_map_array(
 
     if dims == (0, 0, 0) {
         if let Some(ref mask_arr) = mask {
-            let mask_dims = mask_arr.read_array().dim();
+            let mask_dims = mask_arr.dims().into_pattern();
             if mask_dims != (0, 0, 0) {
                 return Err(PyValueError::new_err(format!(
                     "{name}_mask shape {mask_dims:?} does not match {name}_maps shape (0, 0, 0)"
@@ -2267,44 +2271,37 @@ impl PyTecGridSamples {
         rms_valid: Option<PyReadonlyArray3<'_, bool>>,
         height_valid: Option<PyReadonlyArray3<'_, bool>>,
     ) -> PyResult<Self> {
-        let epochs = map_epochs_j2000_s
-            .read_slice()
-            .map_err(|err| PyValueError::new_err(err.to_string()))?
-            .iter()
-            .copied()
-            .map(ionex_epoch_from_j2000_seconds)
-            .collect::<Vec<_>>();
-        let lat_nodes_deg = lat_nodes_deg
-            .read_slice()
-            .map_err(|err| PyValueError::new_err(err.to_string()))?
-            .to_vec();
-        let lon_nodes_deg = lon_nodes_deg
-            .read_slice()
-            .map_err(|err| PyValueError::new_err(err.to_string()))?
-            .to_vec();
-
         let effective_tec_mask = resolve_mask_alias(tec_mask, tec_valid, "tec")?;
         let effective_rms_mask = resolve_mask_alias(rms_mask, rms_valid, "rms")?;
         let effective_height_mask = resolve_mask_alias(height_mask, height_valid, "height")?;
 
-        let tec_dims = tec_maps.read_array().dim();
+        let tec_dims = tec_maps.dims().into_pattern();
         if tec_dims.0 == 0 || tec_dims.1 == 0 || tec_dims.2 == 0 {
             return Err(PyValueError::new_err(
                 "tec_maps dimensions must be non-zero along all axes",
             ));
         }
-        if tec_dims.0 != epochs.len()
+        if tec_dims.0 != map_epochs_j2000_s.len()
             || tec_dims.1 != lat_nodes_deg.len()
             || tec_dims.2 != lon_nodes_deg.len()
         {
             return Err(PyValueError::new_err(format!(
                 "tec_maps shape {:?} does not match grid dimensions ({}, {}, {})",
                 tec_dims,
-                epochs.len(),
+                map_epochs_j2000_s.len(),
                 lat_nodes_deg.len(),
                 lon_nodes_deg.len()
             )));
         }
+
+        let epochs = map_epochs_j2000_s
+            .read_slice()
+            .iter()
+            .copied()
+            .map(ionex_epoch_from_j2000_seconds)
+            .collect::<Vec<_>>();
+        let lat_nodes_deg = lat_nodes_deg.read_slice().into_owned();
+        let lon_nodes_deg = lon_nodes_deg.read_slice().into_owned();
 
         let tec_maps_vec = maps_from_array3_with_mask(tec_maps, effective_tec_mask)?;
         let rms_maps_vec = parse_optional_map_array(rms_maps, effective_rms_mask, tec_dims, "rms")?;
