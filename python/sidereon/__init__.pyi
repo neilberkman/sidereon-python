@@ -21633,6 +21633,26 @@ class SourceSolution:
     def optimality(self) -> float: ...
     def __repr__(self) -> str: ...
 
+class SourceLocateBatchResult:
+    """One event of ``locate_source_batch``: its solution or its error."""
+
+    @property
+    def is_ok(self) -> bool:
+        """Whether the event was located."""
+        ...
+    @property
+    def value(self) -> SourceSolution | None:
+        """Solution of the event, or ``None`` when it failed."""
+        ...
+    @property
+    def error(self) -> SourceLocalizationError | None:
+        """Error that ``locate_source`` raises for the event, or ``None``."""
+        ...
+    def unwrap(self) -> SourceSolution:
+        """Return the solution, or raise the error of the event."""
+        ...
+    def __repr__(self) -> str: ...
+
 class SourceCrlb:
     """Source CRLB and timing DOP for a proposed geometry."""
 
@@ -21648,6 +21668,31 @@ def locate_source(
     propagation_speed_m_s: float,
     options: SourceLocateOptions | None = ...,
 ) -> SourceSolution: ...
+def locate_source_batch(
+    sensors: Sequence[Sensor],
+    arrival_times_s: Sequence[npt.NDArray[np.float64]] | npt.NDArray[np.float64],
+    propagation_speed_m_s: float,
+    options: SourceLocateOptions | None = ...,
+    *,
+    parallel: bool = ...,
+) -> list[SourceLocateBatchResult]:
+    """Locate many events with one sensor array.
+
+    ``arrival_times_s`` has the arrival times of one event per element: a sequence
+    of 1D arrays, or a 2D array of events by sensors. The other arguments are those
+    of ``locate_source`` and hold for every event.
+
+    The result has one row per event, in input order, with the solution or the
+    ``SourceLocalizationError`` that ``locate_source`` gives for the event. An event
+    that fails does not stop the others. A fault of the sensors, the speed or the
+    options that the solver finds is the error of every event. Without events the
+    list is empty.
+
+    ``parallel`` solves the events on several threads; the results are the same
+    either way.
+    """
+    ...
+
 def closed_form_initial_guess(
     sensors: Sequence[Sensor],
     arrival_times_s: npt.NDArray[np.float64],

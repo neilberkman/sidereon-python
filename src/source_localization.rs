@@ -6,11 +6,14 @@
 
 use numpy::ndarray::Array2;
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1};
+use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use sidereon_core::source_localization::{
     closed_form_initial_guess as core_closed_form_initial_guess,
+    locate_source_batch_parallel as core_locate_source_batch_parallel,
+    locate_source_batch_serial as core_locate_source_batch_serial,
     locate_source_with as core_locate_source, source_crlb as core_source_crlb,
     source_dop as core_source_dop, Loss, Sensor, SourceCovariance, SourceCrlb, SourceInitialGuess,
     SourceLocalizationError as CoreSourceLocalizationError, SourceLocateConfig,
@@ -19,6 +22,7 @@ use sidereon_core::source_localization::{
 
 use crate::events::PyDop;
 use crate::geometry_quality::PyGeometryQuality;
+use crate::gil::PyErrExt;
 use crate::propagation::PyLoss;
 use crate::SourceLocalizationError;
 
@@ -68,6 +72,15 @@ fn sensors_to_core(py: Python<'_>, sensors: &[Py<PySensor>]) -> Vec<Sensor> {
         .iter()
         .map(|sensor| sensor.borrow(py).inner.clone())
         .collect()
+}
+
+fn options_to_core(
+    py: Python<'_>,
+    options: Option<&Py<PySourceLocateOptions>>,
+) -> SourceLocateConfig {
+    options
+        .map(|options| options.borrow(py).inner.clone())
+        .unwrap_or_default()
 }
 
 /// A known sensor position for source localization.
@@ -642,6 +655,59 @@ impl PySourceSolution {
     }
 }
 
+/// One event of `locate_source_batch`: its solution or its error.
+#[pyclass(
+    module = "sidereon._sidereon",
+    name = "SourceLocateBatchResult",
+    frozen
+)]
+pub struct PySourceLocateBatchResult {
+    inner: Result<SourceSolution, CoreSourceLocalizationError>,
+}
+
+#[pymethods]
+impl PySourceLocateBatchResult {
+    /// Whether the event was located.
+    #[getter]
+    fn is_ok(&self) -> bool {
+        self.inner.is_ok()
+    }
+
+    /// Solution of the event, or `None` when it failed.
+    #[getter]
+    fn value(&self) -> Option<PySourceSolution> {
+        self.inner.as_ref().ok().cloned().map(Into::into)
+    }
+
+    /// `SourceLocalizationError` that `locate_source` raises for the event, or
+    /// `None` when it was located.
+    #[getter]
+    fn error<'py>(&self, py: Python<'py>) -> Option<Bound<'py, PyBaseException>> {
+        self.inner
+            .as_ref()
+            .err()
+            .map(|err| source_error(err.clone()).exception(py).clone())
+    }
+
+    /// Return the solution, or raise the error of the event.
+    fn unwrap(&self) -> PyResult<PySourceSolution> {
+        self.inner.clone().map(Into::into).map_err(source_error)
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.inner {
+            Ok(solution) => format!(
+                "SourceLocateBatchResult(ok=True, value={})",
+                PySourceSolution::from(solution.clone()).__repr__()
+            ),
+            Err(err) => format!(
+                "SourceLocateBatchResult(ok=False, error={:?})",
+                err.to_string()
+            ),
+        }
+    }
+}
+
 /// Source CRLB and timing DOP for a proposed sensor/source geometry.
 #[pyclass(module = "sidereon._sidereon", name = "SourceCrlb")]
 #[derive(Clone)]
@@ -696,15 +762,54 @@ fn locate_source(
         .as_slice()
         .map_err(|err| SourceLocalizationError::new_err(err.to_string()))?
         .to_vec();
-    let options = options
-        .as_ref()
-        .map(|options| options.borrow(py).inner.clone())
-        .unwrap_or_default();
+    let options = options_to_core(py, options.as_ref());
     crate::gil::release(py, || {
         core_locate_source(&sensors, &arrival_times_s, propagation_speed_m_s, &options)
     })
     .map(Into::into)
     .map_err(source_error)
+}
+
+/// Locate many events with one sensor array.
+///
+/// `arrival_times_s` has the arrival times of one event per element: a sequence of 1D
+/// arrays, or a 2D array of events by sensors. The other arguments are those of
+/// `locate_source` and hold for every event.
+///
+/// The result has one `SourceLocateBatchResult` per event, in input order, with the
+/// solution or the `SourceLocalizationError` that `locate_source` gives for the event.
+/// An event that fails does not stop the others. A fault of the sensors, the speed or
+/// the options that the solver finds is the error of every event. Without events the
+/// list is empty.
+///
+/// `parallel` solves the events on several threads; the results are the same either way.
+#[pyfunction]
+#[pyo3(signature = (sensors, arrival_times_s, propagation_speed_m_s, options=None, *, parallel=sidereon_core::DEFAULT_PARALLEL), text_signature = "(sensors, arrival_times_s, propagation_speed_m_s, options=None, *, parallel=True)")]
+fn locate_source_batch(
+    py: Python<'_>,
+    sensors: Vec<Py<PySensor>>,
+    arrival_times_s: Vec<PyReadonlyArray1<'_, f64>>,
+    propagation_speed_m_s: f64,
+    options: Option<Py<PySourceLocateOptions>>,
+    parallel: bool,
+) -> Vec<PySourceLocateBatchResult> {
+    let sensors = sensors_to_core(py, &sensors);
+    // The rows of a 2D array need not be contiguous.
+    let events: Vec<Vec<f64>> = arrival_times_s
+        .into_iter()
+        .map(|times| times.as_array().to_vec())
+        .collect();
+    let options = options_to_core(py, options.as_ref());
+    crate::gil::release(py, || {
+        if parallel {
+            core_locate_source_batch_parallel(&sensors, &events, propagation_speed_m_s, &options)
+        } else {
+            core_locate_source_batch_serial(&sensors, &events, propagation_speed_m_s, &options)
+        }
+    })
+    .into_iter()
+    .map(|inner| PySourceLocateBatchResult { inner })
+    .collect()
 }
 
 /// Compute the closed-form seed used by `locate_source`.
@@ -782,8 +887,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySourceSensorInfluence>()?;
     m.add_class::<PySourceCovariance>()?;
     m.add_class::<PySourceSolution>()?;
+    m.add_class::<PySourceLocateBatchResult>()?;
     m.add_class::<PySourceCrlb>()?;
     m.add_function(wrap_pyfunction!(locate_source, m)?)?;
+    m.add_function(wrap_pyfunction!(locate_source_batch, m)?)?;
     m.add_function(wrap_pyfunction!(closed_form_initial_guess, m)?)?;
     m.add_function(wrap_pyfunction!(source_dop, m)?)?;
     m.add_function(wrap_pyfunction!(source_crlb, m)?)?;
