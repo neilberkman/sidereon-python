@@ -13,6 +13,8 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- `locate_source`, `source_dop` and `source_crlb` take less time, with the same results to the
+  last bit.
 - Functions take numpy arrays that are not contiguous, such as `epochs[::2]` or a column of a
   2-D array, and copy them. 51 functions raised `ValueError` for a 1-D array of this kind, among
   them most that take epochs, and `mad_spread` raised `PrimitiveError`, while other functions
@@ -23,29 +25,37 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Fixed
 
+- Fields of packed structured arrays are read correctly. **Every version from 0.8.0, the first on
+  PyPI, to 4.16.0 reads them from wrong places in memory, and most calls then give wrong numbers
+  without an error**; some raise an error about the values, such as a covariance that is not
+  positive semidefinite.
+  - Affected: an array whose elements do not lie a whole number of elements apart, so that
+    `any(s % a.itemsize for s in a.strides)` is true. That is typically a field of a structured
+    array without `align=True`, such as `a["p"]` with
+    `np.dtype([("p", "f8"), ("k", "i4")])`, where the elements of 8 bytes lie 12 bytes apart.
+    Records read from a binary file often have this form.
+  - Not affected: ordinary arrays, their slices and columns, reversed and transposed arrays,
+    and fields of a structured array with `align=True`.
+  - In an older version, pass a copy: `a["p"].copy()`.
+  - Over 120 functions and constructors of 4.16.0 are affected, in these groups: frame
+    transforms, geodetic coordinates, geoid and terrain heights, sun, moon and eclipse geometry,
+    dilution of precision, covariances and error ellipses, conjunctions, orbit determination from
+    angles, `observe_batch`, `predict_batch`, `leap_seconds_batch`, `TecGrid`, signal correlation,
+    least squares and integer least squares, `TrackFilter`, and the inertial and fusion filters.
+- `TecGrid` and `TecGridSamples` take every byte of a mask but 0 as True, as numpy does.
+  `TecGridSamples` since 3.0.0 and `TecGrid` since 4.16.0 take even bytes as False and leave out
+  the values of these cells without an error. That concerns masks made with `.view(bool)` or
+  `np.frombuffer(..., bool)` that hold bytes other than 0 and 1, such as `(flags & 2).view(bool)`;
+  the result of a comparison is not affected. In an older version, write `(flags & 2) != 0`.
 - `leap_seconds_batch` raises `OverflowError` for a year, month or day that does not fit in
   32 bits, as `leap_seconds` does. The number was cut to its low 32 bits, so that the year
   2**32 + 2020 gave the leap seconds of 2020.
 - `locate_source`, `closed_form_initial_guess`, `chan_ho_initial_guess`, `source_dop` and
   `source_crlb` read an array that is not contiguous, such as a column of a 2-D array. They
   raised `SourceLocalizationError`, and a copy with `np.ascontiguousarray` was needed.
-- Functions read a numpy array whose elements do not lie a whole number of elements apart, such
-  as a field of a packed structured array with `f8` beside `i4`. They read it from wrong places
-  in memory. Most calls then gave wrong numbers without an error; some raised an error about
-  the values, such as a covariance that is not positive semidefinite. Contiguous arrays,
-  slices, columns, reversed and transposed arrays and fields of a structured array with
-  `align=True` were read correctly. Over 120 functions and constructors were affected, in these
-  groups: frame transforms, geodetic coordinates, geoid and terrain heights, sun, moon and
-  eclipse geometry, dilution of precision, covariances and error ellipses, conjunctions, orbit
-  determination from angles, `observe_batch`, `predict_batch`, `leap_seconds_batch`, `TecGrid`,
-  signal correlation, least squares and integer least squares, `TrackFilter`, and the inertial
-  and fusion filters.
 - Arrays that start at any byte, such as `np.frombuffer(data, offset=1)`, are copied before
   they are read. Reading them in place was not defined, though 4.16.0 gave the right numbers
   where this was tried.
-- `TecGrid` and `TecGridSamples` take every byte of a mask but 0 as True, as numpy does. In a
-  mask made with `.view(bool)` or `np.frombuffer`, such as `(flags & 2).view(bool)`, they took
-  even bytes as False and left out the values of these cells, without an error.
 - `observable_states_at_j2000_s`, `emission_media_batch_at_j2000_s` and `gnss_dop_series` copy
   the epochs before they start. The function of an `EphemerisFunctionSource`, or another
   thread, that wrote to the array during the call changed the epochs of the call, and one that
