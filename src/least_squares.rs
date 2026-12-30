@@ -42,6 +42,7 @@ use trust_region_least_squares::trf::{
 };
 use trust_region_least_squares::NetlibNumerics;
 
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::SolveError;
 
 /// Map a [`TrfError`] to a Python exception. Shape/validation failures (empty,
@@ -109,7 +110,7 @@ fn build_kind(
             let b = b.ok_or_else(|| {
                 PyValueError::new_err("kind='linear' requires the right-hand side `b` (m,)")
             })?;
-            let view = a.as_array();
+            let view = a.read_array();
             let m = view.nrows();
             let n = view.ncols();
             let mut flat = Vec::with_capacity(m * n);
@@ -119,7 +120,7 @@ fn build_kind(
                 }
             }
             let b = b
-                .as_slice()
+                .read_slice()
                 .map_err(|e| PyValueError::new_err(e.to_string()))?
                 .to_vec();
             Ok(BuiltinResidual::Linear { a: flat, b, m, n })
@@ -158,7 +159,7 @@ fn require_pairs(
             "kind='{kind}' requires the sample ordinates `y` (m,)"
         )));
     }
-    Ok(t.as_slice()
+    Ok(t.read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?
         .to_vec())
 }
@@ -166,7 +167,7 @@ fn require_pairs(
 fn pairs_y(y: Option<PyReadonlyArray1<'_, f64>>) -> PyResult<Vec<f64>> {
     Ok(
         y.ok_or_else(|| PyValueError::new_err("kind requires the sample ordinates `y` (m,)"))?
-            .as_slice()
+            .read_slice()
             .map_err(|e| PyValueError::new_err(e.to_string()))?
             .to_vec(),
     )
@@ -671,17 +672,17 @@ struct PyLeastSquaresStart(LeastSquaresStart);
 impl PyLeastSquaresStart {
     #[staticmethod]
     fn parameters(values: PyReadonlyArray1<'_, f64>) -> Self {
-        Self(LeastSquaresStart::Parameters(values.as_array().to_vec()))
+        Self(LeastSquaresStart::Parameters(values.read_array().to_vec()))
     }
 
     #[staticmethod]
     fn active_mask(values: PyReadonlyArray1<'_, i8>) -> Self {
-        Self(LeastSquaresStart::ActiveMask(values.as_array().to_vec()))
+        Self(LeastSquaresStart::ActiveMask(values.read_array().to_vec()))
     }
 }
 
 fn dense_rows(matrix: &PyReadonlyArray2<'_, f64>) -> Vec<f64> {
-    matrix.as_array().iter().copied().collect()
+    matrix.read_array().iter().copied().collect()
 }
 
 fn linear_error(error: LinearLeastSquaresError) -> PyErr {
@@ -729,14 +730,17 @@ fn lsq_linear_bvls(
     max_iter: Option<usize>,
     start: Option<&PyLeastSquaresStart>,
 ) -> PyResult<PyBvlsResult> {
-    let (m, n) = a.as_array().dim();
+    let (m, n) = a.read_array().dim();
     let matrix = dense_rows(&a);
-    let rhs = b.as_array().to_vec();
+    let rhs = b.read_array().to_vec();
     let lower = lower.map_or_else(
         || vec![f64::NEG_INFINITY; n],
-        |lower| lower.as_array().to_vec(),
+        |lower| lower.read_array().to_vec(),
     );
-    let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
+    let upper = upper.map_or_else(
+        || vec![f64::INFINITY; n],
+        |upper| upper.read_array().to_vec(),
+    );
     let options = BvlsOptions::default()
         .with_tol(tol)
         .with_max_iter(max_iter)
@@ -764,9 +768,9 @@ fn nnls(
     max_iter: Option<usize>,
     start: Option<&PyLeastSquaresStart>,
 ) -> PyResult<PyNnlsResult> {
-    let (m, n) = a.as_array().dim();
+    let (m, n) = a.read_array().dim();
     let matrix = dense_rows(&a);
-    let rhs = b.as_array().to_vec();
+    let rhs = b.read_array().to_vec();
     let options = NnlsOptions::default()
         .with_max_iter(max_iter)
         .with_start(start.map(|start| start.0.clone()));
@@ -834,13 +838,13 @@ fn constraint_rows(
     argument: &'static str,
 ) -> PyResult<(Vec<f64>, Vec<f64>)> {
     let (matrix, rhs) = block;
-    if matrix.as_array().dim() != (rhs.as_array().len(), n) {
+    if matrix.read_array().dim() != (rhs.read_array().len(), n) {
         return Err(qp_error(QpError::InvalidArgument {
             argument,
             reason: "expected one row of n finite entries per finite right-hand side",
         }));
     }
-    Ok((dense_rows(&matrix), rhs.as_array().to_vec()))
+    Ok((dense_rows(&matrix), rhs.read_array().to_vec()))
 }
 
 fn qp_error(error: QpError) -> PyErr {
@@ -905,9 +909,9 @@ fn solve_dense_qp(
     upper: Option<PyReadonlyArray1<'_, f64>>,
     options: Option<&PyQpOptions>,
 ) -> PyResult<PyQpResult> {
-    let c = c.as_array().to_vec();
+    let c = c.read_array().to_vec();
     let n = c.len();
-    if h.as_array().dim() != (n, n) {
+    if h.read_array().dim() != (n, n) {
         return Err(qp_error(QpError::InvalidArgument {
             argument: "h",
             reason: "expected n times n finite entries",
@@ -922,9 +926,12 @@ fn solve_dense_qp(
         .transpose()?;
     let lower = lower.map_or_else(
         || vec![f64::NEG_INFINITY; n],
-        |lower| lower.as_array().to_vec(),
+        |lower| lower.read_array().to_vec(),
     );
-    let upper = upper.map_or_else(|| vec![f64::INFINITY; n], |upper| upper.as_array().to_vec());
+    let upper = upper.map_or_else(
+        || vec![f64::INFINITY; n],
+        |upper| upper.read_array().to_vec(),
+    );
     let options = options.map_or_else(QpOptions::default, |options| options.0);
     crate::gil::release(py, || {
         core_solve_dense_qp(

@@ -15,6 +15,7 @@ use sidereon::integrity::{
     IntegrityError as CoreIntegrityError,
 };
 
+use crate::array_read::ReadArray;
 use crate::binding_error;
 
 create_exception!(
@@ -118,7 +119,7 @@ impl PyErrorEllipse2 {
 #[pyfunction]
 #[pyo3(signature = (covariance))]
 fn error_ellipse_2x2_unit(covariance: PyReadonlyArray2<'_, f64>) -> PyResult<PyErrorEllipse2> {
-    let view = covariance.as_array();
+    let view = covariance.read_array();
     if view.shape() != [2, 2] {
         return Err(PyValueError::new_err("covariance must have shape (2, 2)"));
     }

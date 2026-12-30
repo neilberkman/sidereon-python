@@ -1,8 +1,10 @@
 //! Shared PyO3/numpy marshalling helpers for the Python binding.
 
+use std::borrow::Cow;
+
 use numpy::ndarray::{Array2, Array3};
 use numpy::{
-    IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2,
     PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
@@ -14,6 +16,8 @@ use sidereon::passes::UtcInstant;
 use sidereon_core::astro::covariance::{Covariance6, Covariance6Error};
 use sidereon_core::astro::time::TimeScales;
 use sidereon_core::GnssSystem;
+
+use crate::array_read::{ReadArray, ReadSlice};
 
 /// A pair of 1-D `f64` numpy arrays returned across the FFI boundary, e.g. the
 /// two state vectors produced by a Lambert or Gauss IOD solve.
@@ -182,25 +186,11 @@ pub(crate) fn fixed_array<const N: usize>(
         )));
     }
 
-    let aligned = aligned_f64_copy(values)?;
-    let values = aligned.as_ref().unwrap_or(values);
     let mut out = [0.0; N];
-    for (index, value) in values.as_array().iter().copied().enumerate() {
+    for (index, value) in values.read_array().iter().copied().enumerate() {
         out[index] = value;
     }
     validate_fixed_array(name, out, finite)
-}
-
-pub(crate) fn aligned_f64_copy<'py>(
-    values: &PyReadonlyArray1<'py, f64>,
-) -> PyResult<Option<PyReadonlyArray1<'py, f64>>> {
-    // NumPy handles byte strides and unaligned addresses when copying.
-    if values.data().is_aligned() && values.strides()[0] % std::mem::size_of::<f64>() as isize == 0
-    {
-        Ok(None)
-    } else {
-        Ok(Some(values.cast::<f64>(true)?.readonly()))
-    }
 }
 
 pub(crate) fn fixed_array_from_any<const N: usize>(
@@ -248,7 +238,7 @@ pub(crate) fn rows3_from_array(
     empty: EmptyPolicy,
     finite: FinitePolicy,
 ) -> PyResult<Vec<[f64; 3]>> {
-    let view = arr.as_array();
+    let view = arr.read_array();
     if empty.rejects() && view.nrows() == 0 {
         return Err(PyValueError::new_err(format!("{name} array is empty")));
     }
@@ -277,7 +267,7 @@ pub(crate) fn matrix3_from_array(
     name: &str,
     finite: FinitePolicy,
 ) -> PyResult<[[f64; 3]; 3]> {
-    let view = values.as_array();
+    let view = values.read_array();
     if view.shape() != [3, 3] {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (3, 3)"
@@ -405,7 +395,7 @@ pub(crate) fn matrix6_from_array(
     name: &str,
     finite: FinitePolicy,
 ) -> PyResult<[[f64; 6]; 6]> {
-    let view = values.as_array();
+    let view = values.read_array();
     if view.shape() != [6, 6] {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (6, 6)"
@@ -461,9 +451,9 @@ pub(crate) fn covariance6_to_array<'py>(
 pub(crate) fn unix_microseconds_slice<'a>(
     epochs_unix_us: &'a PyReadonlyArray1<'_, i64>,
     empty: EmptyPolicy,
-) -> PyResult<&'a [i64]> {
+) -> PyResult<Cow<'a, [i64]>> {
     let micros = epochs_unix_us
-        .as_slice()
+        .read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     if empty.rejects() && micros.is_empty() {
         return Err(PyValueError::new_err("epochs array is empty"));

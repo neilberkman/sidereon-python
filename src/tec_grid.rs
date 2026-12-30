@@ -11,6 +11,7 @@ use sidereon_core::atmosphere::{
     TecGridEvalOptions, TecGridShellGeometry, TecGridXyzConversion, TecGridXyzStep,
 };
 
+use crate::array_read::ReadArray;
 use crate::ionex::{maps_from_array3_with_mask, PyIonexMissingNodePolicy, PyIonexNodeGap};
 use crate::{np_array, to_solve_err};
 
@@ -134,7 +135,7 @@ impl PyTecGrid {
         values: PyReadonlyArray3<'_, f64>,
         mask: Option<PyReadonlyArray3<'_, bool>>,
     ) -> PyResult<Self> {
-        let shape = values.as_array().dim();
+        let shape = values.read_array().dim();
         let axes = (epochs_ns.len(), latitudes_deg.len(), longitudes_deg.len());
         if shape != axes {
             return Err(PyValueError::new_err(format!(

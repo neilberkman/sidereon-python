@@ -19,6 +19,21 @@ All notable changes to the Sidereon Python interface are documented here.
 - `locate_source`, `closed_form_initial_guess`, `chan_ho_initial_guess`, `source_dop` and
   `source_crlb` read an array that is not contiguous, such as a column of a 2-D array. They
   raised `SourceLocalizationError`, and a copy with `np.ascontiguousarray` was needed.
+- Functions read a numpy array whose elements do not lie a whole number of elements apart, such
+  as a field of a packed structured array with `f8` beside `i4`. They read it from wrong places
+  in memory. Most calls then gave wrong numbers without an error; some raised an error about
+  the values, such as a covariance that is not positive semidefinite. Contiguous arrays,
+  slices, columns, reversed and transposed arrays and fields of a structured array with
+  `align=True` were read correctly. Over 120 functions and constructors were affected, in these
+  groups: frame transforms, geodetic coordinates, geoid and terrain heights, sun, moon and
+  eclipse geometry, dilution of precision, covariances and error ellipses, conjunctions, orbit
+  determination from angles, `observe_batch`, `predict_batch`, `leap_seconds_batch`, `TecGrid`,
+  signal correlation, least squares and integer least squares, `TrackFilter`, and the inertial
+  and fusion filters. Functions that raise `ValueError` for an array that is not contiguous
+  still do.
+- Arrays that start at any byte, such as `np.frombuffer(data, offset=1)`, are copied before
+  they are read. Reading them in place was not defined, though 4.16.0 gave the right numbers
+  where this was tried.
 - `screen_tca_conjunctions_with_propagated_covariance` reads covariances that are parts of one
   array in a time that grows with their number. It grew with the square of the number.
 

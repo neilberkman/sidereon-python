@@ -17,6 +17,7 @@ use sidereon_core::terrain::{
 };
 use sidereon_core::Error as CoreError;
 
+use crate::array_read::ReadArray;
 use crate::gil::PyErrExt;
 use crate::{np_array, terrain_error_type};
 
@@ -604,7 +605,7 @@ impl PyDtedTerrain {
         points_lon_lat_deg: PyReadonlyArray2<'_, f64>,
         options: Option<&PyDtedLookupOptions>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let view = points_lon_lat_deg.as_array();
+        let view = points_lon_lat_deg.read_array();
         if view.ncols() != 2 {
             return Err(PyValueError::new_err(
                 "points_lon_lat_deg must have two columns",
@@ -642,7 +643,7 @@ impl PyDtedTerrain {
         points_lon_lat_deg: PyReadonlyArray2<'_, f64>,
         options: Option<&PyDtedLookupOptions>,
     ) -> PyResult<HeightsWithValidity<'py>> {
-        let view = points_lon_lat_deg.as_array();
+        let view = points_lon_lat_deg.read_array();
         if view.ncols() != 2 {
             return Err(PyValueError::new_err(
                 "points_lon_lat_deg must have two columns",

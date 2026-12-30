@@ -5,7 +5,7 @@
 //! per second, and covariance/CRLB outputs in the corresponding units.
 
 use numpy::ndarray::Array2;
-use numpy::{PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArray2, PyArrayMethods};
 use pyo3::exceptions::PyBaseException;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -20,6 +20,7 @@ use sidereon_core::source_localization::{
     SourceLocateOptions, SourceResidual, SourceSensorInfluence, SourceSolution, SourceSolveMode,
 };
 
+use crate::array_read::ReadArray;
 use crate::events::PyDop;
 use crate::geometry_quality::PyGeometryQuality;
 use crate::gil::PyErrExt;
@@ -40,22 +41,7 @@ fn array_from_vec<'py>(py: Python<'py>, values: &[f64]) -> Bound<'py, PyArray1<f
 /// the same base array, so borrows of all rows of a 2D array together would take a time
 /// that grows with the square of the rows.
 fn vec_from_array(array: &Bound<'_, PyArray1<f64>>) -> Vec<f64> {
-    let borrow = array.readonly();
-    let stride = borrow.strides()[0];
-    let first = array.data().cast::<u8>().cast_const();
-    (0..borrow.len())
-        .map(|index| {
-            // SAFETY: numpy keeps every element inside the array at this distance in bytes,
-            // and `borrow` rules out a write by other Rust code. A field of a packed
-            // structured array need not be aligned, nor its stride a multiple of 8.
-            unsafe {
-                first
-                    .offset(index as isize * stride)
-                    .cast::<f64>()
-                    .read_unaligned()
-            }
-        })
-        .collect()
+    array.readonly().read_array().to_vec()
 }
 
 fn matrix_from_rows<'py>(

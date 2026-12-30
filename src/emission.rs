@@ -17,6 +17,7 @@ use sidereon_core::observables::{
 };
 
 use crate::any_source::with_observables;
+use crate::array_read::ReadSlice;
 use crate::ephemeris::{observable_state_batch_error, parse_satellites};
 use crate::ionex::PyIonex;
 use crate::marshal::rows3_to_array;
@@ -247,7 +248,7 @@ fn emission_media_batch_at_j2000_s(
     }
     let satellites = parse_satellites(&satellites)?;
     let epochs = emission_epochs_j2000_s
-        .as_slice()
+        .read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let run = |media: ObservableMediaOptions<'_>| {
         let options = EmissionMediaBatchOptions::default()
@@ -258,7 +259,7 @@ fn emission_media_batch_at_j2000_s(
             core_emission_media_batch_at_j2000_s(
                 source.source,
                 &satellites,
-                epochs,
+                &epochs,
                 receiver_ecef_m,
                 options,
             )

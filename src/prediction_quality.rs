@@ -15,6 +15,7 @@ use sidereon::prediction_quality::{
 };
 
 use crate::any_source::with_borrowed_source;
+use crate::array_read::ReadArray;
 use crate::ephemeris::parse_satellites;
 use crate::frames::PyTimeScale;
 use crate::marshal::rows3_to_array;
@@ -254,7 +255,7 @@ impl PyReceiverGrid {
         let positions: Vec<[f64; 3]> = if let Ok(arr) =
             positions_ecef_m.extract::<PyReadonlyArray2<'_, f64>>()
         {
-            let view = arr.as_array();
+            let view = arr.read_array();
             if view.ncols() != 3 {
                 return Err(PyValueError::new_err(format!(
                     "positions_ecef_m must have shape (n, 3), got ({}, {})",

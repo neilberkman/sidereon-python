@@ -10,6 +10,7 @@ use sidereon_core::astro::tca::{
     CatalogScreeningOptions, CatalogScreeningResult, CatalogStateVector,
 };
 
+use crate::array_read::ReadArray;
 use crate::conjunction::{PyCollisionProbability, PyPcMethod};
 use crate::gil::detached_if;
 use crate::marshal::{matrix3_from_array, FinitePolicy};
@@ -170,7 +171,7 @@ fn screen_catalog_pairs(
     miss_threshold_km: f64,
 ) -> PyResult<Vec<(usize, usize, f64)>> {
     check_distance(miss_threshold_km)?;
-    let view = positions_km.as_array();
+    let view = positions_km.read_array();
     if view.ncols() != 3 {
         return Err(PyValueError::new_err("positions_km must have shape (n, 3)"));
     }

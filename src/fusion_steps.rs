@@ -14,6 +14,7 @@ use sidereon_core::fusion::{
     EkfCorrection, ErrorStateImuKinematics, ErrorStateLinearization,
 };
 
+use crate::array_read::ReadArray;
 use crate::fusion::{
     fusion_err, matrix_to_array, square_matrix_from_array, PyEkfCorrectionReport,
     PyEkfUpdateOptions, PyErrorStateLayout, PyImuSpec, PyInsFilterState, PyNavState,
@@ -26,7 +27,7 @@ const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.
 
 fn rows(values: &PyReadonlyArray2<'_, f64>) -> Vec<Vec<f64>> {
     values
-        .as_array()
+        .read_array()
         .rows()
         .into_iter()
         .map(|row| row.to_vec())

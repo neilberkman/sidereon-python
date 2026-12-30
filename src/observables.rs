@@ -58,14 +58,15 @@ use sidereon_core::velocity::{
 use sidereon_core::GnssSatelliteId;
 
 use crate::any_source::{with_observables, with_source};
+use crate::array_read::{ReadArray, ReadSlice};
 use crate::core_error_detail::attach_observables_error_detail;
 use crate::events::PyWgs84Geodetic;
 use crate::exact_time::PyExactEpoch;
 use crate::gil::{detached, PyErrExt};
 use crate::ionex::{PyIonex, PyIonexSlantPolicy, PyNequickGArithmetic};
 use crate::marshal::{
-    aligned_f64_copy, check_applies, fixed_array, mat3_to_array, option_py_or_default,
-    rows3_from_array, rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
+    check_applies, fixed_array, mat3_to_array, option_py_or_default, rows3_from_array,
+    rows_to_array, EmptyPolicy, FinitePolicy, PyGnssSystem,
 };
 use crate::qc::PySolutionValidationOptions;
 use crate::rinex::PyBroadcastEphemeris;
@@ -559,7 +560,7 @@ impl PyRaimWeights {
         weights: PyReadonlyArray1<'_, f64>,
     ) -> PyResult<Self> {
         let weights = weights
-            .as_slice()
+            .read_slice()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         if satellite_ids.len() != weights.len() {
             return Err(PyValueError::new_err(
@@ -2985,7 +2986,7 @@ fn observe_batch(
         FinitePolicy::RequireFinite,
     )?;
     let epochs = t_rx_j2000_s
-        .as_slice()
+        .read_slice()
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     if satellite_ids.len() != receivers.len() || satellite_ids.len() != epochs.len() {
         return Err(PyValueError::new_err(format!(
@@ -3253,9 +3254,7 @@ fn build_predict_requests(
         EmptyPolicy::Allow,
         FinitePolicy::AllowNonFinite,
     )?;
-    let aligned_epochs = aligned_f64_copy(t_rx_j2000_s)?;
-    let epochs = aligned_epochs.as_ref().unwrap_or(t_rx_j2000_s);
-    let epochs_vec: Vec<f64> = epochs.as_array().iter().copied().collect();
+    let epochs_vec = t_rx_j2000_s.read_array().to_vec();
     if satellite_ids.len() != receivers.len() || satellite_ids.len() != epochs_vec.len() {
         return Err(PyValueError::new_err(format!(
             "satellite_ids ({}), receivers_ecef_m ({}), and t_rx_j2000_s ({}) must have the same length",
@@ -3738,7 +3737,7 @@ fn iq_samples_from_array(
     name: &str,
     samples: &PyReadonlyArray2<'_, f64>,
 ) -> PyResult<Vec<IqSample>> {
-    let view = samples.as_array();
+    let view = samples.read_array();
     if view.ncols() != 2 {
         return Err(PyValueError::new_err(format!(
             "{name} must have shape (n, 2), got (_, {})",
