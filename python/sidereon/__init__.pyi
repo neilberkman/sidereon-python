@@ -21642,11 +21642,17 @@ class SourceLocateBatchResult:
         ...
     @property
     def value(self) -> SourceSolution | None:
-        """Solution of the event, or ``None`` when it failed."""
+        """Solution of the event, or ``None`` when it failed.
+
+        Each access gives a new object.
+        """
         ...
     @property
     def error(self) -> SourceLocalizationError | None:
-        """Error that ``locate_source`` raises for the event, or ``None``."""
+        """Error that ``locate_source`` raises for the event, or ``None``.
+
+        Each access gives a new exception.
+        """
         ...
     def unwrap(self) -> SourceSolution:
         """Return the solution, or raise the error of the event."""
@@ -21686,7 +21692,7 @@ def locate_source_batch(
     ``SourceLocalizationError`` that ``locate_source`` gives for the event. An event
     that fails does not stop the others. A fault of the sensors, the speed or the
     options that the solver finds is the error of every event. Without events the
-    list is empty.
+    list is empty, and the values of the other arguments are not checked.
 
     ``parallel`` solves the events on several threads; the results are the same
     either way.

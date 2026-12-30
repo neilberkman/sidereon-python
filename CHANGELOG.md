@@ -16,6 +16,11 @@ All notable changes to the Sidereon Python interface are documented here.
 - `leap_seconds_batch` raises `OverflowError` for a year, month or day that does not fit in
   32 bits, as `leap_seconds` does. The number was cut to its low 32 bits, so that the year
   2**32 + 2020 gave the leap seconds of 2020.
+- `locate_source`, `closed_form_initial_guess`, `chan_ho_initial_guess`, `source_dop` and
+  `source_crlb` read an array that is not contiguous, such as a column of a 2-D array. They
+  raised `SourceLocalizationError`, and a copy with `np.ascontiguousarray` was needed.
+- `screen_tca_conjunctions_with_propagated_covariance` reads covariances that are parts of one
+  array in a time that grows with their number. It grew with the square of the number.
 
 ## [4.16.0] - 2026-12-29
 

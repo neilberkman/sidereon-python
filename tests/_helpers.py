@@ -16,6 +16,7 @@ import datetime as dt
 import os
 import re
 import struct
+import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.normpath(os.path.join(_HERE, ".."))
@@ -209,3 +210,25 @@ def sp3_bytes_for_date(content, date, agency="AIUB"):
         shifted = epoch + delta
         lines[index] = epoch_prefix("*  ", shifted) + line[31:]
     return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def assert_views_cost_as_separate_arrays(call, views, separate):
+    """Reading many parts of one array takes about as long as many arrays.
+
+    The processor time of this thread counts, not the time that other processes take,
+    and one of several attempts is enough. A cost that grows with the square of the
+    number is some fifty times as high for 20,000 parts.
+    """
+
+    def cost(arrays):
+        start = time.thread_time()
+        call(arrays)
+        return time.thread_time() - start
+
+    attempts = []
+    for _ in range(5):
+        attempts.append((cost(views), cost(separate)))
+        # The constant is for a clock that advances in steps of 1/64 s.
+        if attempts[-1][0] < 0.1 + 8.0 * attempts[-1][1]:
+            return
+    raise AssertionError(f"seconds for parts of one array, separate: {attempts}")

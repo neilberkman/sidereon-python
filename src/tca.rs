@@ -6,7 +6,7 @@
 //! packages the results. Every number (the refined TCA, miss distance, relative
 //! state, and Pc) is produced by the core; no orbital logic lives here.
 
-use numpy::{PyArray1, PyArray2, PyReadonlyArray2};
+use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
@@ -888,7 +888,7 @@ fn screen_tca_conjunctions_with_propagated_covariance(
     py: Python<'_>,
     primary: SatelliteArgument,
     primary_covariance0: PyReadonlyArray2<'_, f64>,
-    secondaries: Vec<(Bound<'_, PyAny>, PyReadonlyArray2<'_, f64>)>,
+    secondaries: Vec<(Bound<'_, PyAny>, Bound<'_, PyArray2<f64>>)>,
     window_start_jd: (f64, f64),
     window_end_jd: (f64, f64),
     miss_distance_threshold_km: f64,
@@ -918,7 +918,9 @@ fn screen_tca_conjunctions_with_propagated_covariance(
         .zip(&covariances)
         .enumerate()
         .map(|(index, (satellite, covariance0))| {
-            covariance6_from_array(covariance0, &format!("secondaries[{index}][1]"))
+            // One borrow at a time: a new one is compared with every live one of the same
+            // base array.
+            covariance6_from_array(&covariance0.readonly(), &format!("secondaries[{index}][1]"))
                 .map(|covariance0| TcaSatelliteWithCovariance::new(satellite, covariance0))
         })
         .collect::<PyResult<Vec<_>>>()?;
