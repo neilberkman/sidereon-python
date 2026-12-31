@@ -885,7 +885,7 @@ impl PyGnssAttitude {
         self.0.body_z
     }
 
-    /// Sun-fixed axes if defined.
+    /// Sun-fixed axes, or `None` where the Sun is exactly along the radial direction.
     #[getter]
     fn dyb(&self) -> Option<PyDybAxes> {
         self.0.dyb.map(PyDybAxes)
@@ -1000,7 +1000,7 @@ impl PyGnssAttitudeEvaluation {
         self.0.body_z
     }
 
-    /// Sun-fixed axes if defined.
+    /// Sun-fixed axes, or `None` where the Sun is exactly along the radial direction.
     #[getter]
     fn dyb(&self) -> Option<PyDybAxes> {
         self.0.dyb.map(PyDybAxes)
@@ -1487,7 +1487,8 @@ fn nominal_yaw(
         .map_err(attitude_error)
 }
 
-/// Sun-fixed axes from inertial satellite and Sun positions.
+/// Sun-fixed axes from inertial satellite and Sun positions. They are orthonormal and defined
+/// for every Sun that is not exactly along the radial direction.
 #[pyfunction]
 fn dyb_axes(position_m: [f64; 3], sun_position_m: [f64; 3]) -> PyResult<PyDybAxes> {
     gnss::dyb_axes(position_m, sun_position_m)

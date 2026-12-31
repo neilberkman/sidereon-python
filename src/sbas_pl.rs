@@ -427,6 +427,19 @@ impl PySbasErrorModel {
     }
 
     /// Build an SBAS error model from decoded SBAS correction storage.
+    ///
+    /// Without `degradation` it is `DegradationParams()`, which adds 8 m to the UDRE sigma;
+    /// `DegradationParams.none()` states that every term is zero.
+    ///
+    /// The ionospheric sigma comes from the grid points and weights of
+    /// `SbasIonoGrid.slant_delay_m`, with `eps_iono_m` added to the GIVE sigma of each point
+    /// first, times the obliquity factor at the height of the receiver. That of a GLONASS
+    /// satellite is multiplied by 1.0384, the squared ratio of the highest GLONASS L1
+    /// carrier, 1605.375 MHz, to that of GPS, since the store does not hold the channel.
+    ///
+    /// Raises `ValueError` when a satellite has no fresh fast correction, is not monitored
+    /// or not to be used, or has no GIVE variance at its pierce point, for example where a
+    /// selected grid point is "do not use".
     #[staticmethod]
     #[pyo3(signature = (
         store,
@@ -524,7 +537,17 @@ impl PyAirborneModel {
     }
 }
 
-/// Supplied SBAS degradation terms.
+/// Degradation terms of DO-229 for the SBAS error model, which the caller supplies. They
+/// are not derived from the correction store.
+///
+/// `eps_fc_m` follows from message type 7, the other `eps` terms from type 10,
+/// `delta_udre` from type 27 or 28, and `rss_udre` from type 10. The sigma of the fast and
+/// long-term corrections is
+/// `delta_udre * sigma_udre + eps_fc_m + eps_rrc_m + eps_ltc_m + eps_er_m` with `rss_udre`
+/// false, and the root sum square of the same five terms with it true.
+///
+/// `DegradationParams()` is the case without degradation parameters, 8 m on the UDRE sigma;
+/// `DegradationParams.none()` states that every term is zero.
 #[pyclass(module = "sidereon._sidereon", name = "DegradationParams")]
 #[derive(Clone, Copy)]
 pub struct PyDegradationParams {
@@ -533,7 +556,19 @@ pub struct PyDegradationParams {
 
 #[pymethods]
 impl PyDegradationParams {
-    /// Build SBAS degradation parameters.
+    /// Build SBAS degradation parameters. An omitted argument has the default, the case in
+    /// which the degradation parameters are not applied: 8 m are added to the UDRE sigma, as
+    /// ICAO Annex 10 (Volume I, Appendix B, 3.5.5.6.2) does for a receiver that applies the
+    /// corrections without them. `eps_fc_m` is 8, the other terms are zero, `delta_udre` is
+    /// 1 and `rss_udre` false.
+    ///
+    /// A caller who computes the terms sets all of them, `eps_fc_m` too. The 8 m stand in
+    /// `eps_fc_m` and are used with `rss_udre` true as well, as one term of the root sum
+    /// square, which the Annex does not provide for. If you state `rss_udre` or any term,
+    /// state `eps_fc_m` as well.
+    ///
+    /// Raises `ValueError` for invalid terms: `delta_udre` has to be positive, the other
+    /// terms non-negative, all finite.
     #[new]
     #[pyo3(signature = (
         delta_udre=sidereon_core::sbas_pl::DegradationParams::default().delta_udre,
@@ -543,7 +578,7 @@ impl PyDegradationParams {
         eps_er_m=sidereon_core::sbas_pl::DegradationParams::default().eps_er_m,
         eps_iono_m=sidereon_core::sbas_pl::DegradationParams::default().eps_iono_m,
         rss_udre=sidereon_core::sbas_pl::DegradationParams::default().rss_udre
-    ), text_signature = "(delta_udre=1.0, eps_fc_m=0.0, eps_rrc_m=0.0, eps_ltc_m=0.0, eps_er_m=0.0, eps_iono_m=0.0, rss_udre=False)")]
+    ), text_signature = "(delta_udre=1.0, eps_fc_m=8.0, eps_rrc_m=0.0, eps_ltc_m=0.0, eps_er_m=0.0, eps_iono_m=0.0, rss_udre=False)")]
     #[allow(clippy::too_many_arguments)]
     fn new(
         delta_udre: f64,
@@ -553,21 +588,28 @@ impl PyDegradationParams {
         eps_er_m: f64,
         eps_iono_m: f64,
         rss_udre: bool,
-    ) -> Self {
-        Self {
-            inner: DegradationParams {
-                delta_udre,
-                eps_fc_m,
-                eps_rrc_m,
-                eps_ltc_m,
-                eps_er_m,
-                eps_iono_m,
-                rss_udre,
-            },
+    ) -> PyResult<Self> {
+        let inner = DegradationParams {
+            delta_udre,
+            eps_fc_m,
+            eps_rrc_m,
+            eps_ltc_m,
+            eps_er_m,
+            eps_iono_m,
+            rss_udre,
+        };
+        if !inner.is_valid() {
+            return Err(PyValueError::new_err(
+                "invalid degradation terms: delta_udre has to be positive, the other terms \
+                 non-negative, all finite",
+            ));
         }
+        Ok(Self { inner })
     }
 
-    /// No extra degradation and no UDRE inflation.
+    /// Every term zero and `delta_udre` 1: the explicit statement that the caller knows the
+    /// terms, and that they are zero. Without any knowledge of the terms take
+    /// `DegradationParams()`, which adds 8 m.
     #[staticmethod]
     fn none() -> Self {
         Self {
@@ -575,7 +617,7 @@ impl PyDegradationParams {
         }
     }
 
-    /// Variance multiplier applied to the UDRE variance table.
+    /// Factor of the UDRE sigma from message type 27 or 28, 1 without either message.
     #[getter]
     fn delta_udre(&self) -> f64 {
         self.inner.delta_udre
@@ -605,13 +647,16 @@ impl PyDegradationParams {
         self.inner.eps_er_m
     }
 
-    /// Ionospheric degradation term added to UIRE, metres.
+    /// Ionospheric degradation term, metres. It is added to the GIVE sigma of each grid
+    /// point before the interpolation and the obliquity factor, as DO-229 does with
+    /// `RSS_iono` 0; with `RSS_iono` 1 the result is an upper bound.
     #[getter]
     fn eps_iono_m(&self) -> f64 {
         self.inner.eps_iono_m
     }
 
-    /// True when UDRE degradation terms are combined by root-sum-square.
+    /// True when the UDRE sigma and its degradation terms are combined by root sum square,
+    /// false when they are added.
     #[getter]
     fn rss_udre(&self) -> bool {
         self.inner.rss_udre
@@ -745,19 +790,30 @@ fn sbas_give_variance_m2(givei: u8) -> PyResult<Option<f64>> {
 }
 
 /// The standard deviation of the fast and long-term corrections for a UDREI, in metres,
-/// with their degradation. `None` for a UDREI without a variance.
+/// with the degradation terms combined as `DegradationParams` says. Without `degradation`
+/// it is `DegradationParams()`, which adds 8 m. `None` for a UDREI without a variance: 14,
+/// not monitored, and 15, do not use. Raises `ValueError` where the sigma is beyond the range
+/// of binary64.
 #[pyfunction]
-fn sbas_sigma_flt_m(udrei: u8, degradation: &PyDegradationParams) -> PyResult<Option<f64>> {
+#[pyo3(signature = (udrei, degradation=None))]
+fn sbas_sigma_flt_m(udrei: u8, degradation: Option<&PyDegradationParams>) -> PyResult<Option<f64>> {
     require_indicator("udrei", udrei)?;
-    if !degradation.inner.is_valid() {
-        return Err(PyValueError::new_err(
-            "degradation must hold finite, non-negative terms",
-        ));
+    if udre_variance_m2_for_udrei(udrei).is_none() {
+        return Ok(None);
     }
-    Ok(sigma_flt_m_for_udrei(udrei, &degradation.inner))
+    let degradation = degradation.map(|params| params.inner).unwrap_or_default();
+    sigma_flt_m_for_udrei(udrei, &degradation)
+        .map(Some)
+        .ok_or_else(|| {
+            PyValueError::new_err(
+                "the sigma of the degradation terms is beyond the range of binary64",
+            )
+        })
 }
 
-/// The standard deviation of the troposphere correction at an elevation, in metres.
+/// The standard deviation of the troposphere correction at an elevation, in metres. The
+/// mapping function is stated for elevations of 5 degrees and more; a lower one is not
+/// refused, but its sigma is outside the range of the model.
 #[pyfunction]
 fn sbas_sigma_tropo_m(elevation_rad: f64) -> PyResult<f64> {
     at_elevation(sigma_tropo_m(elevation_rad))
