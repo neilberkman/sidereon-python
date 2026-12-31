@@ -1323,7 +1323,10 @@ fn gnss_dop_series_uniform(
 
 /// Single-clock ENU DOP matching RTKLIB's scaled-pivot LU in observation order.
 ///
-/// `azimuth_elevation_rad` is a sequence of `(azimuth_rad, elevation_rad)` pairs.
+/// `azimuth_elevation_rad` is a sequence of `(azimuth_rad, elevation_rad)` pairs. Every DOP
+/// is zero when fewer than four satellites pass the elevation mask, when the normal matrix is
+/// singular, when a DOP is beyond the range of binary64, and for a NaN mask. `try_dop_rtklib`
+/// raises `DopError` for these.
 #[pyfunction]
 #[pyo3(signature = (azimuth_elevation_rad, elevation_mask_rad))]
 fn dop_rtklib(azimuth_elevation_rad: Vec<[f64; 2]>, elevation_mask_rad: f64) -> PyDop {

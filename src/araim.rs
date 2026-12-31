@@ -382,6 +382,10 @@ impl PySatelliteIsmModel {
     }
 
     /// Construct the ADD v3.0 Appendix A dual-frequency local-error model.
+    ///
+    /// Raises `ValueError` with the detail kind `"invalid_ism"` for `sigma_ura_m`, `sigma_ure_m`
+    /// or `b_nom_m` outside [0, 1e30] m, a `p_sat` that is neither 0 nor in [1e-100, 1), and an
+    /// elevation outside 5 to 90 degrees.
     #[staticmethod]
     fn add_v3_0(
         system: PyGnssSystem,

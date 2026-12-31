@@ -380,6 +380,9 @@ fn wtest_noncentrality(
 }
 
 /// Compute reliability from supplied range geometry.
+///
+/// Raises `QualityError` with the kind `"invalid_reliability_parameter"` where a bias, an
+/// external effect or a bias-to-noise ratio is beyond the range of binary64.
 #[pyfunction]
 #[pyo3(signature = (rows, options=None))]
 fn reliability_design(
@@ -403,7 +406,9 @@ fn reliability_design(
 /// (`[1e-30, 1e30]` m with accuracy sigma at most integrity sigma) from `ism`
 /// and validates `options` (`ReliabilityOptions`), raising `ValueError` with
 /// structured `AraimError` `detail` (`"invalid_ism"`, `"invalid_allocation"`,
-/// `"insufficient_geometry"`, or `"numerical_failure"`) on invalid inputs.
+/// `"insufficient_geometry"`, or `"numerical_failure"`) on invalid inputs. A bias, an
+/// external effect or a bias-to-noise ratio beyond the range of binary64 raises it with
+/// `"invalid_allocation"`.
 /// Does not validate `b_nom_m`, `p_sat`, `p_const`, or cross-row sigma ratios.
 #[pyfunction]
 #[pyo3(signature = (geometry, ism, options=None))]

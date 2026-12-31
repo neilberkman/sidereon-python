@@ -785,7 +785,8 @@ impl PyStationDisplacement {
 /// Displacement of a station by the switched tides, ECEF metres.
 ///
 /// `constants` other than the default raise `ValueError` without
-/// `solid_earth_tide`.
+/// `solid_earth_tide`. So does a sum of the tides beyond the range of binary64, with the
+/// kind `"invalid_input"` and the field `"displacement"`.
 #[pyfunction]
 #[pyo3(signature = (station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=sidereon_core::tides::StationDisplacementOptions::default().solid_earth_tide, pole_tide=sidereon_core::tides::StationDisplacementOptions::default().pole_tide, ocean_loading=None, constants=PyStationTideConstants::default(), validity=crate::PyValidityMode::default(), polar_motion_arcsec=None), text_signature = "(station_ecef_m, year, month, day, hour, minute, second, solid_earth_tide=True, pole_tide=False, ocean_loading=None, constants=..., validity=..., polar_motion_arcsec=None)")]
 #[allow(clippy::too_many_arguments)]
@@ -841,6 +842,10 @@ fn station_displacement_ecef_m(
     })
 }
 
+/// Displacement of a station by the switched tides, ECEF metres, from a position and an epoch.
+///
+/// Raises `ValueError` in the cases of `station_displacement_ecef_m`, a sum beyond the range
+/// of binary64 included.
 #[pyfunction]
 #[pyo3(signature = (position, epoch, options=None, validity=crate::PyValidityMode::default()))]
 fn station_displacement_ecef_m_at_epoch(
@@ -870,6 +875,10 @@ fn station_displacement_ecef_m_at_epoch(
     })
 }
 
+/// Displacement of a station by the switched tides at each epoch, ECEF metres.
+///
+/// An epoch that `station_displacement_ecef_m_at_epoch` refuses has the error in its row, and
+/// the other rows are computed.
 #[pyfunction]
 #[pyo3(signature = (position, epochs, options=None, validity=crate::PyValidityMode::default()))]
 fn station_displacement_ecef_m_batch(

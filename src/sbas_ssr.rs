@@ -1830,10 +1830,16 @@ impl PySbasIonoGrid {
     }
 
     /// Slant delay in metres at a receiver look direction, scaled from L1 to
-    /// `frequency_hz`. `None` without covering grid points, for a receiver at or above
-    /// the shell, for a frequency that is not positive and finite, or where the delay is
-    /// beyond the range of binary64. A delay within it is given also where the squared
-    /// frequency ratio is beyond it.
+    /// `frequency_hz`. The grid points are those that ICAO Annex 10 (Volume I, Appendix B,
+    /// 3.5.5.5.4) and DO-229 select from the IGP mask, and not always those of RTKLIB
+    /// `sbsioncorr`. The variances of the grid and `SbasErrorModel.from_store` take the same
+    /// points and weights.
+    ///
+    /// `None` where no points are selected, where a selected point is "do not use" or had no
+    /// delay so far, where a selected point is not monitored and the other three cannot be
+    /// used, for a receiver at or above the shell, for a frequency that is not positive and
+    /// finite, or where the delay is beyond the range of binary64. A delay within it is given
+    /// also where the squared frequency ratio is beyond it.
     #[pyo3(signature = (latitude_deg, longitude_deg, height_m, elevation_rad, azimuth_rad, frequency_hz))]
     fn slant_delay_m(
         &self,
@@ -1875,6 +1881,14 @@ impl PySbasIonoGrid {
         self.inner.clone().with_variance_model(model.into()).into()
     }
 
+    /// Variance of the slant delay in square metres at `t_j2000_s`, seconds since J2000 in GPS
+    /// time, under `model`, or under the variance model of the grid without one. The grid
+    /// points and weights are those of `slant_delay_m`.
+    ///
+    /// `None` where `slant_delay_m` gives no delay for another reason than its size, for an
+    /// epoch that is not finite, where a point that is used has no GIVE variance, or where the
+    /// variance is beyond the range of binary64. With `RTKLIB_AGE_SCALED` a point without a
+    /// GIVE variance adds nothing instead. `DO229`, the default, does not depend on the epoch.
     #[pyo3(signature = (latitude_deg, longitude_deg, height_m, elevation_rad, azimuth_rad, frequency_hz, t_j2000_s, *, model=None))]
     #[allow(clippy::too_many_arguments)]
     fn slant_variance_m2(
@@ -1904,6 +1918,13 @@ impl PySbasIonoGrid {
         ))
     }
 
+    /// Variance of the slant delay in square metres as DO-229 states it, without an epoch and
+    /// whatever variance model the grid has. The grid points and weights are those of
+    /// `slant_delay_m`.
+    ///
+    /// `None` where `slant_delay_m` gives no delay for another reason than its size, where a
+    /// point that is used has no GIVE variance, or where the variance is beyond the range of
+    /// binary64.
     fn slant_variance_do229_m2(
         &self,
         latitude_deg: f64,
