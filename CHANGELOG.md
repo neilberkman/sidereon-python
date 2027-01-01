@@ -2,10 +2,11 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.18.0] - 2026-12-31
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.18.0 and `sidereon-core` 4.18.0.
 - On arm64, wheel downloads fall from 23.16 to 19.17 MB on Linux and from 21.49 to
   19.17 MB on macOS. On x86-64, they fall from about 22.9 to 20.5 MB on Linux and
   from about 23.0 to 20.8 MB on macOS. Windows download sizes are unchanged.
