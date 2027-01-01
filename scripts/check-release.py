@@ -13,7 +13,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 CORE_GIT_URL = "https://github.com/neilberkman/sidereon"
 FULL_GIT_REVISION = re.compile(r"^[0-9a-f]{40}$")
-CORE_SOURCE_REVISION = "3c5e169451a997b6daba5db40c378c576fb2e6b0"
+CORE_SOURCE_REVISION = "ceb660b20603079d0226c599a2c92eab24caf3b2"
 
 
 def registry_version(name, value, package_version):
@@ -115,12 +115,12 @@ def validate_trust_region_dependency(
     value, engine_dependencies, package_version, *, allow_candidate
 ):
     """Accept the registry release or its exact coordinated Git candidate."""
-    if value in ("0.16.0", "=0.16.0"):
+    if value in ("0.16.1", "=0.16.1"):
         return
     if not allow_candidate:
         raise ValueError(
             "trust-region-least-squares dependency must be the compliant "
-            f"0.16.0 release, found {value!r}"
+            f"0.16.1 release, found {value!r}"
         )
     if not isinstance(value, dict) or set(value) != {"version", "git", "rev"}:
         raise ValueError(
@@ -136,10 +136,10 @@ def validate_trust_region_dependency(
             "trust-region-least-squares candidate requires the approved "
             f"coordinated engine revision: {error}"
         ) from error
-    if value.get("version") != "=0.16.0":
+    if value.get("version") != "=0.16.1":
         raise ValueError(
             "trust-region-least-squares candidate version must be exactly "
-            f"'=0.16.0', found {value.get('version')!r}"
+            f"'=0.16.1', found {value.get('version')!r}"
         )
     if value.get("git") != CORE_GIT_URL:
         raise ValueError(
