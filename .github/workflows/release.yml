@@ -48,7 +48,18 @@ jobs:
           rust-toolchain: "1.98.1"
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --locked --out dist
+          args: --release --locked --strip --out dist
+      - name: Check the ELF symbol tables
+        shell: bash
+        run: |
+          lib="$RUNNER_TEMP/extension.so"
+          [[ "$(unzip -Z1 dist/*.whl | grep -cE '\.(so|pyd|dylib)$')" == 1 ]]
+          unzip -p dist/*.whl 'sidereon/_sidereon*.so' > "$lib"
+          readelf -SW "$lib" | awk '
+            / DYNSYM / { print; dynamic = 1 }
+            / SYMTAB / { print; full = 1 }
+            END { exit !dynamic || full }
+          '
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-linux-${{ matrix.target }}
@@ -70,7 +81,20 @@ jobs:
         with:
           rust-toolchain: "1.98.1"
           target: ${{ matrix.target }}
-          args: --release --locked --out dist
+          args: --release --locked --strip --out dist
+      - name: Check the Mach-O local symbol count and arm64 signature
+        shell: bash
+        run: |
+          lib="$RUNNER_TEMP/extension.so"
+          [[ "$(unzip -Z1 dist/*.whl | grep -cE '\.(so|pyd|dylib)$')" == 1 ]]
+          unzip -p dist/*.whl 'sidereon/_sidereon*.so' > "$lib"
+          otool -l "$lib" | awk '
+            $1 == "nlocalsym" { print; found++; locals += $2 }
+            END { exit found != 1 || locals != 0 }
+          '
+          if [[ "${{ matrix.target }}" == aarch64 ]]; then
+            codesign --verify "$lib"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-macos-${{ matrix.target }}
@@ -89,7 +113,23 @@ jobs:
         with:
           rust-toolchain: "1.98.1"
           target: x64
-          args: --release --locked --out dist
+          args: --release --locked --strip --out dist
+      - name: Check the PE file for a COFF symbol table
+        shell: python
+        run: |
+          import struct
+          import zipfile
+          from pathlib import Path
+
+          wheel, = Path("dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              name, = (n for n in archive.namelist() if n.endswith((".pyd", ".so", ".dll")))
+              with archive.open(name) as lib:
+                  lib.seek(0x3C)  # e_lfanew points to the PE signature and COFF header.
+                  lib.seek(struct.unpack("<I", lib.read(4))[0])
+                  signature, offset, count = struct.unpack("<4s8xII", lib.read(20))
+                  if signature != b"PE\0\0" or offset or count:
+                      raise SystemExit("Invalid PE signature or nonempty COFF symbol table")
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-windows-x64

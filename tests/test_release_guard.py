@@ -246,6 +246,6 @@ def test_build_workflows_use_the_locked_cargo_graph() -> None:
     release = (ROOT / ".github/workflows/release.yml").read_text()
     assert "cargo clippy --locked --all-targets" in ci
     assert "maturin develop --locked" in ci
-    assert release.count("args: --release --locked --out dist") == 3
+    assert release.count("args: --release --locked --strip --out dist") == 3
     assert "cargo metadata --locked --format-version 1" in release
     assert '--config-settings="maturin.build-args=--locked"' in release
