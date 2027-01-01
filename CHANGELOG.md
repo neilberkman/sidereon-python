@@ -2,6 +2,14 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Compared with 4.18.0, the installed arm64 extension shrinks from 45.8 to
+  43.7 MB on Linux and from 46.1 to 43.4 MB on macOS. Wheel downloads
+  remain about 19 MB on both platforms.
+
 ## [4.18.0] - 2026-12-31
 
 ### Changed
