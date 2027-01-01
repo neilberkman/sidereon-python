@@ -6,6 +6,11 @@ All notable changes to the Sidereon Python interface are documented here.
 
 ### Changed
 
+- On arm64, wheel downloads fall from 23.16 to 19.17 MB on Linux and from 21.49 to
+  19.17 MB on macOS. On x86-64, they fall from about 22.9 to 20.5 MB on Linux and
+  from about 23.0 to 20.8 MB on macOS. Windows download sizes are unchanged.
+  With the smaller wheels, operating system crash reports no longer name internal native functions.
+  Python exceptions and tracebacks are unchanged, including those from native panics.
 - `DegradationParams()` is the case in which the degradation parameters are not applied:
   `eps_fc_m` is 8, where it was 0. ICAO Annex 10 (Volume I, Appendix B, 3.5.5.6.2) adds 8 m to
   the UDRE sigma for a receiver that applies SBAS corrections without these parameters, so the
