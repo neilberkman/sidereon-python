@@ -476,7 +476,9 @@ The Python package mirrors the full breadth of the engine.
   text, and value-comparable result objects (see `docs/tdm.md`).
 - **Data acquisition:** the `sidereon.data` module downloads and caches GNSS
   products (SP3 and IONEX from IGS/MGEX analysis centers, including merged
-  multi-center SP3) and DTED terrain tiles. CelesTrak GP catalog functions
+  multi-center SP3) and DTED terrain tiles. The cache of SP3 and IONEX products
+  needs Linux or macOS. On Windows these downloads raise `CacheWriteFailure`;
+  load files you already have instead. CelesTrak GP catalog functions
   build validated URLs for groups, catalog numbers, launch designators, names,
   and special datasets. `parse_celestrak_gp_response` preserves accepted and
   rejected records and their source bytes; `fetch_celestrak_gp` and
