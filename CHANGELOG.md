@@ -2,10 +2,11 @@
 
 All notable changes to the Sidereon Python interface are documented here.
 
-## [Unreleased]
+## [4.19.0] - 2027-01-02
 
 ### Changed
 
+- Use the published engine crates `sidereon` 4.19.0 and `sidereon-core` 4.19.0.
 - Compared with 4.18.0, the installed arm64 extension shrinks from 45.8 to
   43.7 MB on Linux and from 46.1 to 43.4 MB on macOS. Wheel downloads
   remain about 19 MB on both platforms.
