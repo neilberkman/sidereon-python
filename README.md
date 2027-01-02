@@ -11,13 +11,13 @@ implementation; frames and time check against Skyfield and IERS; the
 positioning stack checks against IGS products), so the numbers match the
 sources the field already trusts.
 
-The wheel links the published Sidereon 4.18.0 engine statically. Installing
+The wheel links the published Sidereon 4.19.0 engine statically. Installing
 the wheel includes the native extension.
 
 ## Install
 
 ```
-pip install sidereon==4.18.0
+pip install sidereon==4.19.0
 ```
 
 ```python
@@ -476,7 +476,9 @@ The Python package mirrors the full breadth of the engine.
   text, and value-comparable result objects (see `docs/tdm.md`).
 - **Data acquisition:** the `sidereon.data` module downloads and caches GNSS
   products (SP3 and IONEX from IGS/MGEX analysis centers, including merged
-  multi-center SP3) and DTED terrain tiles. CelesTrak GP catalog functions
+  multi-center SP3) and DTED terrain tiles. The cache of SP3 and IONEX products
+  needs Linux or macOS. On Windows these downloads raise `CacheWriteFailure`;
+  load files you already have instead. CelesTrak GP catalog functions
   build validated URLs for groups, catalog numbers, launch designators, names,
   and special datasets. `parse_celestrak_gp_response` preserves accepted and
   rejected records and their source bytes; `fetch_celestrak_gp` and
@@ -847,7 +849,7 @@ See the live demo and docs at [sidereon.dev](https://sidereon.dev).
 
 For contributors: `pip install maturin`, then `maturin develop` from the repo.
 For tests, set `SIDEREON_CORE_FIXTURES` to
-`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.18.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.18.0).
+`crates/sidereon-core/tests/fixtures` from the [Sidereon 4.19.0 engine release](https://github.com/neilberkman/sidereon/tree/v4.19.0).
 
 ## License
 
